@@ -602,7 +602,6 @@ const BENCH_5_TEMPLATE: RosterSlot[] = [
 ];
 
 const DEFENSIVE_POSITIONS = new Set<DetailedPosition>(["GK", "LB", "CB", "RB"]);
-const FORWARD_POSITIONS = new Set<DetailedPosition>(["LW", "ST", "RW"]);
 const ATTACK_AND_MID_SLOTS = new Set<DetailedPosition>([
   "LW",
   "ST",
@@ -624,9 +623,6 @@ export function isPositionAllowedInSlot(
     return playerPos === "GK" && slotPos === "GK";
   }
   if (DEFENSIVE_POSITIONS.has(playerPos) && ATTACK_AND_MID_SLOTS.has(slotPos)) {
-    return false;
-  }
-  if (FORWARD_POSITIONS.has(playerPos) && DEFENSIVE_POSITIONS.has(slotPos)) {
     return false;
   }
   if (
@@ -898,6 +894,12 @@ export function buildTeamLineupForMatch(
   const baseTeamPlayersFromStore = storePlayers.filter(
     (p) => !p.id.startsWith("pitch-") && belongsToTeamFn(p, activeTeam, isAMatch)
   );
+  const storePlayerById = new Map<string, Player>();
+  for (const p of storePlayers) {
+    if (!storePlayerById.has(p.id)) {
+      storePlayerById.set(p.id, p);
+    }
+  }
 
   const isMatchUpcoming = resolveMatchClock(match).isUpcoming;
   const isScoreOnlyMatch = match.providerMode === "SCORE_ONLY";
@@ -942,26 +944,27 @@ export function buildTeamLineupForMatch(
       entry.externalId !== undefined ? String(entry.externalId) : "";
     const entryNameTrimmed = (entry.name || "").trim();
 
-    return (
-      baseTeamPlayersFromStore.find((p) =>
-        doesIdentityMatchPlayer(
-          p,
-          entryId || extId || undefined,
-          entryNameTrimmed
-        )
-      ) ??
-      (!isAMatch
-        ? storePlayers.find(
-            (p) =>
-              !p.id.startsWith("pitch-") &&
-              ((entryId && p.id === entryId) ||
-                (extId &&
-                  (p.id === extId ||
-                    p.id === `api-p-${extId}` ||
-                    p.id === `af-p-${extId}`)))
-          )
-        : undefined)
+    const matchedFromTeam = baseTeamPlayersFromStore.find((p) =>
+      doesIdentityMatchPlayer(
+        p,
+        entryId || extId || undefined,
+        entryNameTrimmed
+      )
     );
+    if (matchedFromTeam || isAMatch) return matchedFromTeam;
+
+    const idCandidates = [
+      entryId,
+      extId,
+      extId ? `api-p-${extId}` : "",
+      extId ? `af-p-${extId}` : "",
+    ];
+    for (const candidateId of idCandidates) {
+      if (!candidateId || candidateId.startsWith("pitch-")) continue;
+      const hit = storePlayerById.get(candidateId);
+      if (hit) return hit;
+    }
+    return undefined;
   };
 
   apiLineup.forEach((entry, idx) => {
@@ -1082,10 +1085,119 @@ export function buildTeamLineupForMatch(
     }
   }
 
+  const buildSyntheticForSlot = (
+    slot: RosterSlot,
+    slotIdx: number,
+    isBench: boolean
+  ): Player => {
+    const synId = `pitch-${match.id}-${activeTeam.id}-${
+      isBench ? "bench" : "start"
+    }-${slotIdx}`;
+    const existingSynInStore = storePlayerById.get(synId);
+    if (
+      existingSynInStore &&
+      !isPlayerUsed(existingSynInStore) &&
+      (isBench || isPositionAllowedInSlot(existingSynInStore.position, slot.role))
+    ) {
+      markUsed(existingSynInStore);
+      return { ...existingSynInStore, position: slot.role };
+    }
+
+    const poolSize = Math.min(5, slot.fallbackKoLastNames.length);
+    let candidateIdx =
+      sidePoolOffset + ((teamSeed + slotIdx) % Math.max(1, poolSize));
+    if (candidateIdx >= slot.fallbackKoLastNames.length) {
+      candidateIdx = candidateIdx % slot.fallbackKoLastNames.length;
+    }
+
+    let koName = slot.fallbackKoLastNames[candidateIdx];
+    let enName = slot.fallbackEnLastNames[candidateIdx];
+    const resolveFullName = (kName: string, eName?: string) =>
+      formatPlayerDisplayName({ name: kName, englishName: eName }, "full");
+
+    if (
+      usedNames.has(koName) ||
+      usedNames.has(resolveFullName(koName, enName))
+    ) {
+      for (let k = 0; k < slot.fallbackKoLastNames.length; k++) {
+        const altKo = slot.fallbackKoLastNames[k];
+        const altEn = slot.fallbackEnLastNames[k] || altKo;
+        if (
+          !usedNames.has(altKo) &&
+          !usedNames.has(resolveFullName(altKo, altEn))
+        ) {
+          koName = altKo;
+          enName = altEn;
+          break;
+        }
+      }
+    }
+
+    usedIds.add(synId);
+    usedNames.add(koName);
+    usedNames.add(resolveFullName(koName, enName));
+
+    const virtualRating = Number(
+      (6.4 + ((teamSeed + slotIdx * 11) % 15) * 0.1).toFixed(1)
+    );
+    const basePrice = roundToTen(
+      slot.basePriceSeed + ((teamSeed + slotIdx * 17) % 8) * 100
+    );
+    const tierCfg = getTierConfig(basePrice);
+
+    return {
+      id: synId,
+      name: koName,
+      englishName: enName,
+      nationalTeam: activeTeam.name,
+      matchId: match.id,
+      teamId: activeTeam.id,
+      teamName: activeTeam.name,
+      teamShort: activeTeam.shortName,
+      teamColor: activeTeam.color,
+      position: slot.role,
+      backNumber: slot.defaultBackNumber,
+      tier: tierCfg.tier,
+      totalShares: tierCfg.totalShares,
+      marketSupply: tierCfg.marketSupply,
+      basePrice,
+      initialPrice: basePrice,
+      currentPrice: basePrice,
+      previousPrice: basePrice,
+      events: [],
+      priceHistory: [
+        {
+          minute: 0,
+          timeLabel: "0'",
+          price: basePrice,
+          changePercentFromOpen: 0,
+        },
+      ],
+      lastEvent: {
+        text: isBench
+          ? "📋 벤치 대기 중 · 교체 투입 시 시세 변동"
+          : "⚡ 포지션 정상 소화 · 실시간 시세 거래 가능",
+        sentiment: "neutral",
+        minute: 0,
+      },
+      stats: {
+        rating: virtualRating,
+        goals: 0,
+        assists: 0,
+        shotsOnTarget: 0,
+        keyPasses: 0,
+      },
+    };
+  };
+
   let starters: Player[] = [];
-  const griddedStarterCount = starterCandidates.filter(
-    (p) => parseGridCoord(p.grid) !== null
-  ).length;
+  const gridCoordById = new Map<string, { row: number; col: number } | null>();
+  let griddedStarterCount = 0;
+  for (const p of starterCandidates) {
+    const coord = parseGridCoord(p.grid);
+    gridCoordById.set(p.id, coord);
+    if (coord !== null) griddedStarterCount += 1;
+  }
   const hasGridLayout =
     hasExplicitLineup &&
     griddedStarterCount > 0 &&
@@ -1096,8 +1208,8 @@ export function buildTeamLineupForMatch(
   if (hasGridLayout) {
     // Sort directly by API-Football grid: row DESC (Attack -> GK), col ASC (Left flank -> Right flank)
     starters = [...starterCandidates].sort((a, b) => {
-      const ga = parseGridCoord(a.grid);
-      const gb = parseGridCoord(b.grid);
+      const ga = gridCoordById.get(a.id) ?? null;
+      const gb = gridCoordById.get(b.id) ?? null;
       if (ga && gb) {
         if (ga.row !== gb.row) return gb.row - ga.row;
         return ga.col - gb.col;
@@ -1183,112 +1295,6 @@ export function buildTeamLineupForMatch(
       }
       starters = assignedStarters.filter((p): p is Player => p !== null);
     } else {
-      const buildSyntheticForSlot = (
-        slot: RosterSlot,
-        slotIdx: number,
-        isBench: boolean
-      ): Player => {
-        const synId = `pitch-${match.id}-${activeTeam.id}-${
-          isBench ? "bench" : "start"
-        }-${slotIdx}`;
-        const existingSynInStore = storePlayers.find((p) => p.id === synId);
-        if (
-          existingSynInStore &&
-          !isPlayerUsed(existingSynInStore) &&
-          (isBench ||
-            isPositionAllowedInSlot(existingSynInStore.position, slot.role))
-        ) {
-          markUsed(existingSynInStore);
-          return { ...existingSynInStore, position: slot.role };
-        }
-
-        const poolSize = Math.min(5, slot.fallbackKoLastNames.length);
-        let candidateIdx =
-          sidePoolOffset + ((teamSeed + slotIdx) % Math.max(1, poolSize));
-        if (candidateIdx >= slot.fallbackKoLastNames.length) {
-          candidateIdx = candidateIdx % slot.fallbackKoLastNames.length;
-        }
-
-        let koName = slot.fallbackKoLastNames[candidateIdx];
-        let enName = slot.fallbackEnLastNames[candidateIdx];
-        const resolveFullName = (kName: string, eName?: string) =>
-          formatPlayerDisplayName({ name: kName, englishName: eName }, "full");
-
-        if (
-          usedNames.has(koName) ||
-          usedNames.has(resolveFullName(koName, enName))
-        ) {
-          for (let k = 0; k < slot.fallbackKoLastNames.length; k++) {
-            const altKo = slot.fallbackKoLastNames[k];
-            const altEn = slot.fallbackEnLastNames[k] || altKo;
-            if (
-              !usedNames.has(altKo) &&
-              !usedNames.has(resolveFullName(altKo, altEn))
-            ) {
-              koName = altKo;
-              enName = altEn;
-              break;
-            }
-          }
-        }
-
-        usedIds.add(synId);
-        usedNames.add(koName);
-        usedNames.add(resolveFullName(koName, enName));
-
-        const virtualRating = Number(
-          (6.4 + ((teamSeed + slotIdx * 11) % 15) * 0.1).toFixed(1)
-        );
-        const basePrice = roundToTen(
-          slot.basePriceSeed + ((teamSeed + slotIdx * 17) % 8) * 100
-        );
-        const tierCfg = getTierConfig(basePrice);
-
-        return {
-          id: synId,
-          name: koName,
-          englishName: enName,
-          nationalTeam: activeTeam.name,
-          matchId: match.id,
-          teamId: activeTeam.id,
-          teamName: activeTeam.name,
-          teamShort: activeTeam.shortName,
-          teamColor: activeTeam.color,
-          position: slot.role,
-          backNumber: slot.defaultBackNumber,
-          tier: tierCfg.tier,
-          totalShares: tierCfg.totalShares,
-          marketSupply: tierCfg.marketSupply,
-          basePrice,
-          initialPrice: basePrice,
-          currentPrice: basePrice,
-          previousPrice: basePrice,
-          events: [],
-          priceHistory: [
-            {
-              minute: 0,
-              timeLabel: "0'",
-              price: basePrice,
-              changePercentFromOpen: 0,
-            },
-          ],
-          lastEvent: {
-            text: isBench
-              ? "📋 벤치 대기 중 · 교체 투입 시 시세 변동"
-              : "⚡ 포지션 정상 소화 · 실시간 시세 거래 가능",
-            sentiment: "neutral",
-            minute: 0,
-          },
-          stats: {
-            rating: virtualRating,
-            goals: 0,
-            assists: 0,
-            shotsOnTarget: 0,
-            keyPasses: 0,
-          },
-        };
-      };
-
       starters = formationSlots.map((slot, slotIdx) => {
         const matched = assignedStarters[slotIdx];
         if (matched) return matched;
@@ -1428,91 +1434,7 @@ export function buildTeamLineupForMatch(
 
     if (!isAMatch && bench.length < 5) {
       for (let idx = bench.length; idx < 5; idx++) {
-        const slot = BENCH_5_TEMPLATE[idx];
-        const synId = `pitch-${match.id}-${activeTeam.id}-bench-${idx}`;
-        const existingSynInStore = storePlayers.find((p) => p.id === synId);
-        if (existingSynInStore && !isPlayerUsed(existingSynInStore)) {
-          markUsed(existingSynInStore);
-          bench.push({ ...existingSynInStore, position: slot.role });
-          continue;
-        }
-        const poolSize = Math.min(5, slot.fallbackKoLastNames.length);
-        let candidateIdx =
-          sidePoolOffset + ((teamSeed + idx) % Math.max(1, poolSize));
-        if (candidateIdx >= slot.fallbackKoLastNames.length) {
-          candidateIdx = candidateIdx % slot.fallbackKoLastNames.length;
-        }
-        let koName = slot.fallbackKoLastNames[candidateIdx];
-        let enName = slot.fallbackEnLastNames[candidateIdx];
-        const resolveFullName = (kName: string, eName?: string) =>
-          formatPlayerDisplayName({ name: kName, englishName: eName }, "full");
-        if (
-          usedNames.has(koName) ||
-          usedNames.has(resolveFullName(koName, enName))
-        ) {
-          for (let k = 0; k < slot.fallbackKoLastNames.length; k++) {
-            const altKo = slot.fallbackKoLastNames[k];
-            const altEn = slot.fallbackEnLastNames[k] || altKo;
-            if (
-              !usedNames.has(altKo) &&
-              !usedNames.has(resolveFullName(altKo, altEn))
-            ) {
-              koName = altKo;
-              enName = altEn;
-              break;
-            }
-          }
-        }
-        usedIds.add(synId);
-        usedNames.add(koName);
-        usedNames.add(resolveFullName(koName, enName));
-        const basePrice = roundToTen(
-          slot.basePriceSeed + ((teamSeed + idx * 17) % 8) * 100
-        );
-        const tierCfg = getTierConfig(basePrice);
-        bench.push({
-          id: synId,
-          name: koName,
-          englishName: enName,
-          nationalTeam: activeTeam.name,
-          matchId: match.id,
-          teamId: activeTeam.id,
-          teamName: activeTeam.name,
-          teamShort: activeTeam.shortName,
-          teamColor: activeTeam.color,
-          position: slot.role,
-          backNumber: slot.defaultBackNumber,
-          tier: tierCfg.tier,
-          totalShares: tierCfg.totalShares,
-          marketSupply: tierCfg.marketSupply,
-          basePrice,
-          initialPrice: basePrice,
-          currentPrice: basePrice,
-          previousPrice: basePrice,
-          events: [],
-          priceHistory: [
-            {
-              minute: 0,
-              timeLabel: "0'",
-              price: basePrice,
-              changePercentFromOpen: 0,
-            },
-          ],
-          lastEvent: {
-            text: "📋 벤치 대기 중 · 교체 투입 시 시세 변동",
-            sentiment: "neutral",
-            minute: 0,
-          },
-          stats: {
-            rating: Number(
-              (6.4 + ((teamSeed + idx * 11) % 15) * 0.1).toFixed(1)
-            ),
-            goals: 0,
-            assists: 0,
-            shotsOnTarget: 0,
-            keyPasses: 0,
-          },
-        });
+        bench.push(buildSyntheticForSlot(BENCH_5_TEMPLATE[idx], idx, true));
       }
     }
   }

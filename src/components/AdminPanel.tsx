@@ -16,7 +16,38 @@ import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import { ChartEventType } from "@/types";
 
 export default function AdminPanel() {
-  const user = useTradeStore((s) => s.user);
+  const isAdmin = useTradeStore((s) => s.user?.role === "admin");
+  const [isOpen, setIsOpen] = useState(false);
+
+  // Strict security isolation: Only render when logged in as admin AND not in production
+  if (!isAdmin || process.env.NODE_ENV === "production") {
+    return null;
+  }
+
+  return (
+    <div className="fixed bottom-20 left-1/2 z-40 w-full max-w-[480px] -translate-x-1/2 pointer-events-none px-4 flex flex-col items-end">
+      {/* Expanded Admin Debug Menu (mounts store subscriptions only when expanded) */}
+      {isOpen && <AdminDebugMenu onClose={() => setIsOpen(false)} />}
+
+      {/* Floating Admin Toggle Button */}
+      <button
+        type="button"
+        onClick={() => setIsOpen((prev) => !prev)}
+        className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3.5 py-2.5 text-xs font-black text-white shadow-lg shadow-rose-600/30 ring-2 ring-white transition hover:bg-rose-500 active:scale-95"
+      >
+        <ShieldAlert className="h-4 w-4" />
+        <span>ADMIN 도구</span>
+        <ChevronUp
+          className={`h-3.5 w-3.5 transition-transform ${
+            isOpen ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+    </div>
+  );
+}
+
+function AdminDebugMenu({ onClose }: { onClose: () => void }) {
   const players = useTradeStore((s) => s.players);
   const holdings = useTradeStore((s) => s.holdings);
   const addAdminCash = useTradeStore((s) => s.addAdminCash);
@@ -24,14 +55,8 @@ export default function AdminPanel() {
   const triggerMatchEvent = useTradeStore((s) => s.triggerMatchEvent);
   const resetAll = useTradeStore((s) => s.resetAll);
 
-  const [isOpen, setIsOpen] = useState(false);
   const [targetPlayerId, setTargetPlayerId] = useState<string>("");
   const [statusLog, setStatusLog] = useState<string | null>(null);
-
-  // Strict security isolation: Only render when logged in as admin AND not in production
-  if (user?.role !== "admin" || process.env.NODE_ENV === "production") {
-    return null;
-  }
 
   const showTempLog = (msg: string) => {
     setStatusLog(msg);
@@ -93,27 +118,24 @@ export default function AdminPanel() {
   };
 
   return (
-    <div className="fixed bottom-20 left-1/2 z-40 w-full max-w-[480px] -translate-x-1/2 pointer-events-none px-4 flex flex-col items-end">
-      {/* Expanded Admin Debug Menu */}
-      {isOpen && (
-        <div className="pointer-events-auto mb-2.5 w-80 overflow-hidden rounded-2xl border border-rose-500/30 bg-gray-900/95 p-3.5 text-white shadow-2xl backdrop-blur-md">
-          <div className="flex items-center justify-between border-b border-gray-800 pb-2.5">
-            <div className="flex items-center gap-1.5">
-              <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-white">
-                ADMIN ONLY
-              </span>
-              <span className="text-xs font-extrabold text-gray-100">
-                디버그 & 이벤트 컨트롤러
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              className="rounded-lg p-1 text-gray-400 transition hover:bg-gray-800 hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+    <div className="pointer-events-auto mb-2.5 w-80 overflow-hidden rounded-2xl border border-rose-500/30 bg-gray-900/95 p-3.5 text-white shadow-2xl backdrop-blur-md">
+      <div className="flex items-center justify-between border-b border-gray-800 pb-2.5">
+        <div className="flex items-center gap-1.5">
+          <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-white">
+            ADMIN ONLY
+          </span>
+          <span className="text-xs font-extrabold text-gray-100">
+            디버그 & 이벤트 컨트롤러
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-lg p-1 text-gray-400 transition hover:bg-gray-800 hover:text-white"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
 
           {/* Target Player Selector for Force Event */}
           <div className="mt-2.5">
@@ -214,23 +236,6 @@ export default function AdminPanel() {
               <span className="leading-snug">{statusLog}</span>
             </div>
           )}
-        </div>
-      )}
-
-      {/* Floating Admin Toggle Button */}
-      <button
-        type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
-        className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3.5 py-2.5 text-xs font-black text-white shadow-lg shadow-rose-600/30 ring-2 ring-white transition hover:bg-rose-500 active:scale-95"
-      >
-        <ShieldAlert className="h-4 w-4" />
-        <span>ADMIN 도구</span>
-        <ChevronUp
-          className={`h-3.5 w-3.5 transition-transform ${
-            isOpen ? "rotate-180" : ""
-          }`}
-        />
-      </button>
     </div>
   );
 }

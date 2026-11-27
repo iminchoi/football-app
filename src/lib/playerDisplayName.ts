@@ -35,6 +35,7 @@ const NON_DECOMPOSING_LATIN_MAP: Record<string, string> = {
   İ: "i",
 };
 
+const NON_DECOMPOSING_LATIN_REGEX = /[øØłŁđĐðÐþÞßæÆœŒıİ]/g;
 const HANGUL_REGEX = /[\uAC00-\uD7A3]/;
 const LATIN_REGEX = /[A-Za-z]/;
 
@@ -45,11 +46,11 @@ const LATIN_REGEX = /[A-Za-z]/;
  */
 export function normalizePlayerNameKey(raw?: string): string {
   if (!raw) return "";
-  let replaced = "";
-  for (const ch of raw) {
-    replaced += NON_DECOMPOSING_LATIN_MAP[ch] ?? ch;
-  }
-  return replaced
+  return raw
+    .replace(
+      NON_DECOMPOSING_LATIN_REGEX,
+      (ch) => NON_DECOMPOSING_LATIN_MAP[ch] ?? ch
+    )
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
@@ -1325,6 +1326,7 @@ export const KNOWN_PLAYER_NAME_ENTRIES: readonly KnownPlayerNameEntry[] = [
 
 const ENTRY_BY_ID = new Map<string, KnownPlayerNameEntry>();
 const ENTRY_BY_KEY = new Map<string, KnownPlayerNameEntry>();
+const ENTRY_NORMALIZED_KEYS = new Map<KnownPlayerNameEntry, readonly string[]>();
 
 for (const entry of KNOWN_PLAYER_NAME_ENTRIES) {
   if (entry.ids) {
@@ -1335,13 +1337,17 @@ for (const entry of KNOWN_PLAYER_NAME_ENTRIES) {
       }
     }
   }
+  const normalizedList: string[] = [];
   const keys = [entry.koFull, entry.enFull, ...(entry.aliases ?? [])];
   for (const rawKey of keys) {
     const k = normalizePlayerNameKey(rawKey);
-    if (k && !ENTRY_BY_KEY.has(k)) {
+    if (!k) continue;
+    normalizedList.push(k);
+    if (!ENTRY_BY_KEY.has(k)) {
       ENTRY_BY_KEY.set(k, entry);
     }
   }
+  ENTRY_NORMALIZED_KEYS.set(entry, normalizedList);
 }
 
 export function findKnownPlayerNameEntry(params: {
@@ -1431,19 +1437,15 @@ function deriveFallbackPitchLabel(fullName: string): string {
  * - `pitch`: Compact English surname/label for narrow formation pitch nodes (e.g. "Ødegaard", "Timber", "van Dijk", "Son").
  * - `english`: Same canonical English string; Korean entries remain indexed for auxiliary search and cross-script event matching.
  */
-export function resolvePlayerDisplayName(
+function resolvePlayerDisplayNameWithEntry(
   player: Pick<Player, "name"> & {
     id?: string | number;
     englishName?: string;
-  }
+  },
+  entry: KnownPlayerNameEntry | undefined
 ): ResolvedPlayerDisplayName {
   const rawName = (player.name || "").trim();
   const rawEnglish = (player.englishName || "").trim();
-  const entry = findKnownPlayerNameEntry({
-    id: player.id,
-    name: rawName,
-    englishName: rawEnglish,
-  });
 
   if (entry) {
     const english = entry.enFull || rawEnglish || rawName;
@@ -1471,10 +1473,22 @@ export function resolvePlayerDisplayName(
     full,
     pitch,
     english,
-    hasDistinctEnglish:
-      Boolean(english) &&
-      normalizePlayerNameKey(english) !== normalizePlayerNameKey(full),
+    hasDistinctEnglish: false,
   };
+}
+
+export function resolvePlayerDisplayName(
+  player: Pick<Player, "name"> & {
+    id?: string | number;
+    englishName?: string;
+  }
+): ResolvedPlayerDisplayName {
+  const entry = findKnownPlayerNameEntry({
+    id: player.id,
+    name: (player.name || "").trim(),
+    englishName: (player.englishName || "").trim(),
+  });
+  return resolvePlayerDisplayNameWithEntry(player, entry);
 }
 
 export function formatPlayerDisplayName(
@@ -1529,11 +1543,10 @@ export function collectPlayerIdentityKeys(
     englishName: player.englishName,
   });
   if (entry) {
-    add(entry.koFull);
-    add(entry.enFull);
-    if (entry.aliases) {
-      for (const alias of entry.aliases) {
-        add(alias);
+    const cachedKeys = ENTRY_NORMALIZED_KEYS.get(entry);
+    if (cachedKeys) {
+      for (const k of cachedKeys) {
+        keys.add(k);
       }
     }
   }
@@ -1560,10 +1573,11 @@ export function doesPlayerNameMatch(
 
   const candidateEntry = findKnownPlayerNameEntry({ name: candidateName });
   if (candidateEntry) {
-    const entryKo = normalizePlayerNameKey(candidateEntry.koFull);
-    const entryEn = normalizePlayerNameKey(candidateEntry.enFull);
-    if (playerKeys.has(entryKo) || playerKeys.has(entryEn)) {
-      return true;
+    const cachedKeys = ENTRY_NORMALIZED_KEYS.get(candidateEntry);
+    if (cachedKeys && cachedKeys.length >= 2) {
+      if (playerKeys.has(cachedKeys[0]) || playerKeys.has(cachedKeys[1])) {
+        return true;
+      }
     }
   }
 
@@ -1582,12 +1596,12 @@ export function matchesPlayerSearchQuery(
   const qNorm = normalizePlayerNameKey(rawQuery);
   if (!qRaw && !qNorm) return true;
 
-  const resolved = resolvePlayerDisplayName(player);
   const entry = findKnownPlayerNameEntry({
     id: player.id,
-    name: player.name,
-    englishName: player.englishName,
+    name: (player.name || "").trim(),
+    englishName: (player.englishName || "").trim(),
   });
+  const resolved = resolvePlayerDisplayNameWithEntry(player, entry);
   const fields: Array<string | undefined> = [
     player.name,
     player.englishName,

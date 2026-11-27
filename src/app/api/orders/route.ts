@@ -4,8 +4,7 @@ import type {
   MatchStatus,
   TradeType,
 } from "../../../types/index.ts";
-import { isSupabaseAuthConfigured } from "../../../lib/supabase/config.ts";
-import { getAuthenticatedUser } from "../../../lib/supabase/server.ts";
+import { getAuthRequestContext } from "../../../lib/supabase/server.ts";
 import { getDefaultLedgerRepository } from "../../../lib/repositories/ledgerRepository.ts";
 import {
   handleOrdersGet,
@@ -34,12 +33,11 @@ export async function GET(request: NextRequest) {
   const rawLimit = Number(searchParams.get("limit") ?? "40");
 
   try {
-    const authConfigured = isSupabaseAuthConfigured();
-    const sessionUser = authConfigured ? await getAuthenticatedUser() : null;
+    const auth = await getAuthRequestContext();
     const repo = getDefaultLedgerRepository();
 
     const result = await handleOrdersGet({
-      auth: { authConfigured, sessionUser },
+      auth,
       repo,
       requestedUserId,
       limit: rawLimit,
@@ -71,12 +69,11 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const authConfigured = isSupabaseAuthConfigured();
-    const sessionUser = authConfigured ? await getAuthenticatedUser() : null;
+    const auth = await getAuthRequestContext();
     const repo = getDefaultLedgerRepository();
 
     const result = await handleOrdersPost({
-      auth: { authConfigured, sessionUser },
+      auth,
       repo,
       body,
     });

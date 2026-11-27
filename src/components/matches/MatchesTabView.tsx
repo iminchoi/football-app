@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Trophy,
   Sparkles,
@@ -19,6 +19,7 @@ import {
   resolveFetchedMatchesForDate,
   resolveMatchClock,
   resolveSyncedMatch,
+  toLocalDateStr,
 } from "@/lib/matchSync";
 import {
   ActiveMatchContext,
@@ -40,13 +41,6 @@ interface MatchesTabViewProps {
 const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
 const EMPTY_HOLDINGS: Record<string, Holding> = {};
 
-function toDateStr(date: Date): string {
-  const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const dd = String(date.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
 function parseDateStr(dateStr: string): Date {
   const [y, m, d] = dateStr.split("-").map(Number);
   return new Date(y, (m || 1) - 1, d || 1);
@@ -55,7 +49,7 @@ function parseDateStr(dateStr: string): Date {
 function shiftDateStr(dateStr: string, deltaDays: number): string {
   const d = parseDateStr(dateStr);
   d.setDate(d.getDate() + deltaDays);
-  return toDateStr(d);
+  return toLocalDateStr(d);
 }
 
 function getNearestSaturdayStr(dateStr: string): string {
@@ -63,7 +57,7 @@ function getNearestSaturdayStr(dateStr: string): string {
   const day = d.getDay();
   const diffToSat = day === 6 ? 7 : (6 - day + 7) % 7;
   d.setDate(d.getDate() + diffToSat);
-  return toDateStr(d);
+  return toLocalDateStr(d);
 }
 
 function formatKoreanDateLabel(dateStr: string, todayStr: string): {
@@ -108,7 +102,7 @@ export default function MatchesTabView({
 
   const visibleHoldings = user ? holdings : EMPTY_HOLDINGS;
 
-  const todayStr = useState(() => toDateStr(new Date()))[0];
+  const todayStr = useState(() => toLocalDateStr(new Date()))[0];
   const [selectedDateStr, setSelectedDateStr] = useState<string>(todayStr);
 
   // Calendar popover state
@@ -287,35 +281,75 @@ export default function MatchesTabView({
 
   // Overlay live store match state (clock/scores) through the single synced resolver;
   // finished matches keep their FT state so a past date never shows LIVE.
-  const resolvedMatches = apiMatches.map((m) =>
-    resolveSyncedMatch(m, storeMockMatches, todayStr)
+  const resolvedMatches = useMemo(
+    () =>
+      apiMatches.map((m) =>
+        resolveSyncedMatch(m, storeMockMatches, todayStr)
+      ),
+    [apiMatches, storeMockMatches, todayStr]
   );
 
   // Group fetched matches by leagueId
-  const leagueGroups = resolvedMatches.reduce<
-    Record<
-      string,
-      {
-        leagueId: string;
-        leagueName: string;
-        leagueCountry: string;
-        leagueEmblem?: string;
-        items: Match[];
-      }
-    >
-  >((acc, match) => {
-    if (!acc[match.leagueId]) {
-      acc[match.leagueId] = {
-        leagueId: match.leagueId,
-        leagueName: match.leagueName,
-        leagueCountry: match.leagueCountry,
-        leagueEmblem: match.leagueEmblem,
-        items: [],
-      };
+  const leagueGroups = useMemo(
+    () =>
+      resolvedMatches.reduce<
+        Record<
+          string,
+          {
+            leagueId: string;
+            leagueName: string;
+            leagueCountry: string;
+            leagueEmblem?: string;
+            items: Match[];
+          }
+        >
+      >((acc, match) => {
+        if (!acc[match.leagueId]) {
+          acc[match.leagueId] = {
+            leagueId: match.leagueId,
+            leagueName: match.leagueName,
+            leagueCountry: match.leagueCountry,
+            leagueEmblem: match.leagueEmblem,
+            items: [],
+          };
+        }
+        acc[match.leagueId].items.push(match);
+        return acc;
+      }, {}),
+    [resolvedMatches]
+  );
+
+  const playersByMatchId = useMemo(() => {
+    const map = new Map<string, Player[]>();
+    for (const match of resolvedMatches) {
+      map.set(match.id, filterPlayersForMatch(players, match));
     }
-    acc[match.leagueId].items.push(match);
-    return acc;
-  }, {});
+    return map;
+  }, [players, resolvedMatches]);
+
+  const { allFinished, allUpcoming } = useMemo(() => {
+    if (resolvedMatches.length === 0) {
+      return { allFinished: false, allUpcoming: false };
+    }
+    let finished = true;
+    let upcoming = true;
+    for (const m of resolvedMatches) {
+      const clock = resolveMatchClock(m);
+      if (!clock.isFinished) finished = false;
+      if (!clock.isUpcoming) upcoming = false;
+      if (!finished && !upcoming) break;
+    }
+    return { allFinished: finished, allUpcoming: upcoming };
+  }, [resolvedMatches]);
+
+  const expandedMatchIdSet = useMemo(
+    () => new Set(expandedMatchIds),
+    [expandedMatchIds]
+  );
+  const loadingDetailIdSet = useMemo(
+    () => new Set(loadingDetailIds),
+    [loadingDetailIds]
+  );
 
   // Calendar grid helper
   const renderMiniCalendar = () => {
@@ -499,57 +533,47 @@ export default function MatchesTabView({
       </div>
 
       {/* API Data Source / Guide Banner */}
-      {(() => {
-        const allFinished =
-          resolvedMatches.length > 0 &&
-          resolvedMatches.every((m) => resolveMatchClock(m).isFinished);
-        const allUpcoming =
-          resolvedMatches.length > 0 &&
-          resolvedMatches.every((m) => resolveMatchClock(m).isUpcoming);
-        return (
-          <div className="mx-4 mt-3.5 space-y-2">
-            <div className="flex items-center justify-between rounded-xl bg-emerald-50/90 border border-emerald-200/70 px-3.5 py-2 text-xs text-emerald-900">
-              <div className="flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-[#00985f] shrink-0" />
-                <span>
-                  {allFinished ? (
-                    <>
-                      <strong>경기 종료 · 거래 마감</strong> (최종 종가 및 경기 이벤트 확인 가능)
-                    </>
-                  ) : allUpcoming ? (
-                    <>
-                      경기 예정! <strong>기준 시가</strong>로 킥오프 전 선수를 미리 선점해보세요.
-                    </>
-                  ) : (
-                    <>
-                      경기를 눌러 출전 선수의 <strong>실시간 시세</strong>를 확인하고 거래해보세요!
-                    </>
-                  )}
-                </span>
-              </div>
-              <span className="shrink-0 rounded-md bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#00985f] border border-emerald-200">
-                {allFinished
-                  ? "경기 종료 · 거래 마감"
-                  : allUpcoming
-                  ? "장전 프리마켓 (PRE)"
-                  : dataSource === "FOOTBALL_DATA_API" ||
-                    dataSource === "API_FOOTBALL"
-                  ? "LIVE API"
-                  : dataSource === "AMATCH_FALLBACK"
-                  ? "A-MATCH MODE"
-                  : "DEMO MODE"}
-              </span>
-            </div>
-
-            {statusMessage && (
-              <div className="flex items-start gap-1.5 rounded-xl bg-gray-100 border border-gray-200/80 px-3 py-2 text-[11px] text-gray-600">
-                <Info className="h-3.5 w-3.5 text-gray-400 shrink-0 mt-0.5" />
-                <span>{statusMessage}</span>
-              </div>
-            )}
+      <div className="mx-4 mt-3.5 space-y-2">
+        <div className="flex items-center justify-between rounded-xl bg-emerald-50/90 border border-emerald-200/70 px-3.5 py-2 text-xs text-emerald-900">
+          <div className="flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5 text-[#00985f] shrink-0" />
+            <span>
+              {allFinished ? (
+                <>
+                  <strong>경기 종료 · 거래 마감</strong> (최종 종가 및 경기 이벤트 확인 가능)
+                </>
+              ) : allUpcoming ? (
+                <>
+                  경기 예정! <strong>기준 시가</strong>로 킥오프 전 선수를 미리 선점해보세요.
+                </>
+              ) : (
+                <>
+                  경기를 눌러 출전 선수의 <strong>실시간 시세</strong>를 확인하고 거래해보세요!
+                </>
+              )}
+            </span>
           </div>
-        );
-      })()}
+          <span className="shrink-0 rounded-md bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#00985f] border border-emerald-200">
+            {allFinished
+              ? "경기 종료 · 거래 마감"
+              : allUpcoming
+              ? "장전 프리마켓 (PRE)"
+              : dataSource === "FOOTBALL_DATA_API" ||
+                dataSource === "API_FOOTBALL"
+              ? "LIVE API"
+              : dataSource === "AMATCH_FALLBACK"
+              ? "A-MATCH MODE"
+              : "DEMO MODE"}
+          </span>
+        </div>
+
+        {statusMessage && (
+          <div className="flex items-start gap-1.5 rounded-xl bg-gray-100 border border-gray-200/80 px-3 py-2 text-[11px] text-gray-600">
+            <Info className="h-3.5 w-3.5 text-gray-400 shrink-0 mt-0.5" />
+            <span>{statusMessage}</span>
+          </div>
+        )}
+      </div>
 
       {/* Loading Skeleton or Empty State or League Grouped Match Cards */}
       {isLoading ? (
@@ -644,21 +668,18 @@ export default function MatchesTabView({
 
               {/* Match Cards in League */}
               <div className="space-y-2.5">
-                {group.items.map((match) => {
-                  const matchedPlayers = filterPlayersForMatch(players, match);
-                  return (
-                    <MatchAccordionCard
-                      key={match.id}
-                      match={match}
-                      players={matchedPlayers}
-                      holdings={visibleHoldings}
-                      isExpanded={expandedMatchIds.includes(match.id)}
-                      isLoadingDetail={loadingDetailIds.includes(match.id)}
-                      onToggleExpand={() => toggleExpandMatch(match.id)}
-                      onSelectPlayerTrade={onSelectPlayerTrade}
-                    />
-                  );
-                })}
+                {group.items.map((match) => (
+                  <MatchAccordionCard
+                    key={match.id}
+                    match={match}
+                    players={playersByMatchId.get(match.id) ?? []}
+                    holdings={visibleHoldings}
+                    isExpanded={expandedMatchIdSet.has(match.id)}
+                    isLoadingDetail={loadingDetailIdSet.has(match.id)}
+                    onToggleExpand={toggleExpandMatch}
+                    onSelectPlayerTrade={onSelectPlayerTrade}
+                  />
+                ))}
               </div>
             </section>
           ))}

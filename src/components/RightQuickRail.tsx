@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Briefcase, Star, Clock, X } from "lucide-react";
 import {
   useTradeStore,
@@ -10,12 +10,8 @@ import {
 import { ActiveMatchContext, Player } from "@/types";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import {
-  resolveMatchClock,
-  resolveMatchForPlayerView,
-} from "@/lib/matchSync";
-import {
+  resolveHoldingMarketQuote,
   resolveHoldingPlayer,
-  resolvePlayerQuote,
 } from "@/lib/playerQuote";
 import PlayerAvatar from "@/components/PlayerAvatar";
 
@@ -50,22 +46,75 @@ export default function RightQuickRail({
     setActiveRail((prev) => (prev === tab ? null : tab));
   };
 
-  const holdingPlayers = user
-    ? Object.values(holdings)
-        .filter((h) => h.quantity > 0)
-        .map((h) => ({
-          holding: h,
-          player: resolveHoldingPlayer(h, players, transactions, playerPrices),
-        }))
-    : [];
+  const playersById = useMemo(
+    () => new Map(players.map((p) => [p.id, p] as const)),
+    [players]
+  );
 
-  const watchlistPlayers = watchlist
-    .map((id) => players.find((p) => p.id === id))
-    .filter((p): p is Player => Boolean(p));
+  const activeHoldingsCount = useMemo(() => {
+    if (!user) return 0;
+    let count = 0;
+    for (const h of Object.values(holdings)) {
+      if (h.quantity > 0) count += 1;
+    }
+    return count;
+  }, [user, holdings]);
 
-  const recentPlayers = recentPlayerIds
-    .map((id) => players.find((p) => p.id === id))
-    .filter((p): p is Player => Boolean(p));
+  const watchlistCount = useMemo(() => {
+    let count = 0;
+    for (const id of watchlist) {
+      if (playersById.has(id)) count += 1;
+    }
+    return count;
+  }, [watchlist, playersById]);
+
+  const recentCount = useMemo(() => {
+    let count = 0;
+    for (const id of recentPlayerIds) {
+      if (playersById.has(id)) count += 1;
+    }
+    return count;
+  }, [recentPlayerIds, playersById]);
+
+  const holdingPlayers = useMemo(() => {
+    if (activeRail !== "INVEST" || !user) return [];
+    const items: Array<{ holding: (typeof holdings)[string]; player: Player }> =
+      [];
+    for (const h of Object.values(holdings)) {
+      if (h.quantity <= 0) continue;
+      items.push({
+        holding: h,
+        player: resolveHoldingPlayer(
+          h,
+          players,
+          transactions,
+          playerPrices,
+          playersById
+        ),
+      });
+    }
+    return items;
+  }, [activeRail, user, holdings, players, transactions, playerPrices, playersById]);
+
+  const watchlistPlayers = useMemo(() => {
+    if (activeRail !== "WATCHLIST") return [];
+    const items: Player[] = [];
+    for (const id of watchlist) {
+      const p = playersById.get(id);
+      if (p) items.push(p);
+    }
+    return items;
+  }, [activeRail, watchlist, playersById]);
+
+  const recentPlayers = useMemo(() => {
+    if (activeRail !== "RECENT") return [];
+    const items: Player[] = [];
+    for (const id of recentPlayerIds) {
+      const p = playersById.get(id);
+      if (p) items.push(p);
+    }
+    return items;
+  }, [activeRail, recentPlayerIds, playersById]);
 
   const railButtons: {
     key: Exclude<QuickRailTab, null>;
@@ -77,19 +126,19 @@ export default function RightQuickRail({
       key: "INVEST",
       label: "내 투자",
       icon: Briefcase,
-      count: holdingPlayers.length || undefined,
+      count: activeHoldingsCount || undefined,
     },
     {
       key: "WATCHLIST",
       label: "관심 선수",
       icon: Star,
-      count: watchlistPlayers.length || undefined,
+      count: watchlistCount || undefined,
     },
     {
       key: "RECENT",
       label: "최근 본",
       icon: Clock,
-      count: recentPlayers.length || undefined,
+      count: recentCount || undefined,
     },
   ];
 
@@ -100,17 +149,12 @@ export default function RightQuickRail({
   ) => {
     const effectiveCtx =
       matchContext ?? holdings[player.id]?.matchContext ?? null;
-    const playerMatch = resolveMatchForPlayerView({
+    const { quote } = resolveHoldingMarketQuote({
       player,
-      storeMatches: matches,
-      activeMatchContext: effectiveCtx,
+      matches,
+      matchContext: effectiveCtx,
       belongsToMatch: doesPlayerBelongToMatch,
     });
-    const clock =
-      playerMatch || effectiveCtx
-        ? resolveMatchClock(playerMatch, effectiveCtx)
-        : null;
-    const quote = resolvePlayerQuote(player, clock?.status ?? "LIVE");
     const pct = quote.changePct;
     const isUp = pct > 0;
     const isDown = pct < 0;

@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useMemo } from "react";
 import { Zap } from "lucide-react";
 import { MatchEvent } from "@/types";
 import { EVENT_TYPE_META, formatMinuteLabel } from "@/lib/priceEngine";
@@ -16,7 +16,7 @@ export interface MatchEventTimelineProps {
   emptyText?: string;
 }
 
-export default function MatchEventTimeline({
+const MatchEventTimeline = React.memo(function MatchEventTimeline({
   events,
   selectedMinute = null,
   onSelectEvent,
@@ -27,8 +27,14 @@ export default function MatchEventTimeline({
   emptyText = "현재까지 기록된 주요 경기 이벤트 마커가 없습니다.",
 }: MatchEventTimelineProps) {
   const isDark = theme === "dark";
-  const sortedAsc = [...(events ?? [])].sort((a, b) => a.minute - b.minute);
-  const sortedDesc = [...sortedAsc].reverse();
+  const sortedAsc = useMemo(
+    () => [...(events ?? [])].sort((a, b) => a.minute - b.minute),
+    [events]
+  );
+  const sortedDesc = useMemo(
+    () => (variant === "CHIPS" ? [] : [...sortedAsc].reverse()),
+    [sortedAsc, variant]
+  );
 
   const resolvedSubtitle =
     subtitle ??
@@ -180,4 +186,6 @@ export default function MatchEventTimeline({
       )}
     </div>
   );
-}
+});
+
+export default MatchEventTimeline;

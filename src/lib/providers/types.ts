@@ -35,7 +35,6 @@ export interface ScoreSnapshot {
   awayScore: number;
   status: MatchStatus;
   minute: number;
-  observedAt?: number;
 }
 
 export interface ScoreDerivedTeamEvent extends TeamMatchRawEvent {

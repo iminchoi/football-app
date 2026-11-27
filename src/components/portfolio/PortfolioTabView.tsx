@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Briefcase,
   History,
@@ -20,16 +20,11 @@ import {
   roundToTen,
   doesPlayerBelongToMatch,
 } from "@/store/useTradeStore";
-import { INITIAL_CASH } from "@/data/dummyData";
 import { ActiveMatchContext, Player, TradeType } from "@/types";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import {
-  resolveMatchClock,
-  resolveMatchForPlayerView,
-} from "@/lib/matchSync";
-import {
+  resolveHoldingMarketQuote,
   resolveHoldingPlayer,
-  resolvePlayerQuote,
 } from "@/lib/playerQuote";
 import PlayerAvatar from "@/components/PlayerAvatar";
 
@@ -68,39 +63,52 @@ export default function PortfolioTabView({
     }
   };
 
-  const holdingItems = Object.values(holdings)
-    .map((h) => {
-      if (h.quantity <= 0) return null;
+  const { holdingItems, totalInvested, totalValuation } = useMemo(() => {
+    if (!user) {
+      return { holdingItems: [], totalInvested: 0, totalValuation: 0 };
+    }
+    const playersById = new Map(players.map((p) => [p.id, p] as const));
+    const items: Array<{
+      holding: (typeof holdings)[string];
+      player: Player;
+      avgPrice: number;
+      curPrice: number;
+      invested: number;
+      currentVal: number;
+      profit: number;
+      profitRate: number;
+    }> = [];
+    let investedSum = 0;
+    let valuationSum = 0;
+
+    for (const h of Object.values(holdings)) {
+      if (h.quantity <= 0) continue;
 
       const player = resolveHoldingPlayer(
         h,
         players,
         transactions,
-        playerPrices
+        playerPrices,
+        playersById
       );
 
       const avgPrice = roundToTen(h.avgBuyPrice);
-      // Same fixture + quote the trade panel resolves when this holding is reselected
-      const holdingMatch = resolveMatchForPlayerView({
+      const { quote } = resolveHoldingMarketQuote({
         player,
-        storeMatches: matches,
-        activeMatchContext: h.matchContext ?? null,
+        matches,
+        matchContext: h.matchContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });
-      const holdingClock =
-        holdingMatch || h.matchContext
-          ? resolveMatchClock(holdingMatch, h.matchContext)
-          : null;
-      const curPrice = holdingClock
-        ? resolvePlayerQuote(player, holdingClock.status).currentPrice
-        : roundToTen(player.currentPrice);
+      const curPrice = quote.currentPrice;
       const invested = roundToTen(avgPrice * h.quantity);
       const currentVal = roundToTen(curPrice * h.quantity);
       const profit = roundToTen(currentVal - invested);
       const profitRate =
         invested > 0 ? Number(((profit / invested) * 100).toFixed(2)) : 0;
 
-      return {
+      investedSum += invested;
+      valuationSum += currentVal;
+      items.push({
         holding: h,
         player,
         avgPrice,
@@ -109,12 +117,16 @@ export default function PortfolioTabView({
         currentVal,
         profit,
         profitRate,
-      };
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null);
+      });
+    }
 
-  const totalInvested = holdingItems.reduce((s, i) => s + i.invested, 0);
-  const totalValuation = holdingItems.reduce((s, i) => s + i.currentVal, 0);
+    return {
+      holdingItems: items,
+      totalInvested: investedSum,
+      totalValuation: valuationSum,
+    };
+  }, [user, holdings, players, matches, transactions, playerPrices]);
+
   const totalAssets = roundToTen(cash + totalValuation);
 
   // 총 평가 손익 및 전체 수익률

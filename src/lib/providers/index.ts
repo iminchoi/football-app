@@ -17,12 +17,8 @@ import {
   NotImplementedError,
 } from "./DeepDataLiveProvider.ts";
 import { FixtureReplayProvider } from "./FixtureReplayProvider.ts";
+import { ScoreOnlyLiveProvider } from "./ScoreOnlyLiveProvider.ts";
 import {
-  AVAILABLE_EVENT_TYPES as SCORE_ONLY_EVENT_TYPES,
-  ScoreOnlyLiveProvider,
-} from "./ScoreOnlyLiveProvider.ts";
-import {
-  AVAILABLE_EVENT_TYPES as SIMULATED_EVENT_TYPES,
   SimulatedEventsProvider,
   type LedgerEntry,
   type LedgerStore,
@@ -56,8 +52,6 @@ export {
   SCORE_ONLY_AVAILABLE_EVENT_TYPES,
   SIMULATED_AVAILABLE_EVENT_TYPES,
   FORBIDDEN_SIMULATED_EVENT_TYPES,
-  SCORE_ONLY_EVENT_TYPES,
-  SIMULATED_EVENT_TYPES,
   type ApiFootballErrorCode,
   type ApiFootballRawFixtureItem,
   type ApiFootballRawEvent,

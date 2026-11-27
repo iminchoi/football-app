@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   X,
   Star,
@@ -39,20 +39,29 @@ interface RightTradeDockPanelProps {
   onRequireAuth: () => void;
 }
 
-export default function RightTradeDockPanel({
+export default function RightTradeDockPanel(props: RightTradeDockPanelProps) {
+  if (!props.playerId) return null;
+  return <RightTradeDockPanelInner {...props} playerId={props.playerId} />;
+}
+
+function RightTradeDockPanelInner({
   playerId,
   tradeType,
   onChangeTradeType,
   onClose,
   onRequireAuth,
-}: RightTradeDockPanelProps) {
+}: Omit<RightTradeDockPanelProps, "playerId"> & { playerId: string }) {
   const user = useTradeStore((s) => s.user);
   const cash = useTradeStore((s) => s.cash);
-  const players = useTradeStore((s) => s.players);
+  const player = useTradeStore(
+    (s) => s.players.find((p) => p.id === playerId) ?? null
+  );
   const matches = useTradeStore((s) => s.matches);
   const activeMatchContext = useTradeStore((s) => s.activeMatchContext);
-  const holdings = useTradeStore((s) => s.holdings);
-  const watchlist = useTradeStore((s) => s.watchlist);
+  const holdingQty = useTradeStore((s) =>
+    s.user ? s.holdings[playerId]?.quantity ?? 0 : 0
+  );
+  const isWatched = useTradeStore((s) => s.watchlist.includes(playerId));
   const toggleWatchlist = useTradeStore((s) => s.toggleWatchlist);
   const submitOrder = useTradeStore((s) => s.submitOrder);
 
@@ -72,10 +81,6 @@ export default function RightTradeDockPanel({
     setIsDetailModalOpen(false);
   }, [playerId, tradeType]);
 
-  const player = playerId
-    ? players.find((p) => p.id === playerId) ?? null
-    : null;
-
   const cbRemainingSec = getCircuitBreakerRemainingSec(
     player?.lastMajorEventAt,
     nowMs
@@ -94,22 +99,35 @@ export default function RightTradeDockPanel({
     return () => clearInterval(timer);
   }, [player?.lastMajorEventAt]);
 
-  if (!player) return null;
+  const playerMatch = useMemo(
+    () =>
+      player
+        ? resolveMatchForPlayerView({
+            player,
+            storeMatches: matches,
+            activeMatchContext,
+            belongsToMatch: doesPlayerBelongToMatch,
+          })
+        : undefined,
+    [player, matches, activeMatchContext]
+  );
+  const matchClock = useMemo(
+    () => resolveMatchClock(playerMatch, activeMatchContext),
+    [playerMatch, activeMatchContext]
+  );
+  const quote = useMemo(
+    () => (player ? resolvePlayerQuote(player, matchClock.status) : null),
+    [player, matchClock.status]
+  );
+
+  if (!player || !quote) return null;
 
   const basePrice = roundToTen(
     player.basePrice ?? player.initialPrice ?? player.currentPrice
   );
   const capPrice = roundToTen(basePrice * (1 + WEIGHTS.CAP_LIMIT));
   const floorPrice = roundToTen(basePrice * (1 - WEIGHTS.CAP_LIMIT));
-  const playerMatch = resolveMatchForPlayerView({
-    player,
-    storeMatches: matches,
-    activeMatchContext,
-    belongsToMatch: doesPlayerBelongToMatch,
-  });
-  const matchClock = resolveMatchClock(playerMatch, activeMatchContext);
   const isMatchFinished = matchClock.isFinished;
-  const quote = resolvePlayerQuote(player, matchClock.status);
   const displayPrice = quote.currentPrice;
   const isAtUpperLimit = displayPrice >= capPrice;
   const isAtLowerLimit = displayPrice <= floorPrice;
@@ -118,10 +136,8 @@ export default function RightTradeDockPanel({
   const pct = quote.changePct;
   const isUp = diff > 0;
   const isDown = diff < 0;
-  const isWatched = watchlist.includes(player.id);
 
   const tierCfg = getTierConfig(basePrice);
-  const holdingQty = user ? holdings[player.id]?.quantity ?? 0 : 0;
 
   const maxBuyQty = user
     ? Math.floor(cash / Math.max(1, displayPrice))
@@ -465,7 +481,7 @@ export default function RightTradeDockPanel({
         player={player}
         isOpen={isCandleModalOpen}
         onClose={() => setIsCandleModalOpen(false)}
-        onSelectTrade={(p, type) => {
+        onSelectTrade={(_p, type) => {
           onChangeTradeType(type);
           setIsCandleModalOpen(false);
         }}

@@ -381,62 +381,75 @@ export default function PlayerDetailModal({
   isOpen,
   onClose,
 }: PlayerDetailModalProps) {
+  if (!isOpen || !player) return null;
+  return <PlayerDetailModalContent player={player} onClose={onClose} />;
+}
+
+function PlayerDetailModalContent({
+  player,
+  onClose,
+}: {
+  player: Player;
+  onClose: () => void;
+}) {
   const matches = useTradeStore((s) => s.matches);
   const activeMatchContext = useTradeStore((s) => s.activeMatchContext);
-  const profile = useMemo(
-    () => (player ? buildDetailedProfileForPlayer(player) : null),
-    [player]
+  const profile = useMemo(() => buildDetailedProfileForPlayer(player), [player]);
+  const displayName = useMemo(() => resolvePlayerDisplayName(player), [player]);
+
+  const activeMatch = useMemo(
+    () =>
+      resolveMatchForPlayerView({
+        player,
+        storeMatches: matches,
+        activeMatchContext,
+        belongsToMatch: doesPlayerBelongToMatch,
+      }),
+    [player, matches, activeMatchContext]
   );
-
-  if (!isOpen || !player || !profile) return null;
-
-  const displayName = resolvePlayerDisplayName(player);
-
-  const activeMatch = resolveMatchForPlayerView({
-    player,
-    storeMatches: matches,
-    activeMatchContext,
-    belongsToMatch: doesPlayerBelongToMatch,
-  });
   const isScoreOnlyRealMode =
     activeMatch?.providerMode === "SCORE_ONLY" &&
     !(player.events ?? []).some((e) => e.source === "SIMULATED");
-  const realMatchStatRows = hasRealPlayerMatchStats(player)
-    ? buildRealMatchStatRows(player)
-    : [];
+  const realMatchStatRows = useMemo(
+    () => (hasRealPlayerMatchStats(player) ? buildRealMatchStatRows(player) : []),
+    [player]
+  );
 
-  const radarData = [
-    {
-      subject: "슛 시도",
-      value: profile.radarStats.shotAttempts,
-      fullMark: 100,
-    },
-    {
-      subject: "터치",
-      value: profile.radarStats.touches,
-      fullMark: 100,
-    },
-    {
-      subject: "기회 창출",
-      value: profile.radarStats.chancesCreated,
-      fullMark: 100,
-    },
-    {
-      subject: "공중 볼 경합",
-      value: profile.radarStats.aerialDuels,
-      fullMark: 100,
-    },
-    {
-      subject: "수비적 행동",
-      value: profile.radarStats.defensiveActions,
-      fullMark: 100,
-    },
-    {
-      subject: "득점",
-      value: profile.radarStats.goals,
-      fullMark: 100,
-    },
-  ];
+  const radarData = useMemo(
+    () => [
+      {
+        subject: "슛 시도",
+        value: profile.radarStats.shotAttempts,
+        fullMark: 100,
+      },
+      {
+        subject: "터치",
+        value: profile.radarStats.touches,
+        fullMark: 100,
+      },
+      {
+        subject: "기회 창출",
+        value: profile.radarStats.chancesCreated,
+        fullMark: 100,
+      },
+      {
+        subject: "공중 볼 경합",
+        value: profile.radarStats.aerialDuels,
+        fullMark: 100,
+      },
+      {
+        subject: "수비적 행동",
+        value: profile.radarStats.defensiveActions,
+        fullMark: 100,
+      },
+      {
+        subject: "득점",
+        value: profile.radarStats.goals,
+        fullMark: 100,
+      },
+    ],
+    [profile.radarStats]
+  );
 
   const primaryCoords = getRolePitchCoords(profile.primaryRoleLabel);
   const secondaryCoordsList = profile.secondaryRoleLabels.map((role) => ({
@@ -444,13 +457,17 @@ export default function PlayerDetailModal({
     ...getRolePitchCoords(role),
   }));
 
-  const careerTotals = profile.careerHistory.reduce(
-    (acc, row) => ({
-      matches: acc.matches + row.matches,
-      goals: acc.goals + row.goals,
-      assists: acc.assists + row.assists,
-    }),
-    { matches: 0, goals: 0, assists: 0 }
+  const careerTotals = useMemo(
+    () =>
+      profile.careerHistory.reduce(
+        (acc, row) => ({
+          matches: acc.matches + row.matches,
+          goals: acc.goals + row.goals,
+          assists: acc.assists + row.assists,
+        }),
+        { matches: 0, goals: 0, assists: 0 }
+      ),
+    [profile.careerHistory]
   );
 
   return (

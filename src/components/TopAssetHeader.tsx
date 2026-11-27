@@ -20,6 +20,7 @@ import {
   resolveSyncedMatchFromContext,
 } from "@/lib/matchSync";
 import {
+  resolveHoldingMarketQuote,
   resolveHoldingPlayer,
   resolvePlayerQuote,
 } from "@/lib/playerQuote";
@@ -160,27 +161,31 @@ export default function TopAssetHeader({
     return () => document.removeEventListener("mousedown", handleClick);
   }, [isSearchFocused]);
 
-  let holdingsValue = 0;
-  if (user) {
-    for (const h of Object.values(holdings)) {
+  const holdingsValue = useMemo(() => {
+    if (!user) return 0;
+    const holdingList = Object.values(holdings);
+    if (holdingList.length === 0) return 0;
+    const playersById = new Map(players.map((p) => [p.id, p] as const));
+    let total = 0;
+    for (const h of holdingList) {
       if (h.quantity <= 0) continue;
-      const p = resolveHoldingPlayer(h, players, transactions, playerPrices);
-      const holdingMatch = resolveMatchForPlayerView({
+      const p = resolveHoldingPlayer(
+        h,
+        players,
+        transactions,
+        playerPrices,
+        playersById
+      );
+      const { quote } = resolveHoldingMarketQuote({
         player: p,
-        storeMatches: matches,
-        activeMatchContext: h.matchContext ?? null,
+        matches,
+        matchContext: h.matchContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });
-      const holdingClock =
-        holdingMatch || h.matchContext
-          ? resolveMatchClock(holdingMatch, h.matchContext)
-          : null;
-      const curPrice = holdingClock
-        ? resolvePlayerQuote(p, holdingClock.status).currentPrice
-        : roundToTen(p.currentPrice);
-      holdingsValue += curPrice * h.quantity;
+      total += quote.currentPrice * h.quantity;
     }
-  }
+    return total;
+  }, [user, holdings, players, matches, transactions, playerPrices]);
   const totalAssets = roundToTen(cash + holdingsValue);
 
   const searchResults = useMemo(() => {

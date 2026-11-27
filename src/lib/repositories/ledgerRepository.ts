@@ -8,11 +8,7 @@ import type {
   MatchStatus,
   TradeType,
 } from "../../types/index.ts";
-import {
-  getDb,
-  isDatabaseConfigured,
-  type PitchTradeDb,
-} from "../../db/index.ts";
+import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import { holdings, ledgerEntries, users } from "../../db/schema.ts";
 import { validateTradeOrder } from "../orderGate.ts";
 
@@ -223,6 +219,50 @@ function formatSuccessMessage(
     : `${playerLabel} ${quantity}주 매도 완료 (+${totalAmount.toLocaleString()} P)`;
 }
 
+function mapDbUserRow(
+  row: typeof users.$inferSelect,
+  cashBalanceOverride?: number
+): LedgerUserProfile {
+  return {
+    id: row.id,
+    email: row.email,
+    nickname: row.nickname,
+    cashBalance: cashBalanceOverride ?? Number(row.cashBalance),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function mapDbHoldingRows(
+  rows: readonly (typeof holdings.$inferSelect)[]
+): Record<string, Holding> {
+  const holdingsMap: Record<string, Holding> = {};
+  for (const h of rows) {
+    if (h.quantity <= 0) continue;
+    holdingsMap[h.playerId] = {
+      playerId: h.playerId,
+      quantity: h.quantity,
+      avgBuyPrice: Number(h.avgPrice),
+      ...(h.matchContext ? { matchContext: h.matchContext } : {}),
+    };
+  }
+  return holdingsMap;
+}
+
+function mapDbLedgerEntryRow(
+  row: typeof ledgerEntries.$inferSelect
+): LedgerTradeEntry {
+  return {
+    id: row.id,
+    userId: row.userId,
+    playerId: row.playerId,
+    side: row.side,
+    quantity: row.quantity,
+    unitPrice: Number(row.unitPrice),
+    totalAmount: Number(row.totalAmount),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // 1. PostgreSQL + Drizzle ORM Transactional Repository
 // ---------------------------------------------------------------------------
@@ -237,6 +277,15 @@ export class PostgresLedgerRepository implements LedgerRepository {
 
   async ensureUser(input: EnsureUserInput): Promise<LedgerUserProfile> {
     const normalizedId = normalizeLedgerUserId(input.userId);
+    const existingRows = await this.db
+      .select()
+      .from(users)
+      .where(eq(users.id, normalizedId))
+      .limit(1);
+    if (existingRows[0]) {
+      return mapDbUserRow(existingRows[0]);
+    }
+
     const nickname = input.nickname?.trim() || input.userId.trim();
     const email =
       input.email?.trim().toLowerCase() || defaultEmailForUser(normalizedId);
@@ -263,13 +312,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
       throw new Error(`Failed to initialize user record: ${normalizedId}`);
     }
 
-    return {
-      id: row.id,
-      email: row.email,
-      nickname: row.nickname,
-      cashBalance: Number(row.cashBalance),
-      createdAt: row.createdAt.toISOString(),
-    };
+    return mapDbUserRow(row);
   }
 
   async getPortfolio(
@@ -299,13 +342,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
         .limit(1);
       const row = rows[0];
       if (!row) return null;
-      userProfile = {
-        id: row.id,
-        email: row.email,
-        nickname: row.nickname,
-        cashBalance: Number(row.cashBalance),
-        createdAt: row.createdAt.toISOString(),
-      };
+      userProfile = mapDbUserRow(row);
     }
 
     const limit = Math.max(1, Math.min(200, options?.limit ?? DEFAULT_ENTRIES_LIMIT));
@@ -323,33 +360,11 @@ export class PostgresLedgerRepository implements LedgerRepository {
         .limit(limit),
     ]);
 
-    const holdingsMap: Record<string, Holding> = {};
-    for (const h of holdingRows) {
-      if (h.quantity <= 0) continue;
-      holdingsMap[h.playerId] = {
-        playerId: h.playerId,
-        quantity: h.quantity,
-        avgBuyPrice: Number(h.avgPrice),
-        ...(h.matchContext ? { matchContext: h.matchContext } : {}),
-      };
-    }
-
-    const entries: LedgerTradeEntry[] = entryRows.map((e) => ({
-      id: e.id,
-      userId: e.userId,
-      playerId: e.playerId,
-      side: e.side,
-      quantity: e.quantity,
-      unitPrice: Number(e.unitPrice),
-      totalAmount: Number(e.totalAmount),
-      createdAt: e.createdAt.toISOString(),
-    }));
-
     return {
       user: userProfile,
       cashBalance: userProfile.cashBalance,
-      holdings: holdingsMap,
-      entries,
+      holdings: mapDbHoldingRows(holdingRows),
+      entries: entryRows.map(mapDbLedgerEntryRow),
     };
   }
 
@@ -595,16 +610,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
             .limit(DEFAULT_ENTRIES_LIMIT),
         ]);
 
-        const holdingsMap: Record<string, Holding> = {};
-        for (const h of allHoldings) {
-          if (h.quantity <= 0) continue;
-          holdingsMap[h.playerId] = {
-            playerId: h.playerId,
-            quantity: h.quantity,
-            avgBuyPrice: Number(h.avgPrice),
-            ...(h.matchContext ? { matchContext: h.matchContext } : {}),
-          };
-        }
+        const holdingsMap = mapDbHoldingRows(allHoldings);
 
         const entry: LedgerTradeEntry = {
           id: entryId,
@@ -622,27 +628,10 @@ export class PostgresLedgerRepository implements LedgerRepository {
         };
 
         const entries: LedgerTradeEntry[] = recentEntries.map((e) =>
-          e.id === entryId
-            ? entry
-            : {
-                id: e.id,
-                userId: e.userId,
-                playerId: e.playerId,
-                side: e.side,
-                quantity: e.quantity,
-                unitPrice: Number(e.unitPrice),
-                totalAmount: Number(e.totalAmount),
-                createdAt: e.createdAt.toISOString(),
-              }
+          e.id === entryId ? entry : mapDbLedgerEntryRow(e)
         );
 
-        const userProfile: LedgerUserProfile = {
-          id: lockedUser.id,
-          email: lockedUser.email,
-          nickname: lockedUser.nickname,
-          cashBalance: nextCash,
-          createdAt: lockedUser.createdAt.toISOString(),
-        };
+        const userProfile = mapDbUserRow(lockedUser, nextCash);
 
         return {
           success: true,
@@ -715,13 +704,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
         .returning();
 
       const row = updated[0] ?? current;
-      return {
-        id: row.id,
-        email: row.email,
-        nickname: row.nickname,
-        cashBalance: Number(row.cashBalance),
-        createdAt: row.createdAt.toISOString(),
-      };
+      return mapDbUserRow(row);
     });
   }
 
@@ -756,15 +739,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
         .set({ cashBalance: seedCash })
         .where(eq(users.id, normalizedId))
         .returning();
-      const row = updated[0];
-
-      const userProfile: LedgerUserProfile = {
-        id: row.id,
-        email: row.email,
-        nickname: row.nickname,
-        cashBalance: Number(row.cashBalance),
-        createdAt: row.createdAt.toISOString(),
-      };
+      const userProfile = mapDbUserRow(updated[0]);
 
       return {
         user: userProfile,
@@ -1196,9 +1171,6 @@ const defaultFileRepo = new FileLedgerRepository();
 export function getDefaultLedgerRepository(
   rawUrl: string | undefined = process.env.DATABASE_URL
 ): LedgerRepository {
-  if (!isDatabaseConfigured(rawUrl)) {
-    return defaultFileRepo;
-  }
   const db = getDb(rawUrl);
   if (!db) {
     return defaultFileRepo;

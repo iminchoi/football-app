@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  X,
   ChevronDown,
   ChevronUp,
   Users,
@@ -38,48 +37,13 @@ import {
   formatPlayerDisplayName,
   resolvePlayerDisplayName,
 } from "@/lib/playerDisplayName";
-import {
-  resolveMatchClock,
-  resolveMatchScore,
-  resolveSyncedMatch,
-} from "@/lib/matchSync";
+import { resolveMatchClock, resolveSyncedMatch } from "@/lib/matchSync";
 import {
   buildFormationRows,
   buildTeamLineupForMatch,
-  FORMATION_4231_SLOTS,
-  FORMATION_433_SLOTS,
-  isPositionAllowedInSlot,
-  normalizeSupportedFormation,
   resolvePitchFormationLabel,
-  STARTING_11_TEMPLATE,
-  type FormationSlotSpec,
-  type SupportedFormation,
 } from "@/lib/lineupBuilder";
 import PlayerAvatar from "@/components/PlayerAvatar";
-
-export {
-  buildFormationRows,
-  buildTeamLineupForMatch,
-  FORMATION_4231_SLOTS,
-  FORMATION_433_SLOTS,
-  isPositionAllowedInSlot,
-  normalizeSupportedFormation,
-  resolvePitchFormationLabel,
-  STARTING_11_TEMPLATE,
-};
-export type { FormationSlotSpec, SupportedFormation };
-
-interface FormationPitchModalProps {
-  match: Match | null;
-  players: Player[];
-  holdings: Record<string, Holding>;
-  onClose: () => void;
-  onSelectPlayerTrade: (
-    player: Player,
-    type: TradeType,
-    matchContext?: ActiveMatchContext
-  ) => void;
-}
 
 interface MatchCardBadgesProps {
   yellowCards: number;
@@ -855,89 +819,6 @@ export function FormationPitchContent({
             </div>
           </div>
         )}
-      </div>
-    </div>
-  );
-}
-
-export default function FormationPitchModal({
-  match,
-  players,
-  holdings,
-  onClose,
-  onSelectPlayerTrade,
-}: FormationPitchModalProps) {
-  const storeMatches = useTradeStore((s) => s.matches);
-  const syncedMatch = useMemo(
-    () => (match ? resolveSyncedMatch(match, storeMatches) : null),
-    [match, storeMatches]
-  );
-  const clock = useMemo(
-    () => (syncedMatch ? resolveMatchClock(syncedMatch) : null),
-    [syncedMatch]
-  );
-  const score = useMemo(
-    () => (syncedMatch ? resolveMatchScore(syncedMatch) : null),
-    [syncedMatch]
-  );
-
-  if (!syncedMatch || !clock || !score) return null;
-
-  return (
-    <div
-      className="lg:hidden fixed inset-0 z-40 flex items-end justify-center bg-black/55 animate-fadeIn"
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full max-w-[480px] flex-col overflow-hidden rounded-t-3xl bg-[#F7F9F8] shadow-2xl animate-slideUp"
-      >
-        {/* Modal Top Header */}
-        <div className="flex items-center justify-between border-b border-gray-200 bg-white px-4 py-3.5 shrink-0">
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-extrabold tabular-nums border ${
-                  clock.isLive
-                    ? clock.isHalfTime
-                      ? "bg-amber-50 text-amber-700 border-amber-200"
-                      : "bg-emerald-50 text-[#00A878] border-emerald-200"
-                    : "bg-gray-100 text-gray-600 border-gray-200"
-                }`}
-              >
-                {clock.cardLabel}
-              </span>
-              <span className="text-xs font-bold text-gray-500">
-                {syncedMatch.leagueName}
-              </span>
-            </div>
-            <h2 className="mt-0.5 text-sm font-extrabold text-gray-900">
-              {syncedMatch.homeTeam.name}{" "}
-              <span className="font-mono text-[#00A878] tabular-nums">
-                {score.display}
-              </span>{" "}
-              {syncedMatch.awayTeam.name}
-            </h2>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full bg-gray-100 p-2 text-gray-500 transition hover:bg-gray-200 hover:text-gray-900"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Single Scrollable Content */}
-        <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-3.5">
-          <FormationPitchContent
-            match={syncedMatch}
-            players={players}
-            holdings={holdings}
-            onSelectPlayerTrade={onSelectPlayerTrade}
-          />
-        </div>
       </div>
     </div>
   );

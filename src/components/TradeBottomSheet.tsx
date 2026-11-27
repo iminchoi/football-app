@@ -17,13 +17,13 @@ import {
 import {
   useTradeStore,
   roundToTen,
-  clampToPriceLimit,
   doesPlayerBelongToMatch,
   normalizeAccountKey,
 } from "@/store/useTradeStore";
 import {
   derivePlayerMarketData,
   extractInitialMatchEvents,
+  seededNoise,
 } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
@@ -51,13 +51,6 @@ interface TradeBottomSheetProps {
   onRequireAuth?: () => void;
 }
 
-type ChartPeriod = "TICK" | "1M" | "1D" | "1W" | "1M_MONTH";
-
-interface PeriodPoint {
-  timeLabel: string;
-  price: number;
-}
-
 type StatGaugeTier = "HIGH" | "MID" | "LOW";
 
 interface FotMobStatBarItem {
@@ -76,142 +69,6 @@ interface ToastNotificationState {
 
 const MAX_PRICE_MULTIPLIER = 1 + WEIGHTS.CAP_LIMIT;
 const MIN_PRICE_MULTIPLIER = 1 - WEIGHTS.CAP_LIMIT;
-
-const PERIOD_TABS: { key: ChartPeriod; label: string; desc: string }[] = [
-  { key: "TICK", label: "실시간 틱", desc: "5초 단위 실시간 체결 추이" },
-  { key: "1M", label: "1분", desc: "경기 중 분봉 추이 (최근 20분)" },
-  { key: "1D", label: "일", desc: "최근 14일 일별 종가 추이" },
-  { key: "1W", label: "주", desc: "최근 12주 주간 시세 흐름" },
-  { key: "1M_MONTH", label: "월", desc: "최근 6개월 시즌 월간 추이" },
-];
-
-// Deterministic pseudo-random helper seeded by player id + salt
-function seededNoise(seedStr: string, index: number): number {
-  let h = 2166136261;
-  const str = `${seedStr}-${index}`;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return ((h >>> 0) % 1000) / 1000;
-}
-
-function buildPeriodSeries(
-  player: Player,
-  period: ChartPeriod,
-  effectiveCurrentPrice?: number,
-  isPreMatch?: boolean
-): PeriodPoint[] {
-  const basePrice = roundToTen(
-    player.basePrice ?? player.initialPrice ?? player.currentPrice
-  );
-  const currentPrice = roundToTen(
-    effectiveCurrentPrice ?? player.currentPrice
-  );
-
-  if (period === "TICK") {
-    if (isPreMatch) {
-      return [
-        { timeLabel: "기준가", price: basePrice },
-        { timeLabel: "현재", price: currentPrice },
-      ];
-    }
-    const raw = (player.priceHistory ?? []).slice(-18);
-    if (raw.length >= 2) {
-      return raw.map((p) => ({
-        timeLabel: p.timeLabel ?? `${p.minute}'`,
-        price: roundToTen(p.price),
-      }));
-    }
-    return [
-      { timeLabel: "기준가", price: basePrice },
-      { timeLabel: "현재", price: currentPrice },
-    ];
-  }
-
-  if (period === "1M") {
-    const count = 16;
-    const points: PeriodPoint[] = [];
-    let cursor = basePrice;
-    for (let i = 0; i < count; i++) {
-      const minuteMark = Math.max(1, 55 + i * 2);
-      if (i === count - 1) {
-        points.push({ timeLabel: `${minuteMark}'`, price: currentPrice });
-      } else {
-        const n = seededNoise(`${player.id}-1M`, i);
-        const drift =
-          ((currentPrice - basePrice) / count) * (0.65 + n * 0.7);
-        const wave = (n - 0.48) * basePrice * 0.028;
-        cursor = clampToPriceLimit(cursor + drift + wave, basePrice);
-        points.push({ timeLabel: `${minuteMark}'`, price: cursor });
-      }
-    }
-    return points;
-  }
-
-  if (period === "1D") {
-    const count = 14;
-    const points: PeriodPoint[] = [];
-    const now = new Date();
-    let cursor = clampToPriceLimit(
-      basePrice * (0.94 + seededNoise(player.id, 101) * 0.08),
-      basePrice
-    );
-    for (let i = 0; i < count; i++) {
-      const d = new Date(now);
-      d.setDate(now.getDate() - (count - 1 - i));
-      const label = `${d.getMonth() + 1}/${d.getDate()}`;
-      if (i === count - 1) {
-        points.push({ timeLabel: label, price: currentPrice });
-      } else {
-        const n = seededNoise(`${player.id}-1D`, i);
-        const step = (n - 0.47) * basePrice * 0.045;
-        cursor = clampToPriceLimit(cursor + step, basePrice);
-        points.push({ timeLabel: label, price: cursor });
-      }
-    }
-    return points;
-  }
-
-  if (period === "1W") {
-    const count = 12;
-    const points: PeriodPoint[] = [];
-    let cursor = clampToPriceLimit(
-      basePrice * (0.9 + seededNoise(player.id, 202) * 0.12),
-      basePrice
-    );
-    for (let i = 0; i < count; i++) {
-      const label = `${count - 1 - i}주전`;
-      if (i === count - 1) {
-        points.push({ timeLabel: "이번주", price: currentPrice });
-      } else {
-        const n = seededNoise(`${player.id}-1W`, i);
-        const step = (n - 0.46) * basePrice * 0.06;
-        cursor = clampToPriceLimit(cursor + step, basePrice);
-        points.push({ timeLabel: label, price: cursor });
-      }
-    }
-    return points;
-  }
-
-  // "1M_MONTH" (월봉: 최근 6개월)
-  const months = ["11월", "12월", "1월", "2월", "3월", "4월"];
-  let cursor = clampToPriceLimit(
-    basePrice * (0.88 + seededNoise(player.id, 303) * 0.14),
-    basePrice
-  );
-  return months.map((mLabel, idx) => {
-    if (idx === months.length - 1) {
-      return { timeLabel: mLabel, price: currentPrice };
-    }
-    const n = seededNoise(`${player.id}-MONTH`, idx);
-    cursor = clampToPriceLimit(
-      cursor + (n - 0.45) * basePrice * 0.075,
-      basePrice
-    );
-    return { timeLabel: mLabel, price: cursor };
-  });
-}
 
 // Build FotMob-style horizontal gauge bar stats (7 rows per position)
 function buildFotMobStats(player: Player): FotMobStatBarItem[] {
@@ -457,28 +314,33 @@ function getGaugeBarColor(tier: StatGaugeTier): string {
   return "bg-[#f43f5e]"; // FotMob rose/red
 }
 
-export default function TradeBottomSheet({
+export default function TradeBottomSheet(props: TradeBottomSheetProps) {
+  if (!props.playerId) return null;
+  return <TradeBottomSheetInner {...props} playerId={props.playerId} />;
+}
+
+function TradeBottomSheetInner({
   playerId,
   initialTradeType = "BUY",
   onClose,
   onRequireAuth,
-}: TradeBottomSheetProps) {
+}: Omit<TradeBottomSheetProps, "playerId"> & { playerId: string }) {
   const user = useTradeStore((state) => state.user);
-  const players = useTradeStore((state) => state.players);
+  const player = useTradeStore(
+    (state) => state.players.find((p) => p.id === playerId) ?? null
+  );
   const matches = useTradeStore((state) => state.matches);
   const activeMatchContext = useTradeStore((state) => state.activeMatchContext);
   const cash = useTradeStore((state) => state.cash);
   const holdings = useTradeStore((state) => state.holdings);
   const accounts = useTradeStore((state) => state.accounts);
-  const watchlist = useTradeStore((state) => state.watchlist);
+  const isWatched = useTradeStore((state) => state.watchlist.includes(playerId));
   const toggleWatchlist = useTradeStore((state) => state.toggleWatchlist);
   const submitOrder = useTradeStore((state) => state.submitOrder);
 
   const [tradeType, setTradeType] = useState<TradeType>(initialTradeType);
   const [quantity, setQuantity] = useState<number>(1);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState<boolean>(false);
-  const [period, setPeriod] = useState<ChartPeriod>("TICK");
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState<boolean>(false);
   const [isCandleModalOpen, setIsCandleModalOpen] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{
@@ -489,24 +351,12 @@ export default function TradeBottomSheet({
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastRemoveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const player = useMemo(
-    () => players.find((p) => p.id === playerId) ?? null,
-    [players, playerId]
-  );
-
   useEffect(() => {
-    if (playerId) {
-      setTradeType(initialTradeType);
-      setQuantity(1);
-      setFeedback(null);
-      setHoverIdx(null);
-      setIsDetailModalOpen(false);
-    }
+    setTradeType(initialTradeType);
+    setQuantity(1);
+    setFeedback(null);
+    setIsDetailModalOpen(false);
   }, [playerId, initialTradeType]);
-
-  useEffect(() => {
-    setHoverIdx(null);
-  }, [period]);
 
   useEffect(() => {
     return () => {
@@ -536,7 +386,73 @@ export default function TradeBottomSheet({
     }, 2600);
   };
 
-  if (!playerId || !player) return null;
+  const playerMatch = useMemo(
+    () =>
+      player
+        ? resolveMatchForPlayerView({
+            player,
+            storeMatches: matches,
+            activeMatchContext,
+            belongsToMatch: doesPlayerBelongToMatch,
+          })
+        : undefined,
+    [player, matches, activeMatchContext]
+  );
+
+  const matchClock = useMemo(
+    () => resolveMatchClock(playerMatch, activeMatchContext),
+    [playerMatch, activeMatchContext]
+  );
+  const effectiveStatus = matchClock.status;
+  const effectiveMinute = matchClock.minute;
+
+  const fallbackSsot = useMemo(() => {
+    if (
+      !player ||
+      (player.highPrice !== undefined &&
+        player.lowPrice !== undefined &&
+        player.volume !== undefined)
+    ) {
+      return null;
+    }
+    const base = roundToTen(
+      player.basePrice ?? player.initialPrice ?? player.currentPrice
+    );
+    const rawOpen = roundToTen(
+      player.openPrice ?? player.priceHistory[0]?.price ?? base
+    );
+    return derivePlayerMarketData({
+      playerId: player.id,
+      openPrice: effectiveStatus === "UPCOMING" ? base : rawOpen,
+      basePrice: base,
+      events:
+        effectiveStatus === "UPCOMING"
+          ? []
+          : extractInitialMatchEvents({
+              ...player,
+              openPrice: rawOpen,
+              basePrice: base,
+            }),
+      currentMinute: effectiveMinute,
+      matchStatus: effectiveStatus,
+    });
+  }, [player, effectiveStatus, effectiveMinute]);
+
+  // Real API-Football stats when present; otherwise demo FotMob Gauge Stats (never fabricating for SCORE_ONLY / unpopulated DEEP_DATA)
+  const hasRealMatchStats = player ? hasRealPlayerMatchStats(player) : false;
+  const isApiDeepDataPlayer = Boolean(
+    player &&
+      (playerMatch?.providerMode === "DEEP_DATA" ||
+        player.id.startsWith("af-p-"))
+  );
+  const fotMobStats = useMemo(() => {
+    if (!player) return [];
+    if (hasRealMatchStats) return buildRealMatchStatRows(player);
+    if (isApiDeepDataPlayer) return [];
+    return buildFotMobStats(player);
+  }, [player, hasRealMatchStats, isApiDeepDataPlayer]);
+
+  if (!player) return null;
 
   const playerDisplayName = formatPlayerDisplayName(player, "full");
 
@@ -547,41 +463,13 @@ export default function TradeBottomSheet({
   const basePrice = roundToTen(
     player.basePrice ?? player.initialPrice ?? player.currentPrice
   );
-  const rawOpenPrice = roundToTen(
-    player.openPrice ?? player.priceHistory[0]?.price ?? basePrice
-  );
-  const playerMatch = resolveMatchForPlayerView({
-    player,
-    storeMatches: matches,
-    activeMatchContext,
-    belongsToMatch: doesPlayerBelongToMatch,
-  });
-  const matchClock = resolveMatchClock(playerMatch, activeMatchContext);
-  const effectiveStatus = matchClock.status;
-  const effectiveMinute = matchClock.minute;
-
-  const fallbackSsot = derivePlayerMarketData({
-    playerId: player.id,
-    openPrice: effectiveStatus === "UPCOMING" ? basePrice : rawOpenPrice,
-    basePrice,
-    events:
-      effectiveStatus === "UPCOMING"
-        ? []
-        : extractInitialMatchEvents({
-            ...player,
-            openPrice: rawOpenPrice,
-            basePrice,
-          }),
-    currentMinute: effectiveMinute,
-    matchStatus: effectiveStatus,
-  });
 
   const quote = resolvePlayerQuote(
     {
       ...player,
-      highPrice: player.highPrice ?? fallbackSsot.highPrice,
-      lowPrice: player.lowPrice ?? fallbackSsot.lowPrice,
-      volume: player.volume ?? fallbackSsot.volume,
+      highPrice: player.highPrice ?? fallbackSsot?.highPrice,
+      lowPrice: player.lowPrice ?? fallbackSsot?.lowPrice,
+      volume: player.volume ?? fallbackSsot?.volume,
     },
     effectiveStatus
   );
@@ -606,7 +494,6 @@ export default function TradeBottomSheet({
     user ? normalizeAccountKey(user.id) : undefined
   );
   const playerTier = player.tier ?? tierCfg.tier;
-  const isSoldOut = false; // v2.0: Share supply limit removed; free execution within cash points
   const remainPct =
     totalShares > 0
       ? Math.min(
@@ -614,7 +501,6 @@ export default function TradeBottomSheet({
           Math.max(0, Math.round((availableShares / totalShares) * 100))
         )
       : 0;
-  const isLowStock = false;
   const cbRemainingSec = getCircuitBreakerRemainingSec(player.lastMajorEventAt);
   const isCircuitLocked = cbRemainingSec > 0;
 
@@ -634,29 +520,6 @@ export default function TradeBottomSheet({
   const isSellBlockedByFloor = tradeType === "SELL" && isAtLowerLimit;
   const isMatchFinished = effectiveStatus === "FT";
 
-  // Period chart series
-  const series = buildPeriodSeries(
-    player,
-    period,
-    currentPrice,
-    quote.isPreMatch
-  );
-  const periodStartPrice = series[0]?.price ?? basePrice;
-  const periodDiff = currentPrice - periodStartPrice;
-  const periodPct =
-    periodStartPrice > 0 ? (periodDiff / periodStartPrice) * 100 : 0;
-  const isUp = period === "TICK" ? pctFromBase >= 0 : periodDiff >= 0;
-
-  // Real API-Football stats when present; otherwise demo FotMob Gauge Stats (never fabricating for SCORE_ONLY / unpopulated DEEP_DATA)
-  const hasRealMatchStats = hasRealPlayerMatchStats(player);
-  const isApiDeepDataPlayer =
-    playerMatch?.providerMode === "DEEP_DATA" || player.id.startsWith("af-p-");
-  const fotMobStats = hasRealMatchStats
-    ? buildRealMatchStatRows(player)
-    : isApiDeepDataPlayer
-    ? []
-    : buildFotMobStats(player);
-
   // Max purchasable or sellable quantity (bounded by cash points on BUY)
   const affordableQty = user ? Math.max(0, Math.floor(cash / currentPrice)) : 9999;
   const maxBuyQty = affordableQty;
@@ -673,8 +536,6 @@ export default function TradeBottomSheet({
       ? ownedQty + quantity
       : Math.max(0, ownedQty - quantity);
 
-  const isBuySoldOut = tradeType === "BUY" && isSoldOut;
-
   // When unauthenticated (user === null), button is always clickable to open AuthModal immediately
   const canExecute = !user
     ? true
@@ -682,8 +543,7 @@ export default function TradeBottomSheet({
       isMatchFinished ||
       isCircuitLocked ||
       isBuyBlockedByCap ||
-      isSellBlockedByFloor ||
-      isBuySoldOut
+      isSellBlockedByFloor
     ? false
     : quantity >= 1 &&
       (tradeType === "BUY" ? totalAmount <= cash : quantity <= ownedQty);
@@ -757,61 +617,6 @@ export default function TradeBottomSheet({
       setIsSubmittingOrder(false);
     }
   };
-
-  // --- Professional HTS SVG Chart Geometry ---
-  const prices = series.map((p) => p.price);
-  const allPrices = [...prices, basePrice];
-  const rawMin = Math.min(...allPrices);
-  const rawMax = Math.max(...allPrices);
-  const spread = Math.max(rawMax - rawMin, roundToTen(basePrice * 0.04), 100);
-  const minP = Math.max(minFloorPrice, roundToTen(rawMin - spread * 0.15));
-  const maxP = Math.min(maxCapPrice, roundToTen(rawMax + spread * 0.15));
-  const rangeP = Math.max(maxP - minP, 100);
-
-  const svgW = 360;
-  const svgH = 152;
-  const padLeft = 8;
-  const padRight = 50;
-  const padTop = 14;
-  const padBottom = 22;
-  const plotW = svgW - padLeft - padRight;
-  const plotH = svgH - padTop - padBottom;
-
-  const getX = (idx: number) =>
-    series.length <= 1
-      ? padLeft + plotW / 2
-      : padLeft + (idx / (series.length - 1)) * plotW;
-
-  const getY = (price: number) =>
-    padTop + plotH - ((price - minP) / rangeP) * plotH;
-
-  const coords = series.map((pt, idx) => ({
-    x: getX(idx),
-    y: getY(pt.price),
-    ...pt,
-  }));
-
-  const polylineStr = coords
-    .map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`)
-    .join(" ");
-
-  const areaStr =
-    coords.length > 0
-      ? `${coords[0].x.toFixed(1)},${(padTop + plotH).toFixed(1)} ${polylineStr} ${coords[
-          coords.length - 1
-        ].x.toFixed(1)},${(padTop + plotH).toFixed(1)}`
-      : "";
-
-  const baseLineY = Math.max(
-    padTop,
-    Math.min(padTop + plotH, getY(basePrice))
-  );
-
-  const strokeColor = isUp ? "#00985f" : "#2563eb";
-  const activePoint =
-    hoverIdx !== null && coords[hoverIdx]
-      ? coords[hoverIdx]
-      : coords[coords.length - 1];
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 animate-fade-in">
@@ -892,21 +697,15 @@ export default function TradeBottomSheet({
               <button
                 type="button"
                 onClick={() => toggleWatchlist(player.id)}
-                title={
-                  watchlist.includes(player.id)
-                    ? "관심선수 해제"
-                    : "관심선수 등록"
-                }
+                title={isWatched ? "관심선수 해제" : "관심선수 등록"}
                 className={`rounded-full p-2 border transition active:scale-90 ${
-                  watchlist.includes(player.id)
+                  isWatched
                     ? "border-amber-300 bg-amber-50 text-amber-500"
                     : "border-gray-200 bg-gray-50 text-gray-400 hover:text-gray-700"
                 }`}
               >
                 <Star
-                  className={`h-4 w-4 ${
-                    watchlist.includes(player.id) ? "fill-amber-400" : ""
-                  }`}
+                  className={`h-4 w-4 ${isWatched ? "fill-amber-400" : ""}`}
                 />
               </button>
 
@@ -1087,34 +886,16 @@ export default function TradeBottomSheet({
                 <span className="font-bold text-gray-700">
                   시장 잔여:
                 </span>
-                <span
-                  className={`font-mono font-extrabold ${
-                    isSoldOut
-                      ? "text-rose-600"
-                      : isLowStock
-                      ? "text-amber-600"
-                      : "text-[#00985f]"
-                  }`}
-                >
+                <span className="font-mono font-extrabold text-[#00985f]">
                   {availableShares.toLocaleString()}주 /{" "}
                   {totalShares.toLocaleString()}주
                 </span>
               </div>
 
               <div className="flex items-center gap-1.5">
-                {isSoldOut ? (
-                  <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-black text-rose-600">
-                    물량 소진 (Sold Out)
-                  </span>
-                ) : isLowStock ? (
-                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-black text-amber-700">
-                    품절 임박 ({remainPct}%)
-                  </span>
-                ) : (
-                  <span className="font-mono text-[10px] font-semibold text-gray-400">
-                    유통 잔여 {remainPct}%
-                  </span>
-                )}
+                <span className="font-mono text-[10px] font-semibold text-gray-400">
+                  유통 잔여 {remainPct}%
+                </span>
 
                 {ownedQty > 0 && (
                   <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#00985f] border border-emerald-200/60">
@@ -1129,13 +910,7 @@ export default function TradeBottomSheet({
             <div className="h-2 w-full overflow-hidden rounded-full bg-gray-200/80">
               <div
                 style={{ width: `${remainPct}%` }}
-                className={`h-full rounded-full transition-all duration-300 ${
-                  isSoldOut
-                    ? "bg-rose-500"
-                    : isLowStock
-                    ? "bg-amber-500"
-                    : "bg-[#00985f]"
-                }`}
+                className="h-full rounded-full bg-[#00985f] transition-all duration-300"
               />
             </div>
           </div>
@@ -1164,7 +939,7 @@ export default function TradeBottomSheet({
               <button
                 type="button"
                 onClick={() => handleAdjust(-1)}
-                disabled={isBuySoldOut || isBuyBlockedByCap || quantity <= 1}
+                disabled={isBuyBlockedByCap || quantity <= 1}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-gray-200 bg-gray-50 text-gray-700 transition hover:bg-gray-100 active:scale-95 disabled:opacity-40"
               >
                 <Minus className="h-3.5 w-3.5" />
@@ -1173,11 +948,11 @@ export default function TradeBottomSheet({
               <div className="relative w-20 shrink-0">
                 <input
                   type="number"
-                  min={isBuySoldOut || isBuyBlockedByCap ? 0 : 1}
+                  min={isBuyBlockedByCap ? 0 : 1}
                   max={tradeType === "BUY" ? availableShares : undefined}
                   step={1}
-                  disabled={isBuySoldOut || isBuyBlockedByCap}
-                  value={isBuySoldOut || isBuyBlockedByCap ? 0 : quantity}
+                  disabled={isBuyBlockedByCap}
+                  value={isBuyBlockedByCap ? 0 : quantity}
                   onChange={(e) => {
                     const v = parseInt(e.target.value, 10);
                     if (Number.isNaN(v) || v < 1) {
@@ -1210,11 +985,7 @@ export default function TradeBottomSheet({
               <button
                 type="button"
                 onClick={() => handleAdjust(1)}
-                disabled={
-                  isBuySoldOut ||
-                  isBuyBlockedByCap ||
-                  (maxQty > 0 && quantity >= maxQty)
-                }
+                disabled={isBuyBlockedByCap || (maxQty > 0 && quantity >= maxQty)}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-gray-200 bg-gray-50 text-gray-700 transition hover:bg-gray-100 active:scale-95 disabled:opacity-40"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -1223,11 +994,7 @@ export default function TradeBottomSheet({
               <button
                 type="button"
                 onClick={() => handleAdjust(5)}
-                disabled={
-                  isBuySoldOut ||
-                  isBuyBlockedByCap ||
-                  (maxQty > 0 && quantity >= maxQty)
-                }
+                disabled={isBuyBlockedByCap || (maxQty > 0 && quantity >= maxQty)}
                 className="h-9 rounded-xl bg-[#f1f3f5] px-2.5 font-mono text-xs font-bold text-gray-700 transition hover:bg-gray-200 active:scale-95 disabled:opacity-40"
               >
                 +5
@@ -1236,7 +1003,7 @@ export default function TradeBottomSheet({
               <button
                 type="button"
                 onClick={handleSetMax}
-                disabled={isBuySoldOut || isBuyBlockedByCap || maxQty <= 0}
+                disabled={isBuyBlockedByCap || maxQty <= 0}
                 className="h-9 rounded-xl bg-emerald-50 border border-emerald-200 px-2.5 font-mono text-xs font-extrabold text-[#00985f] transition hover:bg-emerald-100 active:scale-95 disabled:opacity-40"
               >
                 MAX
@@ -1346,8 +1113,6 @@ export default function TradeBottomSheet({
               ? "상한가 도달 · 매수 제한"
               : isSellBlockedByFloor
               ? "하한가 도달 · 매도 제한"
-              : isBuySoldOut
-              ? "물량 소진 (Sold Out)"
               : tradeType === "BUY"
               ? `${playerDisplayName} ${quantity}주 매수 확정`
               : `${playerDisplayName} ${quantity}주 매도 확정`}

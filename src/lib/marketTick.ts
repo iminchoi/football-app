@@ -246,16 +246,16 @@ export function evaluateSimulatedTickEvent(params: {
       return { event: null, statEffect: null, displayText: null };
     }
 
-    const simulatedGoalOrAssistCount = params.existingEvents.filter(
+    const hasSimulatedGoalOrAssist = params.existingEvents.some(
       (ev) =>
         ev.source === "SIMULATED" && (ev.type === "GOAL" || ev.type === "ASSIST")
-    ).length;
+    );
 
     const goalAssistPool = GOAL_ASSIST_TEMPLATES[line];
     const allowMajorPlay =
       goalAssistPool.length > 0 &&
       currentReturn < 0.075 &&
-      simulatedGoalOrAssistCount === 0 &&
+      !hasSimulatedGoalOrAssist &&
       rng() < SIMULATED_GOAL_ASSIST_SHARE;
 
     const chosen = allowMajorPlay
@@ -340,9 +340,8 @@ export function sanitizeSimulatedTickEvents(
     return normalizeMatchEvents(realEvents, playerId, position);
   }
 
-  const recentSimulated = [...simulatedEvents]
-    .sort((a, b) => a.minute - b.minute)
-    .slice(-MAX_SIMULATED_EVENTS_PER_PLAYER);
+  simulatedEvents.sort((a, b) => a.minute - b.minute);
+  const recentSimulated = simulatedEvents.slice(-MAX_SIMULATED_EVENTS_PER_PLAYER);
 
   // Keep cumulative simulated drift within [-8.5%, +8.5%] so synthetic ticks alone
   // cannot permanently pin players at +15%/-15%.

@@ -19,11 +19,12 @@ import {
   doesPlayerBelongToMatch,
 } from "@/store/useTradeStore";
 import {
-  calculateChangePercentFromOpen,
+  EVENT_TYPE_META,
   calculateDiffFromOpen,
   derivePlayerMarketData,
   extractInitialMatchEvents,
   resolveLastMatchReview,
+  seededNoise,
 } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
@@ -41,8 +42,8 @@ import {
   PricePoint,
 } from "@/types";
 
-export type ChartViewMode = "MATCH_TIMELINE" | "OVERALL_MARKET";
-export type OverallPeriod = "1M" | "1D" | "1W" | "1M_MONTH";
+type ChartViewMode = "MATCH_TIMELINE" | "OVERALL_MARKET";
+type OverallPeriod = "1M" | "1D" | "1W" | "1M_MONTH";
 
 interface MatchTimelineChartProps {
   player: Player;
@@ -82,56 +83,7 @@ export const EVENT_PIN_CONFIG: Record<
     chipBorder: string;
   }
 > = {
-  GOAL: {
-    icon: "⚽",
-    shortTitle: "득점",
-    fill: "#00A878",
-    stroke: "#fbbf24",
-    ring: "rgba(0, 168, 120, 0.28)",
-    chipBg: "bg-[#00A878]/10",
-    chipText: "text-[#00A878]",
-    chipBorder: "border-[#00A878]/30",
-  },
-  ASSIST: {
-    icon: "🅰️",
-    shortTitle: "도움",
-    fill: "#0284c7",
-    stroke: "#bae6fd",
-    ring: "rgba(2, 132, 199, 0.25)",
-    chipBg: "bg-sky-50",
-    chipText: "text-sky-700",
-    chipBorder: "border-sky-300",
-  },
-  YELLOW_CARD: {
-    icon: "🟨",
-    shortTitle: "경고",
-    fill: "#d97706",
-    stroke: "#fde68a",
-    ring: "rgba(245, 158, 11, 0.25)",
-    chipBg: "bg-amber-50",
-    chipText: "text-amber-800",
-    chipBorder: "border-amber-300",
-  },
-  RED_CARD: {
-    icon: "🟥",
-    shortTitle: "퇴장",
-    fill: "#F07868",
-    stroke: "#fecdd3",
-    ring: "rgba(240, 120, 104, 0.28)",
-    chipBg: "bg-[#F07868]/10",
-    chipText: "text-[#F07868]",
-    chipBorder: "border-[#F07868]/30",
-  },
-  SAVE: {
-    icon: "🧤",
-    shortTitle: "선방",
-    fill: "#7c3aed",
-    stroke: "#ddd6fe",
-    ring: "rgba(124, 58, 237, 0.25)",
-    chipBg: "bg-violet-50",
-    chipText: "text-violet-700",
-    chipBorder: "border-violet-300",
-  },
+  ...EVENT_TYPE_META,
   SUB_OUT: {
     icon: "🔄",
     shortTitle: "교체 아웃",
@@ -162,57 +114,7 @@ export const EVENT_PIN_CONFIG: Record<
     chipText: "text-slate-700",
     chipBorder: "border-slate-300",
   },
-  CONCEDED: {
-    icon: "🥅",
-    shortTitle: "실점",
-    fill: "#F07868",
-    stroke: "#fecdd3",
-    ring: "rgba(240, 120, 104, 0.28)",
-    chipBg: "bg-[#F07868]/10",
-    chipText: "text-[#F07868]",
-    chipBorder: "border-[#F07868]/30",
-  },
-  DEFENSIVE_ACTION: {
-    icon: "🛡️",
-    shortTitle: "수비",
-    fill: "#0f766e",
-    stroke: "#99f6e4",
-    ring: "rgba(15, 118, 110, 0.25)",
-    chipBg: "bg-teal-50",
-    chipText: "text-teal-700",
-    chipBorder: "border-teal-300",
-  },
-  KEY_PLAY: {
-    icon: "🎯",
-    shortTitle: "기회 창출",
-    fill: "#0284c7",
-    stroke: "#bae6fd",
-    ring: "rgba(2, 132, 199, 0.25)",
-    chipBg: "bg-sky-50",
-    chipText: "text-sky-700",
-    chipBorder: "border-sky-300",
-  },
-  BIG_CHANCE_MISS: {
-    icon: "😣",
-    shortTitle: "찬스 미스",
-    fill: "#d97706",
-    stroke: "#fde68a",
-    ring: "rgba(245, 158, 11, 0.25)",
-    chipBg: "bg-amber-50",
-    chipText: "text-amber-800",
-    chipBorder: "border-amber-300",
-  },
 };
-
-function seededNoise(seedStr: string, index: number): number {
-  let h = 2166136261;
-  const str = `${seedStr}-${index}`;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return ((h >>> 0) % 1000) / 1000;
-}
 
 function buildOverallSeries(
   player: Player,
@@ -501,11 +403,6 @@ export default function MatchTimelineChart({
     : matchStatus === "UPCOMING"
     ? quote.lowPrice
     : player.lowPrice ?? ssotData.lowPrice;
-  const volume = isViewingLastMatch && lastMatchReview
-    ? lastMatchReview.marketData.volume
-    : matchStatus === "UPCOMING"
-    ? 0
-    : player.volume ?? ssotData.volume;
   const timelineData: PricePoint[] = isViewingLastMatch && lastMatchReview
     ? lastMatchReview.marketData.priceHistory
     : ssotData.priceHistory;
@@ -534,7 +431,6 @@ export default function MatchTimelineChart({
   }, [eventPoints, selectedEventMinute]);
 
   const diffFromOpen = calculateDiffFromOpen(closePrice, openPrice);
-  const pctFromOpen = calculateChangePercentFromOpen(closePrice, openPrice);
   const isUpFromOpen = diffFromOpen > 0;
   const isDownFromOpen = diffFromOpen < 0;
 
@@ -557,8 +453,11 @@ export default function MatchTimelineChart({
   }, [timelineData]);
 
   const overallSeries = useMemo(
-    () => buildOverallSeries(player, overallPeriod, quote.currentPrice),
-    [player, overallPeriod, quote.currentPrice]
+    () =>
+      viewMode === "OVERALL_MARKET"
+        ? buildOverallSeries(player, overallPeriod, quote.currentPrice)
+        : [],
+    [viewMode, player, overallPeriod, quote.currentPrice]
   );
 
   const matchTabLabel = matchClock.chartLabel;

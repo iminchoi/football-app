@@ -8,14 +8,8 @@ import {
   type Holding,
   type Position,
   type SquadFeedComment,
-  type SquadFeedPlayerSnapshot,
-  type SquadFeedPost,
 } from "../../types/index.ts";
-import {
-  getDb,
-  isDatabaseConfigured,
-  type PitchTradeDb,
-} from "../../db/index.ts";
+import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import {
   holdings,
   squadComments,
@@ -362,44 +356,6 @@ export function enrichPostWithLiveSaleBadges(
   };
 }
 
-/**
- * Convert a server post record into the client `SquadFeedPost` view model.
- */
-export function toClientSquadFeedPost(
-  record: ServerSquadPostRecord
-): SquadFeedPost {
-  const players: SquadFeedPlayerSnapshot[] = record.slots.map((s) => ({
-    playerId: s.playerId,
-    name: s.playerName,
-    ...(s.englishName ? { englishName: s.englishName } : {}),
-    teamName: s.teamName,
-    teamShort: s.teamShort,
-    teamColor: s.teamColor,
-    position: s.position,
-    backNumber: s.backNumber,
-    publishedQuantity: s.snapshotQuantity,
-    publishedPrice: s.snapshotPrice,
-    avgBuyPrice: s.avgBuyPrice,
-    slotIndex: s.slotIndex,
-    slotLabel: s.slotLabel,
-    currentQuantity: s.currentQuantity,
-    saleStatus: s.saleStatus,
-  }));
-
-  return {
-    id: record.id,
-    authorId: record.authorId,
-    authorName: record.authorName,
-    title: record.title,
-    description: record.description,
-    formation: record.formation,
-    players,
-    createdAt: record.createdAt,
-    comments: record.comments,
-    authorHoldings: record.authorHoldings,
-  };
-}
-
 function validateAndNormalizePublishInput(
   input: CreateSquadPostInput,
   authorHoldings: Readonly<Record<string, Holding>>
@@ -409,10 +365,6 @@ function validateAndNormalizePublishInput(
   formation: string;
   slots: StoredSlotBase[];
 } {
-  if (!input.authorId || !input.authorId.trim()) {
-    throw new SquadRollbackError("AUTH_REQUIRED", "로그인이 필요한 서비스입니다.");
-  }
-
   const title = (input.title ?? "").trim().slice(0, MAX_SQUAD_TITLE_LENGTH);
   if (!title) {
     throw new SquadRollbackError("EMPTY_TITLE", "스쿼드 제목을 입력해주세요.");
@@ -549,6 +501,50 @@ function validateAndNormalizePublishInput(
   };
 }
 
+function mapDbSlotRow(s: typeof squadSlots.$inferSelect): StoredSlotBase {
+  return {
+    slotIndex: s.slotIndex,
+    slotLabel: s.slotLabel,
+    playerId: s.playerId,
+    playerName: s.playerName,
+    teamName: s.teamName,
+    teamShort: s.teamShort,
+    teamColor: s.teamColor,
+    position: s.position,
+    backNumber: s.backNumber,
+    snapshotQuantity: s.snapshotQuantity,
+    snapshotPrice: Number(s.snapshotPrice),
+    avgBuyPrice: Number(s.avgBuyPrice),
+  };
+}
+
+function mapDbCommentRow(c: typeof squadComments.$inferSelect): SquadFeedComment {
+  return {
+    id: c.id,
+    feedId: c.postId,
+    authorId: c.authorId,
+    authorName: c.authorName,
+    content: c.content,
+    createdAt: c.createdAt.toISOString(),
+  };
+}
+
+function mapDbHoldingsRecord(
+  rows: readonly (typeof holdings.$inferSelect)[]
+): Record<string, Holding> {
+  const map: Record<string, Holding> = {};
+  for (const h of rows) {
+    if (h.quantity <= 0) continue;
+    map[h.playerId] = {
+      playerId: h.playerId,
+      quantity: h.quantity,
+      avgBuyPrice: Number(h.avgPrice),
+      ...(h.matchContext ? { matchContext: h.matchContext } : {}),
+    };
+  }
+  return map;
+}
+
 // ---------------------------------------------------------------------------
 // 1. PostgreSQL + Drizzle ORM Repository
 // ---------------------------------------------------------------------------
@@ -608,34 +604,14 @@ export class PostgresSquadFeedRepository implements SquadFeedRepository {
     const slotsByPostId = new Map<string, StoredSlotBase[]>();
     for (const s of slotRows) {
       const list = slotsByPostId.get(s.postId) ?? [];
-      list.push({
-        slotIndex: s.slotIndex,
-        slotLabel: s.slotLabel,
-        playerId: s.playerId,
-        playerName: s.playerName,
-        teamName: s.teamName,
-        teamShort: s.teamShort,
-        teamColor: s.teamColor,
-        position: s.position,
-        backNumber: s.backNumber,
-        snapshotQuantity: s.snapshotQuantity,
-        snapshotPrice: Number(s.snapshotPrice),
-        avgBuyPrice: Number(s.avgBuyPrice),
-      });
+      list.push(mapDbSlotRow(s));
       slotsByPostId.set(s.postId, list);
     }
 
     const commentsByPostId = new Map<string, SquadFeedComment[]>();
     for (const c of commentRows) {
       const list = commentsByPostId.get(c.postId) ?? [];
-      list.push({
-        id: c.id,
-        feedId: c.postId,
-        authorId: c.authorId,
-        authorName: c.authorName,
-        content: c.content,
-        createdAt: c.createdAt.toISOString(),
-      });
+      list.push(mapDbCommentRow(c));
       commentsByPostId.set(c.postId, list);
     }
 
@@ -699,16 +675,7 @@ export class PostgresSquadFeedRepository implements SquadFeedRepository {
         .where(eq(holdings.userId, postRow.authorId)),
     ]);
 
-    const authorHoldings: Record<string, Holding> = {};
-    for (const h of holdingRows) {
-      if (h.quantity <= 0) continue;
-      authorHoldings[h.playerId] = {
-        playerId: h.playerId,
-        quantity: h.quantity,
-        avgBuyPrice: Number(h.avgPrice),
-        ...(h.matchContext ? { matchContext: h.matchContext } : {}),
-      };
-    }
+    const authorHoldings = mapDbHoldingsRecord(holdingRows);
 
     return enrichPostWithLiveSaleBadges(
       {
@@ -719,28 +686,8 @@ export class PostgresSquadFeedRepository implements SquadFeedRepository {
         description: postRow.description,
         formation: postRow.formation,
         createdAt: postRow.createdAt.toISOString(),
-        slots: slotRows.map((s) => ({
-          slotIndex: s.slotIndex,
-          slotLabel: s.slotLabel,
-          playerId: s.playerId,
-          playerName: s.playerName,
-          teamName: s.teamName,
-          teamShort: s.teamShort,
-          teamColor: s.teamColor,
-          position: s.position,
-          backNumber: s.backNumber,
-          snapshotQuantity: s.snapshotQuantity,
-          snapshotPrice: Number(s.snapshotPrice),
-          avgBuyPrice: Number(s.avgBuyPrice),
-        })),
-        comments: commentRows.map((c) => ({
-          id: c.id,
-          feedId: c.postId,
-          authorId: c.authorId,
-          authorName: c.authorName,
-          content: c.content,
-          createdAt: c.createdAt.toISOString(),
-        })),
+        slots: slotRows.map(mapDbSlotRow),
+        comments: commentRows.map(mapDbCommentRow),
       },
       authorHoldings
     );
@@ -779,16 +726,7 @@ export class PostgresSquadFeedRepository implements SquadFeedRepository {
           .from(holdings)
           .where(eq(holdings.userId, normalizedAuthorId));
 
-        const authorHoldings: Record<string, Holding> = {};
-        for (const h of holdingRows) {
-          if (h.quantity <= 0) continue;
-          authorHoldings[h.playerId] = {
-            playerId: h.playerId,
-            quantity: h.quantity,
-            avgBuyPrice: Number(h.avgPrice),
-            ...(h.matchContext ? { matchContext: h.matchContext } : {}),
-          };
-        }
+        const authorHoldings = mapDbHoldingsRecord(holdingRows);
 
         const validated = validateAndNormalizePublishInput(input, authorHoldings);
         const postId = generateId("squad", nowMs);
@@ -1237,12 +1175,11 @@ export class FileSquadFeedRepository implements SquadFeedRepository {
           (p) => normalizeLedgerUserId(p.authorId) === filterAuthor
         )
       : store.posts;
-    const sorted = [...filtered]
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      )
-      .slice(0, limit);
+    const sorted = filtered
+      .map((post) => ({ post, createdMs: Date.parse(post.createdAt) }))
+      .sort((a, b) => b.createdMs - a.createdMs)
+      .slice(0, limit)
+      .map((item) => item.post);
 
     const holdingsByAuthor = await this.resolveHoldingsForAuthors(
       sorted.map((p) => p.authorId)
@@ -1347,15 +1284,15 @@ export class FileSquadFeedRepository implements SquadFeedRepository {
 
     return this.withFileLock(() => {
       const store = this.readStore();
-      const target = store.posts.find((p) => p.id === cleanPostId);
-      if (!target) {
+      const targetIdx = store.posts.findIndex((p) => p.id === cleanPostId);
+      if (targetIdx === -1) {
         return {
           success: false,
           code: "NOT_FOUND",
           message: "삭제할 스쿼드 피드를 찾을 수 없습니다.",
         };
       }
-      if (normalizeLedgerUserId(target.authorId) !== requesterKey) {
+      if (normalizeLedgerUserId(store.posts[targetIdx].authorId) !== requesterKey) {
         return {
           success: false,
           code: "FORBIDDEN",
@@ -1363,7 +1300,7 @@ export class FileSquadFeedRepository implements SquadFeedRepository {
         };
       }
 
-      store.posts = store.posts.filter((p) => p.id !== cleanPostId);
+      store.posts.splice(targetIdx, 1);
       this.writeStore(store);
       return {
         success: true,
@@ -1455,8 +1392,10 @@ export class FileSquadFeedRepository implements SquadFeedRepository {
         };
       }
 
-      const targetComment = target.comments.find((c) => c.id === cleanCommentId);
-      if (!targetComment) {
+      const commentIdx = target.comments.findIndex(
+        (c) => c.id === cleanCommentId
+      );
+      if (commentIdx === -1) {
         return {
           success: false,
           code: "NOT_FOUND",
@@ -1465,7 +1404,7 @@ export class FileSquadFeedRepository implements SquadFeedRepository {
       }
 
       const canDelete =
-        normalizeLedgerUserId(targetComment.authorId) === requesterKey ||
+        normalizeLedgerUserId(target.comments[commentIdx].authorId) === requesterKey ||
         normalizeLedgerUserId(target.authorId) === requesterKey;
       if (!canDelete) {
         return {
@@ -1475,7 +1414,7 @@ export class FileSquadFeedRepository implements SquadFeedRepository {
         };
       }
 
-      target.comments = target.comments.filter((c) => c.id !== cleanCommentId);
+      target.comments.splice(commentIdx, 1);
       this.writeStore(store);
       return {
         success: true,
@@ -1502,9 +1441,6 @@ const defaultFileSquadRepo = new FileSquadFeedRepository();
 export function getDefaultSquadFeedRepository(
   rawUrl: string | undefined = process.env.DATABASE_URL
 ): SquadFeedRepository {
-  if (!isDatabaseConfigured(rawUrl)) {
-    return defaultFileSquadRepo;
-  }
   const db = getDb(rawUrl);
   if (!db) {
     return defaultFileSquadRepo;

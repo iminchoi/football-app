@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useTradeStore } from "@/store/useTradeStore";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { ActiveMatchContext, Player, TradeType } from "@/types";
@@ -76,25 +76,50 @@ export default function HomePage() {
     void hydratePortfolioFromServer();
   }, [mounted, user?.id, hydratePortfolioFromServer]);
 
-  const handleOpenTradeSheet = (
-    player: Player,
-    type: TradeType = "BUY",
-    matchContext?: ActiveMatchContext | null
-  ) => {
-    const resolvedPlayerId = selectPlayer(player, matchContext ?? null);
-    setSelectedPlayerId(resolvedPlayerId);
-    setModalTradeType(type);
-    setRecentPlayerIds((prev) =>
-      [resolvedPlayerId, ...prev.filter((id) => id !== resolvedPlayerId)].slice(
-        0,
-        10
-      )
-    );
-  };
+  const handleOpenTradeSheet = useCallback(
+    (
+      player: Player,
+      type: TradeType = "BUY",
+      matchContext?: ActiveMatchContext | null
+    ) => {
+      const resolvedPlayerId = selectPlayer(player, matchContext ?? null);
+      setSelectedPlayerId(resolvedPlayerId);
+      setModalTradeType(type);
+      setRecentPlayerIds((prev) =>
+        [resolvedPlayerId, ...prev.filter((id) => id !== resolvedPlayerId)].slice(
+          0,
+          10
+        )
+      );
+    },
+    [selectPlayer]
+  );
 
-  const handleCloseTradeSheet = () => {
+  const handleCloseTradeSheet = useCallback(() => {
     setSelectedPlayerId(null);
-  };
+  }, []);
+
+  const handleOpenAuthModal = useCallback(() => {
+    setIsAuthModalOpen(true);
+  }, []);
+
+  const handleCloseAuthModal = useCallback(() => {
+    setIsAuthModalOpen(false);
+  }, []);
+
+  const handleSelectSearchPlayer = useCallback(
+    (player: Player) => {
+      handleOpenTradeSheet(player, "BUY");
+    },
+    [handleOpenTradeSheet]
+  );
+
+  const handleSelectQuickRailPlayer = useCallback(
+    (player: Player, matchContext?: ActiveMatchContext | null) => {
+      handleOpenTradeSheet(player, "BUY", matchContext);
+    },
+    [handleOpenTradeSheet]
+  );
 
   if (!mounted) {
     return (
@@ -115,8 +140,8 @@ export default function HomePage() {
       <TopAssetHeader
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
-        onSelectSearchPlayer={(player) => handleOpenTradeSheet(player, "BUY")}
-        onOpenAuthModal={() => setIsAuthModalOpen(true)}
+        onSelectSearchPlayer={handleSelectSearchPlayer}
+        onOpenAuthModal={handleOpenAuthModal}
       />
 
       {/* 2. Responsive 3-Column Adaptive Workspace (Document Scroll, No Double-Nested Scroll) */}
@@ -129,7 +154,7 @@ export default function HomePage() {
           {activeTab === "PORTFOLIO" && (
             <PortfolioTabView
               onSelectPlayerTrade={handleOpenTradeSheet}
-              onOpenAuthModal={() => setIsAuthModalOpen(true)}
+              onOpenAuthModal={handleOpenAuthModal}
             />
           )}
           {activeTab === "MARKET" && (
@@ -143,7 +168,7 @@ export default function HomePage() {
           {activeTab === "SQUAD" && (
             <SquadFeedTabView
               onSelectPlayerTrade={handleOpenTradeSheet}
-              onOpenAuthModal={() => setIsAuthModalOpen(true)}
+              onOpenAuthModal={handleOpenAuthModal}
             />
           )}
         </main>
@@ -154,16 +179,14 @@ export default function HomePage() {
           tradeType={modalTradeType}
           onChangeTradeType={setModalTradeType}
           onClose={handleCloseTradeSheet}
-          onRequireAuth={() => setIsAuthModalOpen(true)}
+          onRequireAuth={handleOpenAuthModal}
         />
 
         {/* PC (lg+) Rightmost Slim Vertical Quick Rail (w-16) */}
         <RightQuickRail
           recentPlayerIds={recentPlayerIds}
-          onSelectPlayer={(player, matchContext) =>
-            handleOpenTradeSheet(player, "BUY", matchContext)
-          }
-          onOpenAuthModal={() => setIsAuthModalOpen(true)}
+          onSelectPlayer={handleSelectQuickRailPlayer}
+          onOpenAuthModal={handleOpenAuthModal}
         />
       </div>
 
@@ -173,14 +196,14 @@ export default function HomePage() {
           playerId={selectedPlayerId}
           initialTradeType={modalTradeType}
           onClose={handleCloseTradeSheet}
-          onRequireAuth={() => setIsAuthModalOpen(true)}
+          onRequireAuth={handleOpenAuthModal}
         />
       </div>
 
       {/* 4. Auth Login / Signup Modal */}
       <AuthModal
         isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
+        onClose={handleCloseAuthModal}
       />
 
       {/* 5. Floating Admin Debug Toolbar (visible only when user.role === 'admin') */}

@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isSupabaseAuthConfigured } from "../../../../../lib/supabase/config.ts";
-import { getAuthenticatedUser } from "../../../../../lib/supabase/server.ts";
+import { getAuthRequestContext } from "../../../../../lib/supabase/server.ts";
 import { getDefaultSquadFeedRepository } from "../../../../../lib/repositories/squadFeedRepository.ts";
 import { handleSquadCommentCreate } from "../../../../../lib/auth/apiAuthService.ts";
 
@@ -31,12 +30,11 @@ export async function POST(
   }
 
   try {
-    const authConfigured = isSupabaseAuthConfigured();
-    const sessionUser = authConfigured ? await getAuthenticatedUser() : null;
+    const auth = await getAuthRequestContext();
     const repo = getDefaultSquadFeedRepository();
 
     const result = await handleSquadCommentCreate({
-      auth: { authConfigured, sessionUser },
+      auth,
       repo,
       postId,
       body,

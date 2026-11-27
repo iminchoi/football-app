@@ -121,6 +121,15 @@ const PlayerAvatar = React.memo(function PlayerAvatar({
       </svg>
     </div>
   );
-});
+}, (prev, next) =>
+  prev.size === next.size &&
+  prev.teamColorOverride === next.teamColorOverride &&
+  prev.className === next.className &&
+  prev.player.id === next.player.id &&
+  prev.player.name === next.player.name &&
+  prev.player.englishName === next.player.englishName &&
+  prev.player.teamColor === next.player.teamColor &&
+  prev.player.backNumber === next.player.backNumber
+);
 
 export default PlayerAvatar;

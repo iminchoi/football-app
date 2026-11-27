@@ -129,6 +129,8 @@ export default function MarketChartTabView({
     return todayMatches.slice(0, 4).map((m) => resolveSyncedMatch(m, matches));
   }, [todayMatches, matches]);
 
+  const watchlistSet = useMemo(() => new Set(watchlist), [watchlist]);
+
   const heldPlayerIds = useMemo(() => {
     const ids = new Set<string>();
     for (const [id, h] of Object.entries(holdings)) {
@@ -577,7 +579,7 @@ export default function MarketChartTabView({
               const pct = quote.changePct;
               const isUp = diff > 0;
               const isDown = diff < 0;
-              const isWatched = watchlist.includes(p.id);
+              const isWatched = watchlistSet.has(p.id);
               const isSelected = selectedPlayerId === p.id;
               const sparkColor = isUp
                 ? "#00A878"

@@ -81,12 +81,24 @@ const LIGUE1_CLUB_NAMES = new Set([
   "파리 생제르맹", "Paris Saint Germain", "PSG", "AS 모나코", "Monaco", "스타드 랭스", "마르세유", "Marseille", "Lyon", "Lille",
 ]);
 
+const MAJOR_AMATCH_NATIONAL_TEAMS = new Set([
+  "대한민국",
+  "일본",
+  "잉글랜드",
+  "스페인",
+  "노르웨이",
+  "포르투갈",
+]);
+
 function resolveLinkedMatch(
   player: Player,
   matches: readonly Match[],
-  belongsToMatch?: (p: Player, m?: Match | null) => boolean
+  belongsToMatch?: (p: Player, m?: Match | null) => boolean,
+  matchById?: ReadonlyMap<string, Match>
 ): Match | undefined {
-  const direct = matches.find((m) => m.id === player.matchId);
+  const direct = matchById
+    ? matchById.get(player.matchId)
+    : matches.find((m) => m.id === player.matchId);
   if (direct) return direct;
   if (belongsToMatch) {
     return matches.find((m) => belongsToMatch(player, m));
@@ -94,16 +106,10 @@ function resolveLinkedMatch(
   return undefined;
 }
 
-/**
- * Determine whether a player belongs to a major tracked competition/club rather than
- * an incidental minor-league API fixture (e.g. Eliteserien "Viking", Malaysia "Sabah FA").
- */
-export function isMajorLeaguePlayer(
+function isMajorLeaguePlayerWithLinked(
   player: Player,
-  matches: readonly Match[],
-  belongsToMatch?: (p: Player, m?: Match | null) => boolean
+  linked: Match | undefined
 ): boolean {
-  const linked = resolveLinkedMatch(player, matches, belongsToMatch);
   if (linked) {
     const lid = (linked.leagueId || "").trim().toLowerCase();
     if (MAJOR_LEAGUE_IDS.has(lid) || Boolean(linked.isInternational)) {
@@ -144,15 +150,26 @@ export function isMajorLeaguePlayer(
   return MAJOR_CANONICAL_TEAM_KEYS.has(teamKey);
 }
 
-export function doesPlayerMatchMarketLeague(
+/**
+ * Determine whether a player belongs to a major tracked competition/club rather than
+ * an incidental minor-league API fixture (e.g. Eliteserien "Viking", Malaysia "Sabah FA").
+ */
+export function isMajorLeaguePlayer(
+  player: Player,
+  matches: readonly Match[],
+  belongsToMatch?: (p: Player, m?: Match | null) => boolean
+): boolean {
+  const linked = resolveLinkedMatch(player, matches, belongsToMatch);
+  return isMajorLeaguePlayerWithLinked(player, linked);
+}
+
+function doesPlayerMatchMarketLeagueWithLinked(
   player: Player,
   league: MarketLeagueFilter,
-  matches: readonly Match[],
-  belongsToMatch?: (p: Player, m?: Match | null) => boolean,
+  playerMatch: Match | undefined,
   isNationalTeamMatchFn?: (m?: Match | null) => boolean
 ): boolean {
   if (league === "ALL") return true;
-  const playerMatch = resolveLinkedMatch(player, matches, belongsToMatch);
   const lid = (playerMatch?.leagueId || "").toLowerCase();
   const club = (player.teamName || "").trim();
 
@@ -161,9 +178,7 @@ export function doesPlayerMatchMarketLeague(
       Boolean(player.nationalTeam && player.nationalTeam !== "기타") &&
       (Boolean(isNationalTeamMatchFn?.(playerMatch)) ||
         Boolean(playerMatch?.isInternational) ||
-        ["대한민국", "일본", "잉글랜드", "스페인", "노르웨이", "포르투갈"].includes(
-          player.nationalTeam
-        ))
+        MAJOR_AMATCH_NATIONAL_TEAMS.has(player.nationalTeam))
     );
   }
   if (league === "EPL") {
@@ -182,6 +197,23 @@ export function doesPlayerMatchMarketLeague(
     return lid === "ligue1" || lid === "fl1" || LIGUE1_CLUB_NAMES.has(club);
   }
   return true;
+}
+
+export function doesPlayerMatchMarketLeague(
+  player: Player,
+  league: MarketLeagueFilter,
+  matches: readonly Match[],
+  belongsToMatch?: (p: Player, m?: Match | null) => boolean,
+  isNationalTeamMatchFn?: (m?: Match | null) => boolean
+): boolean {
+  if (league === "ALL") return true;
+  const playerMatch = resolveLinkedMatch(player, matches, belongsToMatch);
+  return doesPlayerMatchMarketLeagueWithLinked(
+    player,
+    league,
+    playerMatch,
+    isNationalTeamMatchFn
+  );
 }
 
 export interface MarketRankingResult {
@@ -217,65 +249,75 @@ export function buildMarketRankingList(params: {
   const q = params.searchQuery.trim();
   const isSearching = q.length > 0;
   const includeMinor = Boolean(params.includeMinorLeagues) || isSearching || params.onlyWatchlist;
+  const watchlistSet = new Set(params.watchlist);
+  const matchById = new Map(params.matches.map((m) => [m.id, m] as const));
+  const matchIsLiveById = new Map<string, boolean>();
+  for (const m of params.matches) {
+    matchIsLiveById.set(m.id, resolveMatchClock(m).isLive);
+  }
 
   let minorExcludedCount = 0;
   const majorFlags = new Map<string, boolean>();
   const liveFlags = new Map<string, boolean>();
+  const filtered: Player[] = [];
 
   for (const p of params.players) {
-    const isMajor = isMajorLeaguePlayer(p, params.matches, params.belongsToMatch);
+    const linked = resolveLinkedMatch(
+      p,
+      params.matches,
+      params.belongsToMatch,
+      matchById
+    );
+    const isMajor = isMajorLeaguePlayerWithLinked(p, linked);
     majorFlags.set(p.id, isMajor);
-    const linked = resolveLinkedMatch(p, params.matches, params.belongsToMatch);
-    const isLive = linked ? resolveMatchClock(linked).isLive : false;
-    liveFlags.set(p.id, isLive);
-  }
+    liveFlags.set(
+      p.id,
+      linked ? matchIsLiveById.get(linked.id) ?? false : false
+    );
 
-  const filtered = params.players.filter((p) => {
     if (isSearching && !matchesPlayerSearchQuery(p, q)) {
-      return false;
+      continue;
     }
     if (params.posFilter !== "ALL" && getPositionLine(p.position) !== params.posFilter) {
-      return false;
+      continue;
     }
     if (
-      !doesPlayerMatchMarketLeague(
+      !doesPlayerMatchMarketLeagueWithLinked(
         p,
         params.leagueFilter,
-        params.matches,
-        params.belongsToMatch,
+        linked,
         params.isNationalTeamMatchFn
       )
     ) {
-      return false;
+      continue;
     }
 
     const quote = params.quoteByPlayerId.get(p.id) ?? resolvePlayerQuote(p, "LIVE");
     if (params.onlySurge5 && quote.changePct < 5) {
-      return false;
+      continue;
     }
     if (
       params.onlyWonderkid &&
       p.tier !== "C" &&
       (p.basePrice ?? p.initialPrice) >= 5000
     ) {
-      return false;
+      continue;
     }
-    const isWatched = params.watchlist.includes(p.id);
+    const isWatched = watchlistSet.has(p.id);
     if (params.onlyWatchlist && !isWatched) {
-      return false;
+      continue;
     }
 
-    const isMajor = majorFlags.get(p.id) ?? false;
     const isHeld = Boolean(params.heldPlayerIds?.has(p.id));
     if (!includeMinor && params.leagueFilter === "ALL" && !isMajor && !isWatched && !isHeld) {
       minorExcludedCount += 1;
-      return false;
+      continue;
     }
 
-    return true;
-  });
+    filtered.push(p);
+  }
 
-  const sorted = [...filtered].sort((a, b) => {
+  const sorted = filtered.sort((a, b) => {
     // When minor leagues are included alongside major leagues (without active search), prioritize major/active assets first
     if (!isSearching && params.includeMinorLeagues) {
       const majDiff = (majorFlags.get(b.id) ? 1 : 0) - (majorFlags.get(a.id) ? 1 : 0);
@@ -374,8 +416,12 @@ export function selectHotSpotlightPlayers(params: {
   const targetCount = Math.max(1, params.count ?? 6);
   if (params.players.length === 0) return [];
 
+  const matchById = new Map(params.matches.map((m) => [m.id, m] as const));
   const majorPool = params.players.filter((p) =>
-    isMajorLeaguePlayer(p, params.matches, params.belongsToMatch)
+    isMajorLeaguePlayerWithLinked(
+      p,
+      resolveLinkedMatch(p, params.matches, params.belongsToMatch, matchById)
+    )
   );
   const pool = majorPool.length >= targetCount ? majorPool : [...params.players];
 
@@ -400,10 +446,13 @@ export function selectHotSpotlightPlayers(params: {
     predicate: (item: (typeof enriched)[number]) => boolean,
     buildItem: (item: (typeof enriched)[number]) => HotSpotlightItem
   ): boolean => {
-    const eligible = candidates
-      .filter((c) => !picked.has(c.player.id) && predicate(c))
-      .sort(sortFn);
-    const winner = eligible[0];
+    let winner: (typeof enriched)[number] | undefined;
+    for (const c of candidates) {
+      if (picked.has(c.player.id) || !predicate(c)) continue;
+      if (!winner || sortFn(c, winner) < 0) {
+        winner = c;
+      }
+    }
     if (!winner) return false;
     picked.add(winner.player.id);
     result.push(buildItem(winner));

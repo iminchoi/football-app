@@ -7,16 +7,13 @@ import {
   TeamInfo,
   Holding,
   PointTransaction,
-  DateKey,
   BottomTab,
   UserSession,
   UserRole,
   StoredUserAccount,
   PersistedPlayerPrice,
   Position,
-  PricePoint,
   ChartEventType,
-  ChartEventMarker,
   MatchEvent,
   EventSentiment,
   SquadFeedComment,
@@ -35,11 +32,12 @@ import {
   mergeSimulatedTickEvents,
   sanitizeSimulatedTickEvents,
 } from "@/lib/marketTick";
-import { getTierConfig, getAvailableShares } from "@/utils/tier";
+import { getTierConfig } from "@/utils/tier";
 import {
   canonicalizeTeamKey,
   deduplicateMatches,
   enrichMatchFromFixture,
+  getCanonicalTeamPairKey,
   isApiBackedMatch,
   isSameMatchFixture,
   resolveFetchedMatchesForDate,
@@ -52,9 +50,7 @@ import {
 import {
   roundToTen,
   clampToPriceLimit,
-  formatMinuteLabel,
   calculateChangePercentFromOpen,
-  calculateDiffFromOpen,
   derivePlayerMarketData,
   extractInitialMatchEvents,
   normalizeMatchEvents,
@@ -65,10 +61,7 @@ import {
   isNegativeEventType,
 } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
-import {
-  getCircuitBreakerRemainingSec,
-  validateTradeOrder,
-} from "@/lib/orderGate";
+import { validateTradeOrder } from "@/lib/orderGate";
 import {
   doesIdentityMatchPlayer,
   hasConflictingAuthoritativeIds,
@@ -89,14 +82,7 @@ import {
 } from "@/lib/squadFeed";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
-export {
-  getAvailableShares,
-  roundToTen,
-  clampToPriceLimit,
-  formatMinuteLabel,
-  calculateChangePercentFromOpen,
-  calculateDiffFromOpen,
-};
+export { roundToTen, clampToPriceLimit, calculateChangePercentFromOpen };
 
 export interface AuthActionResult {
   success: boolean;
@@ -336,7 +322,6 @@ interface TradeStoreState {
   transactions: PointTransaction[];
   watchlist: string[];
   squadFeeds: SquadFeedPost[];
-  selectedDate: DateKey;
   activeTab: BottomTab;
   expandedMatchIds: string[];
   activeMatchContext: ActiveMatchContext | null;
@@ -344,12 +329,10 @@ interface TradeStoreState {
   // Auth Actions (Account registry, password hash verification & per-user portfolio isolation)
   login: (id: string, password: string) => AuthActionResult;
   signup: (id: string, password: string, name?: string) => AuthActionResult;
-  logout: () => void;
   syncAuthSessionFromServer: () => Promise<UserSession | null>;
   signOutAll: () => Promise<void>;
 
   // Market & Trade Actions
-  setSelectedDate: (date: DateKey) => void;
   setActiveTab: (tab: BottomTab) => void;
   toggleExpandMatch: (matchId: string) => void;
   toggleWatchlist: (playerId: string) => void;
@@ -679,86 +662,124 @@ export function filterPlayersForMatch(
   return players.filter((player) => doesPlayerBelongToMatch(player, match));
 }
 
-export function parseMinuteFromLabel(
-  rawMinute?: number,
-  timeLabel?: string,
-  fallback = 0
-): number {
-  if (typeof rawMinute === "number" && Number.isFinite(rawMinute) && rawMinute >= 0) {
-    return Math.min(95, Math.max(0, Math.round(rawMinute)));
-  }
-  if (!timeLabel) return fallback;
-  const trimmed = timeLabel.trim().toUpperCase();
-  if (trimmed === "FT" || trimmed === "종료") return 90;
-  if (trimmed === "HT") return 45;
-  if (trimmed === "시초" || trimmed === "선발" || trimmed.startsWith("-")) return 0;
-  const matchPlus = trimmed.match(/^90\+(\d+)/);
-  if (matchPlus) {
-    return Math.min(95, 90 + parseInt(matchPlus[1], 10));
-  }
-  const numMatch = trimmed.match(/(\d+)/);
-  if (numMatch) {
-    return Math.min(95, Math.max(0, parseInt(numMatch[1], 10)));
-  }
-  return fallback;
+function toPersistedPlayerPrice(
+  source: Pick<
+    PersistedPlayerPrice,
+    | "openPrice"
+    | "closePrice"
+    | "currentPrice"
+    | "previousPrice"
+    | "highPrice"
+    | "lowPrice"
+    | "volume"
+    | "events"
+    | "priceHistory"
+  >,
+  overrides?: { previousPrice?: number; closePrice?: number }
+): PersistedPlayerPrice {
+  return {
+    openPrice: source.openPrice,
+    closePrice:
+      overrides && "closePrice" in overrides
+        ? overrides.closePrice
+        : source.closePrice,
+    currentPrice: source.currentPrice,
+    previousPrice: overrides?.previousPrice ?? source.previousPrice,
+    highPrice: source.highPrice,
+    lowPrice: source.lowPrice,
+    volume: source.volume,
+    events: source.events,
+    priceHistory: source.priceHistory,
+  };
 }
 
-export function normalizePriceHistory(
-  rawHistory: PricePoint[] | undefined,
-  openPrice: number,
-  basePrice: number
-): PricePoint[] {
-  const safeOpen = clampToPriceLimit(openPrice, basePrice);
-  if (!Array.isArray(rawHistory) || rawHistory.length === 0) {
-    return [
-      {
-        minute: 0,
-        timeLabel: "0'",
-        price: safeOpen,
-        changePercentFromOpen: 0,
-      },
-    ];
+function shallowEqualPlayerStats(
+  a: Player["stats"],
+  b: Player["stats"]
+): boolean {
+  const keysA = Object.keys(a) as Array<keyof Player["stats"]>;
+  const keysB = Object.keys(b) as Array<keyof Player["stats"]>;
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (a[key] !== b[key]) return false;
   }
-
-  const byMinute = new Map<number, PricePoint>();
-  rawHistory.forEach((pt, idx) => {
-    const inferredMin = parseMinuteFromLabel(
-      pt.minute,
-      pt.timeLabel,
-      idx === 0 ? 0 : idx * 15
-    );
-    const safePrice = clampToPriceLimit(pt.price, basePrice);
-    const changePct = calculateChangePercentFromOpen(safePrice, safeOpen);
-    const prev = byMinute.get(inferredMin);
-    byMinute.set(inferredMin, {
-      minute: inferredMin,
-      timeLabel: pt.timeLabel || formatMinuteLabel(inferredMin),
-      price: safePrice,
-      changePercentFromOpen: changePct,
-      event: pt.event ?? prev?.event,
-    });
-  });
-
-  if (!byMinute.has(0)) {
-    byMinute.set(0, {
-      minute: 0,
-      timeLabel: "0'",
-      price: safeOpen,
-      changePercentFromOpen: 0,
-    });
-  } else {
-    const zeroPt = byMinute.get(0)!;
-    byMinute.set(0, {
-      ...zeroPt,
-      minute: 0,
-      timeLabel: "0'",
-      price: safeOpen,
-      changePercentFromOpen: 0,
-    });
-  }
-
-  return Array.from(byMinute.values()).sort((a, b) => a.minute - b.minute);
+  return true;
 }
+
+const SYNC_MATCH_EVENT_SPEC: Record<
+  Exclude<ChartEventType, "SUB_OUT" | "SUB_IN" | "SUB">,
+  {
+    baseRate: number;
+    sentiment: EventSentiment;
+    description: string;
+    bannerIcon: string;
+    bannerSuffix: string;
+  }
+> = {
+  GOAL: {
+    baseRate: 0.085,
+    sentiment: "positive",
+    description: "실경기 득점 성공",
+    bannerIcon: "⚽",
+    bannerSuffix: "실경기 득점 반영!",
+  },
+  ASSIST: {
+    baseRate: 0.05,
+    sentiment: "positive",
+    description: "실경기 결정적 어시스트",
+    bannerIcon: "🎯",
+    bannerSuffix: "실경기 어시스트 반영!",
+  },
+  SAVE: {
+    baseRate: 0.04,
+    sentiment: "positive",
+    description: "실경기 결정적 슈퍼세이브",
+    bannerIcon: "🧤",
+    bannerSuffix: "실경기 결정적 선방!",
+  },
+  CONCEDED: {
+    baseRate: -0.03,
+    sentiment: "negative",
+    description: "실경기 실점 허용",
+    bannerIcon: "🥅",
+    bannerSuffix: "실경기 실점 반영",
+  },
+  DEFENSIVE_ACTION: {
+    baseRate: 0.038,
+    sentiment: "positive",
+    description: "실경기 결정적 수비 차단",
+    bannerIcon: "🛡️",
+    bannerSuffix: "실경기 결정적 수비!",
+  },
+  KEY_PLAY: {
+    baseRate: 0.035,
+    sentiment: "positive",
+    description: "실경기 결정적 기회 창출",
+    bannerIcon: "🎯",
+    bannerSuffix: "실경기 기회 창출!",
+  },
+  BIG_CHANCE_MISS: {
+    baseRate: -0.028,
+    sentiment: "negative",
+    description: "실경기 빅찬스 미스",
+    bannerIcon: "😣",
+    bannerSuffix: "실경기 빅찬스 미스",
+  },
+  YELLOW_CARD: {
+    baseRate: -0.03,
+    sentiment: "negative",
+    description: "실경기 옐로카드 경고",
+    bannerIcon: "🟨",
+    bannerSuffix: "실경기 옐로카드 경고",
+  },
+  RED_CARD: {
+    baseRate: -0.1,
+    sentiment: "negative",
+    description: "실경기 레드카드 퇴장",
+    bannerIcon: "🟥",
+    bannerSuffix: "실경기 레드카드 퇴장",
+  },
+};
 
 // Normalize initial players using getTierConfig(basePrice) and SSOT derivePlayerMarketData
 const NORMALIZED_INITIAL_PLAYERS: Player[] = INITIAL_PLAYERS.map((p) => {
@@ -956,7 +977,6 @@ export const useTradeStore = create<TradeStoreState>()(
       transactions: [],
       watchlist: [],
       squadFeeds: [],
-      selectedDate: "TODAY",
       activeTab: "MATCHES",
       expandedMatchIds: ["m-new-ars", "m-tot-ars", "m-mci-liv", "m-kor-jpn"],
       activeMatchContext: null,
@@ -1176,26 +1196,6 @@ export const useTradeStore = create<TradeStoreState>()(
         };
       },
 
-      logout: () => {
-        const state = get();
-        const nextAccounts = syncActiveUserToAccounts(state);
-        set({
-          accounts: nextAccounts,
-          user: null,
-          cash: INITIAL_CASH,
-          realizedPnL: 0,
-          holdings: {},
-          transactions: [],
-          watchlist: [],
-        });
-        if (typeof window !== "undefined") {
-          const supabase = getSupabaseBrowserClient();
-          if (supabase) {
-            void supabase.auth.signOut().catch(() => {});
-          }
-        }
-      },
-
       syncAuthSessionFromServer: async () => {
         if (typeof window === "undefined" || typeof fetch !== "function") {
           return get().user;
@@ -1286,8 +1286,6 @@ export const useTradeStore = create<TradeStoreState>()(
           watchlist: [],
         });
       },
-
-      setSelectedDate: (date) => set({ selectedDate: date }),
 
       setActiveTab: (tab) => set({ activeTab: tab }),
 
@@ -1522,17 +1520,7 @@ export const useTradeStore = create<TradeStoreState>()(
           players: [...players, normalized],
           playerPrices: {
             ...playerPrices,
-            [normalized.id]: {
-              openPrice: normalized.openPrice,
-              closePrice: normalized.closePrice,
-              currentPrice: normalized.currentPrice,
-              previousPrice: normalized.previousPrice,
-              highPrice: normalized.highPrice,
-              lowPrice: normalized.lowPrice,
-              volume: normalized.volume,
-              events: normalized.events,
-              priceHistory: normalized.priceHistory,
-            },
+            [normalized.id]: toPersistedPlayerPrice(normalized),
           },
         });
         return normalized.id;
@@ -1552,11 +1540,7 @@ export const useTradeStore = create<TradeStoreState>()(
         }
         set({ isLoadingTodayMatches: true });
 
-        const now = new Date();
-        const y = now.getFullYear();
-        const m = String(now.getMonth() + 1).padStart(2, "0");
-        const d = String(now.getDate()).padStart(2, "0");
-        const todayStr = `${y}-${m}-${d}`;
+        const todayStr = toLocalDateStr(new Date());
         const fallbackMatches = get().matches;
 
         inFlightTodayMatchesPromise = fetch(
@@ -1621,6 +1605,13 @@ export const useTradeStore = create<TradeStoreState>()(
         const nextPlayerPrices: Record<string, PersistedPlayerPrice> = {
           ...state.playerPrices,
         };
+        const playerIndexById = new Map<string, number>();
+        for (let i = 0; i < nextPlayers.length; i++) {
+          const p = nextPlayers[i];
+          if (!p.id.startsWith("pitch-") && !playerIndexById.has(p.id)) {
+            playerIndexById.set(p.id, i);
+          }
+        }
         let playersChanged = false;
 
         const normalizeRole = (rawPos?: string): Position => {
@@ -1704,7 +1695,7 @@ export const useTradeStore = create<TradeStoreState>()(
               const incomingId = itemIdStr || extIdStr || undefined;
               const oppositeTeam =
                 team === match.homeTeam ? match.awayTeam : match.homeTeam;
-              const existingIdx = nextPlayers.findIndex((p) => {
+              const isEligibleMatch = (p: Player): boolean => {
                 if (p.id.startsWith("pitch-")) return false;
                 if (
                   incomingId &&
@@ -1719,12 +1710,34 @@ export const useTradeStore = create<TradeStoreState>()(
                 ) {
                   return false;
                 }
-                if (doesIdentityMatchPlayer(p, incomingId, rawName)) {
-                  return true;
+                return true;
+              };
+
+              let existingIdx = -1;
+              if (incomingId) {
+                const directCandidates = [
+                  incomingId,
+                  `api-p-${incomingId}`,
+                  `af-p-${incomingId}`,
+                ];
+                for (const cid of directCandidates) {
+                  const hitIdx = playerIndexById.get(cid);
+                  if (hitIdx !== undefined && isEligibleMatch(nextPlayers[hitIdx])) {
+                    existingIdx = hitIdx;
+                    break;
+                  }
                 }
-                if (p.name.trim() === canonicalNames.name) return true;
-                return false;
-              });
+              }
+              if (existingIdx === -1) {
+                existingIdx = nextPlayers.findIndex((p) => {
+                  if (!isEligibleMatch(p)) return false;
+                  if (doesIdentityMatchPlayer(p, incomingId, rawName)) {
+                    return true;
+                  }
+                  if (p.name.trim() === canonicalNames.name) return true;
+                  return false;
+                });
+              }
 
               const resolvedNat = isAMatch
                 ? resolveNationalTeamName(item.nationalTeam || team.name) ||
@@ -1894,10 +1907,7 @@ export const useTradeStore = create<TradeStoreState>()(
                       ...(typeof item.duelsWon === "number" ? { duelsWon: item.duelsWon } : {}),
                       ...(typeof item.saves === "number" ? { saves: item.saves } : {}),
                     };
-                    if (
-                      JSON.stringify(nextRealStats) !==
-                      JSON.stringify(updated.stats)
-                    ) {
+                    if (!shallowEqualPlayerStats(nextRealStats, updated.stats)) {
                       updated = { ...updated, stats: nextRealStats };
                     }
                   }
@@ -2083,18 +2093,9 @@ export const useTradeStore = create<TradeStoreState>()(
                   : {}),
               };
 
+              playerIndexById.set(newId, nextPlayers.length);
               nextPlayers.push(newListedPlayer);
-              nextPlayerPrices[newId] = {
-                openPrice: derived.openPrice,
-                closePrice: derived.closePrice,
-                currentPrice: derived.currentPrice,
-                previousPrice: derived.previousPrice,
-                highPrice: derived.highPrice,
-                lowPrice: derived.lowPrice,
-                volume: derived.volume,
-                events: derived.events,
-                priceHistory: derived.priceHistory,
-              };
+              nextPlayerPrices[newId] = toPersistedPlayerPrice(derived);
               playersChanged = true;
             });
           }
@@ -2131,6 +2132,16 @@ export const useTradeStore = create<TradeStoreState>()(
               return [ev];
             });
 
+            const homeTeamKey = canonicalizeTeamKey(match.homeTeam);
+            const awayTeamKey = canonicalizeTeamKey(match.awayTeam);
+            const matchPlayerIndices: number[] = [];
+            for (let i = 0; i < nextPlayers.length; i++) {
+              const p = nextPlayers[i];
+              if (!p.id.startsWith("pitch-") && p.matchId === match.id) {
+                matchPlayerIndices.push(i);
+              }
+            }
+
             for (const ev of expandedEvents) {
               if (
                 typeof ev.minute !== "number" ||
@@ -2157,8 +2168,6 @@ export const useTradeStore = create<TradeStoreState>()(
               const evTeamKey = ev.teamName
                 ? canonicalizeTeamKey({ id: "", name: ev.teamName, shortName: "" })
                 : "";
-              const homeTeamKey = canonicalizeTeamKey(match.homeTeam);
-              const awayTeamKey = canonicalizeTeamKey(match.awayTeam);
               const evTeamSide: "HOME" | "AWAY" | undefined =
                 evTeamKey &&
                 evTeamKey !== "UNKNOWN" &&
@@ -2170,9 +2179,9 @@ export const useTradeStore = create<TradeStoreState>()(
                     : undefined
                   : undefined;
 
-              const targetIdx = nextPlayers.findIndex((p) => {
-                if (p.id.startsWith("pitch-")) return false;
-                if (p.matchId !== match.id) return false;
+              let targetIdx = -1;
+              for (const candidateIdx of matchPlayerIndices) {
+                const p = nextPlayers[candidateIdx];
                 if (evTeamSide) {
                   const ownTeam =
                     evTeamSide === "HOME" ? match.homeTeam : match.awayTeam;
@@ -2182,15 +2191,20 @@ export const useTradeStore = create<TradeStoreState>()(
                     doesPlayerBelongToTeam(p, oppTeam, isAMatch) &&
                     !doesPlayerBelongToTeam(p, ownTeam, isAMatch)
                   ) {
-                    return false;
+                    continue;
                   }
                 }
-                return doesIdentityMatchPlayer(
-                  p,
-                  evIdStr || undefined,
-                  ev.playerName
-                );
-              });
+                if (
+                  doesIdentityMatchPlayer(
+                    p,
+                    evIdStr || undefined,
+                    ev.playerName
+                  )
+                ) {
+                  targetIdx = candidateIdx;
+                  break;
+                }
+              }
 
               if (targetIdx === -1) continue;
 
@@ -2251,90 +2265,10 @@ export const useTradeStore = create<TradeStoreState>()(
               );
               const tierCfg = getTierConfig(basePrice);
 
-              const eventSpec: Record<
-                ChartEventType,
-                {
-                  baseRate: number;
-                  sentiment: EventSentiment;
-                  description: string;
-                  bannerText: string;
-                }
-              > = {
-                GOAL: {
-                  baseRate: 0.085,
-                  sentiment: "positive",
-                  description: "실경기 득점 성공",
-                  bannerText: `⚽ ${minute}' 실경기 득점 반영!`,
-                },
-                ASSIST: {
-                  baseRate: 0.05,
-                  sentiment: "positive",
-                  description: "실경기 결정적 어시스트",
-                  bannerText: `🎯 ${minute}' 실경기 어시스트 반영!`,
-                },
-                SAVE: {
-                  baseRate: 0.04,
-                  sentiment: "positive",
-                  description: "실경기 결정적 슈퍼세이브",
-                  bannerText: `🧤 ${minute}' 실경기 결정적 선방!`,
-                },
-                CONCEDED: {
-                  baseRate: -0.03,
-                  sentiment: "negative",
-                  description: "실경기 실점 허용",
-                  bannerText: `🥅 ${minute}' 실경기 실점 반영`,
-                },
-                DEFENSIVE_ACTION: {
-                  baseRate: 0.038,
-                  sentiment: "positive",
-                  description: "실경기 결정적 수비 차단",
-                  bannerText: `🛡️ ${minute}' 실경기 결정적 수비!`,
-                },
-                KEY_PLAY: {
-                  baseRate: 0.035,
-                  sentiment: "positive",
-                  description: "실경기 결정적 기회 창출",
-                  bannerText: `🎯 ${minute}' 실경기 기회 창출!`,
-                },
-                BIG_CHANCE_MISS: {
-                  baseRate: -0.028,
-                  sentiment: "negative",
-                  description: "실경기 빅찬스 미스",
-                  bannerText: `😣 ${minute}' 실경기 빅찬스 미스`,
-                },
-                YELLOW_CARD: {
-                  baseRate: -0.03,
-                  sentiment: "negative",
-                  description: "실경기 옐로카드 경고",
-                  bannerText: `🟨 ${minute}' 실경기 옐로카드 경고`,
-                },
-                RED_CARD: {
-                  baseRate: -0.1,
-                  sentiment: "negative",
-                  description: "실경기 레드카드 퇴장",
-                  bannerText: `🟥 ${minute}' 실경기 레드카드 퇴장`,
-                },
-                SUB_OUT: {
-                  baseRate: 0,
-                  sentiment: "neutral",
-                  description: "실경기 교체 아웃",
-                  bannerText: `🔄 ${minute}' 실경기 교체 아웃`,
-                },
-                SUB_IN: {
-                  baseRate: 0,
-                  sentiment: "neutral",
-                  description: "실경기 교체 투입",
-                  bannerText: `🔄 ${minute}' 실경기 교체 투입`,
-                },
-                SUB: {
-                  baseRate: 0,
-                  sentiment: "neutral",
-                  description: "실경기 선수 교체",
-                  bannerText: `🔄 ${minute}' 실경기 선수 교체`,
-                },
-              };
-
-              const spec = eventSpec[normalizedType] ?? eventSpec.GOAL;
+              const spec =
+                SYNC_MATCH_EVENT_SPEC[
+                  normalizedType as keyof typeof SYNC_MATCH_EVENT_SPEC
+                ] ?? SYNC_MATCH_EVENT_SPEC.GOAL;
               const impactPct = Number(
                 (spec.baseRate * tierCfg.volatilityMultiplier * 100).toFixed(1)
               );
@@ -2425,7 +2359,7 @@ export const useTradeStore = create<TradeStoreState>()(
                   ? { redCards: nextStats.redCards }
                   : {}),
                 lastEvent: {
-                  text: spec.bannerText,
+                  text: `${spec.bannerIcon} ${minute}' ${spec.bannerSuffix}`,
                   sentiment: spec.sentiment,
                   minute,
                 },
@@ -2433,17 +2367,7 @@ export const useTradeStore = create<TradeStoreState>()(
               };
 
               nextPlayers[targetIdx] = updatedPlayer;
-              nextPlayerPrices[updatedPlayer.id] = {
-                openPrice: derived.openPrice,
-                closePrice: derived.closePrice,
-                currentPrice: derived.currentPrice,
-                previousPrice: derived.previousPrice,
-                highPrice: derived.highPrice,
-                lowPrice: derived.lowPrice,
-                volume: derived.volume,
-                events: derived.events,
-                priceHistory: derived.priceHistory,
-              };
+              nextPlayerPrices[updatedPlayer.id] = toPersistedPlayerPrice(derived);
               playersChanged = true;
             }
           }
@@ -2456,46 +2380,65 @@ export const useTradeStore = create<TradeStoreState>()(
         const existingMatchMap = new Map(
           state.matches.map((m) => [m.id, m] as const)
         );
+        const existingIdsByPairKey = new Map<string, Set<string>>();
+        const registerPairKey = (match: Match) => {
+          const pk = getCanonicalTeamPairKey(match);
+          const bucket = existingIdsByPairKey.get(pk);
+          if (bucket) bucket.add(match.id);
+          else existingIdsByPairKey.set(pk, new Set([match.id]));
+        };
+        for (const m of state.matches) {
+          registerPairKey(m);
+        }
         const replacedIdMap = new Map<string, string>();
         let matchesChanged = false;
         for (const inc of incomingMatches) {
           const prev = existingMatchMap.get(inc.id);
           if (!prev) {
+            const pairKey = getCanonicalTeamPairKey(inc);
+            const candidateIds = existingIdsByPairKey.get(pairKey);
             if (isApiBackedMatch(inc)) {
               let mergedInc = inc;
-              for (const [existingId, existingMatch] of Array.from(
-                existingMatchMap.entries()
-              )) {
-                if (
-                  !isApiBackedMatch(existingMatch) &&
-                  isSameMatchFixture(existingMatch, inc, todayStr)
-                ) {
-                  mergedInc = enrichMatchFromFixture(mergedInc, existingMatch);
-                  existingMatchMap.delete(existingId);
-                  replacedIdMap.set(existingId, mergedInc.id);
+              if (candidateIds) {
+                for (const existingId of Array.from(candidateIds)) {
+                  const existingMatch = existingMatchMap.get(existingId);
+                  if (
+                    existingMatch &&
+                    !isApiBackedMatch(existingMatch) &&
+                    isSameMatchFixture(existingMatch, inc, todayStr)
+                  ) {
+                    mergedInc = enrichMatchFromFixture(mergedInc, existingMatch);
+                    existingMatchMap.delete(existingId);
+                    candidateIds.delete(existingId);
+                    replacedIdMap.set(existingId, mergedInc.id);
+                  }
                 }
               }
               existingMatchMap.set(mergedInc.id, mergedInc);
+              registerPairKey(mergedInc);
             } else {
               let mergedIntoExistingApi = false;
-              for (const [existingId, existingMatch] of Array.from(
-                existingMatchMap.entries()
-              )) {
-                if (
-                  isApiBackedMatch(existingMatch) &&
-                  isSameMatchFixture(existingMatch, inc, todayStr)
-                ) {
-                  existingMatchMap.set(
-                    existingId,
-                    enrichMatchFromFixture(existingMatch, inc)
-                  );
-                  replacedIdMap.set(inc.id, existingId);
-                  mergedIntoExistingApi = true;
-                  break;
+              if (candidateIds) {
+                for (const existingId of candidateIds) {
+                  const existingMatch = existingMatchMap.get(existingId);
+                  if (
+                    existingMatch &&
+                    isApiBackedMatch(existingMatch) &&
+                    isSameMatchFixture(existingMatch, inc, todayStr)
+                  ) {
+                    existingMatchMap.set(
+                      existingId,
+                      enrichMatchFromFixture(existingMatch, inc)
+                    );
+                    replacedIdMap.set(inc.id, existingId);
+                    mergedIntoExistingApi = true;
+                    break;
+                  }
                 }
               }
               if (!mergedIntoExistingApi) {
                 existingMatchMap.set(inc.id, inc);
+                registerPairKey(inc);
               }
             }
             matchesChanged = true;
@@ -2661,6 +2604,24 @@ export const useTradeStore = create<TradeStoreState>()(
             if (!isFT) {
               // PRE: pin open/current to the base price so list, portfolio,
               // chart baseline, and order execution quote the same value.
+              const alreadyPinnedPre =
+                player.basePrice === basePrice &&
+                player.initialPrice === basePrice &&
+                player.openPrice === basePrice &&
+                player.currentPrice === basePrice &&
+                player.previousPrice === basePrice &&
+                player.highPrice === basePrice &&
+                player.lowPrice === basePrice &&
+                player.volume === 0 &&
+                (player.events?.length ?? 0) === 0 &&
+                player.priceHistory.length === 1 &&
+                player.priceHistory[0].minute === 0 &&
+                player.priceHistory[0].price === basePrice &&
+                nextPlayerPrices[player.id]?.currentPrice === basePrice &&
+                nextPlayerPrices[player.id]?.openPrice === basePrice;
+              if (alreadyPinnedPre) {
+                return player;
+              }
               const prePrice: PersistedPlayerPrice = {
                 openPrice: basePrice,
                 currentPrice: basePrice,
@@ -2686,11 +2647,21 @@ export const useTradeStore = create<TradeStoreState>()(
                 ...prePrice,
               };
             }
+            const nextClosePrice = player.closePrice ?? safeCurrentPrice;
+            if (
+              player.basePrice === basePrice &&
+              player.openPrice === openPrice &&
+              player.closePrice === nextClosePrice &&
+              player.initialPrice === basePrice &&
+              player.currentPrice === safeCurrentPrice
+            ) {
+              return player;
+            }
             return {
               ...player,
               basePrice,
               openPrice,
-              closePrice: player.closePrice ?? safeCurrentPrice,
+              closePrice: nextClosePrice,
               initialPrice: basePrice,
               currentPrice: safeCurrentPrice,
             };
@@ -2772,17 +2743,10 @@ export const useTradeStore = create<TradeStoreState>()(
             ).toFixed(1)
           );
 
-          nextPlayerPrices[player.id] = {
-            openPrice: derived.openPrice,
-            closePrice: player.closePrice,
-            currentPrice: derived.currentPrice,
+          nextPlayerPrices[player.id] = toPersistedPlayerPrice(derived, {
             previousPrice: safeCurrentPrice,
-            highPrice: derived.highPrice,
-            lowPrice: derived.lowPrice,
-            volume: derived.volume,
-            events: derived.events,
-            priceHistory: derived.priceHistory,
-          };
+            closePrice: player.closePrice,
+          });
 
           return {
             ...player,
@@ -2813,8 +2777,9 @@ export const useTradeStore = create<TradeStoreState>()(
           };
         });
 
+        const tickTodayStr = toLocalDateStr(new Date());
         const nextTodayMatches = todayMatches.map((tm) =>
-          resolveSyncedMatch(tm, updatedMatches)
+          resolveSyncedMatch(tm, updatedMatches, tickTodayStr)
         );
         const nextActiveMatchContext = syncActiveMatchContext(
           activeMatchContext,
@@ -2838,7 +2803,7 @@ export const useTradeStore = create<TradeStoreState>()(
           };
         }
 
-        const { user, cash, players, matches, holdings, accounts, transactions, activeMatchContext } = get();
+        const { user, cash, players, matches, holdings, transactions, activeMatchContext } = get();
         if (!user) {
           return {
             success: false,
@@ -2905,12 +2870,7 @@ export const useTradeStore = create<TradeStoreState>()(
           unitPrice: executedPrice,
           totalAmount: totalCost,
           balanceAfter: nextCash,
-          timestamp: new Date().toLocaleTimeString("ko-KR", {
-            hour12: false,
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-          }),
+          timestamp: formatLedgerTimestamp(new Date().toISOString()),
         };
 
         const resolvedHoldingContext = playerMatch
@@ -3040,12 +3000,7 @@ export const useTradeStore = create<TradeStoreState>()(
           totalAmount: totalProceeds,
           balanceAfter: nextCash,
           realizedPnL: txRealizedPnL,
-          timestamp: new Date().toLocaleTimeString("ko-KR", {
-            hour12: false,
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-          }),
+          timestamp: formatLedgerTimestamp(new Date().toISOString()),
         };
 
         const nextTransactions = [newTx, ...transactions].slice(0, 40);
@@ -3156,7 +3111,6 @@ export const useTradeStore = create<TradeStoreState>()(
           players,
           matches,
           holdings,
-          transactions,
           activeMatchContext,
         } = get();
         if (!user) {
@@ -3395,89 +3349,6 @@ export const useTradeStore = create<TradeStoreState>()(
         const floorPrice = roundToTen(basePrice * (1 - WEIGHTS.CAP_LIMIT));
         const prevPrice = clampToPriceLimit(target.currentPrice, basePrice);
 
-        const eventMetaMap: Record<
-          ChartEventType,
-          {
-            baseRate: number;
-            title: string;
-            feedText: string;
-            sentiment: "positive" | "negative" | "neutral";
-          }
-        > = {
-          GOAL: {
-            baseRate: 0.068 + Math.random() * 0.018,
-            title: "⚽ 득점",
-            feedText: "⚽ [GOAL] 환상적인 원더골 작렬!! (시세 급등)",
-            sentiment: "positive",
-          },
-          ASSIST: {
-            baseRate: 0.038 + Math.random() * 0.015,
-            title: "🅰️ 도움",
-            feedText: "🅰️ [ASSIST] 수비 라인을 허무는 결정적 어시스트 기록!",
-            sentiment: "positive",
-          },
-          SAVE: {
-            baseRate: 0.032 + Math.random() * 0.014,
-            title: "🧤 슈퍼 세이브",
-            feedText: "🧤 [SAVE] 1대1 결정적 실점 위기를 막아내는 슈퍼 세이브!",
-            sentiment: "positive",
-          },
-          CONCEDED: {
-            baseRate: -(0.025 + Math.random() * 0.012),
-            title: "🥅 실점",
-            feedText: "🥅 [CONCEDED] 상대 유효슈팅에 아쉬운 실점 허용",
-            sentiment: "negative",
-          },
-          DEFENSIVE_ACTION: {
-            baseRate: 0.032 + Math.random() * 0.014,
-            title: "🛡️ 결정적 수비",
-            feedText: "🛡️ [DEFENSIVE] 1대1 돌파 저지 및 결정적 태클!",
-            sentiment: "positive",
-          },
-          KEY_PLAY: {
-            baseRate: 0.028 + Math.random() * 0.012,
-            title: "🎯 기회 창출",
-            feedText: "🎯 [KEY PLAY] 수비 라인을 허무는 결정적 킬패스!",
-            sentiment: "positive",
-          },
-          BIG_CHANCE_MISS: {
-            baseRate: -(0.024 + Math.random() * 0.012),
-            title: "😣 빅찬스 미스",
-            feedText: "😣 [MISS] 골키퍼와 1대1 빅찬스 슈팅 무산",
-            sentiment: "negative",
-          },
-          YELLOW_CARD: {
-            baseRate: -(0.025 + Math.random() * 0.012),
-            title: "🟨 경고",
-            feedText: "🟨 거친 태클로 인한 옐로카드 경고 누적 주의",
-            sentiment: "negative",
-          },
-          RED_CARD: {
-            baseRate: -(0.08 + Math.random() * 0.03),
-            title: "🟥 퇴장",
-            feedText: "🟥 위험한 파울로 인한 다이렉트 퇴장 선언! (시세 급락)",
-            sentiment: "negative",
-          },
-          SUB_OUT: {
-            baseRate: -0.008 + Math.random() * 0.016,
-            title: "🔄 교체 아웃",
-            feedText: "🔄 전술 변화 및 체력 안배를 위한 교체 아웃",
-            sentiment: "neutral",
-          },
-          SUB_IN: {
-            baseRate: 0,
-            title: "🔄 교체 투입",
-            feedText: "🔄 경기 후반 흐름 변화를 위한 교체 투입",
-            sentiment: "neutral",
-          },
-          SUB: {
-            baseRate: 0,
-            title: "🔄 선수 교체",
-            feedText: "🔄 전술 변화에 따른 선수 교체",
-            sentiment: "neutral",
-          },
-        };
-
         const sanitizedTriggerType: ChartEventType =
           eventType === "SUB_OUT" || eventType === "SUB_IN" || eventType === "SUB"
             ? eventType
@@ -3491,22 +3362,93 @@ export const useTradeStore = create<TradeStoreState>()(
                   ? -1
                   : 1
               );
-        const meta = eventMetaMap[sanitizedTriggerType] ?? eventMetaMap.GOAL;
-        const scaledRate = meta.baseRate * tierCfg.volatilityMultiplier;
-        let nextPrice = clampToPriceLimit(
-          Math.round(prevPrice * (1 + scaledRate)),
-          basePrice
-        );
 
-        if (meta.baseRate > 0 && nextPrice <= prevPrice && prevPrice < capPrice) {
-          nextPrice = clampToPriceLimit(prevPrice + 250, basePrice);
-        } else if (
-          meta.baseRate < 0 &&
-          nextPrice >= prevPrice &&
-          prevPrice > floorPrice
-        ) {
-          nextPrice = clampToPriceLimit(prevPrice - 200, basePrice);
-        }
+        const triggerSpecMap: Record<
+          ChartEventType,
+          {
+            computeBaseRate: () => number;
+            title: string;
+            feedText: string;
+            sentiment: "positive" | "negative" | "neutral";
+          }
+        > = {
+          GOAL: {
+            computeBaseRate: () => 0.068 + Math.random() * 0.018,
+            title: "⚽ 득점",
+            feedText: "⚽ [GOAL] 환상적인 원더골 작렬!! (시세 급등)",
+            sentiment: "positive",
+          },
+          ASSIST: {
+            computeBaseRate: () => 0.038 + Math.random() * 0.015,
+            title: "🅰️ 도움",
+            feedText: "🅰️ [ASSIST] 수비 라인을 허무는 결정적 어시스트 기록!",
+            sentiment: "positive",
+          },
+          SAVE: {
+            computeBaseRate: () => 0.032 + Math.random() * 0.014,
+            title: "🧤 슈퍼 세이브",
+            feedText: "🧤 [SAVE] 1대1 결정적 실점 위기를 막아내는 슈퍼 세이브!",
+            sentiment: "positive",
+          },
+          CONCEDED: {
+            computeBaseRate: () => -(0.025 + Math.random() * 0.012),
+            title: "🥅 실점",
+            feedText: "🥅 [CONCEDED] 상대 유효슈팅에 아쉬운 실점 허용",
+            sentiment: "negative",
+          },
+          DEFENSIVE_ACTION: {
+            computeBaseRate: () => 0.032 + Math.random() * 0.014,
+            title: "🛡️ 결정적 수비",
+            feedText: "🛡️ [DEFENSIVE] 1대1 돌파 저지 및 결정적 태클!",
+            sentiment: "positive",
+          },
+          KEY_PLAY: {
+            computeBaseRate: () => 0.028 + Math.random() * 0.012,
+            title: "🎯 기회 창출",
+            feedText: "🎯 [KEY PLAY] 수비 라인을 허무는 결정적 킬패스!",
+            sentiment: "positive",
+          },
+          BIG_CHANCE_MISS: {
+            computeBaseRate: () => -(0.024 + Math.random() * 0.012),
+            title: "😣 빅찬스 미스",
+            feedText: "😣 [MISS] 골키퍼와 1대1 빅찬스 슈팅 무산",
+            sentiment: "negative",
+          },
+          YELLOW_CARD: {
+            computeBaseRate: () => -(0.025 + Math.random() * 0.012),
+            title: "🟨 경고",
+            feedText: "🟨 거친 태클로 인한 옐로카드 경고 누적 주의",
+            sentiment: "negative",
+          },
+          RED_CARD: {
+            computeBaseRate: () => -(0.08 + Math.random() * 0.03),
+            title: "🟥 퇴장",
+            feedText: "🟥 위험한 파울로 인한 다이렉트 퇴장 선언! (시세 급락)",
+            sentiment: "negative",
+          },
+          SUB_OUT: {
+            computeBaseRate: () => -0.008 + Math.random() * 0.016,
+            title: "🔄 교체 아웃",
+            feedText: "🔄 전술 변화 및 체력 안배를 위한 교체 아웃",
+            sentiment: "neutral",
+          },
+          SUB_IN: {
+            computeBaseRate: () => 0,
+            title: "🔄 교체 투입",
+            feedText: "🔄 경기 후반 흐름 변화를 위한 교체 투입",
+            sentiment: "neutral",
+          },
+          SUB: {
+            computeBaseRate: () => 0,
+            title: "🔄 선수 교체",
+            feedText: "🔄 전술 변화에 따른 선수 교체",
+            sentiment: "neutral",
+          },
+        };
+
+        const meta = triggerSpecMap[sanitizedTriggerType] ?? triggerSpecMap.GOAL;
+        const baseRate = meta.computeBaseRate();
+        const scaledRate = baseRate * tierCfg.volatilityMultiplier;
 
         const match =
           matches.find(
@@ -3555,9 +3497,9 @@ export const useTradeStore = create<TradeStoreState>()(
           matchStatus: "LIVE",
         });
 
-        nextPrice = derived.currentPrice;
+        const nextPrice = derived.currentPrice;
         const capped =
-          meta.baseRate > 0
+          baseRate > 0
             ? nextPrice >= capPrice && prevPrice >= capPrice
             : nextPrice <= floorPrice && prevPrice <= floorPrice;
 
@@ -3638,17 +3580,10 @@ export const useTradeStore = create<TradeStoreState>()(
 
         const nextPlayerPrices: Record<string, PersistedPlayerPrice> = {
           ...playerPrices,
-          [updatedPlayer.id]: {
-            openPrice: derived.openPrice,
-            closePrice: updatedPlayer.closePrice,
-            currentPrice: derived.currentPrice,
+          [updatedPlayer.id]: toPersistedPlayerPrice(derived, {
             previousPrice: prevPrice,
-            highPrice: derived.highPrice,
-            lowPrice: derived.lowPrice,
-            volume: derived.volume,
-            events: derived.events,
-            priceHistory: derived.priceHistory,
-          },
+            closePrice: updatedPlayer.closePrice,
+          }),
         };
 
         const updatedDisplayName = formatPlayerDisplayName(updatedPlayer, "full");
@@ -4074,7 +4009,6 @@ export const useTradeStore = create<TradeStoreState>()(
           transactions: [],
           watchlist: [],
           squadFeeds: [],
-          selectedDate: "TODAY",
           expandedMatchIds: ["m-new-ars", "m-tot-ars", "m-mci-liv", "m-kor-jpn"],
           activeMatchContext: null,
         });

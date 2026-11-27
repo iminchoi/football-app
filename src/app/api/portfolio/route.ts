@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isSupabaseAuthConfigured } from "../../../lib/supabase/config.ts";
-import { getAuthenticatedUser } from "../../../lib/supabase/server.ts";
+import { getAuthRequestContext } from "../../../lib/supabase/server.ts";
 import { getDefaultLedgerRepository } from "../../../lib/repositories/ledgerRepository.ts";
 import {
   handlePortfolioGet,
@@ -16,12 +15,11 @@ export async function GET(request: NextRequest) {
   const rawLimit = Number(searchParams.get("limit") ?? "40");
 
   try {
-    const authConfigured = isSupabaseAuthConfigured();
-    const sessionUser = authConfigured ? await getAuthenticatedUser() : null;
+    const auth = await getAuthRequestContext();
     const repo = getDefaultLedgerRepository();
 
     const result = await handlePortfolioGet({
-      auth: { authConfigured, sessionUser },
+      auth,
       repo,
       requestedUserId,
       requestedNickname,
@@ -59,12 +57,11 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const authConfigured = isSupabaseAuthConfigured();
-    const sessionUser = authConfigured ? await getAuthenticatedUser() : null;
+    const auth = await getAuthRequestContext();
     const repo = getDefaultLedgerRepository();
 
     const result = await handlePortfolioPost({
-      auth: { authConfigured, sessionUser },
+      auth,
       repo,
       action: body.action,
       requestedUserId: body.userId,

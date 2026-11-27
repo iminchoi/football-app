@@ -1,10 +1,17 @@
 import type {
+  ActiveMatchContext,
   Holding,
+  Match,
   MatchStatus,
   PersistedPlayerPrice,
   Player,
   PointTransaction,
 } from "../types/index.ts";
+import {
+  resolveMatchClock,
+  resolveMatchForPlayerView,
+  type ResolvedMatchClock,
+} from "./matchSync.ts";
 import { doesPlayerNameMatch } from "./playerDisplayName.ts";
 import {
   calculateChangePercentFromOpen,
@@ -96,9 +103,12 @@ export function resolveHoldingPlayer(
   holding: Holding,
   players: readonly Player[],
   transactions: readonly PointTransaction[],
-  playerPrices: Readonly<Record<string, PersistedPlayerPrice>>
+  playerPrices: Readonly<Record<string, PersistedPlayerPrice>>,
+  playersById?: ReadonlyMap<string, Player>
 ): Player {
-  const matchedById = players.find((p) => p.id === holding.playerId);
+  const matchedById = playersById
+    ? playersById.get(holding.playerId)
+    : players.find((p) => p.id === holding.playerId);
   if (matchedById) return matchedById;
 
   const latestTx = transactions.find((t) => t.playerId === holding.playerId);
@@ -164,4 +174,30 @@ export function resolveHoldingPlayer(
       keyPasses: 0,
     },
   };
+}
+
+/**
+ * Resolve the authoritative fixture, clock, and quote for a holding or player row
+ * consistently across TopAssetHeader, PortfolioTabView, and RightQuickRail.
+ */
+export function resolveHoldingMarketQuote(params: {
+  player: Player;
+  matches: readonly Match[];
+  matchContext?: ActiveMatchContext | null;
+  belongsToMatch: (player: Player, match?: Match | null) => boolean;
+}): {
+  match: Match | undefined;
+  clock: ResolvedMatchClock | null;
+  quote: PlayerQuote;
+} {
+  const ctx = params.matchContext ?? null;
+  const match = resolveMatchForPlayerView({
+    player: params.player,
+    storeMatches: params.matches as Match[],
+    activeMatchContext: ctx,
+    belongsToMatch: params.belongsToMatch,
+  });
+  const clock = match || ctx ? resolveMatchClock(match, ctx) : null;
+  const quote = resolvePlayerQuote(params.player, clock?.status ?? "LIVE");
+  return { match, clock, quote };
 }

@@ -1,7 +1,7 @@
 import type { GoalContext } from "../priceEngine.ts";
 import type { ScoreDerivedTeamEvent, ScoreSnapshot } from "./types.ts";
 
-function inferGoalContext(
+export function inferGoalContext(
   scoringSide: "HOME" | "AWAY",
   prevHome: number,
   prevAway: number
@@ -30,30 +30,24 @@ export function diffScoreSnapshotsToTeamEvents(
   const estMinute = Math.max(1, Math.min(90, Math.round(curr.minute || 45)));
 
   // 1. Retain existing goal events only up to current score (handles VAR cancellation / score reduction)
-  const retainedGoals = existingEvents.filter((ev) => {
-    if (ev.matchId !== curr.matchId) return false;
+  const nextEvents: ScoreDerivedTeamEvent[] = [];
+  let existingHomeMax = 0;
+  let existingAwayMax = 0;
+  for (const ev of existingEvents) {
+    if (ev.matchId !== curr.matchId) continue;
     if (ev.kind === "CLEAN_SHEET_45" || ev.kind === "CLEAN_SHEET_75") {
-      return false; // Re-evaluated deterministically below
+      continue; // Re-evaluated deterministically below
     }
-    if (ev.scoringSide === "HOME" && (ev.goalIndex ?? 0) > safeHome) {
-      return false;
+    const goalIdx = ev.goalIndex ?? 0;
+    if (ev.scoringSide === "HOME") {
+      if (goalIdx > safeHome) continue;
+      if (goalIdx > existingHomeMax) existingHomeMax = goalIdx;
+    } else if (ev.scoringSide === "AWAY") {
+      if (goalIdx > safeAway) continue;
+      if (goalIdx > existingAwayMax) existingAwayMax = goalIdx;
     }
-    if (ev.scoringSide === "AWAY" && (ev.goalIndex ?? 0) > safeAway) {
-      return false;
-    }
-    return true;
-  });
-
-  const existingHomeMax = retainedGoals.reduce(
-    (max, ev) =>
-      ev.scoringSide === "HOME" ? Math.max(max, ev.goalIndex ?? 0) : max,
-    0
-  );
-  const existingAwayMax = retainedGoals.reduce(
-    (max, ev) =>
-      ev.scoringSide === "AWAY" ? Math.max(max, ev.goalIndex ?? 0) : max,
-    0
-  );
+    nextEvents.push(ev);
+  }
 
   const startHome = prev
     ? Math.min(Math.max(0, Math.floor(prev.homeScore)), existingHomeMax)
@@ -62,7 +56,6 @@ export function diffScoreSnapshotsToTeamEvents(
     ? Math.min(Math.max(0, Math.floor(prev.awayScore)), existingAwayMax)
     : existingAwayMax;
 
-  const nextEvents: ScoreDerivedTeamEvent[] = [...retainedGoals];
   let runningHome = startHome;
   let runningAway = startAway;
 
@@ -133,12 +126,16 @@ export function diffScoreSnapshotsToTeamEvents(
   }
 
   // 2. Clean sheet milestones at 45' and 75' based on first conceded minute
-  const firstConcededHome = nextEvents
-    .filter((e) => e.teamSide === "HOME" && e.kind === "TEAM_CONCEDED")
-    .reduce((min, e) => Math.min(min, e.minute), 999);
-  const firstConcededAway = nextEvents
-    .filter((e) => e.teamSide === "AWAY" && e.kind === "TEAM_CONCEDED")
-    .reduce((min, e) => Math.min(min, e.minute), 999);
+  let firstConcededHome = 999;
+  let firstConcededAway = 999;
+  for (const e of nextEvents) {
+    if (e.kind !== "TEAM_CONCEDED") continue;
+    if (e.teamSide === "HOME" && e.minute < firstConcededHome) {
+      firstConcededHome = e.minute;
+    } else if (e.teamSide === "AWAY" && e.minute < firstConcededAway) {
+      firstConcededAway = e.minute;
+    }
+  }
 
   const effectiveMinute = curr.status === "FT" ? 90 : curr.minute;
 

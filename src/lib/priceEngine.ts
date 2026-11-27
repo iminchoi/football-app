@@ -1315,9 +1315,6 @@ export function derivePlayerMarketData(params: {
   for (let m = 0; m <= endMinute; m += 3) {
     selectedMinutes.add(m);
   }
-  for (let m = 0; m <= endMinute; m += 15) {
-    selectedMinutes.add(m);
-  }
   for (const ev of events) {
     selectedMinutes.add(ev.minute);
   }
@@ -1385,16 +1382,6 @@ export function deriveCandlesFromEvents(params: {
     ];
   }
 
-  const derived = derivePlayerMarketData({
-    playerId: params.playerId,
-    openPrice,
-    basePrice,
-    events,
-    currentMinute: params.currentMinute,
-    matchStatus: status,
-  });
-
-  const finalClose = derived.currentPrice;
   const maxEventMin =
     events.length > 0 ? events[events.length - 1].minute : 0;
   const endMin =
@@ -1406,6 +1393,15 @@ export function deriveCandlesFromEvents(params: {
         );
 
   if (params.timeframe === "1D") {
+    const derived = derivePlayerMarketData({
+      playerId: params.playerId,
+      openPrice,
+      basePrice,
+      events,
+      currentMinute: params.currentMinute,
+      matchStatus: status,
+    });
+    const finalClose = derived.currentPrice;
     const count = 24;
     const candles: CandleData[] = [];
     let prevClose = clampToPriceLimit(
@@ -1488,21 +1484,7 @@ export function deriveCandlesFromEvents(params: {
     events,
     endMinute: endMin,
   });
-
-  if (endMin === 0) {
-    return [
-      {
-        index: 0,
-        minute: 0,
-        label: "0'",
-        open: openPrice,
-        high: openPrice,
-        low: openPrice,
-        close: openPrice,
-        volume: bars[0].volume,
-      },
-    ];
-  }
+  const finalClose = bars[bars.length - 1].close;
 
   const step = params.timeframe === "1M" ? 1 : params.timeframe === "3M" ? 3 : 6;
   const candles: CandleData[] = [];

@@ -120,6 +120,31 @@ export function resolveApiActorFromContext(params: {
   };
 }
 
+function toAuthErrorResponse(
+  resolved: Extract<ResolveApiActorResult, { ok: false }>
+): ApiServiceResponse {
+  return {
+    status: resolved.status,
+    body: {
+      success: false,
+      code: resolved.code,
+      message: resolved.message,
+    },
+  };
+}
+
+function clampQueryLimit(rawLimit: number | undefined, fallback = 40): number {
+  return typeof rawLimit === "number" && Number.isFinite(rawLimit)
+    ? Math.max(1, Math.min(200, Math.floor(rawLimit)))
+    : fallback;
+}
+
+function deleteFailureStatus(code?: string): number {
+  if (code === "NOT_FOUND") return 404;
+  if (code === "FORBIDDEN") return 403;
+  return 400;
+}
+
 // ---------------------------------------------------------------------------
 // 1. Portfolio API Service (`GET/POST /api/portfolio`)
 // ---------------------------------------------------------------------------
@@ -143,19 +168,10 @@ export async function handlePortfolioGet(params: {
   });
 
   if (!resolved.ok) {
-    return {
-      status: resolved.status,
-      body: {
-        success: false,
-        code: resolved.code,
-        message: resolved.message,
-      },
-    };
+    return toAuthErrorResponse(resolved);
   }
 
-  const limit = Number.isFinite(params.limit)
-    ? Math.max(1, Math.min(200, Math.floor(params.limit!)))
-    : 40;
+  const limit = clampQueryLimit(params.limit);
 
   const portfolio = await params.repo.getPortfolio(resolved.actor.id, {
     nickname: resolved.actor.nickname,
@@ -206,14 +222,7 @@ export async function handlePortfolioPost(params: {
   });
 
   if (!resolved.ok) {
-    return {
-      status: resolved.status,
-      body: {
-        success: false,
-        code: resolved.code,
-        message: resolved.message,
-      },
-    };
+    return toAuthErrorResponse(resolved);
   }
 
   const action = params.action ?? "INIT_USER";
@@ -330,19 +339,10 @@ export async function handleOrdersGet(params: {
   });
 
   if (!resolved.ok) {
-    return {
-      status: resolved.status,
-      body: {
-        success: false,
-        code: resolved.code,
-        message: resolved.message,
-      },
-    };
+    return toAuthErrorResponse(resolved);
   }
 
-  const limit = Number.isFinite(params.limit)
-    ? Math.max(1, Math.min(200, Math.floor(params.limit!)))
-    : 40;
+  const limit = clampQueryLimit(params.limit);
   const portfolio = await params.repo.getPortfolio(resolved.actor.id, {
     nickname: resolved.actor.nickname,
     email: resolved.actor.email,
@@ -394,14 +394,7 @@ export async function handleOrdersPost(params: {
   });
 
   if (!resolved.ok) {
-    return {
-      status: resolved.status,
-      body: {
-        success: false,
-        code: resolved.code,
-        message: resolved.message,
-      },
-    };
+    return toAuthErrorResponse(resolved);
   }
 
   const playerId = (params.body.playerId ?? "").trim();
@@ -499,14 +492,7 @@ export async function handleSquadPostCreate(params: {
   });
 
   if (!resolved.ok) {
-    return {
-      status: resolved.status,
-      body: {
-        success: false,
-        code: resolved.code,
-        message: resolved.message,
-      },
-    };
+    return toAuthErrorResponse(resolved);
   }
 
   const result = await params.repo.createPost({
@@ -556,14 +542,7 @@ export async function handleSquadPostDelete(params: {
   });
 
   if (!resolved.ok) {
-    return {
-      status: resolved.status,
-      body: {
-        success: false,
-        code: resolved.code,
-        message: resolved.message,
-      },
-    };
+    return toAuthErrorResponse(resolved);
   }
 
   const result = await params.repo.deletePost({
@@ -572,14 +551,8 @@ export async function handleSquadPostDelete(params: {
   });
 
   if (!result.success) {
-    const status =
-      result.code === "NOT_FOUND"
-        ? 404
-        : result.code === "FORBIDDEN"
-        ? 403
-        : 400;
     return {
-      status,
+      status: deleteFailureStatus(result.code),
       body: {
         ...result,
         source: params.repo.kind,
@@ -619,14 +592,7 @@ export async function handleSquadCommentCreate(params: {
   });
 
   if (!resolved.ok) {
-    return {
-      status: resolved.status,
-      body: {
-        success: false,
-        code: resolved.code,
-        message: resolved.message,
-      },
-    };
+    return toAuthErrorResponse(resolved);
   }
 
   const result = await params.repo.addComment({
@@ -680,14 +646,7 @@ export async function handleSquadCommentDelete(params: {
   });
 
   if (!resolved.ok) {
-    return {
-      status: resolved.status,
-      body: {
-        success: false,
-        code: resolved.code,
-        message: resolved.message,
-      },
-    };
+    return toAuthErrorResponse(resolved);
   }
 
   const result = await params.repo.deleteComment({
@@ -697,14 +656,8 @@ export async function handleSquadCommentDelete(params: {
   });
 
   if (!result.success) {
-    const status =
-      result.code === "NOT_FOUND"
-        ? 404
-        : result.code === "FORBIDDEN"
-        ? 403
-        : 400;
     return {
-      status,
+      status: deleteFailureStatus(result.code),
       body: {
         ...result,
         source: params.repo.kind,

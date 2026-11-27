@@ -196,25 +196,20 @@ export function canonicalizeTeamKey(
   if (!team) return "";
   // Check full/stripped club name before shortName/id so shared TLAs (e.g. "FCB" for
   // FC Barcelona vs FC Bayern Munich) always disambiguate cleanly.
-  const candidates = [
-    cleanTeamToken(team.name),
-    stripClubSuffixes(cleanTeamToken(team.name)),
-    cleanTeamToken(team.shortName),
-    cleanTeamToken(team.id),
-  ].filter(Boolean);
+  const nameToken = cleanTeamToken(team.name);
+  const strippedName = nameToken ? stripClubSuffixes(nameToken) : "";
+  const shortToken = cleanTeamToken(team.shortName);
+  const idToken = cleanTeamToken(team.id);
 
-  for (const token of candidates) {
+  for (const token of [nameToken, strippedName, shortToken, idToken]) {
+    if (!token) continue;
     const mapped = CANONICAL_TEAM_ALIAS_MAP[token];
     if (mapped) return mapped;
   }
 
-  const shortToken = cleanTeamToken(team.shortName);
   if (/^[a-z0-9]{2,4}$/.test(shortToken)) return shortToken.toUpperCase();
-
-  const idToken = cleanTeamToken(team.id);
   if (/^[a-z0-9]{2,6}$/.test(idToken)) return idToken.toUpperCase();
 
-  const strippedName = stripClubSuffixes(cleanTeamToken(team.name));
   return (
     strippedName.replace(/[^a-z0-9가-힣]+/g, "-").toUpperCase() || "UNKNOWN"
   );
@@ -240,17 +235,12 @@ function parseLocalDateStr(dateStr: string): Date {
   return new Date(y, (m || 1) - 1, d || 1);
 }
 
-function toKstDateStr(utcDateStr?: string): string | null {
-  if (!utcDateStr) return null;
-  const dt = new Date(utcDateStr);
-  if (Number.isNaN(dt.getTime())) return null;
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Seoul",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(dt);
-}
+const KST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Seoul",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
 function toUtcDateStr(utcDateStr?: string): string | null {
   if (!utcDateStr) return null;
@@ -260,13 +250,16 @@ function toUtcDateStr(utcDateStr?: string): string | null {
 
 function getMatchDateCandidates(match: Match): string[] {
   const dates: string[] = [];
+  if (!match.utcDate) return dates;
   const utc = toUtcDateStr(match.utcDate);
-  const kst = toKstDateStr(match.utcDate);
-  const dt = match.utcDate ? new Date(match.utcDate) : null;
-  const local = dt && !Number.isNaN(dt.getTime()) ? toLocalDateStr(dt) : null;
   if (utc) dates.push(utc);
-  if (kst && !dates.includes(kst)) dates.push(kst);
-  if (local && !dates.includes(local)) dates.push(local);
+  const dt = new Date(match.utcDate);
+  if (!Number.isNaN(dt.getTime())) {
+    const kst = KST_DATE_FORMATTER.format(dt);
+    if (!dates.includes(kst)) dates.push(kst);
+    const local = toLocalDateStr(dt);
+    if (!dates.includes(local)) dates.push(local);
+  }
   return dates;
 }
 
@@ -298,15 +291,7 @@ export function isSameMatchFixture(
   const bDates = getMatchDateCandidates(b);
 
   if (aDates.length > 0 && bDates.length > 0) {
-    if (aDates.some((d) => bDates.includes(d))) return true;
-    if (
-      contextDateStr &&
-      aDates.includes(contextDateStr) &&
-      bDates.includes(contextDateStr)
-    ) {
-      return true;
-    }
-    return false;
+    return aDates.some((d) => bDates.includes(d));
   }
 
   if (aDates.length > 0 && bDates.length === 0) {
@@ -471,22 +456,45 @@ export function deduplicateMatches(
   isTodayOrDateStr?: boolean | string
 ): Match[] {
   const result: Match[] = [];
+  const indexById = new Map<string, number>();
+  const indicesByPairKey = new Map<string, number[]>();
 
   for (const candidate of matches) {
-    const existingIdx = result.findIndex((existing) =>
-      isSameMatchFixture(existing, candidate, isTodayOrDateStr)
-    );
+    let existingIdx = indexById.get(candidate.id) ?? -1;
+    const pairKey = getCanonicalTeamPairKey(candidate);
     if (existingIdx === -1) {
+      const bucket = indicesByPairKey.get(pairKey);
+      if (bucket) {
+        for (const idx of bucket) {
+          if (isSameMatchFixture(result[idx], candidate, isTodayOrDateStr)) {
+            existingIdx = idx;
+            break;
+          }
+        }
+      }
+    }
+
+    if (existingIdx === -1) {
+      const newIdx = result.length;
       result.push(candidate);
+      indexById.set(candidate.id, newIdx);
+      const bucket = indicesByPairKey.get(pairKey);
+      if (bucket) {
+        bucket.push(newIdx);
+      } else {
+        indicesByPairKey.set(pairKey, [newIdx]);
+      }
       continue;
     }
 
     const existing = result[existingIdx];
     const candidatePreferred =
       isApiBackedMatch(candidate) && !isApiBackedMatch(existing);
-    result[existingIdx] = candidatePreferred
+    const merged = candidatePreferred
       ? enrichMatchFromFixture(candidate, existing)
       : enrichMatchFromFixture(existing, candidate);
+    result[existingIdx] = merged;
+    indexById.set(merged.id, existingIdx);
   }
 
   return result;

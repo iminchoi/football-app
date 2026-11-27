@@ -161,10 +161,8 @@ function normalizeFormationCode(
 }
 
 function normalizePosition(
-  rawPos?: string,
-  dfCounter = 0,
-  mfCounter = 0,
-  fwCounter = 0
+  rawPos: string | undefined,
+  counts: { df: number; mf: number; fw: number }
 ): Position {
   if (!rawPos) return "CM";
   const upper = rawPos.trim().toUpperCase();
@@ -172,12 +170,16 @@ function normalizePosition(
   // If rawPos is generic "DF" / "DEFENCE" / "DEFENDER", distribute across LB, CB, CB, RB
   if (upper === "DF" || upper === "DEFENCE" || upper === "DEFENDER") {
     const dfCycle: Position[] = ["LB", "CB", "CB", "RB"];
-    return dfCycle[dfCounter % dfCycle.length];
+    const pos = dfCycle[counts.df % dfCycle.length];
+    counts.df += 1;
+    return pos;
   }
   // If rawPos is generic "MF" / "MIDFIELD" / "MIDFIELDER", distribute across CM, DM, CAM
   if (upper === "MF" || upper === "MIDFIELD" || upper === "MIDFIELDER") {
     const mfCycle: Position[] = ["CM", "DM", "CAM", "LAM", "RAM"];
-    return mfCycle[mfCounter % mfCycle.length];
+    const pos = mfCycle[counts.mf % mfCycle.length];
+    counts.mf += 1;
+    return pos;
   }
   // If rawPos is generic "FW" / "OFFENCE" / "FORWARD" / "ATTACK", distribute across LW, ST, RW
   if (
@@ -187,7 +189,9 @@ function normalizePosition(
     upper === "ATTACK"
   ) {
     const fwCycle: Position[] = ["LW", "ST", "RW"];
-    return fwCycle[fwCounter % fwCycle.length];
+    const pos = fwCycle[counts.fw % fwCycle.length];
+    counts.fw += 1;
+    return pos;
   }
 
   return normalizeDetailedPosition(rawPos);
@@ -432,24 +436,23 @@ function normalizeLineupPlayers(
 ): ApiLineupPlayer[] | undefined {
   if (!Array.isArray(rawList) || rawList.length === 0) return undefined;
 
-  let dfCount = 0;
-  let mfCount = 0;
-  let fwCount = 0;
+  const positionCounts = { df: 0, mf: 0, fw: 0 };
 
   return rawList.map((raw: FootballDataLineupPlayerRaw, idx: number) => {
     const rawId = raw.id ?? raw.externalId;
     const rawName = String(raw.name || `선수 ${idx + 1}`).trim();
-    const slug = rawName
-      .toLowerCase()
-      .replace(/[^a-z0-9가-힣]+/g, "-")
-      .replace(/^-+|-+$/g, "");
     const rawIdStr = rawId !== undefined ? String(rawId) : "";
     const externalId =
       raw.externalId !== undefined
         ? String(raw.externalId)
         : rawId !== undefined
         ? rawIdStr
-        : `ext-${teamName.toLowerCase()}-${slug || idx}`;
+        : `ext-${teamName.toLowerCase()}-${
+            rawName
+              .toLowerCase()
+              .replace(/[^a-z0-9가-힣]+/g, "-")
+              .replace(/^-+|-+$/g, "") || idx
+          }`;
     const normalizedId =
       rawId !== undefined &&
       (rawIdStr.startsWith("p-") ||
@@ -458,28 +461,7 @@ function normalizeLineupPlayers(
         ? rawIdStr
         : `api-p-${externalId}`;
 
-    const upperRawPos = String(raw.position || "").trim().toUpperCase();
-    const position = normalizePosition(raw.position, dfCount, mfCount, fwCount);
-    if (
-      upperRawPos === "DF" ||
-      upperRawPos === "DEFENCE" ||
-      upperRawPos === "DEFENDER"
-    ) {
-      dfCount++;
-    } else if (
-      upperRawPos === "MF" ||
-      upperRawPos === "MIDFIELD" ||
-      upperRawPos === "MIDFIELDER"
-    ) {
-      mfCount++;
-    } else if (
-      upperRawPos === "FW" ||
-      upperRawPos === "OFFENCE" ||
-      upperRawPos === "FORWARD" ||
-      upperRawPos === "ATTACK"
-    ) {
-      fwCount++;
-    }
+    const position = normalizePosition(raw.position, positionCounts);
 
     const clubOrTeamName = String(
       raw.team || raw.currentTeam?.name || teamName
@@ -597,18 +579,19 @@ function formatKstTime(utcDateStr: string): string {
   }
 }
 
+const KST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Seoul",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 function getKstTodayStr(): string {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Seoul",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-  return formatter.format(new Date()); // Returns YYYY-MM-DD in KST
+  return KST_DATE_FORMATTER.format(new Date()); // Returns YYYY-MM-DD in KST
 }
 
 function isValidDateStr(str: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(str) && str.length === 10;
+  return /^\d{4}-\d{2}-\d{2}$/.test(str);
 }
 
 function shiftDateString(dateStr: string, deltaDays: number): string {
@@ -781,18 +764,12 @@ export async function GET(request: NextRequest) {
     const dateMatched = rawMatches.filter((m) => {
       if (!m.utcDate) return true;
       const utcDay = String(m.utcDate).slice(0, 10);
-      let kstDay = utcDay;
+      if (utcDay === targetDate) return true;
       try {
-        kstDay = new Intl.DateTimeFormat("en-CA", {
-          timeZone: "Asia/Seoul",
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        }).format(new Date(m.utcDate));
+        return KST_DATE_FORMATTER.format(new Date(m.utcDate)) === targetDate;
       } catch {
-        // ignore
+        return false;
       }
-      return utcDay === targetDate || kstDay === targetDate;
     });
 
     // 2) Filter by competition code ("PL", etc.) OR competition id ("2021", etc.)
@@ -912,6 +889,7 @@ export async function GET(request: NextRequest) {
           m.awayTeam?.coach?.name?.trim() ||
           m.awayTeam?.manager?.trim() ||
           undefined;
+        const kstKickoff = status === "FT" ? "종료" : formatKstTime(m.utcDate || "");
 
         return {
           id: matchId,
@@ -933,8 +911,7 @@ export async function GET(request: NextRequest) {
                 ? 45
                 : m.minute ?? 45
               : undefined,
-          kickoffTime:
-            status === "FT" ? "종료" : formatKstTime(m.utcDate || ""),
+          kickoffTime: kstKickoff,
           providerMode: activeProvider.mode,
           usesDummyLineup,
           ...(homeManager ? { homeManager } : {}),
@@ -976,7 +953,7 @@ export async function GET(request: NextRequest) {
               ? "실시간 경기 진행 중 · 선수 시세 실시간 변동"
               : status === "FT"
               ? `경기 종료 (${homeScore ?? 0} : ${awayScore ?? 0})`
-              : `킥오프 ${formatKstTime(m.utcDate || "")} (KST)`,
+              : `킥오프 ${kstKickoff} (KST)`,
           ...(matchEvents !== undefined ? { events: matchEvents } : {}),
         };
       })

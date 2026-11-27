@@ -1,12 +1,9 @@
 import {
   Match,
   Player,
-  DateKey,
   Position,
   EventSentiment,
-  ChartEventType,
   ChartEventMarker,
-  PricePoint,
 } from "@/types";
 import { getTierConfig } from "@/utils/tier";
 import {
@@ -17,18 +14,6 @@ import {
 } from "@/lib/priceEngine";
 
 export const INITIAL_CASH = 100000;
-
-export const DATE_TABS: {
-  key: DateKey;
-  label: string;
-  subLabel: string;
-  liveCount?: number;
-}[] = [
-  { key: "YESTERDAY", label: "어제", subLabel: "10.27 (화)" },
-  { key: "TODAY", label: "오늘", subLabel: "10.28 (수)", liveCount: 3 },
-  { key: "TOMORROW", label: "내일", subLabel: "10.29 (목)" },
-  { key: "WEEKEND", label: "주말 빅매치", subLabel: "10.31 (토)" },
-];
 
 export const NATIONAL_TEAM_DUMMY_MATCHES: Match[] = [
   // 1) A-Match / International Break: 대한민국 vs 일본
@@ -514,8 +499,6 @@ export const INITIAL_MATCHES: Match[] = [
     highlightText: "주말 최고 빅매치 · 사전 매수 오픈",
   },
 ];
-
-export const DUMMY_MATCHES: Match[] = INITIAL_MATCHES;
 
 interface SquadPlayerSeed {
   id: string;
@@ -2915,7 +2898,6 @@ function finalizeDummyPlayer(
     type: ev.type,
     source: ev.source ?? "REAL",
     description: ev.description,
-    impactPercent: ev.priceImpactPercent,
   }));
   const derivedStats = deriveStatsFromEvents(playerEvents);
 
@@ -2951,70 +2933,6 @@ const INITIAL_MATCH_MAP = new Map<string, Match>(
 export const INITIAL_PLAYERS: Player[] = RAW_INITIAL_PLAYERS.map((p) =>
   finalizeDummyPlayer(p, INITIAL_MATCH_MAP)
 );
-
-export const DUMMY_PLAYERS: Player[] = INITIAL_PLAYERS;
-
-export interface EventTemplate {
-  text: string;
-  sentiment: EventSentiment;
-  minRate: number;
-  maxRate: number;
-  statEffect?: "goal" | "assist" | "shot" | "keyPass";
-  chartEventType?: ChartEventType;
-  chartEventTitle?: string;
-}
-
-const FW_EVENT_TEMPLATES: EventTemplate[] = [
-  { text: "🎯 골문 구석을 노린 날카로운 유효슈팅!", sentiment: "positive", minRate: 0.015, maxRate: 0.045, statEffect: "shot", chartEventType: "KEY_PLAY", chartEventTitle: "🎯 유효슈팅" },
-  { text: "⚽ 침착한 마무리로 추가 득점 성공!", sentiment: "positive", minRate: 0.045, maxRate: 0.08, statEffect: "goal", chartEventType: "GOAL", chartEventTitle: "⚽ 득점" },
-  { text: "⚡ 수비수 제치는 측면 드리블 돌파", sentiment: "positive", minRate: 0.01, maxRate: 0.035 },
-  { text: "🅰️ 동료에게 연결한 결정적 컷백 도움", sentiment: "positive", minRate: 0.025, maxRate: 0.05, statEffect: "assist", chartEventType: "ASSIST", chartEventTitle: "🅰️ 도움" },
-  { text: "🟨 전방 압박 중 거친 태클로 경고", sentiment: "negative", minRate: -0.035, maxRate: -0.012, chartEventType: "YELLOW_CARD", chartEventTitle: "🟨 경고" },
-  { text: "😣 골키퍼와 1대1 빅찬스 슈팅 미스", sentiment: "negative", minRate: -0.04, maxRate: -0.015, chartEventType: "BIG_CHANCE_MISS", chartEventTitle: "😣 빅찬스 미스" },
-];
-
-const MF_EVENT_TEMPLATES: EventTemplate[] = [
-  { text: "🎯 수비 라인을 허무는 결정적 킬패스!", sentiment: "positive", minRate: 0.02, maxRate: 0.045, statEffect: "keyPass", chartEventType: "KEY_PLAY", chartEventTitle: "🎯 결정적 킬패스" },
-  { text: "🅰️ 정확한 크로스로 어시스트 기록!", sentiment: "positive", minRate: 0.04, maxRate: 0.07, statEffect: "assist", chartEventType: "ASSIST", chartEventTitle: "🅰️ 도움" },
-  { text: "⚽ 아크 정면 날카로운 중거리 슈팅 득점!", sentiment: "positive", minRate: 0.045, maxRate: 0.075, statEffect: "goal", chartEventType: "GOAL", chartEventTitle: "⚽ 득점" },
-  { text: "🚀 아크 정면 날카로운 중거리 유효슈팅", sentiment: "positive", minRate: 0.015, maxRate: 0.04, statEffect: "shot", chartEventType: "KEY_PLAY", chartEventTitle: "🚀 중거리 유효슈팅" },
-  { text: "🟨 역습 저지 전술적 파울로 옐로카드", sentiment: "negative", minRate: -0.035, maxRate: -0.01, chartEventType: "YELLOW_CARD", chartEventTitle: "🟨 경고" },
-  { text: "🔄 안정적인 중원 볼 배급 (패스 성공률 93%)", sentiment: "neutral", minRate: -0.005, maxRate: 0.015 },
-];
-
-const DF_EVENT_TEMPLATES: EventTemplate[] = [
-  { text: "🛡️ 상대 공격수 1대1 돌파 완벽 저지!", sentiment: "positive", minRate: 0.02, maxRate: 0.045, chartEventType: "DEFENSIVE_ACTION", chartEventTitle: "🛡️ 1대1 돌파 저지" },
-  { text: "🧱 박스 안 결정적 태클로 슈팅 차단!", sentiment: "positive", minRate: 0.02, maxRate: 0.05, chartEventType: "DEFENSIVE_ACTION", chartEventTitle: "🧱 결정적 태클" },
-  { text: "🦅 골라인 앞 결정적 헤딩 클리어!", sentiment: "positive", minRate: 0.02, maxRate: 0.045, chartEventType: "DEFENSIVE_ACTION", chartEventTitle: "🦅 골라인 클리어" },
-  { text: "⚽ 세트피스 코너킥 헤더 득점!", sentiment: "positive", minRate: 0.05, maxRate: 0.08, statEffect: "goal", chartEventType: "GOAL", chartEventTitle: "⚽ 헤더 득점" },
-  { text: "🟨 박스 근처 위험 지역 파울 경고", sentiment: "negative", minRate: -0.04, maxRate: -0.015, chartEventType: "YELLOW_CARD", chartEventTitle: "🟨 경고" },
-  { text: "🔄 안정적인 후방 빌드업 전개", sentiment: "neutral", minRate: -0.005, maxRate: 0.015 },
-];
-
-const GK_EVENT_TEMPLATES: EventTemplate[] = [
-  { text: "🧤 동물적인 반사신경 슈퍼 세이브!", sentiment: "positive", minRate: 0.025, maxRate: 0.05, chartEventType: "SAVE", chartEventTitle: "🧤 선방" },
-  { text: "🧤 결정적인 PK 선방으로 팀 위기 구출!", sentiment: "positive", minRate: 0.045, maxRate: 0.075, chartEventType: "SAVE", chartEventTitle: "🧤 PK 선방" },
-  { text: "🧤 크로스 상황에서 결정적 공중볼 처리!", sentiment: "positive", minRate: 0.018, maxRate: 0.038, chartEventType: "SAVE", chartEventTitle: "🧤 공중볼 처리" },
-  { text: "🥅 상대 유효슈팅에 아쉬운 실점 허용", sentiment: "negative", minRate: -0.04, maxRate: -0.015, chartEventType: "CONCEDED", chartEventTitle: "🥅 실점" },
-];
-
-export const POSITION_EVENTS: Record<string, EventTemplate[]> = {
-  FW: FW_EVENT_TEMPLATES,
-  LW: FW_EVENT_TEMPLATES,
-  ST: FW_EVENT_TEMPLATES,
-  RW: FW_EVENT_TEMPLATES,
-  MF: MF_EVENT_TEMPLATES,
-  LAM: MF_EVENT_TEMPLATES,
-  CAM: MF_EVENT_TEMPLATES,
-  RAM: MF_EVENT_TEMPLATES,
-  CM: MF_EVENT_TEMPLATES,
-  DM: MF_EVENT_TEMPLATES,
-  DF: DF_EVENT_TEMPLATES,
-  LB: DF_EVENT_TEMPLATES,
-  CB: DF_EVENT_TEMPLATES,
-  RB: DF_EVENT_TEMPLATES,
-  GK: GK_EVENT_TEMPLATES,
-};
 
 export interface CareerSeasonRow {
   season: string;

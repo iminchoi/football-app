@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -42,7 +42,7 @@ interface MatchAccordionCardProps {
   holdings: Record<string, Holding>;
   isExpanded: boolean;
   isLoadingDetail?: boolean;
-  onToggleExpand: () => void;
+  onToggleExpand: (matchId: string) => void;
   onSelectPlayerTrade: (
     player: Player,
     type: TradeType,
@@ -50,7 +50,7 @@ interface MatchAccordionCardProps {
   ) => void;
 }
 
-export default function MatchAccordionCard({
+const MatchAccordionCard = React.memo(function MatchAccordionCard({
   match,
   players,
   holdings,
@@ -66,7 +66,6 @@ export default function MatchAccordionCard({
   const watchlist = useTradeStore((s) => s.watchlist);
   const toggleWatchlist = useTradeStore((s) => s.toggleWatchlist);
   const [selectedSide, setSelectedSide] = useState<"HOME" | "AWAY">("HOME");
-  const [activeKeyPlayers, setActiveKeyPlayers] = useState<Player[]>([]);
   const [isInlinePitchOpen, setIsInlinePitchOpen] = useState<boolean>(
     match.id === "m-new-ars"
   );
@@ -77,11 +76,15 @@ export default function MatchAccordionCard({
   );
   const clock = useMemo(() => resolveMatchClock(syncedMatch), [syncedMatch]);
   const score = useMemo(() => resolveMatchScore(syncedMatch), [syncedMatch]);
+  const matchCtx = useMemo(
+    () => buildActiveMatchContext(syncedMatch),
+    [syncedMatch]
+  );
 
   const isUpcoming = clock.isUpcoming;
 
   const handleOpenPitch = () => {
-    if (!isExpanded) onToggleExpand();
+    if (!isExpanded) onToggleExpand(match.id);
     setIsInlinePitchOpen(true);
   };
 
@@ -89,9 +92,9 @@ export default function MatchAccordionCard({
     if (isUpcoming) {
       if (isExpanded && isInlinePitchOpen) {
         setIsInlinePitchOpen(false);
-        onToggleExpand();
+        onToggleExpand(match.id);
       } else {
-        if (!isExpanded) onToggleExpand();
+        if (!isExpanded) onToggleExpand(match.id);
         setIsInlinePitchOpen(true);
       }
       return;
@@ -99,11 +102,15 @@ export default function MatchAccordionCard({
     if (isExpanded && isInlinePitchOpen) {
       setIsInlinePitchOpen(false);
     }
-    onToggleExpand();
+    onToggleExpand(match.id);
   };
 
-  // Build deduplicated 3 key players for Home and Away teams (prioritizing base players from store)
+  // Build deduplicated 3 key players only when expanded in compact key-player summary mode
+  const shouldBuildKeyPlayers = isExpanded && !isInlinePitchOpen && !isUpcoming;
   const { homeKeyPlayers, awayKeyPlayers } = useMemo(() => {
+    if (!shouldBuildKeyPlayers) {
+      return { homeKeyPlayers: [] as Player[], awayKeyPlayers: [] as Player[] };
+    }
     const isAMatch = isNationalTeamMatch(syncedMatch);
     const pickTop3 = (side: "HOME" | "AWAY"): Player[] => {
       const team = side === "HOME" ? syncedMatch.homeTeam : syncedMatch.awayTeam;
@@ -174,20 +181,14 @@ export default function MatchAccordionCard({
       homeKeyPlayers: pickTop3("HOME"),
       awayKeyPlayers: pickTop3("AWAY"),
     };
-  }, [players, syncedMatch]);
+  }, [shouldBuildKeyPlayers, players, syncedMatch]);
 
-  // Replace (never append) activeKeyPlayers when switching team tab
+  const activeKeyPlayers =
+    selectedSide === "HOME" ? homeKeyPlayers : awayKeyPlayers;
+
   const handleSelectTeam = (side: "HOME" | "AWAY") => {
     setSelectedSide(side);
-    const targetList = side === "HOME" ? homeKeyPlayers : awayKeyPlayers;
-    setActiveKeyPlayers(targetList.slice(0, 3));
   };
-
-  useEffect(() => {
-    const targetList =
-      selectedSide === "HOME" ? homeKeyPlayers : awayKeyPlayers;
-    setActiveKeyPlayers(targetList.slice(0, 3));
-  }, [selectedSide, homeKeyPlayers, awayKeyPlayers]);
 
   return (
     <div className="overflow-hidden rounded-2xl border border-gray-200/90 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.03)] transition-all">
@@ -321,7 +322,7 @@ export default function MatchAccordionCard({
               onSelectPlayerTrade={onSelectPlayerTrade}
               onCollapseInline={() => {
                 setIsInlinePitchOpen(false);
-                if (isUpcoming) onToggleExpand();
+                if (isUpcoming) onToggleExpand(match.id);
               }}
             />
           ) : (
@@ -384,7 +385,6 @@ export default function MatchAccordionCard({
                   const isSoldOut = availableShares === 0;
 
                   const isFinished = clock.isFinished;
-                  const matchCtx = buildActiveMatchContext(syncedMatch);
                   const playerStatus = resolvePlayerMatchStatus({
                     player,
                     match: syncedMatch,
@@ -544,4 +544,6 @@ export default function MatchAccordionCard({
       )}
     </div>
   );
-}
+});
+
+export default MatchAccordionCard;

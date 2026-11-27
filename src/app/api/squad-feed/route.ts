@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isSupabaseAuthConfigured } from "../../../lib/supabase/config.ts";
-import { getAuthenticatedUser } from "../../../lib/supabase/server.ts";
+import { getAuthRequestContext } from "../../../lib/supabase/server.ts";
 import {
   getDefaultSquadFeedRepository,
   type SquadSlotDraftInput,
@@ -57,12 +56,11 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const authConfigured = isSupabaseAuthConfigured();
-    const sessionUser = authConfigured ? await getAuthenticatedUser() : null;
+    const auth = await getAuthRequestContext();
     const repo = getDefaultSquadFeedRepository();
 
     const result = await handleSquadPostCreate({
-      auth: { authConfigured, sessionUser },
+      auth,
       repo,
       body,
     });

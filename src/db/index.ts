@@ -59,15 +59,3 @@ export function getDb(
 
   return db;
 }
-
-export async function closeDbForTesting(): Promise<void> {
-  const sql = globalRegistry.__pitchTradeSql;
-  globalRegistry.__pitchTradeSql = undefined;
-  globalRegistry.__pitchTradeDb = undefined;
-  globalRegistry.__pitchTradeDbUrl = undefined;
-  if (sql) {
-    await sql.end({ timeout: 2 });
-  }
-}
-
-export { schema };

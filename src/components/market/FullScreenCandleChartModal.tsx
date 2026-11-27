@@ -58,8 +58,6 @@ import {
 } from "@/types";
 import { EVENT_PIN_CONFIG } from "./MatchTimelineChart";
 
-export type { CandleTimeframe };
-export type OhlcCandle = CandleData;
 type ChartDisplayMode = "CANDLE" | "LINE";
 
 interface FullScreenCandleChartModalProps {
@@ -69,7 +67,6 @@ interface FullScreenCandleChartModalProps {
   onSelectTrade?: (player: Player, type: TradeType) => void;
 }
 
-const COLOR_BG = "#F7F9F8";
 const COLOR_SURFACE = "#FFFFFF";
 const COLOR_MINT_SURFACE = "#E8F5EF";
 const COLOR_BORDER = "#E2E8F0";
@@ -302,14 +299,14 @@ export default function FullScreenCandleChartModal({
   timeframeRef.current = timeframe;
 
   const playerMatch: Match | undefined = useMemo(() => {
-    if (!player) return undefined;
+    if (!isOpen || !player) return undefined;
     return resolveMatchForPlayerView({
       player,
       storeMatches: matches,
       activeMatchContext,
       belongsToMatch: doesPlayerBelongToMatch,
     });
-  }, [activeMatchContext, matches, player]);
+  }, [isOpen, activeMatchContext, matches, player]);
 
   const matchClock = useMemo(
     () => resolveMatchClock(playerMatch, activeMatchContext),
@@ -325,7 +322,7 @@ export default function FullScreenCandleChartModal({
   const currentMinute = matchClock.minute;
 
   const ssotMetrics = useMemo(() => {
-    if (!player) return null;
+    if (!isOpen || !player) return null;
     const base = roundToTen(
       player.basePrice ?? player.initialPrice ?? player.currentPrice
     );
@@ -350,12 +347,12 @@ export default function FullScreenCandleChartModal({
       currentMinute,
       matchStatus,
     });
-  }, [player, matchStatus, currentMinute]);
+  }, [isOpen, player, matchStatus, currentMinute]);
 
   const lastMatchReview = useMemo(() => {
-    if (!player || matchStatus !== "UPCOMING") return null;
+    if (!isOpen || !player || matchStatus !== "UPCOMING") return null;
     return resolveLastMatchReview(player, matches);
-  }, [player, matchStatus, matches]);
+  }, [isOpen, player, matchStatus, matches]);
 
   const isViewingLastMatch =
     matchStatus === "UPCOMING" &&
@@ -363,7 +360,7 @@ export default function FullScreenCandleChartModal({
     Boolean(lastMatchReview);
 
   const candles = useMemo(() => {
-    if (!player || !ssotMetrics) return [];
+    if (!isOpen || !player || !ssotMetrics) return [];
     if (isViewingLastMatch && lastMatchReview) {
       return deriveCandlesFromEvents({
         playerId: `${player.id}-last-ft`,
@@ -388,6 +385,7 @@ export default function FullScreenCandleChartModal({
       currentMinute,
     });
   }, [
+    isOpen,
     player,
     ssotMetrics,
     isViewingLastMatch,
@@ -663,52 +661,75 @@ export default function FullScreenCandleChartModal({
     }
 
     const nextMap = new Map<number, CandleData>();
+    const candleData: Array<{
+      time: UTCTimestamp;
+      open: number;
+      high: number;
+      low: number;
+      close: number;
+    }> = [];
+    const areaData: Array<{ time: UTCTimestamp; value: number }> = [];
+    const goalHighlightData: Array<{
+      time: UTCTimestamp;
+      value: number;
+      color: string;
+    }> = [];
+    const volumeData: Array<{
+      time: UTCTimestamp;
+      value: number;
+      color: string;
+    }> = [];
+    const markers: SeriesMarker<Time>[] = [];
 
-    const candleData = candles.map((c, idx) => {
+    let minLow = candles.length > 0 ? candles[0].low : 0;
+    let maxHigh = candles.length > 0 ? candles[0].high : 0;
+    let maxSingleSpan = candles.length > 0 ? candles[0].high - candles[0].low : 0;
+
+    for (let idx = 0; idx < candles.length; idx++) {
+      const c = candles[idx];
       const t = toChartTime(idx);
       nextMap.set(t, c);
-      return {
+
+      candleData.push({
         time: t,
         open: c.open,
         high: c.high,
         low: c.low,
         close: c.close,
-      };
-    });
+      });
+      areaData.push({ time: t, value: c.close });
 
-    const areaData = candles.map((c, idx) => ({
-      time: toChartTime(idx),
-      value: c.close,
-    }));
+      const isGoal = c.event?.type === "GOAL";
+      goalHighlightData.push({
+        time: t,
+        value: isGoal ? 1 : 0,
+        color: isGoal ? COLOR_MINT_SURFACE : "transparent",
+      });
 
-    const goalHighlightData = candles.map((c, idx) => ({
-      time: toChartTime(idx),
-      value: c.event?.type === "GOAL" ? 1 : 0,
-      color: c.event?.type === "GOAL" ? COLOR_MINT_SURFACE : "transparent",
-    }));
-
-    const volumeData = candles.map((c, idx) => {
       const isUp = c.close >= c.open;
-      return {
-        time: toChartTime(idx),
+      volumeData.push({
+        time: t,
         value: c.volume,
         color: isUp ? "rgba(0, 168, 120, 0.25)" : "rgba(240, 120, 104, 0.25)",
-      };
-    });
-
-    const markers: SeriesMarker<Time>[] = [];
-    candles.forEach((c, idx) => {
-      if (!c.event) return;
-      const isNegative = (c.matchEvent?.priceImpactPercent ?? 0) < 0;
-      const minute = c.matchEvent?.minute ?? c.minute ?? 0;
-      markers.push({
-        time: toChartTime(idx),
-        position: isNegative ? "belowBar" : "aboveBar",
-        color: isNegative ? COLOR_DOWN : COLOR_UP,
-        shape: isNegative ? "arrowUp" : "arrowDown",
-        text: getEventMarkerText(c.event.type, minute),
       });
-    });
+
+      if (c.event) {
+        const isNegative = (c.matchEvent?.priceImpactPercent ?? 0) < 0;
+        const minute = c.matchEvent?.minute ?? c.minute ?? 0;
+        markers.push({
+          time: t,
+          position: isNegative ? "belowBar" : "aboveBar",
+          color: isNegative ? COLOR_DOWN : COLOR_UP,
+          shape: isNegative ? "arrowUp" : "arrowDown",
+          text: getEventMarkerText(c.event.type, minute),
+        });
+      }
+
+      if (c.low < minLow) minLow = c.low;
+      if (c.high > maxHigh) maxHigh = c.high;
+      const span = c.high - c.low;
+      if (span > maxSingleSpan) maxSingleSpan = span;
+    }
 
     const lineAccent = isDownOverall ? COLOR_DOWN : COLOR_UP;
     const areaTop = isDownOverall
@@ -720,15 +741,6 @@ export default function FullScreenCandleChartModal({
 
     // Balance Y-axis scale with generous breathing room so single-event spikes look well-proportioned
     if (candles.length > 0) {
-      let minLow = candles[0].low;
-      let maxHigh = candles[0].high;
-      let maxSingleSpan = candles[0].high - candles[0].low;
-      for (const c of candles) {
-        if (c.low < minLow) minLow = c.low;
-        if (c.high > maxHigh) maxHigh = c.high;
-        const span = c.high - c.low;
-        if (span > maxSingleSpan) maxSingleSpan = span;
-      }
       const totalSpan = Math.max(120, maxHigh - minLow);
       if (maxSingleSpan > totalSpan * 0.45) {
         const targetSpan = maxSingleSpan / 0.45;
@@ -786,13 +798,22 @@ export default function FullScreenCandleChartModal({
     notifyHoveredCandle,
   ]);
 
+  const { candleHigh, candleLow } = useMemo(() => {
+    if (candles.length === 0) {
+      return { candleHigh: openPrice, candleLow: openPrice };
+    }
+    let hi = candles[0].high;
+    let lo = candles[0].low;
+    for (let i = 1; i < candles.length; i++) {
+      if (candles[i].high > hi) hi = candles[i].high;
+      if (candles[i].low < lo) lo = candles[i].low;
+    }
+    return { candleHigh: hi, candleLow: lo };
+  }, [candles, openPrice]);
+
   if (!isOpen || !player || !ssotMetrics) return null;
 
   const isWatched = watchlist.includes(player.id);
-  const candleHigh =
-    candles.length > 0 ? Math.max(...candles.map((c) => c.high)) : openPrice;
-  const candleLow =
-    candles.length > 0 ? Math.min(...candles.map((c) => c.low)) : openPrice;
   const allHigh =
     isViewingLastMatch && lastMatchReview
       ? timeframe !== "1D"

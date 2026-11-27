@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Users,
   Plus,
@@ -94,9 +94,9 @@ function formatRelativeTime(isoStr: string): string {
 
 function snapshotToDisplayPlayer(
   snap: SquadFeedPlayerSnapshot,
-  storePlayers: Player[]
+  playersById: ReadonlyMap<string, Player>
 ): Player {
-  const live = storePlayers.find((p) => p.id === snap.playerId);
+  const live = playersById.get(snap.playerId);
   if (live) return live;
   return {
     id: snap.playerId,
@@ -204,9 +204,14 @@ export default function SquadFeedTabView({
     Record<string, string>
   >({});
 
+  const playersById = useMemo(
+    () => new Map(players.map((p) => [p.id, p] as const)),
+    [players]
+  );
+
   // Resolve all currently owned players (quantity > 0), including dynamic API-Football players
   const ownedPlayers = useMemo<OwnedSquadCandidate[]>(() => {
-    if (!user) return [];
+    if (!user || subView !== "MAKER") return [];
     const list: OwnedSquadCandidate[] = [];
     for (const h of Object.values(holdings)) {
       if (!h || h.quantity <= 0) continue;
@@ -214,7 +219,8 @@ export default function SquadFeedTabView({
         h,
         players,
         transactions,
-        playerPrices
+        playerPrices,
+        playersById
       );
       list.push({
         player: resolved,
@@ -230,7 +236,7 @@ export default function SquadFeedTabView({
       if (diff !== 0) return diff;
       return b.quantity - a.quantity;
     });
-  }, [user, holdings, players, transactions, playerPrices]);
+  }, [user, subView, holdings, players, playersById, transactions, playerPrices]);
 
   const ownedById = useMemo(() => {
     const map: Record<string, OwnedSquadCandidate> = {};
@@ -297,17 +303,20 @@ export default function SquadFeedTabView({
 
   const draftValidation = useMemo(
     () =>
-      validateSquadDraft({
-        title: draftTitle,
-        description: draftDescription,
-        formation: draftFormation,
-        slotAssignments: activeSlotAssignments,
-        holdings,
-        players,
-        transactions,
-        playerPrices,
-      }),
+      subView === "MAKER"
+        ? validateSquadDraft({
+            title: draftTitle,
+            description: draftDescription,
+            formation: draftFormation,
+            slotAssignments: activeSlotAssignments,
+            holdings,
+            players,
+            transactions,
+            playerPrices,
+          })
+        : { valid: false, message: "" },
     [
+      subView,
       draftTitle,
       draftDescription,
       draftFormation,
@@ -318,6 +327,10 @@ export default function SquadFeedTabView({
       playerPrices,
     ]
   );
+
+  const handleCloseSlotPicker = useCallback(() => {
+    setActiveSlotIndex(null);
+  }, []);
 
   const activeSlot =
     activeSlotIndex !== null ? formationSlots[activeSlotIndex] ?? null : null;
@@ -590,7 +603,7 @@ export default function SquadFeedTabView({
             <PitchFieldMarkings />
 
             {placedSnapshots.map(({ slot, snapshot }) => {
-              const displayPlayer = snapshotToDisplayPlayer(snapshot, players);
+              const displayPlayer = snapshotToDisplayPlayer(snapshot, playersById);
               const sale = saleSummary.byPlayerId[snapshot.playerId];
               const displayName = resolvePlayerDisplayName(displayPlayer);
               const isFullySold = sale?.status === "FULLY_SOLD";
@@ -672,7 +685,7 @@ export default function SquadFeedTabView({
             <div className="mt-2 divide-y divide-gray-100 rounded-xl border border-gray-200/80 bg-white px-3">
               {feed.players.map((snap) => {
                 const sale = saleSummary.byPlayerId[snap.playerId];
-                const displayPlayer = snapshotToDisplayPlayer(snap, players);
+                const displayPlayer = snapshotToDisplayPlayer(snap, playersById);
                 const fullName = formatPlayerDisplayName(displayPlayer, "full");
                 return (
                   <div
@@ -1387,7 +1400,7 @@ export default function SquadFeedTabView({
                     handleClearSingleSlot(activeSlotIndex);
                   }
                 }}
-                onClose={() => setActiveSlotIndex(null)}
+                onClose={handleCloseSlotPicker}
                 onGoToMarket={() => {
                   setActiveSlotIndex(null);
                   setActiveTab("MARKET");

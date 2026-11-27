@@ -1,33 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isSupabaseAuthConfigured } from "../../../../lib/supabase/config.ts";
-import { getAuthenticatedUser } from "../../../../lib/supabase/server.ts";
+import {
+  extractRequestedUserId,
+  getAuthRequestContext,
+} from "../../../../lib/supabase/server.ts";
 import { getDefaultSquadFeedRepository } from "../../../../lib/repositories/squadFeedRepository.ts";
 import { handleSquadPostDelete } from "../../../../lib/auth/apiAuthService.ts";
-
-async function extractRequestedUserId(
-  request: NextRequest
-): Promise<string | undefined> {
-  const { searchParams } = new URL(request.url);
-  const fromQuery = (
-    searchParams.get("userId") ??
-    searchParams.get("requesterId") ??
-    ""
-  ).trim();
-  if (fromQuery) return fromQuery;
-
-  const fromHeader = (request.headers.get("x-user-id") ?? "").trim();
-  if (fromHeader) return fromHeader;
-
-  try {
-    const body = (await request.json()) as {
-      userId?: string;
-      requesterId?: string;
-    };
-    return (body.userId ?? body.requesterId ?? "").trim() || undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 export async function GET(
   _request: NextRequest,
@@ -68,13 +45,12 @@ export async function DELETE(
   const { postId } = await context.params;
 
   try {
-    const authConfigured = isSupabaseAuthConfigured();
-    const sessionUser = authConfigured ? await getAuthenticatedUser() : null;
+    const auth = await getAuthRequestContext();
     const requestedUserId = await extractRequestedUserId(request);
     const repo = getDefaultSquadFeedRepository();
 
     const result = await handleSquadPostDelete({
-      auth: { authConfigured, sessionUser },
+      auth,
       repo,
       postId,
       requestedUserId,

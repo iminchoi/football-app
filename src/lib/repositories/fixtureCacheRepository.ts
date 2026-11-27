@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import type { Match } from "../../types/index.ts";
-import { getDb, isDatabaseConfigured, type PitchTradeDb } from "../../db/index.ts";
+import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import {
   fixturesCache,
   type FixtureCacheStatus,
@@ -382,9 +382,6 @@ const defaultMemoryRepo = new MemoryFixtureCacheRepository();
 export function getDefaultFixtureCacheRepository(
   rawUrl: string | undefined = process.env.DATABASE_URL
 ): FixtureCacheRepository {
-  if (!isDatabaseConfigured(rawUrl)) {
-    return defaultMemoryRepo;
-  }
   const db = getDb(rawUrl);
   if (!db) {
     return defaultMemoryRepo;

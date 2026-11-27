@@ -180,17 +180,12 @@ export function findLineupEntryForPlayer(
 
 function isEventForOppositeTeam(
   eventTeamName: string | undefined,
-  match: Match | null | undefined,
-  teamSide: "HOME" | "AWAY" | undefined
+  ownKey: string,
+  oppKey: string
 ): boolean {
-  if (!eventTeamName || !match || !teamSide) return false;
+  if (!eventTeamName || !oppKey || oppKey === ownKey) return false;
   const evKey = canonicalizeTeamKey({ id: "", name: eventTeamName, shortName: "" });
-  if (!evKey || evKey === "UNKNOWN") return false;
-  const ownTeam = teamSide === "HOME" ? match.homeTeam : match.awayTeam;
-  const oppTeam = teamSide === "HOME" ? match.awayTeam : match.homeTeam;
-  const ownKey = canonicalizeTeamKey(ownTeam);
-  const oppKey = canonicalizeTeamKey(oppTeam);
-  return Boolean(oppKey && evKey === oppKey && evKey !== ownKey);
+  return Boolean(evKey && evKey !== "UNKNOWN" && evKey === oppKey);
 }
 
 function isMatchUpcoming(match?: Match | null): boolean {
@@ -332,10 +327,23 @@ export function resolvePlayerMatchStatus(params: {
       subOutMinute === undefined ? safeMin : Math.max(subOutMinute, safeMin);
   };
 
+  const ownTeamKey =
+    match && teamSide
+      ? canonicalizeTeamKey(
+          teamSide === "HOME" ? match.homeTeam : match.awayTeam
+        )
+      : "";
+  const oppTeamKey =
+    match && teamSide
+      ? canonicalizeTeamKey(
+          teamSide === "HOME" ? match.awayTeam : match.homeTeam
+        )
+      : "";
+
   // 1) Match-level events (live API, fixture replay, curated match events)
   for (const ev of matchEvents) {
     if (!isValidEventMinute(ev.minute)) continue;
-    if (isEventForOppositeTeam(ev.teamName, match, teamSide)) continue;
+    if (isEventForOppositeTeam(ev.teamName, ownTeamKey, oppTeamKey)) continue;
     const minute = Math.max(1, Math.min(95, Math.round(ev.minute)));
     const isRealCardOrSub = allowCardAndSubEvents && isVerifiedRealEvent(ev);
 
@@ -608,8 +616,5 @@ export function applyLineupEntryMeta(
   };
 }
 
-export {
-  PINNED_TODAY_FIXTURE_IDS,
-  mergePinnedFixturesForToday,
-} from "./matchSync.ts";
+export { mergePinnedFixturesForToday } from "./matchSync.ts";
 
