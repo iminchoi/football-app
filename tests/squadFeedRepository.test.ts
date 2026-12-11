@@ -234,13 +234,13 @@ test("1. Server squad publish strictly rejects <11, >11, duplicate players, unow
   }
 });
 
-test("2. Dynamic sale badges accurately reflect HOLDING, PARTIAL_SOLD, and FULL_SOLD as author holdings change", async () => {
+test("2. Dynamic sale badges accurately reflect HOLDING, PARTIAL_SOLD, and FULLY_SOLD as author holdings change", async () => {
   cleanupFiles();
   try {
     assert.equal(evaluateSlotSaleStatus(5, 5).saleStatus, "HOLDING");
     assert.equal(evaluateSlotSaleStatus(5, 7).saleStatus, "HOLDING");
     assert.equal(evaluateSlotSaleStatus(5, 3).saleStatus, "PARTIAL_SOLD");
-    assert.equal(evaluateSlotSaleStatus(5, 0).saleStatus, "FULL_SOLD");
+    assert.equal(evaluateSlotSaleStatus(5, 0).saleStatus, "FULLY_SOLD");
 
     const ledgerRepo = new FileLedgerRepository({
       ledgerFilePath: TEST_LEDGER_FILE,
@@ -319,10 +319,10 @@ test("2. Dynamic sale badges accurately reflect HOLDING, PARTIAL_SOLD, and FULL_
     const riceSlot = afterRiceSold.slots.find((s) => s.playerId === "p-mf-1");
     assert.equal(riceSlot?.snapshotQuantity, 4);
     assert.equal(riceSlot?.currentQuantity, 0);
-    assert.equal(riceSlot?.saleStatus, "FULL_SOLD");
+    assert.equal(riceSlot?.saleStatus, "FULLY_SOLD");
     assert.equal(riceSlot?.saleLabel, "전량 매도");
 
-    // 3) Full sell ALL remaining 10 players -> entire squad becomes FULL_SOLD
+    // 3) Full sell ALL remaining 10 players -> entire squad becomes FULLY_SOLD
     for (let i = 0; i < 11; i += 1) {
       const spec = ROSTER_12[i];
       const portfolio = await ledgerRepo.getPortfolio("badge-author");
@@ -343,11 +343,11 @@ test("2. Dynamic sale badges accurately reflect HOLDING, PARTIAL_SOLD, and FULL_
 
     const afterAllSold = await squadRepo.getPostById(postId);
     assert.ok(afterAllSold);
-    assert.equal(afterAllSold.saleSummary.status, "FULL_SOLD");
+    assert.equal(afterAllSold.saleSummary.status, "FULLY_SOLD");
     assert.equal(afterAllSold.saleSummary.label, "전량 매도");
     assert.equal(afterAllSold.saleSummary.fullSoldCount, 11);
     assert.equal(afterAllSold.saleSummary.holdingCount, 0);
-    assert.ok(afterAllSold.slots.every((s) => s.saleStatus === "FULL_SOLD"));
+    assert.ok(afterAllSold.slots.every((s) => s.saleStatus === "FULLY_SOLD"));
   } finally {
     cleanupFiles();
   }
@@ -797,7 +797,7 @@ test("5. PostgresSquadFeedRepository validates holdings inside db.transaction, r
   assert.equal(state.posts.length, 1);
   assert.equal(state.slots.length, 11);
 
-  // 3) Mutate holdings in DB (Saka 5 -> 2 PARTIAL_SOLD, Rice 4 -> 0 FULL_SOLD) -> listPosts reflects live badges
+  // 3) Mutate holdings in DB (Saka 5 -> 2 PARTIAL_SOLD, Rice 4 -> 0 FULLY_SOLD) -> listPosts reflects live badges
   state.holdings = state.holdings
     .map((h) => (h.playerId === "p-fw-1" ? { ...h, quantity: 2 } : h))
     .filter((h) => h.playerId !== "p-mf-1");
@@ -813,7 +813,7 @@ test("5. PostgresSquadFeedRepository validates holdings inside db.transaction, r
   );
   assert.equal(
     listed[0].slots.find((s) => s.playerId === "p-mf-1")?.saleStatus,
-    "FULL_SOLD"
+    "FULLY_SOLD"
   );
 
   // 4) Non-author delete rolls back with FORBIDDEN; author delete commits and cascades slots

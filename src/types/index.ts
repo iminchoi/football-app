@@ -416,7 +416,7 @@ export interface SquadFeedPlayerSnapshot {
   slotIndex?: number;
   slotLabel?: string;
   currentQuantity?: number;
-  saleStatus?: "HOLDING" | "PARTIAL_SOLD" | "FULL_SOLD";
+  saleStatus?: SquadSaleBadgeStatus;
 }
 
 export interface SquadFeedComment {

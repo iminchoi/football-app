@@ -18,6 +18,7 @@ import {
   EventSentiment,
   SquadFeedComment,
   SquadFeedPost,
+  SquadSaleBadgeStatus,
   buildActiveMatchContext,
   getPositionLine,
   normalizeDetailedPosition,
@@ -230,7 +231,7 @@ interface ServerSquadSlotPayload {
   snapshotPrice: number;
   avgBuyPrice: number;
   currentQuantity: number;
-  saleStatus: "HOLDING" | "PARTIAL_SOLD" | "FULL_SOLD";
+  saleStatus: SquadSaleBadgeStatus;
 }
 
 interface ServerSquadPostPayload {

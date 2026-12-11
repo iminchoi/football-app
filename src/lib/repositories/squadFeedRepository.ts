@@ -8,6 +8,7 @@ import {
   type Holding,
   type Position,
   type SquadFeedComment,
+  type SquadSaleBadgeStatus,
 } from "../../types/index.ts";
 import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import {
@@ -32,7 +33,7 @@ import {
   type LedgerRepository,
 } from "./ledgerRepository.ts";
 
-export type ServerSaleBadgeStatus = "HOLDING" | "PARTIAL_SOLD" | "FULL_SOLD";
+export type ServerSaleBadgeStatus = SquadSaleBadgeStatus;
 
 export interface ServerSquadSlotRecord {
   slotIndex: number;
@@ -231,7 +232,7 @@ interface StoredPostBase {
 /**
  * Evaluate dynamic sale badge status for a single slot comparing the author's live holdings
  * against the immutable `snapshotQuantity` fixed at squad publish time:
- * - `currentQuantity === 0` -> `FULL_SOLD` ('전량 매도')
+ * - `currentQuantity === 0` -> `FULLY_SOLD` ('전량 매도')
  * - `0 < currentQuantity < snapshotQuantity` -> `PARTIAL_SOLD` ('일부 매도')
  * - `currentQuantity >= snapshotQuantity` -> `HOLDING` ('보유 중')
  */
@@ -252,7 +253,7 @@ export function evaluateSlotSaleStatus(
     return {
       currentQuantity: 0,
       soldQuantity: safeSnapshot,
-      saleStatus: "FULL_SOLD",
+      saleStatus: "FULLY_SOLD",
       saleLabel: "전량 매도",
     };
   }
@@ -290,7 +291,7 @@ export function enrichPostWithLiveSaleBadges(
     const liveQty = authorHoldings[slot.playerId]?.quantity ?? 0;
     const evalRes = evaluateSlotSaleStatus(slot.snapshotQuantity, liveQty);
 
-    if (evalRes.saleStatus === "FULL_SOLD") fullSoldCount += 1;
+    if (evalRes.saleStatus === "FULLY_SOLD") fullSoldCount += 1;
     else if (evalRes.saleStatus === "PARTIAL_SOLD") partialSoldCount += 1;
     else holdingCount += 1;
 
@@ -315,12 +316,12 @@ export function enrichPostWithLiveSaleBadges(
   const total = enrichedSlots.length;
   const summaryStatus: ServerSaleBadgeStatus =
     total > 0 && fullSoldCount === total
-      ? "FULL_SOLD"
+      ? "FULLY_SOLD"
       : fullSoldCount > 0 || partialSoldCount > 0
       ? "PARTIAL_SOLD"
       : "HOLDING";
   const summaryLabel =
-    summaryStatus === "FULL_SOLD"
+    summaryStatus === "FULLY_SOLD"
       ? "전량 매도"
       : summaryStatus === "PARTIAL_SOLD"
       ? "일부 매도"
