@@ -1,15 +1,15 @@
 ## Current State
 - PitchTrade engine v2.5 frozen (`v2.5-engine-freeze`); Supabase PostgreSQL + Drizzle ORM (7 tables) and Supabase Auth SSR session enforcement remain intact.
-- Implemented P1 server-side authoritative order price/status verification (`POST /api/orders`) and zero-dependency runtime input schema validation across all API routes (`orders`, `portfolio`, `squad-feed`, `squad-feed/[postId]`, `comments`, `matches`).
-- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (107/107).
+- Resolved all 9 P1 QA findings (2 Critical, 4 Major, 3 Minor): stripped client `nowMs` from HTTP schemas, enforced player-match ownership & authoritative Branch B pricing, supported deterministic `pitch-*` and multi-match dual-eligibility players, stamped persistent `detectedAt` in `ApiFootballProvider`, enforced 401 auth before query/JSON parsing, shared memory `FixtureCacheRepository` via `globalThis` + `listRecentCachedMatches`, synced client quote on `409 PRICE_MISMATCH`, and unified `clampMatchEventMinute(1..95)`.
+- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (108/108).
 
 ## Recent Changes
-- `src/lib/validation/apiSchemas.ts`: Added strict runtime schema validators for query params, path IDs, and JSON bodies across all API routes (returning `400 INVALID_INPUT` + `fieldErrors` while preserving `401`/`403` auth precedence).
-- `src/lib/orders/orderPriceVerifier.ts`: Added server-side authoritative quote/status verifier backed by `FixtureCacheRepository` and static match/player catalogs (blocks tampered prices with `409 PRICE_MISMATCH`, blocks FT spoofing and recent-goal circuit breakers with `422 ORDER_GATE_REJECTED`, rejects unknown players with `422 PLAYER_NOT_FOUND`).
-- `src/lib/auth/apiAuthService.ts`, `src/app/api/{orders,portfolio,matches,squad-feed}/**`, `src/types/index.ts`, `tests/apiValidationAndPriceVerification.test.ts`: Wired schema validation and production order price verification across all routes and added unit tests.
+- `src/lib/validation/apiSchemas.ts`, `src/lib/auth/apiAuthService.ts`, `src/app/api/{orders,portfolio,squad-feed}/**`: Removed `nowMs` from HTTP body schemas (kept as internal test-only handler parameter) and moved `401 AUTH_REQUIRED` checks ahead of GET query validation and POST `request.json()`/`!isObject` parsing.
+- `src/lib/orders/orderPriceVerifier.ts`, `src/lib/providers/ApiFootballProvider.ts`, `src/lib/repositories/fixtureCacheRepository.ts`, `src/lib/priceEngine.ts`, `src/store/useTradeStore.ts`: Verified player belongs to `matchContext.matchId`, enforced server authoritative price + 2% slippage on simulated matches, added `buildTeamLineupForMatch` (`pitch-*`) & static dual-match seed event parity, stamped persistent `detectedAt` on live `GOAL`/`RED_CARD`/`PENALTY` events, bound fallback memory cache to `globalThis` with recent-match scan, synced client `currentPrice` on `409 PRICE_MISMATCH`, and unified `clampMatchEventMinute`.
+- `tests/apiValidationAndPriceVerification.test.ts`, `tests/authAuthorization.test.ts`: Added regression coverage for all 9 QA scenarios including `ApiFootballProvider -> FixtureCacheRepository -> OrderPriceVerifier` circuit breaker integration.
 
 ## Known Issues & Next Steps
-- Verify unified light UI and real order submission flows in a live browser session.
+- Verify unified light UI and live order submission flows in a browser session.
 - Split `src/store/useTradeStore.ts` (~4,100 lines) into domain slices (auth, market, portfolio, squad).
 
 ## Known Engine Limitations

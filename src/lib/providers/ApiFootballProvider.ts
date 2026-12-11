@@ -1013,6 +1013,47 @@ export function normalizeApiFootballFixture(
  * Real-data provider backed by API-Football v3 (`v3.football.api-sports.io`) with
  * differential server-side memory caching, 8s timeout, and stale-snapshot / fallback protection.
  */
+const MAJOR_CIRCUIT_BREAKER_EVENT_TYPES = new Set<string>([
+  "GOAL",
+  "RED_CARD",
+  "PENALTY",
+]);
+
+function stampDetectedAtOnMatchEvents(
+  nextMatch: Match,
+  prevMatch: Match | null | undefined,
+  nowMs: number
+): Match {
+  if (!Array.isArray(nextMatch.events) || nextMatch.events.length === 0) {
+    return nextMatch;
+  }
+
+  const prevDetectedById = new Map<string, number>();
+  for (const prevEv of prevMatch?.events ?? []) {
+    const ts = prevEv.detectedAt ?? prevEv.triggeredAt;
+    if (typeof ts === "number" && Number.isFinite(ts) && ts > 0) {
+      prevDetectedById.set(prevEv.id, ts);
+    }
+  }
+
+  const isLiveMatch = nextMatch.status === "LIVE";
+  let changed = false;
+  const stampedEvents = nextMatch.events.map((ev) => {
+    if (!MAJOR_CIRCUIT_BREAKER_EVENT_TYPES.has(ev.type)) return ev;
+    const existingTs = ev.detectedAt ?? ev.triggeredAt ?? prevDetectedById.get(ev.id);
+    if (existingTs !== undefined) {
+      if (ev.detectedAt === existingTs) return ev;
+      changed = true;
+      return { ...ev, detectedAt: existingTs };
+    }
+    if (!isLiveMatch) return ev;
+    changed = true;
+    return { ...ev, detectedAt: nowMs };
+  });
+
+  return changed ? { ...nextMatch, events: stampedEvents } : nextMatch;
+}
+
 export class ApiFootballProvider implements MatchDataProvider {
   readonly name = "ApiFootballProvider";
   readonly mode = "DEEP_DATA" as const;
@@ -1255,12 +1296,20 @@ export class ApiFootballProvider implements MatchDataProvider {
       });
     }
 
-    const normalized = normalizeApiFootballFixture({
+    const rawNormalized = normalizeApiFootballFixture({
       ...item,
       ...(lineups.length > 0 ? { lineups } : {}),
       ...(events && events.length > 0 ? { events } : {}),
       ...(players && players.length > 0 ? { players } : {}),
     });
+
+    const prevCachedMatch =
+      ApiFootballProvider.fixtureDetailCache.get(fId)?.value ?? null;
+    const normalized = stampDetectedAtOnMatchEvents(
+      rawNormalized,
+      prevCachedMatch,
+      now
+    );
 
     const detailTtl =
       status === "LIVE"
@@ -1292,15 +1341,21 @@ export class ApiFootballProvider implements MatchDataProvider {
     now: number,
     patchDateLists = false
   ): Promise<void> {
+    const prevDb = await this.cacheRepo.getStaleFixtureDetail(fixtureId);
+    const stamped = stampDetectedAtOnMatchEvents(
+      normalized,
+      prevDb?.match ?? null,
+      now
+    );
     await this.cacheRepo.setFixtureDetail({
       fixtureId,
-      match: normalized,
-      status: deriveSingleFixtureStatus(normalized),
+      match: stamped,
+      status: deriveSingleFixtureStatus(stamped),
       fetchedAtMs: now,
-      ttlMs: this.getFixtureDetailDbTtlMs(normalized.status),
+      ttlMs: this.getFixtureDetailDbTtlMs(stamped.status),
     });
     if (patchDateLists) {
-      await this.cacheRepo.patchFixtureInCachedDates(normalized);
+      await this.cacheRepo.patchFixtureInCachedDates(stamped);
     }
   }
 
@@ -1764,12 +1819,21 @@ export class ApiFootballProvider implements MatchDataProvider {
           }
         }
 
-        const normalizedMatch = normalizeApiFootballFixture({
+        const rawNormalizedMatch = normalizeApiFootballFixture({
           ...item,
           ...(lineups && lineups.length > 0 ? { lineups } : {}),
           ...(events && events.length > 0 ? { events } : {}),
           ...(players && players.length > 0 ? { players } : {}),
         });
+        const prevFixtureSnap =
+          (fId ? ApiFootballProvider.fixtureDetailCache.get(fId)?.value : undefined) ??
+          cached?.value.find((m) => m.id === rawNormalizedMatch.id) ??
+          null;
+        const normalizedMatch = stampDetectedAtOnMatchEvents(
+          rawNormalizedMatch,
+          prevFixtureSnap,
+          now
+        );
 
         if (fId && hadInlineDetail && !fetchedDetailsMap.has(fId)) {
           inlinePersistTasks.push(

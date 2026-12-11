@@ -37,22 +37,33 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json(
-      {
-        success: false,
-        code: "INVALID_INPUT",
-        message: "유효하지 않은 JSON 요청 본문입니다.",
-      },
-      { status: 400 }
-    );
-  }
-
   try {
     const auth = await getAuthRequestContext();
+    if (auth.authConfigured && !auth.sessionUser) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "AUTH_REQUIRED",
+          message: "로그인이 필요한 서비스입니다.",
+        },
+        { status: 401 }
+      );
+    }
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "INVALID_INPUT",
+          message: "유효하지 않은 JSON 요청 본문입니다.",
+        },
+        { status: 400 }
+      );
+    }
+
     const repo = getDefaultLedgerRepository();
 
     const result = await handlePortfolioPost({

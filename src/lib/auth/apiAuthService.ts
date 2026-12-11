@@ -137,6 +137,22 @@ function toAuthErrorResponse(
   };
 }
 
+function requireConfiguredSession(
+  auth: AuthRequestContext
+): ApiServiceResponse | null {
+  if (auth.authConfigured && !auth.sessionUser) {
+    return {
+      status: 401,
+      body: {
+        success: false,
+        code: "AUTH_REQUIRED",
+        message: "로그인이 필요한 서비스입니다.",
+      },
+    };
+  }
+  return null;
+}
+
 function toValidationErrorResponse(error: {
   code: "INVALID_INPUT";
   message: string;
@@ -171,6 +187,9 @@ export async function handlePortfolioGet(params: {
   requestedEmail?: string;
   limit?: number | string | null;
 }): Promise<ApiServiceResponse> {
+  const unauth = requireConfiguredSession(params.auth);
+  if (unauth) return unauth;
+
   const parsedQuery = parsePortfolioGetQuery({
     userId: params.requestedUserId,
     nickname: params.requestedNickname,
@@ -234,6 +253,9 @@ export async function handlePortfolioPost(params: {
   amount?: number;
   nodeEnv?: string;
 }): Promise<ApiServiceResponse> {
+  const unauth = requireConfiguredSession(params.auth);
+  if (unauth) return unauth;
+
   const rawBody: unknown =
     params.body !== undefined
       ? params.body
@@ -363,6 +385,9 @@ export async function handleOrdersGet(params: {
   requestedUserId?: string;
   limit?: number | string | null;
 }): Promise<ApiServiceResponse> {
+  const unauth = requireConfiguredSession(params.auth);
+  if (unauth) return unauth;
+
   const parsedQuery = parseOrdersGetQuery({
     userId: params.requestedUserId,
     limit: params.limit,
@@ -407,7 +432,12 @@ export async function handleOrdersPost(params: {
   repo: LedgerRepository;
   body: unknown;
   priceVerifier?: OrderPriceVerifier;
+  /** Internal clock override for deterministic unit tests; never wired from HTTP requests. */
+  nowMs?: number;
 }): Promise<ApiServiceResponse> {
+  const unauth = requireConfiguredSession(params.auth);
+  if (unauth) return unauth;
+
   const hints = extractActorHintsFromBody(params.body, "userId");
   if (!hints.isObject) {
     return toValidationErrorResponse({
@@ -437,6 +467,7 @@ export async function handleOrdersPost(params: {
     return toValidationErrorResponse(parsedBody);
   }
 
+  const serverNowMs = params.nowMs ?? Date.now();
   let effectiveMatchStatus = parsedBody.data.matchStatus;
   let effectiveBasePrice = parsedBody.data.basePrice;
   let effectiveCurrentPrice = parsedBody.data.currentPrice;
@@ -453,7 +484,7 @@ export async function handleOrdersPost(params: {
       currentPrice: parsedBody.data.currentPrice,
       lastMajorEventAt: parsedBody.data.lastMajorEventAt,
       matchContext: parsedBody.data.matchContext,
-      nowMs: parsedBody.data.nowMs,
+      nowMs: serverNowMs,
     });
 
     if (!verification.ok) {
@@ -493,7 +524,7 @@ export async function handleOrdersPost(params: {
     currentPrice: effectiveCurrentPrice,
     lastMajorEventAt: effectiveLastMajorEventAt,
     matchContext: parsedBody.data.matchContext,
-    nowMs: parsedBody.data.nowMs,
+    nowMs: serverNowMs,
   });
 
   if (!result.success) {
@@ -533,7 +564,12 @@ export async function handleSquadPostCreate(params: {
   auth: AuthRequestContext;
   repo: SquadFeedRepository;
   body: unknown;
+  /** Internal clock override for deterministic unit tests; never wired from HTTP requests. */
+  nowMs?: number;
 }): Promise<ApiServiceResponse> {
+  const unauth = requireConfiguredSession(params.auth);
+  if (unauth) return unauth;
+
   const hints = extractActorHintsFromBody(params.body, "authorId");
   if (!hints.isObject) {
     return toValidationErrorResponse({
@@ -568,7 +604,7 @@ export async function handleSquadPostCreate(params: {
     description: parsedBody.data.description,
     formation: parsedBody.data.formation,
     slots: parsedBody.data.slots,
-    nowMs: parsedBody.data.nowMs,
+    nowMs: params.nowMs ?? Date.now(),
   });
 
   if (!result.success) {
@@ -647,7 +683,12 @@ export async function handleSquadCommentCreate(params: {
   repo: SquadFeedRepository;
   postId: string;
   body: unknown;
+  /** Internal clock override for deterministic unit tests; never wired from HTTP requests. */
+  nowMs?: number;
 }): Promise<ApiServiceResponse> {
+  const unauth = requireConfiguredSession(params.auth);
+  if (unauth) return unauth;
+
   const hints = extractActorHintsFromBody(params.body, "authorId");
   if (!hints.isObject) {
     return toValidationErrorResponse({
@@ -685,7 +726,7 @@ export async function handleSquadCommentCreate(params: {
     authorId: resolved.actor.id,
     authorName: resolved.actor.nickname ?? resolved.actor.id,
     content: parsedBody.data.content,
-    nowMs: parsedBody.data.nowMs,
+    nowMs: params.nowMs ?? Date.now(),
   });
 
   if (!result.success) {

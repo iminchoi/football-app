@@ -238,6 +238,7 @@ test("2. Portfolio & Orders APIs enforce authenticated session user, initialize 
     const buyA = await handleOrdersPost({
       auth: { authConfigured: true, sessionUser: USER_A },
       repo: ledgerRepo,
+      nowMs: 1_770_000_001_000,
       body: {
         side: "BUY",
         playerId: "p-fw-1",
@@ -246,7 +247,6 @@ test("2. Portfolio & Orders APIs enforce authenticated session user, initialize 
         matchStatus: "LIVE",
         basePrice: 10_000,
         currentPrice: 10_000,
-        nowMs: 1_770_000_001_000,
       },
     });
     assert.equal(buyA.status, 200);
@@ -316,6 +316,7 @@ test("3. Squad Feed & Comment APIs block unauthenticated writes, prevent author 
       const buy = await handleOrdersPost({
         auth: { authConfigured: true, sessionUser: USER_A },
         repo: ledgerRepo,
+        nowMs: 1_770_000_100_000 + i * 100,
         body: {
           side: "BUY",
           playerId: p.playerId,
@@ -324,7 +325,6 @@ test("3. Squad Feed & Comment APIs block unauthenticated writes, prevent author 
           matchStatus: "LIVE",
           basePrice: p.price,
           currentPrice: p.price,
-          nowMs: 1_770_000_100_000 + i * 100,
         },
       });
       assert.equal(buy.status, 200);
@@ -362,11 +362,11 @@ test("3. Squad Feed & Comment APIs block unauthenticated writes, prevent author 
     const created = await handleSquadPostCreate({
       auth: { authConfigured: true, sessionUser: USER_A },
       repo: squadRepo,
+      nowMs: 1_770_000_200_000,
       body: {
         title: "앨리스 실보유 베스트 11",
         formation: "4-3-3",
         slots,
-        nowMs: 1_770_000_200_000,
       },
     });
     assert.equal(created.status, 201);
@@ -402,7 +402,8 @@ test("3. Squad Feed & Comment APIs block unauthenticated writes, prevent author 
       auth: { authConfigured: true, sessionUser: USER_B },
       repo: squadRepo,
       postId,
-      body: { content: "좋은 스쿼드 구성이네요!", nowMs: 1_770_000_210_000 },
+      nowMs: 1_770_000_210_000,
+      body: { content: "좋은 스쿼드 구성이네요!" },
     });
     assert.equal(commentB.status, 201);
     const commentId1 = (commentB.body.comment as { id: string }).id;
@@ -428,7 +429,8 @@ test("3. Squad Feed & Comment APIs block unauthenticated writes, prevent author 
       auth: { authConfigured: true, sessionUser: USER_B },
       repo: squadRepo,
       postId,
-      body: { content: "작성자 정리 테스트 댓글", nowMs: 1_770_000_220_000 },
+      nowMs: 1_770_000_220_000,
+      body: { content: "작성자 정리 테스트 댓글" },
     });
     assert.equal(commentB2.status, 201);
     const commentId2 = (commentB2.body.comment as { id: string }).id;
@@ -486,6 +488,7 @@ test("4. Unconfigured Supabase Auth safely preserves local/offline fallback comp
       const res = await handleOrdersPost({
         auth: { authConfigured: false, sessionUser: null },
         repo: ledgerRepo,
+        nowMs: 1_770_000_300_000 + i * 100,
         body: {
           userId: "demo-alice",
           side: "BUY",
@@ -495,7 +498,6 @@ test("4. Unconfigured Supabase Auth safely preserves local/offline fallback comp
           matchStatus: "LIVE",
           basePrice: p.price,
           currentPrice: p.price,
-          nowMs: 1_770_000_300_000 + i * 100,
         },
       });
       assert.equal(res.status, 200);
@@ -505,13 +507,13 @@ test("4. Unconfigured Supabase Auth safely preserves local/offline fallback comp
     const postRes = await handleSquadPostCreate({
       auth: { authConfigured: false, sessionUser: null },
       repo: squadRepo,
+      nowMs: 1_770_000_400_000,
       body: {
         authorId: "demo-alice",
         authorName: "데모앨리스",
         title: "폴백 모드 스쿼드",
         formation: "4-3-3",
         slots: buildDraftSlots(),
-        nowMs: 1_770_000_400_000,
       },
     });
     assert.equal(postRes.status, 201);

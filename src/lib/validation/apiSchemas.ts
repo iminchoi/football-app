@@ -97,7 +97,6 @@ export interface ParsedOrdersPostBody {
   currentPrice: number;
   lastMajorEventAt?: number;
   matchContext?: ActiveMatchContext | null;
-  nowMs?: number;
 }
 
 export interface ParsedPortfolioGetQuery {
@@ -127,14 +126,12 @@ export interface ParsedSquadPostCreateBody {
   description?: string;
   formation?: string;
   slots: SquadSlotDraftInput[];
-  nowMs?: number;
 }
 
 export interface ParsedSquadCommentCreateBody {
   authorId?: string;
   authorName?: string;
   content: string;
-  nowMs?: number;
 }
 
 export interface ParsedMatchesGetQuery {
@@ -501,7 +498,6 @@ export function parseOrdersPostBody(
     "lastMajorEventAt",
     fieldErrors
   );
-  const nowMs = readOptionalFiniteTimestamp(raw.nowMs, "nowMs", fieldErrors);
   const matchContext = parseMatchContext(raw.matchContext, fieldErrors);
 
   if (Object.keys(fieldErrors).length > 0) {
@@ -527,7 +523,6 @@ export function parseOrdersPostBody(
       currentPrice: currentPriceRaw as number,
       lastMajorEventAt,
       matchContext,
-      nowMs,
     },
   };
 }
@@ -882,8 +877,6 @@ export function parseSquadPostCreateBody(
     }
   }
 
-  const nowMs = readOptionalFiniteTimestamp(raw.nowMs, "nowMs", fieldErrors);
-
   if (Object.keys(fieldErrors).length > 0) {
     return fail("스쿼드 발행 입력 형식이 올바르지 않습니다.", fieldErrors);
   }
@@ -897,7 +890,6 @@ export function parseSquadPostCreateBody(
       description,
       formation,
       slots,
-      nowMs,
     },
   };
 }
@@ -936,8 +928,6 @@ export function parseSquadCommentCreateBody(
     }
   }
 
-  const nowMs = readOptionalFiniteTimestamp(raw.nowMs, "nowMs", fieldErrors);
-
   if (Object.keys(fieldErrors).length > 0) {
     return fail("코멘트 입력 형식이 올바르지 않습니다.", fieldErrors);
   }
@@ -948,7 +938,6 @@ export function parseSquadCommentCreateBody(
       authorId,
       authorName,
       content,
-      nowMs,
     },
   };
 }

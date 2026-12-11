@@ -12,10 +12,16 @@ import {
   type TeamInfo,
 } from "../../types/index.ts";
 import { getTierConfig } from "../../utils/tier.ts";
+import { buildTeamLineupForMatch } from "../lineupBuilder.ts";
 import { doesIdentityMatchPlayer } from "../lineupStatus.ts";
-import { resolveMatchClock } from "../matchSync.ts";
+import {
+  canonicalizeTeamKey,
+  isApiBackedMatch,
+  resolveMatchClock,
+} from "../matchSync.ts";
 import { resolvePlayerQuote } from "../playerQuote.ts";
 import {
+  clampMatchEventMinute,
   derivePlayerMarketData,
   normalizeMatchEventType,
   normalizeMatchEvents,
@@ -24,7 +30,7 @@ import {
 import type { FixtureCacheRepository } from "../repositories/fixtureCacheRepository.ts";
 import { WEIGHTS } from "../weights.ts";
 
-/** Maximum allowed quote slippage vs server-computed price on deterministic matches. */
+/** Maximum allowed quote slippage vs server-computed price. */
 export const MAX_PRICE_SLIPPAGE_RATIO = 0.02;
 export const MAX_PRICE_SLIPPAGE_MIN_POINTS = 200;
 /** Tolerance for 10P rounding differences on pinned base prices. */
@@ -132,6 +138,57 @@ function clampToCap(price: number, basePrice: number): number {
   const minP = roundToTen(safeBase * (1 - WEIGHTS.CAP_LIMIT));
   const maxP = roundToTen(safeBase * (1 + WEIGHTS.CAP_LIMIT));
   return Math.max(minP, Math.min(maxP, roundToTen(price)));
+}
+
+function isInternationalMatch(match: Match): boolean {
+  if (match.isInternational) return true;
+  const lid = (match.leagueId || "").toLowerCase();
+  return (
+    lid === "amatch" ||
+    lid === "wc" ||
+    lid === "ec" ||
+    lid === "unl" ||
+    lid === "ca"
+  );
+}
+
+function doesStaticPlayerBelongToTeam(
+  player: Player,
+  team: TeamInfo,
+  isAMatch: boolean
+): boolean {
+  if (isAMatch) {
+    const nat = (player.nationalTeam || "").trim();
+    if (!nat) return false;
+    const natKey = canonicalizeTeamKey({ id: "", name: nat, shortName: "" });
+    const teamKey = canonicalizeTeamKey(team);
+    return (
+      (natKey !== "UNKNOWN" && natKey === teamKey) ||
+      nat.toLowerCase() === (team.name || "").trim().toLowerCase()
+    );
+  }
+  const pKey = canonicalizeTeamKey({
+    id: player.teamId,
+    name: player.teamName,
+    shortName: player.teamShort,
+  });
+  const tKey = canonicalizeTeamKey(team);
+  if (pKey !== "UNKNOWN" && tKey !== "UNKNOWN" && pKey === tKey) {
+    return true;
+  }
+  return (
+    player.teamId.toLowerCase() === team.id.toLowerCase() ||
+    player.teamShort.toLowerCase() === team.shortName.toLowerCase()
+  );
+}
+
+function doesStaticPlayerBelongToMatch(player: Player, match: Match): boolean {
+  if (player.matchId === match.id) return true;
+  const isAMatch = isInternationalMatch(match);
+  return (
+    doesStaticPlayerBelongToTeam(player, match.homeTeam, isAMatch) ||
+    doesStaticPlayerBelongToTeam(player, match.awayTeam, isAMatch)
+  );
 }
 
 /**
@@ -334,7 +391,7 @@ function deriveEventsFromServerMatch(params: {
 
     if (!matchesTarget) continue;
 
-    const minute = Math.max(1, Math.min(120, Math.round(ev.minute || 1)));
+    const minute = clampMatchEventMinute(ev.minute || 1);
     const normalizedType =
       ev.type === "YELLOW_CARD" || ev.type === "RED_CARD"
         ? ev.type
@@ -380,8 +437,10 @@ function mergeLastMajorEventAt(
   serverTs?: number,
   clientTs?: number
 ): number | undefined {
-  const s = typeof serverTs === "number" && Number.isFinite(serverTs) ? serverTs : 0;
-  const c = typeof clientTs === "number" && Number.isFinite(clientTs) ? clientTs : 0;
+  const s =
+    typeof serverTs === "number" && Number.isFinite(serverTs) ? serverTs : 0;
+  const c =
+    typeof clientTs === "number" && Number.isFinite(clientTs) ? clientTs : 0;
   const maxVal = Math.max(s, c);
   return maxVal > 0 ? maxVal : undefined;
 }
@@ -389,14 +448,65 @@ function mergeLastMajorEventAt(
 export function createOrderPriceVerifier(
   deps: OrderPriceVerifierDeps
 ): OrderPriceVerifier {
+  const staticPlayersList = [...deps.staticPlayers];
   const staticPlayerById = new Map<string, Player>();
-  for (const p of deps.staticPlayers) {
+  for (const p of staticPlayersList) {
     staticPlayerById.set(p.id, p);
   }
 
   const staticMatchById = new Map<string, Match>();
   for (const m of deps.staticMatches) {
     staticMatchById.set(m.id, m);
+  }
+
+  // Lazy per-match cache of deterministic `buildTeamLineupForMatch` rosters for static matches
+  const builtStaticRosterByMatchId = new Map<string, Map<string, Player>>();
+
+  function getBuiltRosterForStaticMatch(match: Match): Map<string, Player> {
+    const cached = builtStaticRosterByMatchId.get(match.id);
+    if (cached) return cached;
+
+    const map = new Map<string, Player>();
+    if (!isApiBackedMatch(match)) {
+      const home = buildTeamLineupForMatch(match, "HOME", staticPlayersList, {
+        isNationalTeamMatch: isInternationalMatch,
+        doesPlayerBelongToTeam: doesStaticPlayerBelongToTeam,
+      });
+      const away = buildTeamLineupForMatch(match, "AWAY", staticPlayersList, {
+        isNationalTeamMatch: isInternationalMatch,
+        doesPlayerBelongToTeam: doesStaticPlayerBelongToTeam,
+      });
+      for (const p of [
+        ...home.startingLineup,
+        ...home.benchLineup,
+        ...away.startingLineup,
+        ...away.benchLineup,
+      ]) {
+        if (!map.has(p.id)) {
+          map.set(p.id, p);
+        }
+      }
+    }
+    builtStaticRosterByMatchId.set(match.id, map);
+    return map;
+  }
+
+  function findSyntheticPitchPlayer(
+    match: Match | null,
+    playerId: string
+  ): { player: Player; match: Match } | null {
+    if (match && !isApiBackedMatch(match)) {
+      const found = getBuiltRosterForStaticMatch(match).get(playerId);
+      if (found) return { player: found, match };
+    }
+    if (playerId.startsWith("pitch-")) {
+      for (const m of deps.staticMatches) {
+        if (m === match) continue;
+        const found = getBuiltRosterForStaticMatch(m).get(playerId);
+        if (found) return { player: found, match: m };
+      }
+    }
+    return null;
   }
 
   const getKstToday = deps.resolveKstTodayStr ?? defaultKstTodayStr;
@@ -442,6 +552,22 @@ export function createOrderPriceVerifier(
       }
     }
 
+    // Fallback scan across all recently cached fixtures/dates (covers > ±1 day holdings)
+    if (cache.listRecentCachedMatches) {
+      const recentMatches = await cache.listRecentCachedMatches(100);
+      if (matchId) {
+        const byMatchId = recentMatches.find((m) => m.id === matchId);
+        if (byMatchId) return { match: byMatchId, fromCache: true };
+      }
+      if (playerId.startsWith("af-p-") || playerId.startsWith("api-p-")) {
+        for (const m of recentMatches) {
+          if (findPlayerInMatchRoster(m, playerId, undefined, undefined)) {
+            return { match: m, fromCache: true };
+          }
+        }
+      }
+    }
+
     return null;
   }
 
@@ -457,29 +583,75 @@ export function createOrderPriceVerifier(
 
       const staticPlayer = staticPlayerById.get(playerId);
 
-      // 1. Resolve authoritative match (cache first for API matches, then static catalog)
+      // 1. Resolve candidate match from requestedMatchId, verifying player ownership!
       let serverMatch: Match | null = null;
       let matchFromCache = false;
+      let rosterMatch: MatchedLineupEntry | null = null;
+      let syntheticPitchPlayer: Player | null = null;
 
       if (requestedMatchId) {
-        const staticByCtx = staticMatchById.get(requestedMatchId);
-        if (staticByCtx) {
-          serverMatch = staticByCtx;
-        } else {
+        let candidateMatch: Match | null =
+          staticMatchById.get(requestedMatchId) ?? null;
+        let candidateFromCache = false;
+
+        if (!candidateMatch) {
           const cached = await findMatchInFixtureCache(
             requestedMatchId,
             playerId,
             nowMs
           );
           if (cached) {
-            serverMatch = cached.match;
-            matchFromCache = true;
+            candidateMatch = cached.match;
+            candidateFromCache = true;
+          }
+        }
+
+        if (candidateMatch) {
+          const candidateRoster = findPlayerInMatchRoster(
+            candidateMatch,
+            playerId,
+            req.playerName,
+            staticPlayer
+          );
+          const candidatePitch =
+            !candidateRoster && !staticPlayer
+              ? findSyntheticPitchPlayer(candidateMatch, playerId)
+              : null;
+          const belongsToCandidate =
+            candidateRoster !== null ||
+            candidatePitch !== null ||
+            (Boolean(staticPlayer) &&
+              doesStaticPlayerBelongToMatch(staticPlayer!, candidateMatch));
+
+          if (belongsToCandidate) {
+            serverMatch = candidateMatch;
+            matchFromCache = candidateFromCache;
+            rosterMatch = candidateRoster;
+            syntheticPitchPlayer = candidatePitch?.player ?? null;
           }
         }
       }
 
+      // If requestedMatchId was missing or belonged to an unrelated match, fall back to player's own authoritative match
       if (!serverMatch && staticPlayer?.matchId) {
-        serverMatch = staticMatchById.get(staticPlayer.matchId) ?? null;
+        const ownStaticMatch = staticMatchById.get(staticPlayer.matchId) ?? null;
+        if (ownStaticMatch) {
+          serverMatch = ownStaticMatch;
+          rosterMatch = findPlayerInMatchRoster(
+            ownStaticMatch,
+            playerId,
+            req.playerName,
+            staticPlayer
+          );
+        }
+      }
+
+      if (!serverMatch && !staticPlayer && playerId.startsWith("pitch-")) {
+        const pitchLookup = findSyntheticPitchPlayer(null, playerId);
+        if (pitchLookup) {
+          serverMatch = pitchLookup.match;
+          syntheticPitchPlayer = pitchLookup.player;
+        }
       }
 
       if (
@@ -488,22 +660,22 @@ export function createOrderPriceVerifier(
       ) {
         const cached = await findMatchInFixtureCache(undefined, playerId, nowMs);
         if (cached) {
-          serverMatch = cached.match;
-          matchFromCache = true;
-        }
-      }
-
-      // 2. Resolve authoritative player & base price
-      const rosterMatch = serverMatch
-        ? findPlayerInMatchRoster(
-            serverMatch,
+          const cachedRoster = findPlayerInMatchRoster(
+            cached.match,
             playerId,
             req.playerName,
             staticPlayer
-          )
-        : null;
+          );
+          if (cachedRoster) {
+            serverMatch = cached.match;
+            matchFromCache = true;
+            rosterMatch = cachedRoster;
+          }
+        }
+      }
 
-      if (!staticPlayer && !rosterMatch) {
+      // 2. Reject unknown players not backed by server static catalog, cached fixture roster, or deterministic pitch lineup
+      if (!staticPlayer && !rosterMatch && !syntheticPitchPlayer) {
         return {
           ok: false,
           status: 422,
@@ -513,11 +685,12 @@ export function createOrderPriceVerifier(
         };
       }
 
-      const authoritativeBasePrice = staticPlayer
+      const resolvedPlayerForBase = staticPlayer ?? syntheticPitchPlayer;
+      const authoritativeBasePrice = resolvedPlayerForBase
         ? roundToTen(
-            staticPlayer.basePrice ??
-              staticPlayer.initialPrice ??
-              staticPlayer.currentPrice
+            resolvedPlayerForBase.basePrice ??
+              resolvedPlayerForBase.initialPrice ??
+              resolvedPlayerForBase.currentPrice
           )
         : computeAutoBasePrice(
             rosterMatch!.position,
@@ -587,6 +760,11 @@ export function createOrderPriceVerifier(
         };
       }
 
+      const allowedSlippage = Math.max(
+        MAX_PRICE_SLIPPAGE_MIN_POINTS,
+        roundToTen(authoritativeBasePrice * MAX_PRICE_SLIPPAGE_RATIO)
+      );
+
       // LIVE — Branch A: Deterministic event-backed match (API-Football cache or event-backed static match)
       const isDeterministicMatch =
         serverMatch !== null &&
@@ -594,15 +772,19 @@ export function createOrderPriceVerifier(
 
       if (isDeterministicMatch && serverMatch) {
         const playerPos: Position =
-          rosterMatch?.position ?? staticPlayer?.position ?? "CM";
+          rosterMatch?.position ??
+          resolvedPlayerForBase?.position ??
+          "CM";
         const playerName =
           rosterMatch?.entry.name ??
-          staticPlayer?.name ??
+          resolvedPlayerForBase?.name ??
           req.playerName ??
           playerId;
-        const isSameStaticMatch =
-          Boolean(staticPlayer) && staticPlayer!.matchId === serverMatch.id;
-        const seedEvents = isSameStaticMatch ? staticPlayer!.events ?? [] : [];
+
+        // Preserve canonical staticPlayer events on static multi-match fixtures (matches useTradeStore syncPlayersFromMatches);
+        // keep external API-Football fixtures strictly scoped to that fixture's own events.
+        const seedEvents =
+          !matchFromCache && staticPlayer ? staticPlayer.events ?? [] : [];
 
         const { events, lastMajorEventAt: serverMajorTs } =
           deriveEventsFromServerMatch({
@@ -614,7 +796,7 @@ export function createOrderPriceVerifier(
                 ? String(rosterMatch.entry.id)
                 : undefined,
             playerName,
-            englishName: staticPlayer?.englishName,
+            englishName: resolvedPlayerForBase?.englishName,
             position: playerPos,
             basePrice: authoritativeBasePrice,
             seedEvents,
@@ -626,17 +808,13 @@ export function createOrderPriceVerifier(
           openPrice: authoritativeBasePrice,
           basePrice: authoritativeBasePrice,
           events,
-          currentMinute: Math.min(95, Math.max(1, clock.minute || 45)),
+          currentMinute: clampMatchEventMinute(clock.minute || 45),
           matchStatus: "LIVE",
         });
 
         const authoritativeCurrentPrice = clampToCap(
           derived.currentPrice,
           authoritativeBasePrice
-        );
-        const allowedSlippage = Math.max(
-          MAX_PRICE_SLIPPAGE_MIN_POINTS,
-          roundToTen(authoritativeBasePrice * MAX_PRICE_SLIPPAGE_RATIO)
         );
 
         if (
@@ -666,25 +844,24 @@ export function createOrderPriceVerifier(
         };
       }
 
-      // LIVE — Branch B: Simulated demo match without explicit match.events
-      // Pin basePrice to authoritative server basePrice and bound currentPrice strictly within ±CAP_LIMIT.
-      const floorPrice = roundToTen(
-        authoritativeBasePrice * (1 - WEIGHTS.CAP_LIMIT)
-      );
-      const capPrice = roundToTen(
-        authoritativeBasePrice * (1 + WEIGHTS.CAP_LIMIT)
+      // LIVE — Branch B: Static match without explicit match.events (simulated demo match or synthetic pitch-* player)
+      // Enforce authoritative server quote + slippage guard and ALWAYS execute at server price (zero client-price arbitrage).
+      const authoritativeCurrentPrice = clampToCap(
+        resolvedPlayerForBase
+          ? resolvePlayerQuote(resolvedPlayerForBase, "LIVE").currentPrice
+          : authoritativeBasePrice,
+        authoritativeBasePrice
       );
 
-      if (clientCurrent < floorPrice || clientCurrent > capPrice) {
-        const authoritativeFallback = staticPlayer
-          ? resolvePlayerQuote(staticPlayer, "LIVE").currentPrice
-          : authoritativeBasePrice;
+      if (
+        Math.abs(clientCurrent - authoritativeCurrentPrice) > allowedSlippage
+      ) {
         return {
           ok: false,
           status: 409,
           code: "PRICE_MISMATCH",
-          executedPrice: authoritativeFallback,
-          message: `요청 시세(${clientCurrent.toLocaleString()}P)가 허용 가격 범위(${floorPrice.toLocaleString()}P ~ ${capPrice.toLocaleString()}P)를 벗어났습니다.`,
+          executedPrice: authoritativeCurrentPrice,
+          message: `요청 시세(${clientCurrent.toLocaleString()}P)가 서버 기준 시세(${authoritativeCurrentPrice.toLocaleString()}P)와 다릅니다. 최신 시세로 갱신 후 다시 주문해주세요.`,
         };
       }
 
@@ -692,7 +869,7 @@ export function createOrderPriceVerifier(
         ok: true,
         matchStatus: "LIVE",
         basePrice: authoritativeBasePrice,
-        currentPrice: clientCurrent,
+        currentPrice: authoritativeCurrentPrice,
         lastMajorEventAt: req.lastMajorEventAt,
         priceSource: "static_match_simulated_bounded",
       };

@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import type { Match } from "../../types/index.ts";
 import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import {
@@ -57,6 +57,7 @@ export interface FixtureCacheRepository {
     ttlMs: number | null;
   }): Promise<void>;
   patchFixtureInCachedDates(match: Match): Promise<void>;
+  listRecentCachedMatches?(limit?: number): Promise<Match[]>;
   clear?(): void;
 }
 
@@ -195,6 +196,32 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
         expiresAtMs: nextStatus === "FT" ? null : rec.expiresAtMs,
       });
     }
+  }
+
+  async listRecentCachedMatches(limit = 100): Promise<Match[]> {
+    const out: Match[] = [];
+    const seen = new Set<string>();
+    const detailRecs = Array.from(this.byFixture.values()).sort(
+      (a, b) => b.fetchedAtMs - a.fetchedAtMs
+    );
+    for (const rec of detailRecs) {
+      if (seen.has(rec.match.id)) continue;
+      seen.add(rec.match.id);
+      out.push(rec.match);
+      if (out.length >= limit) return out;
+    }
+    const dateRecs = Array.from(this.byDate.values()).sort(
+      (a, b) => b.fetchedAtMs - a.fetchedAtMs
+    );
+    for (const rec of dateRecs) {
+      for (const m of rec.matches) {
+        if (seen.has(m.id)) continue;
+        seen.add(m.id);
+        out.push(m);
+        if (out.length >= limit) return out;
+      }
+    }
+    return out;
   }
 
   clear(): void {
@@ -424,21 +451,66 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
       // Non-fatal
     }
   }
+  async listRecentCachedMatches(limit = 100): Promise<Match[]> {
+    try {
+      const rows = await this.db
+        .select()
+        .from(fixturesCache)
+        .orderBy(desc(fixturesCache.fetchedAt))
+        .limit(50);
+      const out: Match[] = [];
+      const seen = new Set<string>();
+      for (const row of rows) {
+        if (!row || !row.payload) continue;
+        if (Array.isArray(row.payload)) {
+          for (const item of row.payload as Match[]) {
+            if (!item?.id || seen.has(item.id)) continue;
+            seen.add(item.id);
+            out.push(item);
+            if (out.length >= limit) return out;
+          }
+        } else {
+          const item = row.payload as Match;
+          if (!item?.id || seen.has(item.id)) continue;
+          seen.add(item.id);
+          out.push(item);
+          if (out.length >= limit) return out;
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
 }
 
-const defaultMemoryRepo = new MemoryFixtureCacheRepository();
+const GLOBAL_MEMORY_FIXTURE_CACHE_SYMBOL = Symbol.for(
+  "pitchtrade.defaultMemoryFixtureCacheRepo"
+);
+
+function getGlobalDefaultMemoryRepo(): MemoryFixtureCacheRepository {
+  const g = globalThis as Record<
+    symbol,
+    MemoryFixtureCacheRepository | undefined
+  >;
+  if (!g[GLOBAL_MEMORY_FIXTURE_CACHE_SYMBOL]) {
+    g[GLOBAL_MEMORY_FIXTURE_CACHE_SYMBOL] = new MemoryFixtureCacheRepository();
+  }
+  return g[GLOBAL_MEMORY_FIXTURE_CACHE_SYMBOL]!;
+}
+
 const postgresRepoByDb = new WeakMap<PitchTradeDb, PostgresFixtureCacheRepository>();
 
 /**
  * Factory returning `PostgresFixtureCacheRepository` when `DATABASE_URL` is configured,
- * or safely falling back to `MemoryFixtureCacheRepository` when unset.
+ * or safely falling back to a process-shared `globalThis` `MemoryFixtureCacheRepository`.
  */
 export function getDefaultFixtureCacheRepository(
   rawUrl: string | undefined = process.env.DATABASE_URL
 ): FixtureCacheRepository {
   const db = getDb(rawUrl);
   if (!db) {
-    return defaultMemoryRepo;
+    return getGlobalDefaultMemoryRepo();
   }
   const cached = postgresRepoByDb.get(db);
   if (cached) return cached;
@@ -448,5 +520,5 @@ export function getDefaultFixtureCacheRepository(
 }
 
 export function clearDefaultFixtureCacheRepositoryForTesting(): void {
-  defaultMemoryRepo.clear();
+  getGlobalDefaultMemoryRepo().clear();
 }

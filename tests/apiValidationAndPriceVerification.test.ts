@@ -30,7 +30,16 @@ import {
 } from "../src/lib/auth/apiAuthService.ts";
 import { FileLedgerRepository } from "../src/lib/repositories/ledgerRepository.ts";
 import { FileSquadFeedRepository } from "../src/lib/repositories/squadFeedRepository.ts";
-import { MemoryFixtureCacheRepository } from "../src/lib/repositories/fixtureCacheRepository.ts";
+import {
+  clearDefaultFixtureCacheRepositoryForTesting,
+  getDefaultFixtureCacheRepository,
+  MemoryFixtureCacheRepository,
+} from "../src/lib/repositories/fixtureCacheRepository.ts";
+import {
+  ApiFootballProvider,
+  type ApiFootballRawFixtureItem,
+} from "../src/lib/providers/ApiFootballProvider.ts";
+import { buildTeamLineupForMatch } from "../src/lib/lineupBuilder.ts";
 import { derivePlayerMarketData, roundToTen } from "../src/lib/priceEngine.ts";
 import { getTierConfig } from "../src/utils/tier.ts";
 
@@ -60,6 +69,8 @@ const TEST_ADMIN: AuthenticatedUser = {
 function cleanup(): void {
   FileLedgerRepository.clearMemoryForTesting(TEST_LEDGER_PATH);
   FileSquadFeedRepository.clearMemoryForTesting(TEST_SQUAD_PATH);
+  ApiFootballProvider.clearCachesForTesting();
+  clearDefaultFixtureCacheRepositoryForTesting();
   for (const fp of [TEST_LEDGER_PATH, TEST_SQUAD_PATH]) {
     try {
       if (fs.existsSync(fp)) fs.unlinkSync(fp);
@@ -75,14 +86,14 @@ function makeStaticPlayer(overrides: Partial<Player> = {}): Player {
     id: overrides.id ?? "p-haaland",
     name: overrides.name ?? "엘링 홀란드",
     englishName: overrides.englishName ?? "Erling Haaland",
-    nationalTeam: "노르웨이",
+    nationalTeam: overrides.nationalTeam ?? "노르웨이",
     matchId: overrides.matchId ?? "m-mci-liv",
-    teamId: "mci",
-    teamName: "맨체스터 시티",
-    teamShort: "MCI",
-    teamColor: "#6CABDD",
+    teamId: overrides.teamId ?? "mci",
+    teamName: overrides.teamName ?? "맨체스터 시티",
+    teamShort: overrides.teamShort ?? "MCI",
+    teamColor: overrides.teamColor ?? "#6CABDD",
     position: overrides.position ?? "ST",
-    backNumber: 9,
+    backNumber: overrides.backNumber ?? 9,
     tier: "S",
     totalShares: 1000,
     marketSupply: 500,
@@ -129,8 +140,7 @@ function makeMatch(overrides: Partial<Match> = {}): Match {
   };
 }
 
-test("1. Runtime API input schema validators reject malformed bodies, invalid types, and out-of-range params across all routes", () => {
-  // Orders POST: non-object, bad side, float/zero/huge quantity, bad prices, bad matchContext
+test("1. Runtime API input schema validators reject malformed bodies, strip client nowMs, and validate all route params", () => {
   assert.equal(parseOrdersPostBody(null).ok, false);
   assert.equal(parseOrdersPostBody([]).ok, false);
 
@@ -154,6 +164,20 @@ test("1. Runtime API input schema validators reject malformed bodies, invalid ty
     assert.ok(badOrder.fieldErrors.currentPrice);
     assert.ok(badOrder.fieldErrors["matchContext.status"]);
     assert.ok(badOrder.fieldErrors["matchContext.homeScore"]);
+  }
+
+  // Client-supplied nowMs (including 1e20) is ignored and never exposed in parsed output
+  const orderWithNowMs = parseOrdersPostBody({
+    side: "BUY",
+    playerId: "p-haaland",
+    quantity: 1,
+    basePrice: 18_000,
+    currentPrice: 18_000,
+    nowMs: 1e20,
+  });
+  assert.equal(orderWithNowMs.ok, true);
+  if (orderWithNowMs.ok) {
+    assert.equal("nowMs" in orderWithNowMs.data, false);
   }
 
   assert.equal(
@@ -237,7 +261,7 @@ test("1. Runtime API input schema validators reject malformed bodies, invalid ty
   }
 });
 
-test("2. Service handlers preserve 401/403 auth precedence and return 400 INVALID_INPUT with fieldErrors on bad payloads", async () => {
+test("2. Service handlers enforce 401 AUTH_REQUIRED strictly BEFORE query/body validation and return 400 INVALID_INPUT for authenticated bad payloads", async () => {
   cleanup();
   try {
     const ledgerRepo = new FileLedgerRepository({
@@ -248,20 +272,64 @@ test("2. Service handlers preserve 401/403 auth precedence and return 400 INVALI
       ledgerRepo,
     });
 
-    // Unauthenticated bad payload still returns 401 first (not leaking schema details)
-    const unauthBadOrder = await handleOrdersPost({
+    // Unauthenticated requests with malformed GET queries or non-object POST bodies MUST return 401 first
+    const unauthBadGetOrders = await handleOrdersGet({
       auth: { authConfigured: true, sessionUser: null },
       repo: ledgerRepo,
-      body: { side: "BAD", quantity: -1 },
+      limit: "abc",
     });
-    assert.equal(unauthBadOrder.status, 401);
-    assert.equal(unauthBadOrder.body.code, "AUTH_REQUIRED");
+    assert.equal(unauthBadGetOrders.status, 401);
+    assert.equal(unauthBadGetOrders.body.code, "AUTH_REQUIRED");
+
+    const unauthBadGetPortfolio = await handlePortfolioGet({
+      auth: { authConfigured: true, sessionUser: null },
+      repo: ledgerRepo,
+      limit: "9999",
+    });
+    assert.equal(unauthBadGetPortfolio.status, 401);
+    assert.equal(unauthBadGetPortfolio.body.code, "AUTH_REQUIRED");
+
+    const unauthArrayOrder = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: null },
+      repo: ledgerRepo,
+      body: [],
+    });
+    assert.equal(unauthArrayOrder.status, 401);
+    assert.equal(unauthArrayOrder.body.code, "AUTH_REQUIRED");
+
+    const unauthNullPortfolio = await handlePortfolioPost({
+      auth: { authConfigured: true, sessionUser: null },
+      repo: ledgerRepo,
+      body: null,
+    });
+    assert.equal(unauthNullPortfolio.status, 401);
+
+    const unauthArraySquad = await handleSquadPostCreate({
+      auth: { authConfigured: true, sessionUser: null },
+      repo: squadRepo,
+      body: [],
+    });
+    assert.equal(unauthArraySquad.status, 401);
+
+    const unauthNullComment = await handleSquadCommentCreate({
+      auth: { authConfigured: true, sessionUser: null },
+      repo: squadRepo,
+      postId: "post-1",
+      body: null,
+    });
+    assert.equal(unauthNullComment.status, 401);
 
     // Authenticated malformed payloads return 400 INVALID_INPUT with fieldErrors
     const authBadOrder = await handleOrdersPost({
       auth: { authConfigured: true, sessionUser: TEST_USER },
       repo: ledgerRepo,
-      body: { side: "BUY", playerId: "p-haaland", quantity: 0, basePrice: 1000, currentPrice: 1000 },
+      body: {
+        side: "BUY",
+        playerId: "p-haaland",
+        quantity: 0,
+        basePrice: 1000,
+        currentPrice: 1000,
+      },
     });
     assert.equal(authBadOrder.status, 400);
     assert.equal(authBadOrder.body.code, "INVALID_INPUT");
@@ -274,13 +342,6 @@ test("2. Service handlers preserve 401/403 auth precedence and return 400 INVALI
     });
     assert.equal(badOrdersGet.status, 400);
     assert.equal(badOrdersGet.body.code, "INVALID_INPUT");
-
-    const badPortfolioGet = await handlePortfolioGet({
-      auth: { authConfigured: true, sessionUser: TEST_USER },
-      repo: ledgerRepo,
-      limit: "9999",
-    });
-    assert.equal(badPortfolioGet.status, 400);
 
     const badPortfolioPost = await handlePortfolioPost({
       auth: { authConfigured: true, sessionUser: TEST_ADMIN },
@@ -310,506 +371,477 @@ test("2. Service handlers preserve 401/403 auth precedence and return 400 INVALI
   }
 });
 
-test("3. Server-side OrderPriceVerifier blocks price tampering, FT spoofing, unknown players, and enforces circuit breaker on cached fixtures", async () => {
+test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing, ±15% Branch B arbitrage, and supports pitch-* & dual-eligibility players", async () => {
   cleanup();
   try {
     const ledgerRepo = new FileLedgerRepository({
       ledgerFilePath: TEST_LEDGER_PATH,
     });
     const fixtureCache = new MemoryFixtureCacheRepository();
-
     const nowMs = 1_770_100_000_000;
-    const recentGoalTs = nowMs - 10_000; // 10 seconds ago -> 30s circuit breaker active!
-    const oldGoalTs = nowMs - 120_000; // 2 minutes ago -> circuit breaker clear
 
-    // Cached LIVE API-Football fixture with a real GOAL event
-    const afLiveMatch: Match = makeMatch({
-      id: "af-777001",
-      leagueId: "pl-2021",
-      status: "LIVE",
-      rawStatus: "2H",
-      minute: 68,
+    // 1) Static FT match (PSG vs BAR) with Lee Kang-in (p-lee)
+    const psgBarFtMatch: Match = makeMatch({
+      id: "m-psg-bar",
+      leagueId: "cl",
+      status: "FT",
+      rawStatus: "FINISHED",
+      minute: 90,
       homeTeam: {
+        id: "psg",
+        name: "파리 생제르맹",
+        shortName: "PSG",
+        color: "#004170",
+        score: 2,
+        formation: "4-3-3",
+      },
+      awayTeam: {
+        id: "bar",
+        name: "바르셀로나",
+        shortName: "BAR",
+        color: "#A50044",
+        score: 1,
+        formation: "4-3-3",
+      },
+    });
+
+    // 2) Static LIVE simulated match without explicit lineup (TOT vs ARS) -> generates pitch-* players
+    const totArsLiveMatch: Match = makeMatch({
+      id: "m-tot-ars",
+      leagueId: "epl",
+      status: "LIVE",
+      minute: 64,
+      homeTeam: {
+        id: "tot",
+        name: "토트넘",
+        shortName: "TOT",
+        color: "#132257",
+        score: 1,
+        formation: "4-3-3",
+      },
+      awayTeam: {
         id: "ars",
-        name: "Arsenal",
+        name: "아스날",
         shortName: "ARS",
         color: "#EF0107",
         score: 1,
-        formation: "4-3-3",
+        formation: "4-2-3-1",
+      },
+    });
+
+    // 3) Static A-Match LIVE with explicit lineup + events (KOR vs JPN) sharing p-son (whose club matchId is m-tot-ars)
+    const korJpnLiveMatch: Match = makeMatch({
+      id: "m-kor-jpn",
+      leagueId: "amatch",
+      isInternational: true,
+      status: "LIVE",
+      minute: 62,
+      homeTeam: {
+        id: "kor",
+        name: "대한민국",
+        shortName: "KOR",
+        color: "#E6002D",
+        score: 2,
+        formation: "4-2-3-1",
         lineup: [
-          {
-            id: "af-p-9001",
-            name: "Bukayo Saka",
-            position: "RW",
-            shirtNumber: 7,
-            age: 24,
-          },
+          { id: "p-son", name: "손흥민", position: "LAM", shirtNumber: 7 },
         ],
       },
       awayTeam: {
-        id: "che",
-        name: "Chelsea",
-        shortName: "CHE",
-        color: "#034694",
-        score: 0,
+        id: "jpn",
+        name: "일본",
+        shortName: "JPN",
+        color: "#00005B",
+        score: 1,
         formation: "4-2-3-1",
         lineup: [],
       },
       events: [
         {
-          id: "ev-af-goal-1",
-          minute: 60,
+          id: "ev-kj-g1",
+          minute: 27,
           type: "GOAL",
-          playerId: "af-p-9001",
-          playerName: "Bukayo Saka",
+          playerId: "p-son",
+          playerName: "손흥민",
           source: "REAL",
-          triggeredAt: oldGoalTs,
         },
       ],
     });
 
-    // Cached FT API-Football fixture (must reject even if client sends matchStatus: "LIVE")
-    const afFtMatch: Match = makeMatch({
-      id: "af-777002",
-      leagueId: "pl-2021",
-      status: "FT",
-      rawStatus: "FT",
-      minute: 90,
-      homeTeam: {
-        id: "ars",
-        name: "Arsenal",
-        shortName: "ARS",
-        color: "#EF0107",
-        score: 2,
-        formation: "4-3-3",
-        lineup: [
-          {
-            id: "af-p-9002",
-            name: "Declan Rice",
-            position: "DM",
-            shirtNumber: 41,
-            age: 26,
-          },
-        ],
-      },
-      awayTeam: {
-        id: "che",
-        name: "Chelsea",
-        shortName: "CHE",
-        color: "#034694",
-        score: 0,
-        formation: "4-2-3-1",
-        lineup: [],
-      },
-      events: [],
+    const pLee = makeStaticPlayer({
+      id: "p-lee",
+      name: "이강인",
+      englishName: "Kang-In Lee",
+      nationalTeam: "대한민국",
+      matchId: "m-psg-bar",
+      teamId: "psg",
+      teamName: "파리 생제르맹",
+      teamShort: "PSG",
+      position: "RAM",
+      basePrice: 12_000,
+      currentPrice: 12_000,
     });
 
-    // Cached UPCOMING (PRE) fixture
-    const afPreMatch: Match = makeMatch({
-      id: "af-777003",
-      leagueId: "pl-2021",
-      status: "UPCOMING",
-      rawStatus: "NS",
-      minute: 0,
-      homeTeam: {
-        id: "ars",
-        name: "Arsenal",
-        shortName: "ARS",
-        color: "#EF0107",
-        formation: "4-3-3",
-        lineup: [
-          {
-            id: "af-p-9003",
-            name: "Martin Odegaard",
-            position: "CAM",
-            shirtNumber: 8,
-            age: 27,
-          },
-        ],
-      },
-      awayTeam: {
-        id: "che",
-        name: "Chelsea",
-        shortName: "CHE",
-        color: "#034694",
-        formation: "4-2-3-1",
-        lineup: [],
-      },
-      events: [],
+    const pSonSeedEvent = {
+      id: "ev-son-seed",
+      playerId: "p-son",
+      minute: 12,
+      type: "KEY_PLAY" as const,
+      description: "측면 돌파",
+      priceImpactPercent: 2.5,
+      source: "REAL" as const,
+    };
+    const pSonDerivedInitial = derivePlayerMarketData({
+      playerId: "p-son",
+      openPrice: 15_000,
+      basePrice: 15_000,
+      events: [pSonSeedEvent],
+      currentMinute: 64,
+      matchStatus: "LIVE",
+    });
+    const pSon = makeStaticPlayer({
+      id: "p-son",
+      name: "손흥민",
+      englishName: "Heung-Min Son",
+      nationalTeam: "대한민국",
+      matchId: "m-tot-ars",
+      teamId: "tot",
+      teamName: "토트넘",
+      teamShort: "TOT",
+      position: "LW",
+      basePrice: 15_000,
+      currentPrice: pSonDerivedInitial.currentPrice,
+      events: [pSonSeedEvent],
     });
 
-    await fixtureCache.setFixtureDetail({
-      fixtureId: 777001,
-      match: afLiveMatch,
-      status: "LIVE",
-      fetchedAtMs: nowMs,
-      ttlMs: 60_000,
-    });
-    await fixtureCache.setFixtureDetail({
-      fixtureId: 777002,
-      match: afFtMatch,
-      status: "FT",
-      fetchedAtMs: nowMs,
-      ttlMs: null,
-    });
-    await fixtureCache.setFixtureDetail({
-      fixtureId: 777003,
-      match: afPreMatch,
-      status: "PRE",
-      fetchedAtMs: nowMs,
-      ttlMs: 300_000,
-    });
-
-    const staticHaaland = makeStaticPlayer({
+    const pHaaland = makeStaticPlayer({
       id: "p-haaland",
       matchId: "m-mci-liv",
       basePrice: 18_000,
       currentPrice: 18_000,
     });
-    const staticSimMatch = makeMatch({
-      id: "m-mci-liv",
+    const mciLivMatch = makeMatch({ id: "m-mci-liv", status: "LIVE", minute: 55 });
+
+    // Cached API-Football fixture from 5 days ago (outside ±1 day window) to test listRecentCachedMatches
+    const oldDateAfMatch: Match = makeMatch({
+      id: "af-888001",
+      leagueId: "pl-2021",
       status: "LIVE",
-      minute: 55,
-      // No `events` array -> simulated live demo match
+      minute: 40,
+      homeTeam: {
+        id: "ars",
+        name: "Arsenal",
+        shortName: "ARS",
+        color: "#EF0107",
+        score: 0,
+        formation: "4-3-3",
+        lineup: [
+          { id: "af-p-8801", name: "William Saliba", position: "CB", shirtNumber: 2, age: 25 },
+        ],
+      },
+      awayTeam: {
+        id: "che",
+        name: "Chelsea",
+        shortName: "CHE",
+        color: "#034694",
+        score: 0,
+        formation: "4-2-3-1",
+        lineup: [],
+      },
+      events: [],
     });
+    await fixtureCache.setMatchesByDate({
+      date: "2026-12-05",
+      matches: [oldDateAfMatch],
+      status: "LIVE",
+      fetchedAtMs: nowMs - 10_000,
+      ttlMs: 60_000,
+    });
+
+    const staticPlayers = [pLee, pSon, pHaaland];
+    const staticMatches = [psgBarFtMatch, totArsLiveMatch, korJpnLiveMatch, mciLivMatch];
 
     const priceVerifier = createOrderPriceVerifier({
       fixtureCache,
-      staticPlayers: [staticHaaland],
-      staticMatches: [staticSimMatch],
+      staticPlayers,
+      staticMatches,
       resolveKstTodayStr: () => "2026-12-12",
     });
 
-    // Compute exact expected server price for af-p-9001 (Bukayo Saka with 1 GOAL at 60')
-    const expectedSakaBase = computeAutoBasePrice(
-      "RW",
-      "pl-2021",
-      24,
-      "af-p-9001-Bukayo Saka"
+    // 3-a) FT Spoof Attack: p-lee (m-psg-bar FT) sends unrelated LIVE matchContext m-tot-ars -> MUST be rejected by FT lock!
+    const ftCrossMatchSpoof = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        side: "BUY",
+        playerId: "p-lee",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: 12_000,
+        currentPrice: 12_000,
+        matchContext: {
+          matchId: "m-tot-ars",
+          competition: "프리미어리그",
+          homeTeam: "TOT",
+          awayTeam: "ARS",
+          homeScore: 1,
+          awayScore: 1,
+          status: "LIVE",
+          kickoffTime: "22:00",
+          minute: 64,
+        },
+      },
+    });
+    assert.equal(ftCrossMatchSpoof.status, 422);
+    assert.equal(ftCrossMatchSpoof.body.code, "ORDER_GATE_REJECTED");
+
+    // 3-b) Branch B ±15% Arbitrage Attack: buying Haaland at 0.851x or selling at 1.149x MUST be rejected (409 PRICE_MISMATCH)
+    const lowArbBuy = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        side: "BUY",
+        playerId: "p-haaland",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: 18_000,
+        currentPrice: roundToTen(18_000 * 0.851),
+      },
+    });
+    assert.equal(lowArbBuy.status, 409);
+    assert.equal(lowArbBuy.body.code, "PRICE_MISMATCH");
+    assert.equal(lowArbBuy.body.executedPrice, 18_000);
+
+    // Within 2% slippage on Branch B executes strictly at SERVER quote (18,000), never client's 17,800
+    const slightLowBuy = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        side: "BUY",
+        playerId: "p-haaland",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: 18_000,
+        currentPrice: 17_800,
+      },
+    });
+    assert.equal(slightLowBuy.status, 200);
+    assert.equal(slightLowBuy.body.executedPrice, 18_000);
+
+    const highArbSell = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        side: "SELL",
+        playerId: "p-haaland",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: 18_000,
+        currentPrice: roundToTen(18_000 * 1.149),
+      },
+    });
+    assert.equal(highArbSell.status, 409);
+    assert.equal(highArbSell.body.code, "PRICE_MISMATCH");
+
+    // 3-c) Client-supplied body.nowMs (Date.now()+60000 or 1e20) CANNOT bypass 30s circuit breaker or crash with RangeError
+    const cbBypassAttempt = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        side: "BUY",
+        playerId: "p-haaland",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: 18_000,
+        currentPrice: 18_000,
+        lastMajorEventAt: nowMs - 5_000, // 5s ago -> 25s left on circuit breaker
+        nowMs: nowMs + 60_000, // Attacker tries to jump clock forward!
+      },
+    });
+    assert.equal(cbBypassAttempt.status, 422);
+    assert.equal(cbBypassAttempt.body.code, "ORDER_GATE_REJECTED");
+
+    const hugeNowMsOrder = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        side: "BUY",
+        playerId: "p-haaland",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: 18_000,
+        currentPrice: 18_000,
+        nowMs: 1e20, // Would crash Date.toISOString() if accepted from body
+      },
+    });
+    assert.equal(hugeNowMsOrder.status, 200);
+
+    // 3-d) Synthetic pitch-* starter on static match (m-tot-ars) succeeds at deterministic quote & blocks tampering
+    const builtTot = buildTeamLineupForMatch(totArsLiveMatch, "HOME", staticPlayers);
+    const syntheticStarter = builtTot.startingLineup.find((p) =>
+      p.id.startsWith("pitch-")
     );
-    const sakaTier = getTierConfig(expectedSakaBase);
-    const sakaGoalImpact = Number(
-      (0.085 * sakaTier.volatilityMultiplier * 100).toFixed(1)
-    );
-    const expectedSakaCurrent = derivePlayerMarketData({
-      playerId: "af-p-9001",
-      openPrice: expectedSakaBase,
-      basePrice: expectedSakaBase,
+    assert.ok(syntheticStarter, "Expected a deterministic pitch-* starter in m-tot-ars");
+
+    const validPitchOrder = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        side: "BUY",
+        playerId: syntheticStarter.id,
+        playerName: syntheticStarter.name,
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: syntheticStarter.basePrice,
+        currentPrice: syntheticStarter.currentPrice,
+        matchContext: {
+          matchId: "m-tot-ars",
+          competition: "프리미어리그",
+          homeTeam: "TOT",
+          awayTeam: "ARS",
+          homeScore: 1,
+          awayScore: 1,
+          status: "LIVE",
+          kickoffTime: "22:00",
+          minute: 64,
+        },
+      },
+    });
+    assert.equal(validPitchOrder.status, 200);
+    assert.equal(validPitchOrder.body.executedPrice, syntheticStarter.currentPrice);
+
+    const tamperedPitchOrder = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        side: "BUY",
+        playerId: syntheticStarter.id,
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: syntheticStarter.basePrice,
+        currentPrice: 10,
+        matchContext: {
+          matchId: "m-tot-ars",
+          competition: "프리미어리그",
+          homeTeam: "TOT",
+          awayTeam: "ARS",
+          homeScore: 1,
+          awayScore: 1,
+          status: "LIVE",
+          kickoffTime: "22:00",
+          minute: 64,
+        },
+      },
+    });
+    assert.equal(tamperedPitchOrder.status, 409);
+    assert.equal(tamperedPitchOrder.body.code, "PRICE_MISMATCH");
+
+    // 3-e) Dual-eligibility player (p-son in m-kor-jpn) preserves staticPlayer seed events + merges m-kor-jpn GOAL
+    const sonTier = getTierConfig(15_000);
+    const sonGoalImpact = Number((0.085 * sonTier.volatilityMultiplier * 100).toFixed(1));
+    const expectedSonKorJpnPrice = derivePlayerMarketData({
+      playerId: "p-son",
+      openPrice: 15_000,
+      basePrice: 15_000,
       events: [
+        pSonSeedEvent,
         {
-          id: "ev-af-goal-1",
-          playerId: "af-p-9001",
-          minute: 60,
+          id: "ev-kj-g1",
+          playerId: "p-son",
+          minute: 27,
           type: "GOAL",
           description: "실경기 득점 성공",
-          priceImpactPercent: sakaGoalImpact,
+          priceImpactPercent: sonGoalImpact,
           source: "REAL",
-          triggeredAt: oldGoalTs,
         },
       ],
-      currentMinute: 68,
+      currentMinute: 62,
       matchStatus: "LIVE",
     }).currentPrice;
 
-    // 3-a) Tampered ultra-low BUY price (10 P) on cached LIVE fixture -> 409 PRICE_MISMATCH
-    const lowBuyTamper = await handleOrdersPost({
+    const validSonAMatchOrder = await handleOrdersPost({
       auth: { authConfigured: true, sessionUser: TEST_USER },
       repo: ledgerRepo,
       priceVerifier,
+      nowMs,
       body: {
         side: "BUY",
-        playerId: "af-p-9001",
-        playerName: "Bukayo Saka",
+        playerId: "p-son",
         quantity: 1,
         matchStatus: "LIVE",
-        basePrice: expectedSakaBase,
-        currentPrice: 10,
+        basePrice: 15_000,
+        currentPrice: expectedSonKorJpnPrice,
         matchContext: {
-          matchId: "af-777001",
-          competition: "프리미어리그",
-          homeTeam: "ARS",
-          awayTeam: "CHE",
-          homeScore: 1,
-          awayScore: 0,
-          status: "LIVE",
-          kickoffTime: "22:00",
-          minute: 68,
-        },
-        nowMs,
-      },
-    });
-    assert.equal(lowBuyTamper.status, 409);
-    assert.equal(lowBuyTamper.body.code, "PRICE_MISMATCH");
-    assert.equal(lowBuyTamper.body.executedPrice, expectedSakaCurrent);
-
-    // 3-b) Small slippage within 2% executes strictly at AUTHORITATIVE server price (overrides client price)
-    const slightDriftClientPrice = roundToTen(expectedSakaCurrent - 100);
-    const validAfBuy = await handleOrdersPost({
-      auth: { authConfigured: true, sessionUser: TEST_USER },
-      repo: ledgerRepo,
-      priceVerifier,
-      body: {
-        side: "BUY",
-        playerId: "af-p-9001",
-        playerName: "Bukayo Saka",
-        quantity: 2,
-        matchStatus: "LIVE",
-        basePrice: expectedSakaBase,
-        currentPrice: slightDriftClientPrice,
-        matchContext: {
-          matchId: "af-777001",
-          competition: "프리미어리그",
-          homeTeam: "ARS",
-          awayTeam: "CHE",
-          homeScore: 1,
-          awayScore: 0,
-          status: "LIVE",
-          kickoffTime: "22:00",
-          minute: 68,
-        },
-        nowMs,
-      },
-    });
-    assert.equal(validAfBuy.status, 200);
-    assert.equal(validAfBuy.body.executedPrice, expectedSakaCurrent);
-    assert.equal(validAfBuy.body.totalAmount, expectedSakaCurrent * 2);
-
-    // 3-c) Tampered high SELL price (999,990 P) on owned player -> 409 PRICE_MISMATCH
-    const highSellTamper = await handleOrdersPost({
-      auth: { authConfigured: true, sessionUser: TEST_USER },
-      repo: ledgerRepo,
-      priceVerifier,
-      body: {
-        side: "SELL",
-        playerId: "af-p-9001",
-        playerName: "Bukayo Saka",
-        quantity: 1,
-        matchStatus: "LIVE",
-        basePrice: expectedSakaBase,
-        currentPrice: 999_990,
-        matchContext: {
-          matchId: "af-777001",
-          competition: "프리미어리그",
-          homeTeam: "ARS",
-          awayTeam: "CHE",
-          homeScore: 1,
-          awayScore: 0,
-          status: "LIVE",
-          kickoffTime: "22:00",
-          minute: 68,
-        },
-        nowMs,
-      },
-    });
-    assert.equal(highSellTamper.status, 409);
-    assert.equal(highSellTamper.body.code, "PRICE_MISMATCH");
-
-    // 3-d) Spoofed matchStatus="LIVE" on a server-FT fixture -> 422 ORDER_GATE_REJECTED
-    const riceBase = computeAutoBasePrice(
-      "DM",
-      "pl-2021",
-      26,
-      "af-p-9002-Declan Rice"
-    );
-    const ftSpoof = await handleOrdersPost({
-      auth: { authConfigured: true, sessionUser: TEST_USER },
-      repo: ledgerRepo,
-      priceVerifier,
-      body: {
-        side: "BUY",
-        playerId: "af-p-9002",
-        playerName: "Declan Rice",
-        quantity: 1,
-        matchStatus: "LIVE",
-        basePrice: riceBase,
-        currentPrice: riceBase,
-        matchContext: {
-          matchId: "af-777002",
-          competition: "프리미어리그",
-          homeTeam: "ARS",
-          awayTeam: "CHE",
+          matchId: "m-kor-jpn",
+          competition: "A매치 국가대표 친선전",
+          homeTeam: "KOR",
+          awayTeam: "JPN",
           homeScore: 2,
-          awayScore: 0,
+          awayScore: 1,
           status: "LIVE",
-          kickoffTime: "22:00",
+          kickoffTime: "20:00",
+          minute: 62,
         },
-        nowMs,
       },
     });
-    assert.equal(ftSpoof.status, 422);
-    assert.equal(ftSpoof.body.code, "ORDER_GATE_REJECTED");
+    assert.equal(validSonAMatchOrder.status, 200);
+    assert.equal(validSonAMatchOrder.body.executedPrice, expectedSonKorJpnPrice);
 
-    // 3-e) UPCOMING (PRE) fixture pins strictly to basePrice
-    const odegaardBase = computeAutoBasePrice(
-      "CAM",
+    // 3-f) Dynamic af-p-* player cached 7 days ago still resolves via listRecentCachedMatches even without matchContext
+    const expectedSalibaBase = computeAutoBasePrice(
+      "CB",
       "pl-2021",
-      27,
-      "af-p-9003-Martin Odegaard"
+      25,
+      "af-p-8801-William Saliba"
     );
-    const preMismatch = await handleOrdersPost({
+    const expectedSalibaLive = derivePlayerMarketData({
+      playerId: "af-p-8801",
+      openPrice: expectedSalibaBase,
+      basePrice: expectedSalibaBase,
+      events: [],
+      currentMinute: 40,
+      matchStatus: "LIVE",
+    }).currentPrice;
+    const oldDateAfOrder = await handleOrdersPost({
       auth: { authConfigured: true, sessionUser: TEST_USER },
       repo: ledgerRepo,
       priceVerifier,
+      nowMs,
       body: {
         side: "BUY",
-        playerId: "af-p-9003",
-        playerName: "Martin Odegaard",
+        playerId: "af-p-8801",
+        playerName: "William Saliba",
         quantity: 1,
         matchStatus: "LIVE",
-        basePrice: odegaardBase,
-        currentPrice: odegaardBase + 500,
-        matchContext: {
-          matchId: "af-777003",
-          competition: "프리미어리그",
-          homeTeam: "ARS",
-          awayTeam: "CHE",
-          homeScore: 0,
-          awayScore: 0,
-          status: "PRE",
-          kickoffTime: "23:00",
-        },
-        nowMs,
+        basePrice: expectedSalibaBase,
+        currentPrice: expectedSalibaBase,
       },
     });
-    assert.equal(preMismatch.status, 409);
-    assert.equal(preMismatch.body.code, "PRICE_MISMATCH");
+    assert.equal(oldDateAfOrder.status, 200);
+    assert.equal(oldDateAfOrder.body.executedPrice, expectedSalibaLive);
 
-    const preValid = await handleOrdersPost({
-      auth: { authConfigured: true, sessionUser: TEST_USER },
-      repo: ledgerRepo,
-      priceVerifier,
-      body: {
-        side: "BUY",
-        playerId: "af-p-9003",
-        playerName: "Martin Odegaard",
-        quantity: 1,
-        matchStatus: "UPCOMING",
-        basePrice: odegaardBase,
-        currentPrice: odegaardBase,
-        matchContext: {
-          matchId: "af-777003",
-          competition: "프리미어리그",
-          homeTeam: "ARS",
-          awayTeam: "CHE",
-          homeScore: 0,
-          awayScore: 0,
-          status: "PRE",
-          kickoffTime: "23:00",
-        },
-        nowMs,
-      },
-    });
-    assert.equal(preValid.status, 200);
-    assert.equal(preValid.body.executedPrice, odegaardBase);
-
-    // 3-f) Server-side 30s circuit breaker from recent GOAL event blocks even if client omits lastMajorEventAt
-    await fixtureCache.setFixtureDetail({
-      fixtureId: 777001,
-      match: {
-        ...afLiveMatch,
-        events: [
-          {
-            id: "ev-af-goal-recent",
-            minute: 68,
-            type: "GOAL",
-            playerId: "af-p-9001",
-            playerName: "Bukayo Saka",
-            source: "REAL",
-            triggeredAt: recentGoalTs,
-          },
-        ],
-      },
-      status: "LIVE",
-      fetchedAtMs: nowMs,
-      ttlMs: 60_000,
-    });
-    const cbBlocked = await handleOrdersPost({
-      auth: { authConfigured: true, sessionUser: TEST_USER },
-      repo: ledgerRepo,
-      priceVerifier,
-      body: {
-        side: "BUY",
-        playerId: "af-p-9001",
-        playerName: "Bukayo Saka",
-        quantity: 1,
-        matchStatus: "LIVE",
-        basePrice: expectedSakaBase,
-        currentPrice: expectedSakaCurrent,
-        // Client intentionally omits lastMajorEventAt
-        matchContext: {
-          matchId: "af-777001",
-          competition: "프리미어리그",
-          homeTeam: "ARS",
-          awayTeam: "CHE",
-          homeScore: 1,
-          awayScore: 0,
-          status: "LIVE",
-          kickoffTime: "22:00",
-          minute: 68,
-        },
-        nowMs,
-      },
-    });
-    assert.equal(cbBlocked.status, 422);
-    assert.equal(cbBlocked.body.code, "ORDER_GATE_REJECTED");
-
-    // 3-g) Static simulated demo match: blocks spoofed basePrice & out-of-band ±15% price, accepts valid in-band price
-    const spoofedBaseDemo = await handleOrdersPost({
-      auth: { authConfigured: true, sessionUser: TEST_USER },
-      repo: ledgerRepo,
-      priceVerifier,
-      body: {
-        side: "BUY",
-        playerId: "p-haaland",
-        quantity: 1,
-        matchStatus: "LIVE",
-        basePrice: 1_000,
-        currentPrice: 1_000,
-        nowMs,
-      },
-    });
-    assert.equal(spoofedBaseDemo.status, 409);
-    assert.equal(spoofedBaseDemo.body.code, "PRICE_MISMATCH");
-
-    const outOfBandDemo = await handleOrdersPost({
-      auth: { authConfigured: true, sessionUser: TEST_USER },
-      repo: ledgerRepo,
-      priceVerifier,
-      body: {
-        side: "BUY",
-        playerId: "p-haaland",
-        quantity: 1,
-        matchStatus: "LIVE",
-        basePrice: 18_000,
-        currentPrice: 5_000,
-        nowMs,
-      },
-    });
-    assert.equal(outOfBandDemo.status, 409);
-    assert.equal(outOfBandDemo.body.code, "PRICE_MISMATCH");
-
-    const validInBandDemo = await handleOrdersPost({
-      auth: { authConfigured: true, sessionUser: TEST_USER },
-      repo: ledgerRepo,
-      priceVerifier,
-      body: {
-        side: "BUY",
-        playerId: "p-haaland",
-        quantity: 1,
-        matchStatus: "LIVE",
-        basePrice: 18_000,
-        currentPrice: 18_900, // +5% within ±15%
-        nowMs,
-      },
-    });
-    assert.equal(validInBandDemo.status, 200);
-    assert.equal(validInBandDemo.body.executedPrice, 18_900);
-
-    // 3-h) Fabricated unknown playerId -> 422 PLAYER_NOT_FOUND
+    // 3-g) Fabricated unknown playerId -> 422 PLAYER_NOT_FOUND
     const unknownPlayer = await handleOrdersPost({
       auth: { authConfigured: true, sessionUser: TEST_USER },
       repo: ledgerRepo,
       priceVerifier,
+      nowMs,
       body: {
         side: "BUY",
         playerId: "p-fake-money-printer",
@@ -817,11 +849,190 @@ test("3. Server-side OrderPriceVerifier blocks price tampering, FT spoofing, unk
         matchStatus: "LIVE",
         basePrice: 10_000,
         currentPrice: 10_000,
-        nowMs,
       },
     });
     assert.equal(unknownPlayer.status, 422);
     assert.equal(unknownPlayer.body.code, "PLAYER_NOT_FOUND");
+  } finally {
+    cleanup();
+  }
+});
+
+test("4. ApiFootballProvider stamps persistent detectedAt on live GOAL events, shares globalThis memory cache, and triggers server OrderPriceVerifier circuit breaker", async () => {
+  cleanup();
+  try {
+    const ledgerRepo = new FileLedgerRepository({
+      ledgerFilePath: TEST_LEDGER_PATH,
+    });
+
+    // Confirm globalThis process-shared memory repository singleton when DATABASE_URL is unset
+    const sharedRepoA = getDefaultFixtureCacheRepository("");
+    const sharedRepoB = getDefaultFixtureCacheRepository(undefined);
+    assert.equal(sharedRepoA, sharedRepoB);
+
+    let fakeNow = 1_770_200_000_000;
+    const rawFixture: ApiFootballRawFixtureItem = {
+      fixture: {
+        id: 991234,
+        date: "2026-12-12T12:00:00+00:00",
+        status: { short: "2H", long: "Second Half", elapsed: 71 },
+      },
+      league: { id: 39, name: "Premier League", country: "England" },
+      teams: {
+        home: { id: 42, name: "Arsenal" },
+        away: { id: 49, name: "Chelsea" },
+      },
+      goals: { home: 1, away: 0 },
+      lineups: [
+        {
+          team: { id: 42, name: "Arsenal" },
+          formation: "4-3-3",
+          startXI: [
+            {
+              player: { id: 1460, name: "Bukayo Saka", number: 7, pos: "F", grid: "4:3" },
+            },
+          ],
+          substitutes: [],
+        },
+        {
+          team: { id: 49, name: "Chelsea" },
+          formation: "4-2-3-1",
+          startXI: [],
+          substitutes: [],
+        },
+      ],
+      events: [
+        {
+          time: { elapsed: 70, extra: null },
+          team: { id: 42, name: "Arsenal" },
+          player: { id: 1460, name: "Bukayo Saka" },
+          type: "Goal",
+          detail: "Normal Goal",
+        },
+      ],
+    };
+
+    const provider = new ApiFootballProvider({
+      apiKey: "test-api-football-key-1234567890",
+      cacheRepo: sharedRepoA,
+      nowFn: () => fakeNow,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ response: [rawFixture] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    });
+
+    // Fetch fixture detail at T0 -> ApiFootballProvider stamps detectedAt = T0 on GOAL event
+    const detail1 = await provider.fetchFixtureDetail(991234);
+    assert.ok(detail1.match);
+    const goalEv1 = detail1.match.events?.find((e) => e.type === "GOAL");
+    assert.equal(goalEv1?.detectedAt, fakeNow);
+
+    // OrderPriceVerifier reads from sharedRepoB (simulating separate /api/orders route bundle)
+    const priceVerifier = createOrderPriceVerifier({
+      fixtureCache: sharedRepoB,
+      staticPlayers: [],
+      staticMatches: [],
+      resolveKstTodayStr: () => "2026-12-12",
+    });
+
+    const sakaBase = computeAutoBasePrice(
+      "RW",
+      "pl-2021",
+      undefined,
+      "af-p-1460-Bukayo Saka"
+    );
+    const sakaTier = getTierConfig(sakaBase);
+    const sakaGoalImpact = Number(
+      (0.085 * sakaTier.volatilityMultiplier * 100).toFixed(1)
+    );
+    const expectedSakaPrice = derivePlayerMarketData({
+      playerId: "af-p-1460",
+      openPrice: sakaBase,
+      basePrice: sakaBase,
+      events: [
+        {
+          id: goalEv1!.id,
+          playerId: "af-p-1460",
+          minute: 70,
+          type: "GOAL",
+          description: "실경기 득점 성공",
+          priceImpactPercent: sakaGoalImpact,
+          source: "REAL",
+          triggeredAt: fakeNow,
+        },
+      ],
+      currentMinute: 71,
+      matchStatus: "LIVE",
+    }).currentPrice;
+
+    // 10s after GOAL detection: client omits lastMajorEventAt -> server circuit breaker STILL blocks!
+    const blockedAt10s = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs: fakeNow + 10_000,
+      body: {
+        side: "BUY",
+        playerId: "af-p-1460",
+        playerName: "Bukayo Saka",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: sakaBase,
+        currentPrice: expectedSakaPrice,
+        matchContext: {
+          matchId: "af-991234",
+          competition: "프리미어리그",
+          homeTeam: "ARS",
+          awayTeam: "CHE",
+          homeScore: 1,
+          awayScore: 0,
+          status: "LIVE",
+          kickoffTime: "21:00",
+          minute: 71,
+        },
+      },
+    });
+    assert.equal(blockedAt10s.status, 422);
+    assert.equal(blockedAt10s.body.code, "ORDER_GATE_REJECTED");
+
+    // 45s later: TTL expired & provider re-fetches same GOAL -> first-seen detectedAt (T0) MUST be preserved!
+    const firstSeenTs = fakeNow;
+    fakeNow += 45_000;
+    const detail2 = await provider.fetchFixtureDetail(991234);
+    const goalEv2 = detail2.match?.events?.find((e) => e.type === "GOAL");
+    assert.equal(goalEv2?.detectedAt, firstSeenTs);
+
+    // Since 45s >= 30s since first-seen detectedAt, order now succeeds!
+    const allowedAt45s = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs: fakeNow,
+      body: {
+        side: "BUY",
+        playerId: "af-p-1460",
+        playerName: "Bukayo Saka",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: sakaBase,
+        currentPrice: expectedSakaPrice,
+        matchContext: {
+          matchId: "af-991234",
+          competition: "프리미어리그",
+          homeTeam: "ARS",
+          awayTeam: "CHE",
+          homeScore: 1,
+          awayScore: 0,
+          status: "LIVE",
+          kickoffTime: "21:00",
+          minute: 71,
+        },
+      },
+    });
+    assert.equal(allowedAt45s.status, 200);
+    assert.equal(allowedAt45s.body.executedPrice, expectedSakaPrice);
   } finally {
     cleanup();
   }

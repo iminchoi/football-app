@@ -51,6 +51,7 @@ import {
 import {
   roundToTen,
   clampToPriceLimit,
+  clampMatchEventMinute,
   calculateChangePercentFromOpen,
   derivePlayerMarketData,
   extractInitialMatchEvents,
@@ -2226,7 +2227,7 @@ export const useTradeStore = create<TradeStoreState>()(
               if (targetIdx === -1) continue;
 
               const target = nextPlayers[targetIdx];
-              const minute = Math.min(95, Math.max(1, Math.round(ev.minute)));
+              const minute = clampMatchEventMinute(ev.minute);
 
               if (ev.type === "SUB_IN" || ev.type === "SUB_OUT") {
                 const alreadySubbed =
@@ -3144,9 +3145,7 @@ export const useTradeStore = create<TradeStoreState>()(
 
         const prevHolding = holdings[playerId];
         const effectiveContext =
-          side === "SELL"
-            ? activeMatchContext ?? prevHolding?.matchContext ?? null
-            : activeMatchContext;
+          activeMatchContext ?? prevHolding?.matchContext ?? null;
         const playerMatch = resolveMatchForPlayerView({
           player,
           storeMatches: matches,
@@ -3222,6 +3221,40 @@ export const useTradeStore = create<TradeStoreState>()(
               data.code === "INSUFFICIENT_HOLDINGS"
             ) {
               void get().hydratePortfolioFromServer();
+            } else if (
+              data.code === "PRICE_MISMATCH" &&
+              typeof data.executedPrice === "number" &&
+              Number.isFinite(data.executedPrice) &&
+              data.executedPrice > 0
+            ) {
+              const syncedServerPrice = roundToTen(data.executedPrice);
+              set((prev) => {
+                const updatedPlayers = prev.players.map((p) =>
+                  p.id === player.id
+                    ? {
+                        ...p,
+                        previousPrice: p.currentPrice,
+                        currentPrice: syncedServerPrice,
+                      }
+                    : p
+                );
+                const prevPersisted = prev.playerPrices[player.id];
+                return {
+                  players: updatedPlayers,
+                  ...(prevPersisted
+                    ? {
+                        playerPrices: {
+                          ...prev.playerPrices,
+                          [player.id]: {
+                            ...prevPersisted,
+                            previousPrice: prevPersisted.currentPrice,
+                            currentPrice: syncedServerPrice,
+                          },
+                        },
+                      }
+                    : {}),
+                };
+              });
             }
             return {
               success: false,

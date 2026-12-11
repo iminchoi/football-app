@@ -18,6 +18,12 @@ import { RATES, WEIGHTS } from "./weights.ts";
 
 export const RETURN_CLAMP_MIN = -WEIGHTS.CAP_LIMIT;
 export const RETURN_CLAMP_MAX = WEIGHTS.CAP_LIMIT;
+export const MAX_MATCH_EVENT_MINUTE = 95;
+
+export function clampMatchEventMinute(rawMinute: number): number {
+  if (!Number.isFinite(rawMinute)) return 1;
+  return Math.min(MAX_MATCH_EVENT_MINUTE, Math.max(1, Math.round(rawMinute)));
+}
 
 export type GoalContext =
   | "EQUALIZER"
