@@ -14,7 +14,6 @@ import TradeBottomSheet from "@/components/TradeBottomSheet";
 import RightTradeDockPanel from "@/components/RightTradeDockPanel";
 import RightQuickRail from "@/components/RightQuickRail";
 import AuthModal from "@/components/AuthModal";
-import AdminPanel from "@/components/AdminPanel";
 
 export default function HomePage() {
   const activeTab = useTradeStore((state) => state.activeTab);
@@ -123,10 +122,10 @@ export default function HomePage() {
 
   if (!mounted) {
     return (
-      <div className="flex min-h-screen w-full items-center justify-center bg-[#F7F9F8]">
+      <div className="flex min-h-screen w-full items-center justify-center bg-[#F6F8F7]">
         <div className="flex flex-col items-center gap-2.5">
-          <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#00A878] border-t-transparent" />
-          <p className="text-xs font-semibold text-gray-500">
+          <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#00985F] border-t-transparent" />
+          <p className="text-[13px] font-bold text-[#475569]">
             PitchTrade 불러오는 중...
           </p>
         </div>
@@ -135,7 +134,7 @@ export default function HomePage() {
   }
 
   return (
-    <div className="min-h-screen w-full bg-[#F7F9F8]">
+    <div className="min-h-screen w-full bg-[#F6F8F7] text-[#0F172A]">
       {/* 1. Integrated 1-Line Global Top Header */}
       <TopAssetHeader
         searchQuery={searchQuery}
@@ -145,11 +144,14 @@ export default function HomePage() {
       />
 
       {/* 2. Responsive 3-Column Adaptive Workspace (Document Scroll, No Double-Nested Scroll) */}
-      <div className="mx-auto flex w-full max-w-[1380px]">
+      <div className="mx-auto flex w-full max-w-[1440px]">
         {/* Left/Center Main Content */}
         <main className="min-w-0 flex-1 pb-20 lg:pb-8">
           {activeTab === "MATCHES" && (
-            <MatchesTabView onSelectPlayerTrade={handleOpenTradeSheet} />
+            <MatchesTabView
+              onSelectPlayerTrade={handleOpenTradeSheet}
+              onOpenAuthModal={handleOpenAuthModal}
+            />
           )}
           {activeTab === "PORTFOLIO" && (
             <PortfolioTabView
@@ -206,10 +208,7 @@ export default function HomePage() {
         onClose={handleCloseAuthModal}
       />
 
-      {/* 5. Floating Admin Debug Toolbar (visible only when user.role === 'admin') */}
-      <AdminPanel />
-
-      {/* 6. Mobile (< lg) Fixed Bottom 3-Tab Navigation Bar */}
+      {/* 5. Mobile (< lg) Fixed Bottom Navigation Bar */}
       <BottomTabBar />
     </div>
   );

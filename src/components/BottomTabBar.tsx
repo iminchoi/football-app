@@ -46,7 +46,7 @@ export default function BottomTabBar() {
   ];
 
   return (
-    <nav className="lg:hidden fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 border-t border-gray-200 bg-[#FFFFFF]/95">
+    <nav className="lg:hidden fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 border-t border-[#D5DDE5] bg-[#FFFFFF]/95 backdrop-blur-xs">
       <div className="grid grid-cols-4 h-16">
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -58,22 +58,22 @@ export default function BottomTabBar() {
               onClick={() => setActiveTab(tab.key)}
               className={`relative flex flex-col items-center justify-center gap-1 transition-colors ${
                 isActive
-                  ? "text-[#00985f] font-bold"
-                  : "text-gray-400 font-medium hover:text-gray-600"
+                  ? "text-[#00985F] font-extrabold"
+                  : "text-[#475569] font-semibold hover:text-[#0F172A]"
               }`}
             >
               {isActive && (
-                <span className="absolute top-0 h-0.5 w-10 rounded-full bg-[#00985f]" />
+                <span className="absolute top-0 h-0.5 w-10 rounded-full bg-[#00985F]" />
               )}
               <div className="relative">
                 <Icon className="h-5 w-5" />
                 {tab.badge !== undefined && (
-                  <span className="absolute -right-3.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#00985f] px-1 text-[10px] font-bold text-white shadow-sm">
+                  <span className="absolute -right-3.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#00985F] px-1 text-[10px] font-black text-white shadow-xs">
                     {tab.badge}
                   </span>
                 )}
               </div>
-              <span className="text-[11px]">{tab.label}</span>
+              <span className="text-[12px]">{tab.label}</span>
             </button>
           );
         })}

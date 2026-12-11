@@ -23,6 +23,10 @@ import {
   resolveMatchForPlayerView,
 } from "@/lib/matchSync";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
+import {
+  getPositionKoreanLabel,
+  getPriceHeatmapStyles,
+} from "@/lib/positionLabel";
 import { WEIGHTS } from "@/lib/weights";
 import { TradeType } from "@/types";
 import { getTierConfig } from "@/utils/tier";
@@ -135,7 +139,7 @@ function RightTradeDockPanelInner({
   const diff = quote.diff;
   const pct = quote.changePct;
   const isUp = diff > 0;
-  const isDown = diff < 0;
+  const heat = getPriceHeatmapStyles(pct);
 
   const tierCfg = getTierConfig(basePrice);
 
@@ -192,24 +196,24 @@ function RightTradeDockPanelInner({
 
   return (
     <>
-      <aside className="hidden lg:flex w-[380px] shrink-0 sticky top-[64px] max-h-[calc(100vh-64px)] flex-col border-l border-gray-200/80 bg-[#FFFFFF]">
+      <aside className="hidden lg:flex w-[388px] shrink-0 sticky top-[64px] max-h-[calc(100vh-64px)] flex-col border-l border-[#D5DDE5] bg-[#FFFFFF]">
         {/* Docked Panel Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-gray-100 px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#D5DDE5] bg-[#EFF4F2] px-4 py-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <PlayerAvatar player={player} size={42} />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <h3 className="truncate text-sm font-extrabold text-gray-900">
+                <h3 className="truncate text-[15px] font-black text-[#0F172A]">
                   {formatPlayerDisplayName(player, "full")}
                 </h3>
-                <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-bold text-gray-600">
-                  {player.position}
+                <span className="rounded-md bg-[#FFFFFF] border border-[#D5DDE5] px-1.5 py-0.5 text-[11px] font-extrabold text-[#475569]">
+                  {getPositionKoreanLabel(player.position)}
                 </span>
-                <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#00A878]">
+                <span className="rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-1.5 py-0.5 font-mono text-[11px] font-black text-[#007A4D]">
                   {tierCfg.tier}티어
                 </span>
               </div>
-              <p className="truncate text-[11px] text-gray-500">
+              <p className="truncate text-[12px] font-semibold text-[#475569]">
                 #{player.backNumber} · {player.teamName} · 평점 {player.stats.rating.toFixed(1)}
               </p>
             </div>
@@ -220,11 +224,11 @@ function RightTradeDockPanelInner({
               type="button"
               onClick={() => toggleWatchlist(player.id)}
               title={isWatched ? "관심선수 해제" : "관심선수 등록"}
-              className="rounded-full p-1.5 text-gray-400 transition hover:bg-gray-100"
+              className="rounded-lg p-1.5 text-[#475569] transition hover:bg-[#FFFFFF]"
             >
               <Star
                 className={`h-4 w-4 ${
-                  isWatched ? "fill-amber-400 text-amber-400" : "text-gray-300"
+                  isWatched ? "fill-amber-400 text-amber-400" : "text-[#475569]"
                 }`}
               />
             </button>
@@ -232,7 +236,7 @@ function RightTradeDockPanelInner({
               type="button"
               onClick={onClose}
               aria-label="트레이딩 패널 닫기"
-              className="rounded-full p-1.5 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+              className="rounded-lg p-1.5 text-[#475569] transition hover:bg-[#FFFFFF] hover:text-[#0F172A]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -243,20 +247,14 @@ function RightTradeDockPanelInner({
         <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 space-y-3.5">
           {/* Price Summary */}
           <div className="flex items-baseline justify-between">
-            <div>
-              <span className="font-mono text-2xl font-black tracking-tight text-gray-900">
+            <div className="tabular-nums">
+              <span className="font-mono text-[22px] font-black tracking-tight text-[#0F172A]">
                 {displayPrice.toLocaleString()}
               </span>
-              <span className="ml-0.5 text-xs font-bold text-gray-500">P</span>
+              <span className="ml-0.5 text-[13px] font-bold text-[#475569]">P</span>
             </div>
             <span
-              className={`rounded-lg px-2 py-0.5 font-mono text-xs font-extrabold ${
-                isUp
-                  ? "bg-[#00A878]/10 text-[#00A878]"
-                  : isDown
-                  ? "bg-[#F07868]/10 text-[#F07868]"
-                  : "bg-gray-100 text-[#A8B2BC]"
-              }`}
+              className={`rounded-lg px-2.5 py-1 font-mono text-[13px] font-black tabular-nums ${heat.pillClass}`}
             >
               {isUp ? "+" : ""}
               {diff.toLocaleString()}P ({isUp ? "+" : ""}
@@ -274,21 +272,21 @@ function RightTradeDockPanelInner({
           <button
             type="button"
             onClick={() => setIsDetailModalOpen(true)}
-            className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F7F9F8] px-3 text-xs font-semibold text-gray-800 transition hover:bg-[#E8F5EF] active:scale-[0.99]"
+            className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-[0.99]"
           >
             <span>📊 선수 상세 스탯 · 최근 경기 히스토리 보기 →</span>
           </button>
 
           {/* Instant Order Form */}
-          <div className="rounded-2xl border border-gray-200/90 bg-[#F7F9F8] p-3.5 space-y-3">
-            <div className="grid grid-cols-2 rounded-xl bg-gray-200/80 p-1 text-xs font-extrabold">
+          <div className="rounded-2xl border border-[#D5DDE5] bg-[#F6F8F7] p-3.5 space-y-3">
+            <div className="grid grid-cols-2 rounded-xl bg-[#EFF4F2] border border-[#D5DDE5] p-1 text-[13px] font-extrabold">
               <button
                 type="button"
                 onClick={() => onChangeTradeType("BUY")}
                 className={`rounded-lg py-2 transition ${
                   tradeType === "BUY"
-                    ? "bg-[#00A878] text-white shadow-xs"
-                    : "text-gray-600 hover:text-gray-900"
+                    ? "bg-[#00985F] text-white shadow-xs"
+                    : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
                 매수
@@ -298,8 +296,8 @@ function RightTradeDockPanelInner({
                 onClick={() => onChangeTradeType("SELL")}
                 className={`rounded-lg py-2 transition ${
                   tradeType === "SELL"
-                    ? "bg-[#F07868] text-white shadow-xs"
-                    : "text-gray-600 hover:text-gray-900"
+                    ? "bg-[#E11D48] text-white shadow-xs"
+                    : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
                 매도
@@ -446,10 +444,10 @@ function RightTradeDockPanelInner({
                     (isAtLowerLimit || holdingQty <= 0))
                 }
                 onClick={handleSubmitOrder}
-                className={`flex h-11 w-full items-center justify-center rounded-xl text-sm font-extrabold text-white shadow-sm transition active:scale-[0.99] disabled:opacity-45 ${
+                className={`flex h-11 w-full items-center justify-center rounded-xl text-[14px] font-black text-white shadow-xs transition active:scale-[0.99] disabled:opacity-45 ${
                   tradeType === "BUY"
-                    ? "bg-[#00A878] hover:bg-[#00985f]"
-                    : "bg-[#F07868] hover:bg-[#e56756]"
+                    ? "bg-[#00985F] hover:bg-[#007A4D]"
+                    : "bg-[#E11D48] hover:bg-[#BE123C]"
                 }`}
               >
                 {isMatchFinished

@@ -36,6 +36,7 @@ interface MatchesTabViewProps {
     type: TradeType,
     matchContext?: ActiveMatchContext
   ) => void;
+  onOpenAuthModal?: () => void;
 }
 
 const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
@@ -90,6 +91,7 @@ function formatKoreanDateLabel(dateStr: string, todayStr: string): {
 
 export default function MatchesTabView({
   onSelectPlayerTrade,
+  onOpenAuthModal,
 }: MatchesTabViewProps) {
   const user = useTradeStore((s) => s.user);
   const storeMockMatches = useTradeStore((s) => s.matches);
@@ -472,7 +474,7 @@ export default function MatchesTabView({
       {/* FotMob-Style Date Navigation Bar: Left Arrow (<) | Center Date + Calendar Popover | Right Arrow (>) */}
       <div
         ref={calendarRef}
-        className="sticky top-[64px] z-20 border-b border-gray-200/80 bg-[#FFFFFF]/95 px-4 py-2.5"
+        className="sticky top-[64px] z-20 border-b border-[#D5DDE5] bg-[#FFFFFF]/95 px-4 py-2.5 backdrop-blur-xs"
       >
         <div className="relative flex items-center justify-between gap-2">
           {/* Left: Previous Day Arrow Button */}
@@ -480,7 +482,7 @@ export default function MatchesTabView({
             type="button"
             onClick={() => setSelectedDateStr((prev) => shiftDateStr(prev, -1))}
             title="이전 날짜 (어제)"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-gray-200/80 bg-[#f8f9fa] text-gray-700 transition hover:bg-gray-200/70 active:scale-95"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-95"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
@@ -489,15 +491,15 @@ export default function MatchesTabView({
           <button
             type="button"
             onClick={() => setIsCalendarOpen((open) => !open)}
-            className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-gray-200/90 bg-[#f8f9fa] px-3.5 py-2 text-xs font-bold text-gray-900 transition hover:border-[#00985f]/50 hover:bg-white active:scale-[0.99]"
+            className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-4 py-2 text-[14px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF] active:scale-[0.99]"
           >
-            <CalendarIcon className="h-3.5 w-3.5 text-[#00985f]" />
+            <CalendarIcon className="h-4 w-4 text-[#00985F]" />
             {badge && (
-              <span className="rounded-md bg-[#00985f] px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+              <span className="rounded-md bg-[#00985F] px-2 py-0.5 text-[12px] font-black text-white">
                 {badge}
               </span>
             )}
-            <span className="font-mono text-[13px] tracking-tight text-gray-900">
+            <span className="font-mono text-[14px] font-black tracking-tight text-[#0F172A] tabular-nums">
               {mainText}
             </span>
           </button>
@@ -510,7 +512,7 @@ export default function MatchesTabView({
                 setSelectedDateStr((prev) => shiftDateStr(prev, 1))
               }
               title="다음 날짜 (내일)"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-gray-200/80 bg-[#f8f9fa] text-gray-700 transition hover:bg-gray-200/70 active:scale-95"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-95"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -519,10 +521,10 @@ export default function MatchesTabView({
               type="button"
               onClick={() => fetchMatchesByDate(selectedDateStr)}
               title="경기 일정 새로고침"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-600 transition hover:bg-gray-200 active:scale-95"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-95"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isLoading ? "animate-spin" : ""}`}
+                className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`}
               />
             </button>
           </div>
@@ -534,26 +536,27 @@ export default function MatchesTabView({
 
       {/* API Data Source / Guide Banner */}
       <div className="mx-4 mt-3.5 space-y-2">
-        <div className="flex items-center justify-between rounded-xl bg-emerald-50/90 border border-emerald-200/70 px-3.5 py-2 text-xs text-emerald-900">
-          <div className="flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-[#00985f] shrink-0" />
+        <div className="flex items-center justify-between gap-2 rounded-xl bg-[#ECFDF5] border border-[#6EE7B7] px-4 py-2.5 text-[13px] font-semibold text-[#0F172A]">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-[#00985F] shrink-0" />
             <span>
               {allFinished ? (
                 <>
-                  <strong>경기 종료 · 거래 마감</strong> (최종 종가 및 경기 이벤트 확인 가능)
+                  <strong className="font-black text-[#007A4D]">경기 종료 · 거래 마감</strong>{" "}
+                  (최종 종가 및 경기 이벤트 확인 가능)
                 </>
               ) : allUpcoming ? (
                 <>
-                  경기 예정! <strong>기준 시가</strong>로 킥오프 전 선수를 미리 선점해보세요.
+                  경기 예정! <strong className="font-black text-[#007A4D]">기준 시가</strong>로 킥오프 전 선수를 미리 선점해보세요.
                 </>
               ) : (
                 <>
-                  경기를 눌러 출전 선수의 <strong>실시간 시세</strong>를 확인하고 거래해보세요!
+                  경기를 눌러 출전 선수의 <strong className="font-black text-[#007A4D]">실시간 시세</strong>를 확인하고 거래해보세요!
                 </>
               )}
             </span>
           </div>
-          <span className="shrink-0 rounded-md bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#00985f] border border-emerald-200">
+          <span className="shrink-0 rounded-lg bg-[#FFFFFF] px-2.5 py-1 font-mono text-[12px] font-black text-[#007A4D] border border-[#6EE7B7]">
             {allFinished
               ? "경기 종료 · 거래 마감"
               : allUpcoming
@@ -568,8 +571,8 @@ export default function MatchesTabView({
         </div>
 
         {statusMessage && (
-          <div className="flex items-start gap-1.5 rounded-xl bg-gray-100 border border-gray-200/80 px-3 py-2 text-[11px] text-gray-600">
-            <Info className="h-3.5 w-3.5 text-gray-400 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-2 rounded-xl bg-[#EFF4F2] border border-[#D5DDE5] px-3.5 py-2.5 text-[12px] font-semibold text-[#475569]">
+            <Info className="h-4 w-4 text-[#475569] shrink-0 mt-0.5" />
             <span>{statusMessage}</span>
           </div>
         )}
@@ -577,33 +580,33 @@ export default function MatchesTabView({
 
       {/* Loading Skeleton or Empty State or League Grouped Match Cards */}
       {isLoading ? (
-        <div className="mt-4 space-y-3 px-4">
-          {[1, 2, 3].map((n) => (
+        <div className="mt-4 grid grid-cols-1 xl:grid-cols-2 gap-3.5 px-4">
+          {[1, 2, 3, 4].map((n) => (
             <div
               key={n}
-              className="h-24 animate-pulse rounded-2xl border border-gray-200/80 bg-white p-4"
+              className="h-28 animate-pulse rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] p-4"
             >
-              <div className="h-3 w-24 rounded bg-gray-200" />
+              <div className="h-3.5 w-24 rounded bg-[#EFF4F2]" />
               <div className="mt-4 flex items-center justify-between">
-                <div className="h-5 w-28 rounded bg-gray-200" />
-                <div className="h-6 w-14 rounded-lg bg-gray-200" />
-                <div className="h-5 w-28 rounded bg-gray-200" />
+                <div className="h-5 w-28 rounded bg-[#EFF4F2]" />
+                <div className="h-7 w-16 rounded-lg bg-[#EFF4F2]" />
+                <div className="h-5 w-28 rounded bg-[#EFF4F2]" />
               </div>
             </div>
           ))}
         </div>
       ) : apiMatches.length === 0 ? (
-        <div className="mx-4 mt-4 rounded-2xl border border-gray-200 bg-white py-12 px-5 text-center shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-100 text-gray-400">
+        <div className="mx-4 mt-4 rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] py-12 px-5 text-center shadow-xs">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EFF4F2] text-[#475569]">
             <CalendarIcon className="h-6 w-6" />
           </div>
-          <p className="text-sm font-extrabold text-gray-800 leading-relaxed">
+          <p className="text-[15px] font-extrabold text-[#0F172A] leading-relaxed">
             선택한 날짜에 예정된 주요 리그 경기가 없습니다.
             <br />
             다른 날짜나 주말을 선택해주세요.
           </p>
-          <p className="mt-1.5 text-xs text-gray-400">
-            조회 기준일: <span className="font-mono">{selectedDateStr}</span> (PL, PD, BL1, SA, FL1, CL, WC, EC)
+          <p className="mt-1.5 text-[13px] font-semibold text-[#475569]">
+            조회 기준일: <span className="font-mono font-bold text-[#0F172A]">{selectedDateStr}</span> (PL, PD, BL1, SA, FL1, CL, WC, EC)
           </p>
 
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
@@ -612,7 +615,7 @@ export default function MatchesTabView({
               onClick={() =>
                 setSelectedDateStr((prev) => shiftDateStr(prev, -1))
               }
-              className="rounded-xl border border-gray-200 bg-[#f8f9fa] px-3.5 py-2 text-xs font-bold text-gray-700 transition hover:bg-gray-100"
+              className="rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-4 py-2.5 text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
             >
               ← 이전 날 보기
             </button>
@@ -621,65 +624,73 @@ export default function MatchesTabView({
               onClick={() =>
                 setSelectedDateStr(getNearestSaturdayStr(selectedDateStr))
               }
-              className="rounded-xl bg-[#00985f] px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#007f4f]"
+              className="rounded-xl bg-[#00985F] px-4 py-2.5 text-[13px] font-extrabold text-white shadow-xs transition hover:bg-[#007A4D]"
             >
               다가오는 주말 경기 보기
             </button>
             <button
               type="button"
               onClick={() => setIsCalendarOpen(true)}
-              className="rounded-xl border border-gray-200 bg-[#f8f9fa] px-3.5 py-2 text-xs font-bold text-gray-700 transition hover:bg-gray-100"
+              className="rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-4 py-2.5 text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
             >
               달력에서 날짜 선택
             </button>
           </div>
         </div>
       ) : (
-        <div className="mt-4 space-y-5 px-4">
+        <div className="mt-4 space-y-6 px-4">
           {Object.values(leagueGroups).map((group) => (
-            <section key={group.leagueId} className="space-y-2.5">
+            <section key={group.leagueId} className="space-y-3">
               {/* League Header */}
               <div className="flex items-center justify-between px-1">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2.5">
                   {group.leagueEmblem ? (
                     <img
                       src={group.leagueEmblem}
                       alt={group.leagueName}
-                      className="h-6 w-6 rounded-lg bg-white border border-gray-200 p-0.5 object-contain shadow-sm"
+                      className="h-7 w-7 rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] p-0.5 object-contain shadow-xs"
                     />
                   ) : (
-                    <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-white border border-gray-200 shadow-sm text-[#00985f]">
-                      <Trophy className="h-3.5 w-3.5" />
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] shadow-xs text-[#00985F]">
+                      <Trophy className="h-4 w-4" />
                     </div>
                   )}
-                  <div>
-                    <span className="text-[11px] font-semibold text-gray-400 mr-1.5">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-[12px] font-bold text-[#475569]">
                       {group.leagueCountry}
                     </span>
-                    <h2 className="inline text-sm font-extrabold text-gray-900">
+                    <h2 className="text-[15px] font-black text-[#0F172A]">
                       {group.leagueName}
                     </h2>
                   </div>
                 </div>
-                <span className="text-[11px] font-medium text-gray-400">
+                <span className="rounded-lg bg-[#EFF4F2] border border-[#D5DDE5] px-2.5 py-0.5 text-[12px] font-extrabold text-[#475569] tabular-nums">
                   {group.items.length}경기
                 </span>
               </div>
 
-              {/* Match Cards in League */}
-              <div className="space-y-2.5">
-                {group.items.map((match) => (
-                  <MatchAccordionCard
-                    key={match.id}
-                    match={match}
-                    players={playersByMatchId.get(match.id) ?? []}
-                    holdings={visibleHoldings}
-                    isExpanded={expandedMatchIdSet.has(match.id)}
-                    isLoadingDetail={loadingDetailIdSet.has(match.id)}
-                    onToggleExpand={toggleExpandMatch}
-                    onSelectPlayerTrade={onSelectPlayerTrade}
-                  />
-                ))}
+              {/* Widescreen 2-Column Match Grid; Expanded cards span full 2 columns for A+E+G Formation Workspace */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
+                {group.items.map((match) => {
+                  const isMatchExpanded = expandedMatchIdSet.has(match.id);
+                  return (
+                    <div
+                      key={match.id}
+                      className={isMatchExpanded ? "xl:col-span-2" : ""}
+                    >
+                      <MatchAccordionCard
+                        match={match}
+                        players={playersByMatchId.get(match.id) ?? []}
+                        holdings={visibleHoldings}
+                        isExpanded={isMatchExpanded}
+                        isLoadingDetail={loadingDetailIdSet.has(match.id)}
+                        onToggleExpand={toggleExpandMatch}
+                        onSelectPlayerTrade={onSelectPlayerTrade}
+                        onOpenAuthModal={onOpenAuthModal}
+                      />
+                    </div>
+                  );
+                })}
               </div>
             </section>
           ))}

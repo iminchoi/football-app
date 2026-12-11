@@ -10,6 +10,10 @@ import {
 import { ActiveMatchContext, Player } from "@/types";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import {
+  getPositionKoreanLabel,
+  getPriceHeatmapStyles,
+} from "@/lib/positionLabel";
+import {
   resolveHoldingMarketQuote,
   resolveHoldingPlayer,
 } from "@/lib/playerQuote";
@@ -157,40 +161,33 @@ export default function RightQuickRail({
     });
     const pct = quote.changePct;
     const isUp = pct > 0;
-    const isDown = pct < 0;
+    const heat = getPriceHeatmapStyles(pct);
 
     return (
       <button
         key={player.id}
         type="button"
         onClick={() => onSelectPlayer(player, effectiveCtx)}
-        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left transition hover:bg-[#F7F9F8]"
+        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2.5 text-left transition hover:bg-[#F6F8F7]"
       >
-        <div className="flex items-center gap-2 min-w-0">
-          <PlayerAvatar player={player} size={30} />
+        <div className="flex items-center gap-2.5 min-w-0">
+          <PlayerAvatar player={player} size={32} />
           <div className="min-w-0">
-            <p className="truncate text-xs font-extrabold text-gray-900">
+            <p className="truncate text-[13px] font-extrabold text-[#0F172A]">
               {formatPlayerDisplayName(player, "full")}
             </p>
-            <p className="truncate text-[10px] text-gray-400">
-              {subtitle ?? `${player.teamShort} · ${player.position}`}
+            <p className="truncate text-[12px] font-medium text-[#475569]">
+              {subtitle ??
+                `${player.teamShort} · ${getPositionKoreanLabel(player.position)}`}
             </p>
           </div>
         </div>
 
-        <div className="text-right font-mono shrink-0">
-          <p className="text-xs font-black text-gray-900">
+        <div className="text-right font-mono shrink-0 tabular-nums">
+          <p className="text-[14px] font-black text-[#0F172A]">
             {quote.currentPrice.toLocaleString()}P
           </p>
-          <p
-            className={`text-[10px] font-bold ${
-              isUp
-                ? "text-[#00A878]"
-                : isDown
-                ? "text-[#F07868]"
-                : "text-[#A8B2BC]"
-            }`}
-          >
+          <p className={`text-[12px] font-extrabold ${heat.textClass}`}>
             {isUp ? "+" : ""}
             {pct.toFixed(2)}%
           </p>
@@ -203,9 +200,9 @@ export default function RightQuickRail({
     <div className="hidden lg:flex shrink-0 sticky top-[64px] h-[calc(100vh-64px)]">
       {/* Slide-out Quick Drawer */}
       {activeRail !== null && (
-        <div className="flex w-[280px] flex-col border-l border-gray-200/80 bg-[#FFFFFF]">
-          <div className="flex shrink-0 items-center justify-between border-b border-gray-100 px-4 py-3">
-            <h3 className="text-xs font-extrabold text-gray-900">
+        <div className="flex w-[296px] flex-col border-l border-[#D5DDE5] bg-[#FFFFFF]">
+          <div className="flex shrink-0 items-center justify-between border-b border-[#D5DDE5] bg-[#EFF4F2] px-4 py-3">
+            <h3 className="text-[14px] font-black text-[#0F172A]">
               {activeRail === "INVEST"
                 ? "내 투자 자산"
                 : activeRail === "WATCHLIST"
@@ -215,9 +212,9 @@ export default function RightQuickRail({
             <button
               type="button"
               onClick={() => setActiveRail(null)}
-              className="rounded-full p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+              className="rounded-lg p-1 text-[#475569] hover:bg-[#FFFFFF] hover:text-[#0F172A]"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
 
@@ -225,30 +222,30 @@ export default function RightQuickRail({
             {activeRail === "INVEST" && (
               <>
                 {!user ? (
-                  <div className="rounded-2xl bg-[#F7F9F8] p-4 text-center">
-                    <p className="text-xs font-semibold text-gray-500">
+                  <div className="rounded-2xl border border-[#D5DDE5] bg-[#F6F8F7] p-4 text-center">
+                    <p className="text-[13px] font-bold text-[#475569]">
                       로그인 후 보유 종목을 확인할 수 있습니다.
                     </p>
                     <button
                       type="button"
                       onClick={onOpenAuthModal}
-                      className="mt-3 rounded-xl bg-[#00A878] px-4 py-2 text-xs font-extrabold text-white"
+                      className="mt-3 rounded-xl bg-[#00985F] px-4 py-2 text-[13px] font-extrabold text-white transition hover:bg-[#007A4D]"
                     >
                       로그인하기
                     </button>
                   </div>
                 ) : (
                   <>
-                    <div className="mb-2 rounded-xl bg-[#F7F9F8] px-3 py-2.5">
-                      <span className="text-[10px] font-semibold text-gray-500">
+                    <div className="mb-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3.5 py-2.5">
+                      <span className="text-[12px] font-bold text-[#475569]">
                         보유 현금 포인트
                       </span>
-                      <p className="font-mono text-sm font-black text-gray-900">
+                      <p className="font-mono text-[16px] font-black text-[#0F172A] tabular-nums">
                         {cash.toLocaleString()}P
                       </p>
                     </div>
                     {holdingPlayers.length === 0 ? (
-                      <p className="py-8 text-center text-xs text-gray-400">
+                      <p className="py-8 text-center text-[13px] font-semibold text-[#475569]">
                         보유 중인 선수가 없습니다.
                       </p>
                     ) : (
@@ -269,7 +266,7 @@ export default function RightQuickRail({
 
             {activeRail === "WATCHLIST" &&
               (watchlistPlayers.length === 0 ? (
-                <p className="py-8 text-center text-xs text-gray-400">
+                <p className="py-8 text-center text-[13px] font-semibold text-[#475569]">
                   관심 등록한 선수가 없습니다.
                 </p>
               ) : (
@@ -278,7 +275,7 @@ export default function RightQuickRail({
 
             {activeRail === "RECENT" &&
               (recentPlayers.length === 0 ? (
-                <p className="py-8 text-center text-xs text-gray-400">
+                <p className="py-8 text-center text-[13px] font-semibold text-[#475569]">
                   최근 조회한 선수가 없습니다.
                 </p>
               ) : (
@@ -288,8 +285,8 @@ export default function RightQuickRail({
         </div>
       )}
 
-      {/* Rightmost Slim Vertical Quick Rail (w-16) */}
-      <div className="flex w-16 flex-col items-center border-l border-gray-200/80 bg-[#FFFFFF] py-3 gap-2">
+      {/* Rightmost Slim Vertical Quick Rail */}
+      <div className="flex w-[72px] flex-col items-center border-l border-[#D5DDE5] bg-[#FFFFFF] py-3 gap-2">
         {railButtons.map((btn) => {
           const Icon = btn.icon;
           const isActive = activeRail === btn.key;
@@ -298,16 +295,16 @@ export default function RightQuickRail({
               key={btn.key}
               type="button"
               onClick={() => toggleRail(btn.key)}
-              className={`relative flex w-12 flex-col items-center justify-center gap-1 rounded-xl py-2.5 text-[10px] font-bold transition ${
+              className={`relative flex w-14 flex-col items-center justify-center gap-1 rounded-xl py-2.5 text-[12px] font-extrabold transition ${
                 isActive
-                  ? "bg-emerald-50 text-[#00A878]"
-                  : "text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+                  ? "bg-[#ECFDF5] text-[#007A4D] border border-[#6EE7B7]"
+                  : "text-[#475569] border border-transparent hover:bg-[#EFF4F2] hover:text-[#0F172A]"
               }`}
             >
               <Icon className="h-4 w-4" />
-              <span>{btn.label}</span>
+              <span className="leading-tight">{btn.label}</span>
               {btn.count !== undefined && (
-                <span className="absolute right-1.5 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#00A878] px-1 text-[9px] font-black text-white">
+                <span className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#00985F] px-1 text-[10px] font-black text-white">
                   {btn.count}
                 </span>
               )}

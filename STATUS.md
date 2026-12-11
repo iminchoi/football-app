@@ -1,15 +1,15 @@
 ## Current State
-- PitchTrade engine v2.5 frozen (`v2.5-engine-freeze`); Supabase PostgreSQL + Drizzle ORM (7 tables), Supabase Auth SSR, and API-Football v3 live fixture caching are active and verified end-to-end.
-- Resolved Supabase PgBouncer Transaction Pooler (`port 6543`) query deadlock (`fetch_types: false`), switched fixture detail DB lookups to single `inArray` batch queries, and coalesced concurrent date/auth requests.
-- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (104/104 across 17 suites); live browser load & reload verified with 0 console errors.
+- PitchTrade engine v2.5 frozen (`v2.5-engine-freeze`); Supabase PostgreSQL + Drizzle ORM (7 tables) and Supabase Auth SSR session enforcement remain untouched and intact.
+- Common UI contrast/typography upgraded to unified light brand tokens (`#F6F8F7`, `#FFFFFF`, `#EFF4F2`, `#D5DDE5`, `#0F172A`, `#475569`, `#00985F`, `#E11D48`), Admin tools docked into the header `ADMIN` badge dropdown, match list upgraded to a 2-column widescreen grid, and formation screen redesigned with the A+E+G combination.
+- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (104/104 across 17 suites).
 
 ## Recent Changes
-- `src/db/index.ts`: Added `fetch_types: false`, increased pool `max` (`5` dev / `10` prod), and added config-keyed HMR pool refresh to prevent PgBouncer startup handshake deadlocks.
-- `src/lib/repositories/fixtureCacheRepository.ts`, `src/lib/providers/ApiFootballProvider.ts`: Added batched `getFixtureDetails` (`inArray`), singleton Postgres repository reuse per `db`, and per-date in-flight request coalescing.
-- `src/store/useTradeStore.ts`: Added in-flight promise deduplication for `syncAuthSessionFromServer` to prevent duplicate `/api/auth/me` and `/api/portfolio` bursts during login and reload.
+- `src/lib/positionLabel.ts`: Added Korean tactical position label mapping (`getPositionKoreanLabel`) and unified light heatmap color helpers (`getPriceHeatmapStyles`).
+- `src/app/globals.css`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/components/TopAssetHeader.tsx`, `src/components/AdminPanel.tsx`, `src/components/RightQuickRail.tsx`, `src/components/BottomTabBar.tsx`, `src/components/RightTradeDockPanel.tsx`: Applied unified light brand tokens, increased text contrast/scale, and moved Admin debug tools from floating bottom-center into the header `ADMIN` dropdown.
+- `src/components/matches/MatchesTabView.tsx`, `src/components/matches/MatchAccordionCard.tsx`, `src/components/matches/FormationPitchModal.tsx`: Added 2-column widescreen match grid (full-width span when expanded) and redesigned formation view with 2-column A+E split, Sample G two-tone heatmap player cards (Korean positions + non-overlapping meta row), and tabbed right dock (`선택 선수 주문` | `선발 11명 시세`).
 
 ## Known Issues & Next Steps
-- Complete manual email signup/login + admin `app_metadata.role` check in live Supabase Auth, then verify order execution & post-reload DB persistence.
+- Verify the redesigned UI visually in a running browser session (`localhost:3000`) across desktop (1440px+) and mobile viewports.
 - Add server-side authoritative price/status verification for `POST /api/orders`, runtime schema validation for API routes, and split `src/store/useTradeStore.ts` into domain slices.
 
 ## Known Engine Limitations

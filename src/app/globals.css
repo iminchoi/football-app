@@ -4,13 +4,23 @@
 
 :root {
   color-scheme: light;
+  --pt-canvas: #f6f8f7;
+  --pt-surface: #ffffff;
+  --pt-subbar: #eff4f2;
+  --pt-border: #d5dde5;
+  --pt-ink: #0f172a;
+  --pt-muted: #475569;
+  --pt-brand: #00985f;
+  --pt-brand-dark: #007a4d;
+  --pt-down: #e11d48;
+  --pt-down-dark: #be123c;
 }
 
 body {
-  background-color: #eef0f3;
-  color: #111827;
-  font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Segoe UI",
-    Roboto, "Helvetica Neue", Arial, sans-serif;
+  background-color: #f6f8f7;
+  color: #0f172a;
+  font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo",
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
 /* Hide scrollbars for horizontal chip bars */
