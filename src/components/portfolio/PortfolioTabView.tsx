@@ -22,6 +22,7 @@ import {
 } from "@/store/useTradeStore";
 import { ActiveMatchContext, Player, TradeType } from "@/types";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
+import { getPositionKoreanLabel } from "@/lib/positionLabel";
 import {
   resolveHoldingMarketQuote,
   resolveHoldingPlayer,
@@ -150,21 +151,21 @@ export default function PortfolioTabView({
   if (!user) {
     return (
       <div className="px-4 pt-6 pb-8">
-        <div className="rounded-3xl border border-gray-200 bg-white py-14 px-6 text-center shadow-xs">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gray-100 text-gray-500">
+        <div className="rounded-3xl border border-[#D5DDE5] bg-[#FFFFFF] py-14 px-6 text-center shadow-sm">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#EFF4F2] text-[#475569]">
             <Lock className="h-7 w-7" />
           </div>
-          <h2 className="text-base font-extrabold text-gray-900">
+          <h2 className="text-base font-extrabold text-[#0F172A]">
             로그인이 필요한 서비스입니다
           </h2>
-          <p className="mt-1.5 text-xs text-gray-500 leading-relaxed">
+          <p className="mt-1.5 text-xs text-[#475569] leading-relaxed">
             마이 포트폴리오 자산 현황, 보유 선수 평가 손익 및<br />
             포인트 거래 내역은 로그인 후 확인하실 수 있습니다.
           </p>
           <button
             type="button"
             onClick={onOpenAuthModal}
-            className="mt-5 inline-flex items-center gap-2 rounded-2xl bg-[#00985f] px-6 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#007f4f] active:scale-95"
+            className="mt-5 inline-flex items-center gap-2 rounded-2xl bg-[#00985F] px-6 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#007A4D] active:scale-95"
           >
             <LogIn className="h-4 w-4" />
             <span>로그인하여 자산 확인</span>
@@ -177,31 +178,31 @@ export default function PortfolioTabView({
   return (
     <div className="px-4 pt-4 pb-8 space-y-4">
       {/* 1. 상단 총 자산 요약 대시보드 카드 */}
-      <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
+      <div className="rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] p-4 shadow-sm">
         {/* Top Row: Title + Cumulative Realized PnL Badge */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-50 text-[#00985f]">
+            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#ECFDF5] text-[#007A4D]">
               <Wallet className="h-3.5 w-3.5" />
             </span>
-            <span className="text-xs font-extrabold text-gray-800">
+            <span className="text-xs font-extrabold text-[#0F172A]">
               총 보유 자산 대시보드
             </span>
           </div>
 
           {/* 누적 실현 손익(realizedPnL) 뱃지 */}
           <div
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold border ${
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-extrabold border ${
               isRealizedUp
-                ? "bg-[#00A878]/10 text-[#00A878] border-[#00A878]/25"
+                ? "bg-[#ECFDF5] text-[#007A4D] border-[#6EE7B7]"
                 : isRealizedDown
-                ? "bg-[#F07868]/10 text-[#F07868] border-[#F07868]/25"
-                : "bg-[#A8B2BC]/15 text-[#A8B2BC] border-[#A8B2BC]/30"
+                ? "bg-[#FFF1F2] text-[#BE123C] border-[#FDA4AF]"
+                : "bg-[#EFF4F2] text-[#475569] border-[#CBD5E1]"
             }`}
           >
             <Award className="h-3 w-3 shrink-0" />
             <span>누적 실현 손익</span>
-            <span className="font-mono">
+            <span className="font-mono tabular-nums">
               {isRealizedUp ? "+" : ""}
               {safeRealizedPnL.toLocaleString()} P
             </span>
@@ -211,29 +212,29 @@ export default function PortfolioTabView({
         {/* Main Asset Value & Total Unrealized PnL / Return Rate */}
         <div className="mt-3 flex items-end justify-between gap-2">
           <div>
-            <p className="text-[11px] font-medium text-gray-400">
+            <p className="text-xs font-medium text-[#475569]">
               총 보유 자산 (현금 + 선수 평가액)
             </p>
             <div className="mt-0.5 flex items-baseline gap-1">
-              <span className="font-mono text-2xl font-black tracking-tight text-gray-900">
+              <span className="font-mono text-2xl font-black tracking-tight text-[#0F172A] tabular-nums">
                 {totalAssets.toLocaleString()}
               </span>
-              <span className="text-xs font-extrabold text-gray-500">P</span>
+              <span className="text-xs font-extrabold text-[#475569]">P</span>
             </div>
           </div>
 
           {/* 총 평가 손익 및 전체 수익률 */}
           <div className="text-right">
-            <span className="text-[11px] font-medium text-gray-400 block">
+            <span className="text-xs font-medium text-[#475569] block">
               총 평가 손익 · 수익률
             </span>
             <div
-              className={`mt-1 inline-flex items-center gap-1 rounded-xl px-2.5 py-1 font-mono text-xs font-extrabold ${
+              className={`mt-1 inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 font-mono text-xs font-extrabold tabular-nums ${
                 isTotalUp
-                  ? "bg-[#00A878]/10 text-[#00A878]"
+                  ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
                   : isTotalDown
-                  ? "bg-[#F07868]/10 text-[#F07868]"
-                  : "bg-[#A8B2BC]/15 text-[#A8B2BC]"
+                  ? "border-[#FDA4AF] bg-[#FFF1F2] text-[#BE123C]"
+                  : "border-[#CBD5E1] bg-[#EFF4F2] text-[#475569]"
               }`}
             >
               {isTotalUp ? (
@@ -253,60 +254,60 @@ export default function PortfolioTabView({
 
         {/* Allocation Progress Bar */}
         <div className="mt-3.5">
-          <div className="flex items-center justify-between text-[11px] text-gray-500 mb-1.5">
-            <span className="font-semibold text-gray-700">자산 구성 비중</span>
-            <span className="font-mono">
+          <div className="flex items-center justify-between text-xs text-[#475569] mb-1.5">
+            <span className="font-semibold text-[#0F172A]">자산 구성 비중</span>
+            <span className="font-mono tabular-nums">
               선수 {stockPercent}% · 현금 {cashPercent}%
             </span>
           </div>
-          <div className="flex h-2 w-full overflow-hidden rounded-full bg-gray-100">
+          <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#EFF4F2]">
             <div
               style={{ width: `${stockPercent}%` }}
-              className="bg-[#00985f] transition-all duration-500"
+              className="bg-[#00985F] transition-all duration-500"
             />
             <div
               style={{ width: `${cashPercent}%` }}
-              className="bg-gray-300 transition-all duration-500"
+              className="bg-[#CBD5E1] transition-all duration-500"
             />
           </div>
         </div>
 
         {/* 3 Key Breakdown Metrics: Cash + Player Valuation + Invested Principal */}
-        <div className="mt-3.5 grid grid-cols-3 gap-2 rounded-xl bg-[#f8f9fa] p-2.5 text-center border border-gray-100">
+        <div className="mt-3.5 grid grid-cols-3 gap-2 rounded-xl bg-[#F6F8F7] p-2.5 text-center border border-[#D5DDE5]">
           <div>
-            <span className="text-[11px] text-gray-400 block">
+            <span className="text-xs text-[#475569] block">
               보유 현금(Cash)
             </span>
-            <span className="mt-0.5 font-mono text-xs font-extrabold text-gray-900 block">
+            <span className="mt-0.5 font-mono text-xs font-extrabold text-[#0F172A] tabular-nums block">
               {cash.toLocaleString()} P
             </span>
           </div>
-          <div className="border-x border-gray-200/70">
-            <span className="text-[11px] text-gray-400 block">
+          <div className="border-x border-[#D5DDE5]">
+            <span className="text-xs text-[#475569] block">
               선수 총 평가액
             </span>
-            <span className="mt-0.5 font-mono text-xs font-extrabold text-[#00985f] block">
+            <span className="mt-0.5 font-mono text-xs font-extrabold text-[#007A4D] tabular-nums block">
               {totalValuation.toLocaleString()} P
             </span>
           </div>
           <div>
-            <span className="text-[11px] text-gray-400 block">총 매입원금</span>
-            <span className="mt-0.5 font-mono text-xs font-bold text-gray-700 block">
+            <span className="text-xs text-[#475569] block">총 매입원금</span>
+            <span className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums block">
               {totalInvested.toLocaleString()} P
             </span>
           </div>
         </div>
 
         {/* Reset Assets & History Button */}
-        <div className="mt-3 border-t border-gray-100 pt-2.5 flex items-center justify-between">
-          <span className="text-[11px] text-gray-400">
-            종목 터치 시 즉시 <strong className="text-gray-600">매도 창</strong>이
+        <div className="mt-3 border-t border-[#EFF4F2] pt-2.5 flex items-center justify-between">
+          <span className="text-xs text-[#475569]">
+            종목 터치 시 즉시 <strong className="text-[#0F172A]">매도 창</strong>이
             열립니다
           </span>
           <button
             type="button"
             onClick={handleResetPortfolio}
-            className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-600 transition hover:bg-rose-600 hover:text-white active:scale-95"
+            className="inline-flex items-center gap-1 rounded-xl border border-[#FDA4AF] bg-[#FFF1F2] px-2.5 py-1 text-xs font-bold text-[#BE123C] transition hover:bg-[#E11D48] hover:text-white active:scale-95"
           >
             <RotateCcw className="h-3 w-3" />
             <span>초기화</span>
@@ -315,50 +316,50 @@ export default function PortfolioTabView({
       </div>
 
       {/* Sub-navigation: Holdings vs Point History */}
-      <div className="grid grid-cols-2 rounded-xl bg-gray-200/75 p-1 text-xs font-bold">
+      <div className="grid grid-cols-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1 text-xs font-bold">
         <button
           type="button"
           onClick={() => setSubTab("HOLDINGS")}
           className={`flex items-center justify-center gap-1.5 rounded-lg py-2 transition ${
             subTab === "HOLDINGS"
-              ? "bg-white text-gray-900 shadow-sm"
-              : "text-gray-500 hover:text-gray-800"
+              ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
+              : "text-[#475569] hover:text-[#0F172A]"
           }`}
         >
           <Briefcase className="h-3.5 w-3.5" />
-          <span>보유 선수 ({holdingItems.length})</span>
+          <span className="tabular-nums">보유 선수 ({holdingItems.length})</span>
         </button>
         <button
           type="button"
           onClick={() => setSubTab("HISTORY")}
           className={`flex items-center justify-center gap-1.5 rounded-lg py-2 transition ${
             subTab === "HISTORY"
-              ? "bg-white text-gray-900 shadow-sm"
-              : "text-gray-500 hover:text-gray-800"
+              ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
+              : "text-[#475569] hover:text-[#0F172A]"
           }`}
         >
           <History className="h-3.5 w-3.5" />
-          <span>거래/포인트 내역 ({transactions.length})</span>
+          <span className="tabular-nums">거래/포인트 내역 ({transactions.length})</span>
         </button>
       </div>
 
       {/* 2 & 3. 보유 선수 목록 or 미보유 시 Empty State */}
       {subTab === "HOLDINGS" ? (
         holdingItems.length === 0 ? (
-          <div className="rounded-2xl border border-gray-200 bg-white py-12 px-4 text-center shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-100 text-gray-400">
+          <div className="rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] py-12 px-4 text-center shadow-sm">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EFF4F2] text-[#475569]">
               <ShoppingBag className="h-6 w-6" />
             </div>
-            <p className="text-sm font-extrabold text-gray-800">
+            <p className="text-sm font-extrabold text-[#0F172A]">
               보유 중인 선수가 없습니다
             </p>
-            <p className="mt-1 text-xs text-gray-500">
+            <p className="mt-1 text-xs text-[#475569]">
               실시간 경기 라인업과 시세 차트에서 유망한 선수를 매수해보세요!
             </p>
             <button
               type="button"
               onClick={() => setActiveTab("MATCHES")}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#00985f] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#007f4f] active:scale-95"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#00985F] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#007A4D] active:scale-95"
             >
               <span>경기 보러가기</span>
               <ArrowUpRight className="h-4 w-4" />
@@ -398,7 +399,7 @@ export default function PortfolioTabView({
                         );
                       }
                     }}
-                    className="group cursor-pointer rounded-2xl border border-gray-200 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.02)] transition hover:border-[#00985f]/50 hover:shadow-md active:scale-[0.995]"
+                    className="group cursor-pointer rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] p-4 shadow-sm transition hover:border-[#00985F] hover:shadow-md active:scale-[0.995]"
                   >
                     {/* Top Row: 선수 프로필 + 보유 주수 & 평가 손익 */}
                     <div className="flex items-start justify-between gap-2">
@@ -406,19 +407,19 @@ export default function PortfolioTabView({
                         <PlayerAvatar player={player} size={44} />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <h3 className="text-sm font-extrabold text-gray-900 truncate">
+                            <h3 className="text-sm font-extrabold text-[#0F172A] truncate">
                               {formatPlayerDisplayName(player, "full")}
                             </h3>
-                            <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-bold text-gray-600">
-                              {player.position}
+                            <span className="rounded border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-xs font-bold text-[#475569]">
+                              {getPositionKoreanLabel(player.position)}
                             </span>
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-[#00985f] border border-emerald-200/60">
+                            <span className="rounded-full bg-[#ECFDF5] px-2 py-0.5 text-xs font-extrabold text-[#007A4D] border border-[#6EE7B7] tabular-nums">
                               {holding.quantity}주 보유
                             </span>
                           </div>
-                          <p className="mt-0.5 text-[11px] text-gray-400 truncate">
+                          <p className="mt-0.5 text-xs text-[#475569] truncate">
                             {player.teamName} · 평가액{" "}
-                            <span className="font-mono font-semibold text-gray-600">
+                            <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
                               {currentVal.toLocaleString()} P
                             </span>
                           </p>
@@ -426,29 +427,29 @@ export default function PortfolioTabView({
                       </div>
 
                       {/* Right: 평가 손익 및 수익률 */}
-                      <div className="text-right font-mono shrink-0">
+                      <div className="text-right font-mono shrink-0 tabular-nums">
                         <div className="flex items-center justify-end gap-0.5">
                           <span
-                            className={`text-sm font-black ${
+                            className={`text-[15px] font-black ${
                               isUp
-                                ? "text-[#00A878]"
+                                ? "text-[#007A4D]"
                                 : isDown
-                                ? "text-[#F07868]"
-                                : "text-[#A8B2BC]"
+                                ? "text-[#BE123C]"
+                                : "text-[#475569]"
                             }`}
                           >
                             {isUp ? "+" : ""}
                             {profit.toLocaleString()} P
                           </span>
-                          <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-[#00A878] transition" />
+                          <ChevronRight className="h-4 w-4 text-[#94A3B8] group-hover:text-[#00985F] transition" />
                         </div>
                         <span
-                          className={`inline-block rounded-md px-1.5 py-0.5 text-[11px] font-extrabold ${
+                          className={`inline-block rounded-md border px-1.5 py-0.5 text-xs font-extrabold ${
                             isUp
-                              ? "bg-[#00A878]/10 text-[#00A878]"
+                              ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
                               : isDown
-                              ? "bg-[#F07868]/10 text-[#F07868]"
-                              : "bg-[#A8B2BC]/15 text-[#A8B2BC]"
+                              ? "border-[#FDA4AF] bg-[#FFF1F2] text-[#BE123C]"
+                              : "border-[#CBD5E1] bg-[#EFF4F2] text-[#475569]"
                           }`}
                         >
                           {isUp ? "+" : ""}
@@ -458,36 +459,36 @@ export default function PortfolioTabView({
                     </div>
 
                     {/* Middle Row: 보유 주수 · 평단가 · 현재가 · 매입원금 */}
-                    <div className="mt-3 grid grid-cols-4 gap-1.5 rounded-xl bg-[#f8f9fa] px-3 py-2 text-[11px] border border-gray-100">
+                    <div className="mt-3 grid grid-cols-4 gap-1.5 rounded-xl bg-[#F6F8F7] px-3 py-2 text-xs border border-[#D5DDE5]">
                       <div>
-                        <span className="text-gray-400 block">보유 주수</span>
-                        <strong className="font-mono text-gray-900">
+                        <span className="text-[#475569] block">보유 주수</span>
+                        <strong className="font-mono text-[#0F172A] tabular-nums">
                           {holding.quantity}주
                         </strong>
                       </div>
                       <div>
-                        <span className="text-gray-400 block">평단가</span>
-                        <strong className="font-mono text-gray-800">
+                        <span className="text-[#475569] block">평단가</span>
+                        <strong className="font-mono text-[#0F172A] tabular-nums">
                           {avgPrice.toLocaleString()} P
                         </strong>
                       </div>
                       <div>
-                        <span className="text-gray-400 block">현재가</span>
+                        <span className="text-[#475569] block">현재가</span>
                         <strong
-                          className={`font-mono ${
+                          className={`font-mono tabular-nums ${
                             curPrice > avgPrice
-                              ? "text-[#00A878]"
+                              ? "text-[#007A4D]"
                               : curPrice < avgPrice
-                              ? "text-[#F07868]"
-                              : "text-gray-900"
+                              ? "text-[#BE123C]"
+                              : "text-[#0F172A]"
                           }`}
                         >
                           {curPrice.toLocaleString()} P
                         </strong>
                       </div>
                       <div className="text-right">
-                        <span className="text-gray-400 block">매수 원금</span>
-                        <strong className="font-mono text-gray-700">
+                        <span className="text-[#475569] block">매수 원금</span>
+                        <strong className="font-mono text-[#0F172A] tabular-nums">
                           {invested.toLocaleString()} P
                         </strong>
                       </div>
@@ -505,7 +506,7 @@ export default function PortfolioTabView({
                             holding.matchContext
                           );
                         }}
-                        className="flex items-center justify-center gap-1 rounded-xl bg-[#00A878]/10 border border-[#00A878]/25 py-2 text-xs font-bold text-[#00A878] transition hover:bg-[#00A878] hover:text-white"
+                        className="flex items-center justify-center gap-1 rounded-xl bg-[#ECFDF5] border border-[#6EE7B7] py-2 text-xs font-bold text-[#007A4D] transition hover:border-[#00985F] hover:bg-[#00985F] hover:text-white"
                       >
                         <TrendingUp className="h-3.5 w-3.5" />
                         <span>추가 매수</span>
@@ -520,7 +521,7 @@ export default function PortfolioTabView({
                             holding.matchContext
                           );
                         }}
-                        className="flex items-center justify-center gap-1 rounded-xl bg-[#F07868]/10 border border-[#F07868]/25 py-2 text-xs font-bold text-[#F07868] transition hover:bg-[#F07868] hover:text-white"
+                        className="flex items-center justify-center gap-1 rounded-xl bg-[#FFF1F2] border border-[#FDA4AF] py-2 text-xs font-bold text-[#BE123C] transition hover:border-[#E11D48] hover:bg-[#E11D48] hover:text-white"
                       >
                         <TrendingDown className="h-3.5 w-3.5" />
                         <span>매도하기</span>
@@ -534,13 +535,13 @@ export default function PortfolioTabView({
         )
       ) : (
         /* SubTab 2: Point Transaction History */
-        <div className="rounded-2xl border border-gray-200 bg-white overflow-hidden">
+        <div className="rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] overflow-hidden">
           {transactions.length === 0 ? (
-            <div className="py-12 px-4 text-center text-xs text-gray-400">
+            <div className="py-12 px-4 text-center text-xs text-[#475569]">
               아직 매수/매도 포인트 거래 내역이 없습니다.
             </div>
           ) : (
-            <div className="divide-y divide-gray-100">
+            <div className="divide-y divide-[#EFF4F2]">
               {transactions.map((tx) => {
                 const isBuy = tx.type === "BUY";
                 return (
@@ -550,33 +551,33 @@ export default function PortfolioTabView({
                   >
                     <div className="flex items-center gap-2.5">
                       <span
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl font-extrabold text-[11px] ${
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl font-extrabold text-xs ${
                           isBuy
-                            ? "bg-[#00A878]/10 text-[#00A878] border border-[#00A878]/25"
-                            : "bg-[#F07868]/10 text-[#F07868] border border-[#F07868]/25"
+                            ? "bg-[#ECFDF5] text-[#007A4D] border border-[#6EE7B7]"
+                            : "bg-[#FFF1F2] text-[#BE123C] border border-[#FDA4AF]"
                         }`}
                       >
                         {isBuy ? "매수" : "매도"}
                       </span>
                       <div>
                         <div className="flex items-center gap-1.5">
-                          <p className="font-bold text-gray-900">
+                          <p className="font-bold text-[#0F172A]">
                             {formatPlayerDisplayName(
                               { id: tx.playerId, name: tx.playerName },
                               "full"
                             )}{" "}
-                            <span className="font-mono font-semibold text-gray-500">
+                            <span className="font-mono font-semibold text-[#475569] tabular-nums">
                               {tx.quantity}주
                             </span>
                           </p>
                           {!isBuy && tx.realizedPnL !== undefined && (
                             <span
-                              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                              className={`rounded px-1.5 py-0.5 font-mono text-xs font-bold tabular-nums ${
                                 tx.realizedPnL > 0
-                                  ? "bg-[#00A878]/10 text-[#00A878]"
+                                  ? "bg-[#ECFDF5] text-[#007A4D]"
                                   : tx.realizedPnL < 0
-                                  ? "bg-[#F07868]/10 text-[#F07868]"
-                                  : "bg-[#A8B2BC]/15 text-[#A8B2BC]"
+                                  ? "bg-[#FFF1F2] text-[#BE123C]"
+                                  : "bg-[#EFF4F2] text-[#475569]"
                               }`}
                             >
                               실현 {tx.realizedPnL > 0 ? "+" : ""}
@@ -584,22 +585,22 @@ export default function PortfolioTabView({
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-gray-400 font-mono">
+                        <p className="text-xs text-[#475569] font-mono tabular-nums">
                           {tx.timestamp} · 단가 {tx.unitPrice.toLocaleString()}P
                         </p>
                       </div>
                     </div>
 
-                    <div className="text-right font-mono">
+                    <div className="text-right font-mono tabular-nums">
                       <p
                         className={`font-bold ${
-                          isBuy ? "text-gray-900" : "text-[#00A878]"
+                          isBuy ? "text-[#0F172A]" : "text-[#007A4D]"
                         }`}
                       >
                         {isBuy ? "-" : "+"}
                         {tx.totalAmount.toLocaleString()} P
                       </p>
-                      <p className="text-[10px] text-gray-400">
+                      <p className="text-xs text-[#475569]">
                         잔액 {tx.balanceAfter.toLocaleString()} P
                       </p>
                     </div>

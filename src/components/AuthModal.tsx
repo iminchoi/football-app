@@ -337,8 +337,8 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
               onClick={() => handleSwitchMode("LOGIN")}
               className={`flex h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold transition ${
                 mode === "LOGIN"
-                  ? "bg-white text-gray-900 shadow-xs border border-gray-200/80"
-                  : "text-gray-500 hover:text-gray-800"
+                  ? "bg-white text-[#0F172A] shadow-sm border border-[#D5DDE5]"
+                  : "text-[#475569] hover:text-[#0F172A]"
               }`}
             >
               <LogIn className="h-3.5 w-3.5 text-[#00985f]" />
@@ -352,8 +352,8 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
               onClick={() => handleSwitchMode("SIGNUP")}
               className={`flex h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold transition ${
                 mode === "SIGNUP"
-                  ? "bg-white text-gray-900 shadow-xs border border-gray-200/80"
-                  : "text-gray-500 hover:text-gray-800"
+                  ? "bg-white text-[#0F172A] shadow-sm border border-[#D5DDE5]"
+                  : "text-[#475569] hover:text-[#0F172A]"
               }`}
             >
               <UserPlus className="h-3.5 w-3.5 text-[#00985f]" />

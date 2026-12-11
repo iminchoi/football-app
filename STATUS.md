@@ -1,14 +1,14 @@
 ## Current State
 - PitchTrade engine v2.5 frozen (`v2.5-engine-freeze`); Supabase PostgreSQL + Drizzle ORM (7 tables) and Supabase Auth SSR session enforcement remain intact.
-- Resolved all 7 Major and 4 targeted Minor QA findings on the A+E+G formation redesign and unified light brand chrome (canonical `selectPlayer` ID/context sync, mobile `TradeBottomSheet` + recent-player tracking, header width budget & viewport-anchored mobile ADMIN dropdown, exclusive global/inline docking, 4~5-back mobile anti-clipping, light tokens in `MatchTimelineChart`/`MatchEventTimeline`/`RightTradeDockPanel`, Tailwind v3.4 valid utilities, `resolvePlayerQuote` SSOT in pitch cards, `tabular-nums`, full-width `BottomTabBar`).
-- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (104/104 across 17 suites).
+- Completed all QA report items (7 Major + 5 Minor): unified light brand tokens (`#F6F8F7`, `#FFFFFF`, `#EFF4F2`, `#D5DDE5`, `#0F172A`, `#475569`, `#00985F`/`#007A4D`, `#E11D48`/`#BE123C`), Korean position labels (`getPositionKoreanLabel()`), `tabular-nums`, and valid Tailwind v3.4 utility classes across all tabs, modals, and charts.
+- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (104/104).
 
 ## Recent Changes
-- `src/components/matches/FormationPitchModal.tsx`, `src/components/matches/MatchAccordionCard.tsx`, `src/components/matches/MatchesTabView.tsx`, `src/app/page.tsx`: Separated lineup display ID vs canonical store ID, resynced `selectPlayer(liveSelectedPlayer, matchCtx)` right before `submitOrder`, restored mobile `TradeBottomSheet` & desktop `recentPlayerIds` tracking, auto-closed global `RightTradeDockPanel` when inline pitch opens, added 4~5-back mobile wrap/stack layout, switched `PitchPlayerNode` to `resolvePlayerQuote(player, matchStatus)`, and updated mini calendar + guide banner wrap.
-- `src/components/TopAssetHeader.tsx`, `src/components/AdminPanel.tsx`, `src/components/BottomTabBar.tsx`, `src/components/RightQuickRail.tsx`, `src/components/RightTradeDockPanel.tsx`, `src/components/market/MatchTimelineChart.tsx`, `src/components/MatchEventTimeline.tsx`: Budgeted header widths across `375px`~`1440px`, viewport-anchored mobile ADMIN dropdown, unified light tokens/CTAs/tooltips, replaced Tailwind v4-only classes with v3.4 equivalents, added `tabular-nums`, and widened `BottomTabBar` to full viewport width.
+- `src/components/TradeBottomSheet.tsx`, `src/components/PlayerDetailModal.tsx`, `src/components/market/FullScreenCandleChartModal.tsx`: Replaced standalone English position codes with `getPositionKoreanLabel()`, removed dark CTAs/badges (`bg-gray-900`, `bg-slate-900`, `bg-slate-800`) and legacy `#00A878`/`#F07868`, updated `py-0.2` to `py-0.5`, and unified chart/button tokens.
+- `src/components/market/MarketChartTabView.tsx`, `src/components/portfolio/PortfolioTabView.tsx`, `src/components/squad/SquadFeedTabView.tsx`, `src/components/squad/SquadPlayerPickerModal.tsx`, `src/components/AuthModal.tsx`: Unified light pitch (`#E3F5EC`~`#EDF9F3` + `#9BD8BA` border) and brand tokens, converted position badges/filters to Korean labels, added `tabular-nums`, and replaced Tailwind v4 `shadow-xs` with `shadow-sm`.
 
 ## Known Issues & Next Steps
-- Unify remaining tabs/modals (`TradeBottomSheet`, `PlayerDetailModal`, `FullScreenCandleChartModal`, `MarketChartTabView`, `PortfolioTabView`, `SquadFeedTabView`, `SquadPlayerPickerModal`) to `getPositionKoreanLabel()` and unified light brand tokens.
+- Verify unified light UI across tabs/modals in a live browser session (desktop/tablet/mobile).
 - Add server-side authoritative price/status verification for `POST /api/orders`, runtime schema validation for API routes, and split `src/store/useTradeStore.ts` into domain slices.
 
 ## Known Engine Limitations

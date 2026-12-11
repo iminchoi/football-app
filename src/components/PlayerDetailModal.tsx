@@ -26,6 +26,7 @@ import {
 import { useTradeStore, doesPlayerBelongToMatch } from "@/store/useTradeStore";
 import { resolveMatchForPlayerView } from "@/lib/matchSync";
 import { resolvePlayerDisplayName } from "@/lib/playerDisplayName";
+import { getPositionKoreanLabel } from "@/lib/positionLabel";
 import {
   buildRealMatchStatRows,
   hasRealPlayerMatchStats,
@@ -519,8 +520,8 @@ function PlayerDetailModalContent({
                     size={64}
                     className="border-2 border-white shadow-md"
                   />
-                  <span className="absolute -bottom-1 -right-1 rounded-md bg-gray-900 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white shadow">
-                    {profile.primaryRoleLabel}
+                  <span className="absolute -bottom-1 -right-1 rounded-md bg-[#00985F] px-1.5 py-0.5 text-[10px] font-black text-white shadow-sm">
+                    {getPositionKoreanLabel(profile.primaryRoleLabel)}
                   </span>
                 </div>
 
@@ -567,9 +568,9 @@ function PlayerDetailModalContent({
                     <div
                       key={sec.role}
                       style={{ left: `${sec.x}%`, top: `${sec.y}%` }}
-                      className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/80 px-1 py-0.2 font-mono text-[7px] font-bold text-gray-800 shadow-sm"
+                      className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/90 px-1 py-0.5 font-mono text-[8px] font-bold text-[#0F172A] shadow-sm"
                     >
-                      {sec.role}
+                      {getPositionKoreanLabel(sec.role)}
                     </div>
                   ))}
 
@@ -579,13 +580,13 @@ function PlayerDetailModalContent({
                       left: `${primaryCoords.x}%`,
                       top: `${primaryCoords.y}%`,
                     }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 rounded-md bg-[#00985f] border border-white px-1.5 py-0.5 font-mono text-[9px] font-black text-white shadow-md"
+                    className="absolute -translate-x-1/2 -translate-y-1/2 rounded-md bg-[#00985F] border border-white px-1.5 py-0.5 text-[9px] font-black text-white shadow-md"
                   >
-                    {profile.primaryRoleLabel}
+                    {getPositionKoreanLabel(profile.primaryRoleLabel)}
                   </div>
                 </div>
-                <span className="mt-1 text-[10px] font-bold text-gray-500">
-                  주 포지션: {profile.primaryRoleLabel}
+                <span className="mt-1 text-[11px] font-bold text-[#475569]">
+                  주 포지션: {getPositionKoreanLabel(profile.primaryRoleLabel)}
                 </span>
               </div>
             </div>
@@ -605,8 +606,8 @@ function PlayerDetailModalContent({
                 <span className="block text-[10px] font-semibold text-gray-400">
                   등번호
                 </span>
-                <strong className="mt-0.5 block font-mono text-xs font-extrabold text-gray-900">
-                  #{player.backNumber} ({player.position})
+                <strong className="mt-0.5 block font-mono text-[13px] font-black text-[#0F172A] tabular-nums">
+                  #{player.backNumber} ({getPositionKoreanLabel(player.position)})
                 </strong>
               </div>
 
@@ -976,9 +977,9 @@ function PlayerDetailModalContent({
           <button
             type="button"
             onClick={onClose}
-            className="w-full rounded-2xl bg-gray-900 py-3.5 text-xs font-extrabold text-white shadow-md transition hover:bg-gray-800 active:scale-95 flex items-center justify-center gap-1.5"
+            className="w-full rounded-2xl bg-[#00985F] py-3.5 text-[14px] font-black text-white shadow-sm transition hover:bg-[#007A4D] active:scale-95 flex items-center justify-center gap-1.5"
           >
-            <Trophy className="h-3.5 w-3.5 text-emerald-400" />
+            <Trophy className="h-4 w-4 text-white" />
             <span>매수/매도 주문 화면으로 돌아가기</span>
           </button>
         </div>

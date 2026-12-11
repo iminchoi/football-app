@@ -47,6 +47,7 @@ import {
   resolveMatchScore,
 } from "@/lib/matchSync";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
+import { getPositionKoreanLabel } from "@/lib/positionLabel";
 import {
   CandleData,
   CandleTimeframe,
@@ -68,13 +69,13 @@ interface FullScreenCandleChartModalProps {
 }
 
 const COLOR_SURFACE = "#FFFFFF";
-const COLOR_MINT_SURFACE = "#E8F5EF";
-const COLOR_BORDER = "#E2E8F0";
-const COLOR_GRID = "#F1F5F9";
-const COLOR_UP = "#00A878";
-const COLOR_DOWN = "#F07868";
+const COLOR_MINT_SURFACE = "#EFF4F2";
+const COLOR_BORDER = "#D5DDE5";
+const COLOR_GRID = "#EFF4F2";
+const COLOR_UP = "#00985F";
+const COLOR_DOWN = "#E11D48";
 const COLOR_TEXT = "#0F172A";
-const COLOR_MUTED = "#64748B";
+const COLOR_MUTED = "#475569";
 const BASE_TIMESTAMP_SEC = 1700000000;
 
 const TIMEFRAME_TABS: { key: CandleTimeframe; label: string }[] = [
@@ -189,9 +190,9 @@ const CrosshairHud = React.memo(function CrosshairHud({
               <strong
                 className={
                   hoveredCandle.close > hoveredCandle.open
-                    ? "text-[#00A878]"
+                    ? "text-[#007A4D]"
                     : hoveredCandle.close < hoveredCandle.open
-                    ? "text-[#F07868]"
+                    ? "text-[#BE123C]"
                     : "text-[#0F172A]"
                 }
               >
@@ -215,7 +216,7 @@ const CrosshairHud = React.memo(function CrosshairHud({
         )}
       </div>
       {hoveredCandle.matchEvent && (
-        <span className="shrink-0 font-semibold text-[#00A878]">
+        <span className="shrink-0 font-semibold text-[#007A4D]">
           {EVENT_PIN_CONFIG[hoveredCandle.matchEvent.type]?.icon ?? "⚽"}{" "}
           {hoveredCandle.matchEvent.minute}&apos;
         </span>
@@ -874,8 +875,8 @@ export default function FullScreenCandleChartModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[85] flex flex-col bg-[#F7F9F8] animate-fade-in">
-      <div className="mx-auto flex h-full w-full max-w-[480px] flex-col bg-[#F7F9F8] text-[#0F172A] overflow-hidden">
+    <div className="fixed inset-0 z-[85] flex flex-col bg-[#F6F8F7] animate-fade-in">
+      <div className="mx-auto flex h-full w-full max-w-[480px] flex-col bg-[#F6F8F7] text-[#0F172A] overflow-hidden">
         {/* Tier 1: Slim Header Bar */}
         <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3.5 pb-1.5">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -883,17 +884,17 @@ export default function FullScreenCandleChartModal({
               type="button"
               onClick={onClose}
               aria-label="닫기"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#E2E8F0] bg-[#FFFFFF] text-[#64748B] transition hover:text-[#0F172A]"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] transition hover:text-[#0F172A]"
             >
               <X className="h-4 w-4" />
             </button>
 
-            <div className="flex min-w-0 items-baseline gap-1.5">
+            <div className="flex min-w-0 items-center gap-1.5">
               <h2 className="truncate text-base font-bold tracking-[-0.02em] text-[#0F172A]">
                 {formatPlayerDisplayName(player, "full")}
               </h2>
-              <span className="shrink-0 text-xs font-medium text-[#64748B]">
-                · {player.position} ·
+              <span className="shrink-0 rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-xs font-semibold text-[#475569]">
+                {getPositionKoreanLabel(player.position)}
               </span>
               <span className="shrink-0 font-sans tabular-nums text-xs font-semibold text-[#0F172A]">
                 ★{player.stats.rating.toFixed(1)}
@@ -907,14 +908,14 @@ export default function FullScreenCandleChartModal({
             aria-label={isWatched ? "관심선수 해제" : "관심선수 등록"}
             className={`flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition active:scale-95 ${
               isWatched
-                ? "border-[#00A878]/30 bg-[#E8F5EF] text-[#00A878]"
-                : "border-[#E2E8F0] bg-[#FFFFFF] text-[#64748B] hover:text-[#0F172A]"
+                ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
+                : "border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] hover:text-[#0F172A]"
             }`}
           >
             <span>관심</span>
             <Star
               className={`h-3.5 w-3.5 ${
-                isWatched ? "fill-[#00A878] text-[#00A878]" : ""
+                isWatched ? "fill-[#00985F] text-[#00985F]" : ""
               }`}
             />
           </button>
@@ -925,21 +926,21 @@ export default function FullScreenCandleChartModal({
           <span
             className={`font-sans tabular-nums text-[28px] font-extrabold leading-none tracking-[-0.03em] ${
               isUpOverall
-                ? "text-[#00A878]"
+                ? "text-[#007A4D]"
                 : isDownOverall
-                ? "text-[#F07868]"
+                ? "text-[#BE123C]"
                 : "text-[#0F172A]"
             }`}
           >
             {closePrice.toLocaleString()} P
           </span>
           <span
-            className={`inline-flex items-center rounded-full px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold tracking-[-0.02em] ${
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold tracking-[-0.02em] ${
               isUpOverall
-                ? "bg-[#E8F5EF] text-[#00A878]"
+                ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
                 : isDownOverall
-                ? "bg-[#F07868]/15 text-[#F07868]"
-                : "bg-[#E2E8F0]/60 text-[#64748B]"
+                ? "border-[#FDA4AF] bg-[#FFF1F2] text-[#BE123C]"
+                : "border-[#CBD5E1] bg-[#EFF4F2] text-[#475569]"
             }`}
           >
             {pctFromOpen > 0 ? "+" : ""}
@@ -950,7 +951,7 @@ export default function FullScreenCandleChartModal({
 
         {/* Tier 3: Timeframe Tabs + [캔들 | 라인] Mode Switcher */}
         <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2.5">
-          <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] p-0.5 text-[11px] font-semibold">
+          <div className="inline-flex rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] p-0.5 text-xs font-semibold">
             {TIMEFRAME_TABS.map((tf) => (
               <button
                 key={tf.key}
@@ -958,8 +959,8 @@ export default function FullScreenCandleChartModal({
                 onClick={() => setTimeframe(tf.key)}
                 className={`rounded-md px-2.5 py-1 transition ${
                   timeframe === tf.key
-                    ? "bg-[#E8F5EF] text-[#00A878]"
-                    : "text-[#64748B] hover:text-[#0F172A]"
+                    ? "bg-[#ECFDF5] text-[#007A4D]"
+                    : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
                 {tf.label}
@@ -967,7 +968,7 @@ export default function FullScreenCandleChartModal({
             ))}
           </div>
 
-          <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] p-0.5 text-[11px] font-semibold">
+          <div className="inline-flex rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] p-0.5 text-xs font-semibold">
             {(
               [
                 { key: "CANDLE", label: "캔들" },
@@ -980,8 +981,8 @@ export default function FullScreenCandleChartModal({
                 onClick={() => setChartMode(mode.key)}
                 className={`rounded-md px-2.5 py-1 transition ${
                   chartMode === mode.key
-                    ? "bg-[#E8F5EF] text-[#00A878]"
-                    : "text-[#64748B] hover:text-[#0F172A]"
+                    ? "bg-[#ECFDF5] text-[#007A4D]"
+                    : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
                 {mode.label}
@@ -992,38 +993,38 @@ export default function FullScreenCandleChartModal({
 
         {/* FT / Last Match Review Summary Mode Bar */}
         {(matchStatus === "FT" || isViewingLastMatch) && (
-          <div className="mx-4 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 font-sans tabular-nums text-[11px]">
+          <div className="mx-4 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2 font-sans tabular-nums text-xs">
             <div className="flex items-center gap-1">
-              <span className="text-[#64748B]">
+              <span className="text-[#475569]">
                 {isViewingLastMatch ? "직전 종가" : "최종 종가"}
               </span>
               <strong className="font-bold text-[#0F172A]">
                 {summaryClosePrice.toLocaleString()}P
               </strong>
             </div>
-            <span className="text-[#E2E8F0]">|</span>
+            <span className="text-[#D5DDE5]">|</span>
             <div className="flex items-center gap-1">
-              <span className="text-[#64748B]">최고</span>
-              <strong className="font-semibold text-[#00A878]">
+              <span className="text-[#475569]">최고</span>
+              <strong className="font-semibold text-[#007A4D]">
                 {allHigh.toLocaleString()}
               </strong>
             </div>
-            <span className="text-[#E2E8F0]">|</span>
+            <span className="text-[#D5DDE5]">|</span>
             <div className="flex items-center gap-1">
-              <span className="text-[#64748B]">최저</span>
-              <strong className="font-semibold text-[#F07868]">
+              <span className="text-[#475569]">최저</span>
+              <strong className="font-semibold text-[#BE123C]">
                 {allLow.toLocaleString()}
               </strong>
             </div>
-            <span className="text-[#E2E8F0]">|</span>
+            <span className="text-[#D5DDE5]">|</span>
             <div className="flex items-center gap-1">
-              <span className="text-[#64748B]">변동</span>
+              <span className="text-[#475569]">변동</span>
               <strong
                 className={`font-bold ${
                   summaryPctFromOpen > 0
-                    ? "text-[#00A878]"
+                    ? "text-[#007A4D]"
                     : summaryPctFromOpen < 0
-                    ? "text-[#F07868]"
+                    ? "text-[#BE123C]"
                     : "text-[#0F172A]"
                 }`}
               >
@@ -1035,7 +1036,7 @@ export default function FullScreenCandleChartModal({
         )}
 
         {/* White Main Chart Surface + Floating 1-Line Crosshair HUD */}
-        <div className="chart-surface-contain relative mx-4 flex-1 min-h-0 overflow-hidden rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF]">
+        <div className="chart-surface-contain relative mx-4 flex-1 min-h-0 overflow-hidden rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF]">
           <CrosshairHud
             subscribe={subscribeHoveredCandle}
             getSnapshot={getHoveredCandleSnapshot}
@@ -1044,12 +1045,12 @@ export default function FullScreenCandleChartModal({
           />
 
           {matchStatus === "UPCOMING" && !isViewingLastMatch && (
-            <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#FFFFFF]/65 px-4 text-center backdrop-blur-[1px]">
+            <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#FFFFFF]/70 px-4 text-center backdrop-blur-[1px]">
               <div className="pointer-events-none absolute inset-x-6 top-1/2 -translate-y-1/2 border-t border-dashed border-[#CBD5E1]" />
-              <div className="relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#FFFFFF]/95 px-3.5 py-2 text-xs font-semibold text-[#0F172A] shadow-sm">
+              <div className="relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3.5 py-2 text-xs font-semibold text-[#0F172A] shadow-sm">
                 <span>⏱ KICK-OFF 대기 · 경기 시작 후 실시간 시세 및 이벤트 반영</span>
               </div>
-              <p className="relative z-10 mt-2 font-sans tabular-nums text-[11px] font-medium text-[#64748B]">
+              <p className="relative z-10 mt-2 font-sans tabular-nums text-xs font-medium text-[#475569]">
                 기준 시가{" "}
                 <strong className="font-bold text-[#0F172A]">
                   {openPrice.toLocaleString()} P
@@ -1059,7 +1060,7 @@ export default function FullScreenCandleChartModal({
               <button
                 type="button"
                 onClick={() => setPreMatchMode("LAST_FT")}
-                className="pointer-events-auto relative z-10 mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#00A878]/30 bg-[#E8F5EF] px-3.5 py-1.5 text-xs font-bold text-[#00A878] shadow-sm transition hover:bg-[#00A878] hover:text-white active:scale-95"
+                className="pointer-events-auto relative z-10 mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-1.5 text-xs font-bold text-[#007A4D] shadow-sm transition hover:bg-[#00985F] hover:text-white active:scale-95"
               >
                 <span>📊 지난 경기 시세 차트 바로 보기 →</span>
               </button>
@@ -1071,22 +1072,22 @@ export default function FullScreenCandleChartModal({
 
         {/* PitchTrade Signature: MATCH TIMELINE Progress Bar + Event Chips */}
         <div className="shrink-0 px-4 pt-2.5 pb-1.5">
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2">
+          <div className="rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2">
             {matchStatus === "UPCOMING" && (
-              <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#F1F5F9] pb-2">
-                <span className="truncate text-[11px] font-semibold text-[#64748B]">
+              <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#EFF4F2] pb-2">
+                <span className="truncate text-xs font-semibold text-[#475569]">
                   {isViewingLastMatch && lastMatchReview
                     ? lastMatchReview.matchLabel
                     : "오늘 경기 킥오프 대기 중"}
                 </span>
-                <div className="inline-flex shrink-0 rounded-lg border border-[#E2E8F0] bg-[#F7F9F8] p-0.5 text-[10px] font-bold">
+                <div className="inline-flex shrink-0 rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] p-0.5 text-xs font-bold">
                   <button
                     type="button"
                     onClick={() => setPreMatchMode("PRE")}
                     className={`rounded-md px-2 py-0.5 transition ${
                       preMatchMode === "PRE"
-                        ? "bg-[#E8F5EF] text-[#00A878]"
-                        : "text-[#64748B] hover:text-[#0F172A]"
+                        ? "bg-[#FFFFFF] text-[#007A4D] shadow-sm"
+                        : "text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
                     오늘 경기 (PRE)
@@ -1096,8 +1097,8 @@ export default function FullScreenCandleChartModal({
                     onClick={() => setPreMatchMode("LAST_FT")}
                     className={`rounded-md px-2 py-0.5 transition ${
                       preMatchMode === "LAST_FT"
-                        ? "bg-slate-900 text-white"
-                        : "text-[#64748B] hover:text-[#0F172A]"
+                        ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
+                        : "text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
                     지난 경기 (FT)
@@ -1108,24 +1109,24 @@ export default function FullScreenCandleChartModal({
 
             <div className="flex items-center justify-between gap-2 mb-2">
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-[#64748B]">
+                <span className="text-xs font-bold uppercase tracking-[0.04em] text-[#475569]">
                   MATCH TIMELINE
                 </span>
                 {isViewingLastMatch ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-2.5 py-0.5 font-sans text-[10px] font-bold text-white">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
                     LAST MATCH · FT
                   </span>
                 ) : matchStatus === "UPCOMING" ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2.5 py-0.5 font-sans text-[10px] font-bold text-white">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
                     <span>PRE</span>
-                    <span className="text-slate-300 font-semibold">KICK-OFF 예정</span>
+                    <span className="text-[#475569] font-semibold">KICK-OFF 예정</span>
                   </span>
                 ) : isHalfTime ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-0.5 font-sans tabular-nums text-[10px] font-bold text-white">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold text-white">
                     HT 45&apos;
                   </span>
                 ) : matchStatus === "LIVE" ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#00A878] px-2.5 py-0.5 font-sans tabular-nums text-[10px] font-bold text-white">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#00985F] px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold text-white">
                     <span className="relative flex h-1.5 w-1.5">
                       <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" />
                       <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white" />
@@ -1133,12 +1134,12 @@ export default function FullScreenCandleChartModal({
                     {matchClock.chartLabel}
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-2.5 py-0.5 font-sans text-[10px] font-bold text-white">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
                     FULL TIME
                   </span>
                 )}
                 {!isViewingLastMatch && (playerMatch || activeMatchContext) && (
-                  <span className="font-mono text-[10px] font-extrabold text-[#0F172A] tabular-nums">
+                  <span className="font-mono text-xs font-extrabold text-[#0F172A] tabular-nums">
                     {playerMatch?.homeTeam.shortName ??
                       activeMatchContext?.homeTeam}{" "}
                     {matchScore.display}{" "}
@@ -1147,12 +1148,12 @@ export default function FullScreenCandleChartModal({
                   </span>
                 )}
               </div>
-              <span className="font-sans tabular-nums text-[10px] font-semibold text-[#64748B]">
+              <span className="font-sans tabular-nums text-xs font-semibold text-[#475569]">
                 0&apos; —{" "}
                 <span
                   className={
                     isHalfTime
-                      ? "rounded bg-amber-500/15 px-1 py-0.5 font-bold text-amber-600"
+                      ? "rounded bg-amber-500/15 px-1 py-0.5 font-bold text-amber-700"
                       : ""
                   }
                 >
@@ -1162,10 +1163,10 @@ export default function FullScreenCandleChartModal({
               </span>
             </div>
 
-            <div className="relative h-2 w-full rounded-full bg-[#E2E8F0]">
+            <div className="relative h-2 w-full rounded-full bg-[#EFF4F2]">
               <div
                 className={`h-full rounded-full transition-all duration-300 ${
-                  isHalfTime ? "bg-amber-500" : "bg-[#00A878]"
+                  isHalfTime ? "bg-amber-500" : "bg-[#00985F]"
                 }`}
                 style={{ width: `${progressPct}%` }}
               />
@@ -1183,8 +1184,8 @@ export default function FullScreenCandleChartModal({
                   ev.type === "YELLOW_CARD"
                     ? "bg-amber-400"
                     : isNeg
-                    ? "bg-[#F07868]"
-                    : "bg-[#00A878]";
+                    ? "bg-[#E11D48]"
+                    : "bg-[#00985F]";
                 return (
                   <button
                     key={`track-pin-${ev.id}`}
@@ -1210,24 +1211,24 @@ export default function FullScreenCandleChartModal({
                       key={ev.id}
                       type="button"
                       onClick={() => focusEventCandle(ev.minute)}
-                      className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
                         isSelected
-                          ? "border-[#00A878]/40 bg-[#E8F5EF] text-[#0F172A]"
-                          : "border-[#E2E8F0] bg-[#F7F9F8] text-[#0F172A] hover:border-[#00A878]/30"
+                          ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#0F172A]"
+                          : "border-[#D5DDE5] bg-[#F6F8F7] text-[#0F172A] hover:border-[#6EE7B7]"
                       }`}
                     >
                       <span>{cfg.icon}</span>
-                      <span className="font-sans tabular-nums text-[#64748B]">
+                      <span className="font-sans tabular-nums text-[#475569]">
                         {formatMinuteLabel(ev.minute)}
                       </span>
                       <span>{getEventChipLabel(ev.type)}</span>
                       <span
-                        className={`font-sans tabular-nums text-[10px] font-bold ${
+                        className={`font-sans tabular-nums text-xs font-bold ${
                           impact > 0
-                            ? "text-[#00A878]"
+                            ? "text-[#007A4D]"
                             : impact < 0
-                            ? "text-[#F07868]"
-                            : "text-[#64748B]"
+                            ? "text-[#BE123C]"
+                            : "text-[#475569]"
                         }`}
                       >
                         {impact > 0 ? "+" : ""}
@@ -1242,7 +1243,7 @@ export default function FullScreenCandleChartModal({
         </div>
 
         {/* Bottom Safe-Area Action Bar: Direct Buy / Sell Trigger */}
-        <div className="shrink-0 bg-[#F7F9F8] px-4 pt-1.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
+        <div className="shrink-0 bg-[#F6F8F7] px-4 pt-1.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
@@ -1250,7 +1251,7 @@ export default function FullScreenCandleChartModal({
                 onClose();
                 if (onSelectTrade) onSelectTrade(player, "BUY");
               }}
-              className="flex h-12 items-center justify-center rounded-xl bg-[#00A878] text-sm font-semibold text-white transition hover:bg-[#00A878]/90 active:scale-[0.98]"
+              className="flex h-12 items-center justify-center rounded-xl bg-[#00985F] text-sm font-semibold text-white transition hover:bg-[#007A4D] active:scale-[0.98]"
             >
               매수 주문하기
             </button>
@@ -1260,7 +1261,7 @@ export default function FullScreenCandleChartModal({
                 onClose();
                 if (onSelectTrade) onSelectTrade(player, "SELL");
               }}
-              className="flex h-12 items-center justify-center rounded-xl bg-[#F07868] text-sm font-semibold text-white transition hover:bg-[#F07868]/90 active:scale-[0.98]"
+              className="flex h-12 items-center justify-center rounded-xl bg-[#E11D48] text-sm font-semibold text-white transition hover:bg-[#BE123C] active:scale-[0.98]"
             >
               매도 주문하기
             </button>

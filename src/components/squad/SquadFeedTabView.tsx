@@ -38,6 +38,7 @@ import {
   formatPlayerDisplayName,
   resolvePlayerDisplayName,
 } from "@/lib/playerDisplayName";
+import { getPositionKoreanLabel } from "@/lib/positionLabel";
 import {
   MAX_SQUAD_COMMENT_LENGTH,
   MAX_SQUAD_DESCRIPTION_LENGTH,
@@ -129,22 +130,22 @@ function PitchFieldMarkings() {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute inset-3 rounded-xl border border-white/25"
+      className="pointer-events-none absolute inset-3 rounded-xl border border-[#9BD8BA]"
     >
       {/* Top penalty area & 6-yard box */}
-      <div className="mx-auto h-[15%] w-[52%] border-x border-b border-white/25" />
-      <div className="absolute left-1/2 top-0 h-[6.5%] w-[24%] -translate-x-1/2 border-x border-b border-white/25" />
-      <div className="absolute left-1/2 top-[11%] h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-white/35" />
+      <div className="mx-auto h-[15%] w-[52%] border-x border-b border-[#9BD8BA]" />
+      <div className="absolute left-1/2 top-0 h-[6.5%] w-[24%] -translate-x-1/2 border-x border-b border-[#9BD8BA]" />
+      <div className="absolute left-1/2 top-[11%] h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-[#9BD8BA]" />
 
       {/* Halfway line & center circle */}
-      <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 border-t border-white/25" />
-      <div className="absolute left-1/2 top-1/2 h-20 w-20 sm:h-24 sm:w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/25" />
-      <div className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/40" />
+      <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 border-t border-[#9BD8BA]" />
+      <div className="absolute left-1/2 top-1/2 h-20 w-20 sm:h-24 sm:w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#9BD8BA]" />
+      <div className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#9BD8BA]" />
 
       {/* Bottom penalty area & 6-yard box */}
-      <div className="absolute bottom-0 left-1/2 h-[15%] w-[52%] -translate-x-1/2 border-x border-t border-white/25" />
-      <div className="absolute bottom-0 left-1/2 h-[6.5%] w-[24%] -translate-x-1/2 border-x border-t border-white/25" />
-      <div className="absolute bottom-[11%] left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-white/35" />
+      <div className="absolute bottom-0 left-1/2 h-[15%] w-[52%] -translate-x-1/2 border-x border-t border-[#9BD8BA]" />
+      <div className="absolute bottom-0 left-1/2 h-[6.5%] w-[24%] -translate-x-1/2 border-x border-t border-[#9BD8BA]" />
+      <div className="absolute bottom-[11%] left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-[#9BD8BA]" />
     </div>
   );
 }
@@ -501,10 +502,10 @@ export default function SquadFeedTabView({
 
     const summaryBadgeClasses =
       saleSummary.status === "FULLY_SOLD"
-        ? "bg-rose-50 text-[#E11D48] border-rose-200"
+        ? "bg-[#FFF1F2] text-[#BE123C] border-[#FDA4AF]"
         : saleSummary.status === "PARTIAL_SOLD"
         ? "bg-amber-50 text-amber-800 border-amber-200"
-        : "bg-emerald-50 text-[#00985f] border-emerald-200";
+        : "bg-[#ECFDF5] text-[#007A4D] border-[#6EE7B7]";
 
     const saleCaptionParts: string[] = [];
     if (saleSummary.partialSoldCount > 0) {
@@ -518,41 +519,41 @@ export default function SquadFeedTabView({
       <article
         key={feed.id}
         data-testid={`squad-feed-card-${feed.id}`}
-        className="overflow-hidden rounded-2xl border border-gray-200/90 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.03)]"
+        className="overflow-hidden rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] shadow-sm"
       >
         {/* Top Meta Header */}
-        <div className="border-b border-gray-100 px-4 py-3.5">
+        <div className="border-b border-[#EFF4F2] px-4 py-3.5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-gray-900 text-[10px] font-black text-white">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#00985F] text-xs font-black text-white">
                   {feed.authorName.slice(0, 1).toUpperCase()}
                 </span>
-                <span className="text-xs font-extrabold text-gray-900">
+                <span className="text-xs font-extrabold text-[#0F172A]">
                   {feed.authorName}
                 </span>
-                <span className="font-mono text-[10px] font-semibold text-gray-400">
+                <span className="font-mono text-xs font-semibold text-[#475569]">
                   · {formatRelativeTime(feed.createdAt)}
                 </span>
-                <span className="rounded-md bg-[#0B4631] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white">
+                <span className="rounded-md bg-[#00985F] px-1.5 py-0.5 font-mono text-xs font-extrabold text-white tabular-nums">
                   {feed.formation}
                 </span>
 
                 {/* Squad-level Sale Badge ('전원 보유 중' | '일부 매도' | '전량 매도') */}
                 <span
                   data-testid={`squad-sale-badge-${feed.id}`}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${summaryBadgeClasses}`}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-extrabold ${summaryBadgeClasses}`}
                 >
                   {saleSummary.label}
                 </span>
               </div>
 
-              <h3 className="mt-1.5 text-sm sm:text-base font-black tracking-tight text-gray-900">
+              <h3 className="mt-1.5 text-sm sm:text-base font-black tracking-tight text-[#0F172A]">
                 {feed.title}
               </h3>
 
               {feed.description && (
-                <p className="mt-1 text-xs text-gray-600 leading-relaxed">
+                <p className="mt-1 text-xs text-[#475569] leading-relaxed">
                   {feed.description}
                 </p>
               )}
@@ -560,7 +561,7 @@ export default function SquadFeedTabView({
               {saleCaptionParts.length > 0 && (
                 <p
                   data-testid={`squad-sale-caption-${feed.id}`}
-                  className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-gray-50 px-2 py-1 text-[11px] font-bold text-gray-700 border border-gray-200/70"
+                  className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-[#F6F8F7] px-2 py-1 text-xs font-bold text-[#0F172A] border border-[#D5DDE5]"
                 >
                   <AlertCircle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                   <span>
@@ -577,7 +578,7 @@ export default function SquadFeedTabView({
                 <>
                   <span
                     title="발행된 스쿼드는 수정할 수 없으며 삭제만 가능합니다"
-                    className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1 text-[10px] font-semibold text-gray-500"
+                    className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] px-2 py-1 text-xs font-semibold text-[#475569]"
                   >
                     <Lock className="h-3 w-3" />
                     수정 불가
@@ -586,7 +587,7 @@ export default function SquadFeedTabView({
                     type="button"
                     data-testid={`delete-squad-btn-${feed.id}`}
                     onClick={() => handleDeleteFeed(feed.id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-[#E11D48] transition hover:bg-rose-100 active:scale-95"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#FDA4AF] bg-[#FFF1F2] px-2.5 py-1.5 text-xs font-bold text-[#BE123C] transition hover:bg-[#FFE4E8] active:scale-95"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     삭제
@@ -599,7 +600,7 @@ export default function SquadFeedTabView({
 
         {/* 11-Player Coordinate Pitch Snapshot (All 8 Formations) */}
         <div className="px-3.5 pt-3.5 pb-2">
-          <div className="relative h-[430px] sm:h-[490px] w-full overflow-hidden rounded-2xl border border-[#0B4631] bg-gradient-to-b from-[#0E553C] via-[#0B4631] to-[#093827] shadow-inner">
+          <div className="relative h-[430px] sm:h-[490px] w-full overflow-hidden rounded-2xl border border-[#9BD8BA] bg-gradient-to-b from-[#E3F5EC] via-[#EDF9F3] to-[#E3F5EC] shadow-inner">
             <PitchFieldMarkings />
 
             {placedSnapshots.map(({ slot, snapshot }) => {
@@ -615,21 +616,21 @@ export default function SquadFeedTabView({
                   type="button"
                   onClick={() => onSelectPlayerTrade(displayPlayer, "BUY")}
                   style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
-                  title={`${displayName.full} (${slot.label}) · 발행 ${sale?.publishedQuantity ?? 1}주 / 현재 ${sale?.currentQuantity ?? 0}주`}
-                  className={`absolute z-10 flex w-[62px] sm:w-[78px] -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-xl border bg-white/95 px-1 py-1.5 shadow-md transition hover:-translate-y-[54%] hover:border-[#10B981] ${
+                  title={`${displayName.full} (${getPositionKoreanLabel(slot.label)}) · 발행 ${sale?.publishedQuantity ?? 1}주 / 현재 ${sale?.currentQuantity ?? 0}주`}
+                  className={`absolute z-10 flex w-[66px] sm:w-[82px] -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-xl border bg-[#FFFFFF] px-1 py-1.5 shadow-sm transition hover:-translate-y-[54%] hover:border-[#00985F] ${
                     isFullySold
-                      ? "border-rose-400 opacity-85"
+                      ? "border-[#FDA4AF] opacity-90"
                       : isPartialSold
                       ? "border-amber-400"
-                      : "border-white/80"
+                      : "border-[#D5DDE5]"
                   }`}
                 >
                   {(isFullySold || isPartialSold) && (
                     <span
                       data-testid={`player-sale-badge-${feed.id}-${snapshot.playerId}`}
-                      className={`mb-0.5 rounded-full px-1.5 py-0.5 text-[7.5px] font-black leading-none whitespace-nowrap ${
+                      className={`mb-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-black leading-none whitespace-nowrap ${
                         isFullySold
-                          ? "bg-rose-100 text-[#E11D48]"
+                          ? "bg-[#FFF1F2] text-[#BE123C]"
                           : "bg-amber-100 text-amber-800"
                       }`}
                     >
@@ -643,20 +644,22 @@ export default function SquadFeedTabView({
                     size={28}
                   />
 
-                  <span className="mt-1 w-full truncate text-center text-[9.5px] sm:text-[10px] font-extrabold text-gray-900">
+                  <span className="mt-1 w-full truncate text-center text-[11px] font-extrabold text-[#0F172A]">
                     {displayName.pitch}
                   </span>
 
-                  <div className="flex items-center gap-0.5 font-mono text-[8px] sm:text-[8.5px] font-bold text-gray-500 tabular-nums">
-                    <span>{snapshot.slotLabel ?? slot.label}</span>
+                  <div className="flex items-center gap-0.5 font-mono text-[10px] font-bold text-[#475569] tabular-nums">
+                    <span className="truncate">
+                      {getPositionKoreanLabel(snapshot.slotLabel ?? slot.label)}
+                    </span>
                     <span>·</span>
                     <span
                       className={
                         isFullySold
-                          ? "text-[#E11D48]"
+                          ? "text-[#BE123C]"
                           : isPartialSold
                           ? "text-amber-700"
-                          : "text-[#00985f]"
+                          : "text-[#007A4D]"
                       }
                     >
                       {sale?.currentQuantity ?? 0}/{sale?.publishedQuantity ?? 1}
@@ -671,18 +674,18 @@ export default function SquadFeedTabView({
           <button
             type="button"
             onClick={() => handleToggleRoster(feed.id)}
-            className="mt-2.5 flex w-full items-center justify-between rounded-xl border border-gray-200/80 bg-[#F7F9F8] px-3 py-2 text-[11px] font-bold text-gray-700 transition hover:bg-gray-100"
+            className="mt-2.5 flex w-full items-center justify-between rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 py-2 text-xs font-bold text-[#0F172A] transition hover:bg-[#D5DDE5]/50"
           >
             <span>선수별 보유·매도 현황 (11명)</span>
             {isRosterExpanded ? (
-              <ChevronUp className="h-4 w-4 text-gray-400" />
+              <ChevronUp className="h-4 w-4 text-[#475569]" />
             ) : (
-              <ChevronDown className="h-4 w-4 text-gray-400" />
+              <ChevronDown className="h-4 w-4 text-[#475569]" />
             )}
           </button>
 
           {isRosterExpanded && (
-            <div className="mt-2 divide-y divide-gray-100 rounded-xl border border-gray-200/80 bg-white px-3">
+            <div className="mt-2 divide-y divide-[#EFF4F2] rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3">
               {feed.players.map((snap) => {
                 const sale = saleSummary.byPlayerId[snap.playerId];
                 const displayPlayer = snapshotToDisplayPlayer(snap, playersById);
@@ -691,7 +694,7 @@ export default function SquadFeedTabView({
                   <div
                     key={snap.playerId}
                     onClick={() => onSelectPlayerTrade(displayPlayer, "BUY")}
-                    className="flex cursor-pointer items-center justify-between gap-2 py-2 hover:bg-gray-50/70"
+                    className="flex cursor-pointer items-center justify-between gap-2 py-2 hover:bg-[#F6F8F7]"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <PlayerAvatar
@@ -701,19 +704,21 @@ export default function SquadFeedTabView({
                       />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-extrabold text-gray-900">
+                          <span className="truncate text-xs font-extrabold text-[#0F172A]">
                             {fullName}
                           </span>
-                          <span className="rounded bg-gray-100 px-1 py-0.5 font-mono text-[9px] font-bold text-gray-600">
-                            {snap.position}
+                          <span className="rounded border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-xs font-bold text-[#475569]">
+                            {getPositionKoreanLabel(snap.position)}
                           </span>
-                          {snap.slotLabel && snap.slotLabel !== snap.position && (
-                            <span className="rounded bg-emerald-50 px-1 py-0.5 font-mono text-[9px] font-bold text-[#00985f]">
-                              {snap.slotLabel}
-                            </span>
-                          )}
+                          {snap.slotLabel &&
+                            getPositionKoreanLabel(snap.slotLabel) !==
+                              getPositionKoreanLabel(snap.position) && (
+                              <span className="rounded border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 text-xs font-bold text-[#007A4D]">
+                                {getPositionKoreanLabel(snap.slotLabel)}
+                              </span>
+                            )}
                         </div>
-                        <span className="text-[10px] font-medium text-gray-400">
+                        <span className="text-xs font-medium text-[#475569] tabular-nums">
                           {snap.teamName} · 발행 시 {snap.publishedQuantity}주 (
                           {snap.publishedPrice.toLocaleString()}P)
                         </span>
@@ -721,16 +726,16 @@ export default function SquadFeedTabView({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="font-mono text-[11px] font-bold text-gray-600 tabular-nums">
+                      <span className="font-mono text-xs font-bold text-[#0F172A] tabular-nums">
                         현재 {sale?.currentQuantity ?? 0}주
                       </span>
                       <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${
+                        className={`rounded-full border px-2 py-0.5 text-xs font-extrabold ${
                           sale?.status === "FULLY_SOLD"
-                            ? "border-rose-200 bg-rose-50 text-[#E11D48]"
+                            ? "border-[#FDA4AF] bg-[#FFF1F2] text-[#BE123C]"
                             : sale?.status === "PARTIAL_SOLD"
                             ? "border-amber-200 bg-amber-50 text-amber-800"
-                            : "border-emerald-200 bg-emerald-50 text-[#00985f]"
+                            : "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
                         }`}
                       >
                         {sale?.label ?? "보유 중"}
@@ -744,10 +749,10 @@ export default function SquadFeedTabView({
         </div>
 
         {/* Community Comments Section */}
-        <div className="border-t border-gray-100 bg-[#F9FAFB] px-4 py-3">
-          <div className="mb-2 flex items-center gap-1.5 text-xs font-extrabold text-gray-700">
-            <MessageSquare className="h-3.5 w-3.5 text-[#00A878]" />
-            <span>코멘트 ({feed.comments.length})</span>
+        <div className="border-t border-[#EFF4F2] bg-[#F6F8F7] px-4 py-3">
+          <div className="mb-2 flex items-center gap-1.5 text-xs font-extrabold text-[#0F172A]">
+            <MessageSquare className="h-3.5 w-3.5 text-[#00985F]" />
+            <span className="tabular-nums">코멘트 ({feed.comments.length})</span>
           </div>
 
           {feed.comments.length > 0 && (
@@ -763,18 +768,18 @@ export default function SquadFeedTabView({
                 return (
                   <div
                     key={comment.id}
-                    className="flex items-start justify-between gap-2 rounded-xl border border-gray-200/70 bg-white px-3 py-2"
+                    className="flex items-start justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] font-extrabold text-gray-900">
+                        <span className="text-xs font-extrabold text-[#0F172A]">
                           {comment.authorName}
                         </span>
-                        <span className="font-mono text-[10px] text-gray-400">
+                        <span className="font-mono text-xs text-[#475569]">
                           {formatRelativeTime(comment.createdAt)}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-xs text-gray-700 break-words leading-relaxed">
+                      <p className="mt-0.5 text-xs text-[#0F172A] break-words leading-relaxed">
                         {comment.content}
                       </p>
                     </div>
@@ -783,7 +788,7 @@ export default function SquadFeedTabView({
                         type="button"
                         onClick={() => void removeSquadComment(feed.id, comment.id)}
                         title="코멘트 삭제"
-                        className="shrink-0 rounded-md p-1 text-gray-400 transition hover:bg-rose-50 hover:text-[#E11D48]"
+                        className="shrink-0 rounded-md p-1 text-[#475569] transition hover:bg-[#FFF1F2] hover:text-[#BE123C]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -816,18 +821,18 @@ export default function SquadFeedTabView({
                   ? "이 스쿼드에 대한 의견이나 전략 코멘트를 남겨보세요..."
                   : "로그인 후 코멘트를 작성할 수 있습니다"
               }
-              className="min-w-0 flex-1 rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs text-gray-900 placeholder:text-gray-400 focus:border-[#00A878] focus:outline-none"
+              className="min-w-0 flex-1 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2 text-xs text-[#0F172A] placeholder:text-[#64748B] focus:border-[#00985F] focus:outline-none"
             />
             <button
               type="submit"
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#00A878] px-3 py-2 text-xs font-bold text-white transition hover:opacity-95 active:scale-95"
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#00985F] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#007A4D] active:scale-95"
             >
               <Send className="h-3.5 w-3.5" />
               등록
             </button>
           </form>
           {commentErrorByFeed[feed.id] && (
-            <p className="mt-1 text-[11px] font-semibold text-[#E11D48]">
+            <p className="mt-1 text-xs font-semibold text-[#BE123C]">
               {commentErrorByFeed[feed.id]}
             </p>
           )}
@@ -843,27 +848,27 @@ export default function SquadFeedTabView({
       }`}
     >
       {/* Top Bar + Sub-view Switcher */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-gray-200/90 bg-white px-4 py-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] px-4 py-3.5 shadow-sm">
         <div>
           <div className="flex items-center gap-2">
-            <Users className="h-4 w-4 text-[#00A878]" />
-            <h1 className="text-base font-black tracking-tight text-gray-900">
+            <Users className="h-4 w-4 text-[#00985F]" />
+            <h1 className="text-base font-black tracking-tight text-[#0F172A]">
               스쿼드 메이커 & 커뮤니티 피드
             </h1>
           </div>
-          <p className="mt-0.5 text-xs text-gray-500">
-            피치 슬롯을 클릭해 보유 선수 11명(GK 필수)을 배치하고 커뮤니티에 발행하세요.
+          <p className="mt-0.5 text-xs text-[#475569]">
+            피치 슬롯을 클릭해 보유 선수 11명(골키퍼 필수)을 배치하고 커뮤니티에 발행하세요.
           </p>
         </div>
 
-        <div className="grid grid-cols-2 rounded-xl bg-gray-100 p-1 text-xs font-extrabold shrink-0">
+        <div className="grid grid-cols-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1 text-xs font-extrabold shrink-0">
           <button
             type="button"
             onClick={() => setSubView("FEED")}
-            className={`rounded-lg px-3 py-2 transition whitespace-nowrap ${
+            className={`rounded-lg px-3 py-2 transition whitespace-nowrap tabular-nums ${
               subView === "FEED"
-                ? "bg-white text-gray-900 shadow-sm"
-                : "text-gray-500 hover:text-gray-800"
+                ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
+                : "text-[#475569] hover:text-[#0F172A]"
             }`}
           >
             커뮤니티 피드 ({squadFeeds.length})
@@ -876,8 +881,8 @@ export default function SquadFeedTabView({
             }}
             className={`inline-flex items-center justify-center gap-1 rounded-lg px-3 py-2 transition whitespace-nowrap ${
               subView === "MAKER"
-                ? "bg-[#00A878] text-white shadow-sm"
-                : "text-gray-600 hover:text-gray-900"
+                ? "bg-[#00985F] text-white shadow-sm"
+                : "text-[#475569] hover:text-[#0F172A]"
             }`}
           >
             <PlusCircle className="h-3.5 w-3.5" />
@@ -887,7 +892,7 @@ export default function SquadFeedTabView({
       </div>
 
       {makerFeedback && subView === "FEED" && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-[#00985f]">
+        <div className="flex items-center gap-2 rounded-xl border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-2.5 text-xs font-bold text-[#007A4D]">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{makerFeedback.text}</span>
         </div>
@@ -901,10 +906,10 @@ export default function SquadFeedTabView({
               <button
                 type="button"
                 onClick={() => setFeedFilter("ALL")}
-                className={`rounded-full px-3 py-1 text-xs font-bold border transition ${
+                className={`rounded-full px-3 py-1 text-xs font-bold border transition tabular-nums ${
                   feedFilter === "ALL"
-                    ? "border-[#00A878] bg-emerald-50 text-[#00985f]"
-                    : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50"
+                    ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
+                    : "border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] hover:bg-[#EFF4F2]"
                 }`}
               >
                 전체 피드 ({squadFeeds.length})
@@ -913,10 +918,10 @@ export default function SquadFeedTabView({
                 <button
                   type="button"
                   onClick={() => setFeedFilter("MINE")}
-                  className={`rounded-full px-3 py-1 text-xs font-bold border transition ${
+                  className={`rounded-full px-3 py-1 text-xs font-bold border transition tabular-nums ${
                     feedFilter === "MINE"
-                      ? "border-[#00A878] bg-emerald-50 text-[#00985f]"
-                      : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50"
+                      ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
+                      : "border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] hover:bg-[#EFF4F2]"
                   }`}
                 >
                   내 스쿼드 ({myFeedsCount})
@@ -930,7 +935,7 @@ export default function SquadFeedTabView({
                 setMakerFeedback(null);
                 setSubView("MAKER");
               }}
-              className="inline-flex items-center gap-1 rounded-xl bg-gray-900 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-gray-800"
+              className="inline-flex items-center gap-1 rounded-xl bg-[#00985F] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#007A4D]"
             >
               <PlusCircle className="h-3.5 w-3.5" />
               새 스쿼드 발행
@@ -938,22 +943,22 @@ export default function SquadFeedTabView({
           </div>
 
           {visibleFeeds.length === 0 ? (
-            <div className="rounded-2xl border border-gray-200 bg-white px-5 py-12 text-center shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
-              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-[#00A878]">
+            <div className="rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] px-5 py-12 text-center shadow-sm">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#ECFDF5] text-[#00985F]">
                 <Sparkles className="h-6 w-6" />
               </div>
-              <p className="text-sm font-extrabold text-gray-900">
+              <p className="text-sm font-extrabold text-[#0F172A]">
                 {feedFilter === "MINE"
                   ? "아직 내가 발행한 스쿼드 피드가 없습니다."
                   : "아직 발행된 스쿼드 피드가 없습니다."}
               </p>
-              <p className="mt-1 text-xs text-gray-500">
-                피치 위 11개 포지션에 보유 선수(GK 1명 이상 필수)를 배치해 첫 스쿼드를 발행해보세요.
+              <p className="mt-1 text-xs text-[#475569]">
+                피치 위 11개 포지션에 보유 선수(골키퍼 1명 이상 필수)를 배치해 첫 스쿼드를 발행해보세요.
               </p>
               <button
                 type="button"
                 onClick={() => setSubView("MAKER")}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#00A878] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:opacity-95"
+                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#00985F] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#007A4D]"
               >
                 <PlusCircle className="h-4 w-4" />
                 스쿼드 메이커 열기
@@ -971,20 +976,20 @@ export default function SquadFeedTabView({
       {subView === "MAKER" && (
         <div className="space-y-3.5">
           {!user ? (
-            <div className="rounded-2xl border border-gray-200 bg-white px-5 py-14 text-center">
-              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-100 text-gray-500">
+            <div className="rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] px-5 py-14 text-center shadow-sm">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EFF4F2] text-[#475569]">
                 <LogIn className="h-6 w-6" />
               </div>
-              <p className="text-sm font-extrabold text-gray-900">
+              <p className="text-sm font-extrabold text-[#0F172A]">
                 로그인 후 보유 선수로 스쿼드를 구성할 수 있습니다.
               </p>
-              <p className="mt-1 text-xs text-gray-500">
-                실제 보유 중인 선수 11명(GK 포함)을 피치에 배치해 커뮤니티 피드에 발행할 수 있습니다.
+              <p className="mt-1 text-xs text-[#475569]">
+                실제 보유 중인 선수 11명(골키퍼 포함)을 피치에 배치해 커뮤니티 피드에 발행할 수 있습니다.
               </p>
               <button
                 type="button"
                 onClick={onOpenAuthModal}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#00A878] px-4 py-2.5 text-xs font-extrabold text-white"
+                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#00985F] px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-[#007A4D]"
               >
                 <LogIn className="h-4 w-4" />
                 로그인 / 회원가입
@@ -993,9 +998,9 @@ export default function SquadFeedTabView({
           ) : (
             <>
               {/* Formation Selector Strip */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gray-200/90 bg-white px-3.5 py-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] px-3.5 py-2.5 shadow-sm">
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-                  <span className="mr-1 shrink-0 text-[11px] font-extrabold text-gray-500">
+                  <span className="mr-1 shrink-0 text-xs font-extrabold text-[#475569]">
                     포메이션
                   </span>
                   {SQUAD_FORMATIONS.map((fmt) => {
@@ -1008,8 +1013,8 @@ export default function SquadFeedTabView({
                         onClick={() => handleChangeFormation(fmt)}
                         className={`shrink-0 rounded-lg px-2.5 py-1.5 font-mono text-xs font-extrabold tabular-nums transition ${
                           isActive
-                            ? "bg-[#0B4631] text-white shadow-sm"
-                            : "bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-gray-900"
+                            ? "bg-[#00985F] text-white shadow-sm"
+                            : "bg-[#EFF4F2] text-[#475569] hover:bg-[#D5DDE5]/60 hover:text-[#0F172A]"
                         }`}
                       >
                         {fmt}
@@ -1018,15 +1023,15 @@ export default function SquadFeedTabView({
                   })}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0 text-[11px] font-bold text-gray-500">
-                  <span className="font-mono tabular-nums text-gray-800">
+                <div className="flex items-center gap-2 shrink-0 text-xs font-bold text-[#475569]">
+                  <span className="font-mono tabular-nums text-[#0F172A]">
                     보유 선수 {ownedPlayers.length}명
                   </span>
                   {ownedPlayers.length < REQUIRED_SQUAD_SIZE && (
                     <button
                       type="button"
                       onClick={() => setActiveTab("MARKET")}
-                      className="rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-extrabold text-amber-900 hover:bg-amber-200"
+                      className="rounded-lg bg-amber-100 px-2 py-1 text-xs font-extrabold text-amber-900 hover:bg-amber-200 tabular-nums"
                     >
                       +{REQUIRED_SQUAD_SIZE - ownedPlayers.length}명 추가 매수
                     </button>
@@ -1040,16 +1045,16 @@ export default function SquadFeedTabView({
                 <section className="min-w-0 flex-1 space-y-2.5">
                   <div
                     data-testid="squad-maker-pitch"
-                    className="relative h-[530px] sm:h-[610px] lg:h-[650px] w-full overflow-hidden rounded-2xl border border-[#0B4631] bg-gradient-to-b from-[#0E553C] via-[#0B4631] to-[#083525] shadow-md select-none"
+                    className="relative h-[530px] sm:h-[610px] lg:h-[650px] w-full overflow-hidden rounded-2xl border border-[#9BD8BA] bg-gradient-to-b from-[#E3F5EC] via-[#EDF9F3] to-[#E3F5EC] shadow-sm select-none"
                   >
                     <PitchFieldMarkings />
 
                     {/* Top-Left Subtle Formation Watermark */}
                     <div className="pointer-events-none absolute left-5 top-4 z-10 flex items-center gap-2">
-                      <span className="rounded-lg bg-black/30 px-2.5 py-1 font-mono text-xs font-black tracking-tight text-white/95 backdrop-blur-sm">
+                      <span className="rounded-lg border border-[#9BD8BA] bg-[#FFFFFF]/90 px-2.5 py-1 font-mono text-xs font-black tracking-tight text-[#0F172A] shadow-sm backdrop-blur-sm">
                         {draftFormation}
                       </span>
-                      <span className="rounded-lg bg-black/25 px-2 py-1 font-mono text-[11px] font-bold text-emerald-200 tabular-nums">
+                      <span className="rounded-lg border border-[#6EE7B7] bg-[#ECFDF5]/95 px-2 py-1 font-mono text-xs font-bold text-[#007A4D] tabular-nums shadow-sm">
                         {assignedPlayerIds.length} / {REQUIRED_SQUAD_SIZE}
                       </span>
                     </div>
@@ -1085,13 +1090,13 @@ export default function SquadFeedTabView({
                                   handleOpenSlotPicker(slot.slotIndex);
                                 }
                               }}
-                              title={`${slot.label} · ${displayName.full} (${assigned.quantity}주) — 클릭하여 교체 또는 비우기`}
-                              className={`group relative flex w-[68px] sm:w-[86px] cursor-pointer flex-col items-center rounded-xl border bg-white/95 px-1.5 py-1.5 shadow-lg transition hover:-translate-y-0.5 hover:border-[#10B981] ${
+                              title={`${getPositionKoreanLabel(slot.label)} · ${displayName.full} (${assigned.quantity}주) — 클릭하여 교체 또는 비우기`}
+                              className={`group relative flex w-[70px] sm:w-[88px] cursor-pointer flex-col items-center rounded-xl border bg-[#FFFFFF] px-1.5 py-1.5 shadow-sm transition hover:-translate-y-0.5 hover:border-[#00985F] ${
                                 isSelectedSlot
-                                  ? "border-[#10B981] ring-2 ring-[#10B981]/60"
+                                  ? "border-[#00985F] ring-2 ring-[#00985F]/40"
                                   : playerIsGk
-                                  ? "border-amber-300"
-                                  : "border-white/90"
+                                  ? "border-amber-400"
+                                  : "border-[#D5DDE5]"
                               }`}
                             >
                               {/* Quick Clear Button */}
@@ -1102,20 +1107,20 @@ export default function SquadFeedTabView({
                                   e.stopPropagation();
                                   handleClearSingleSlot(slot.slotIndex);
                                 }}
-                                className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-gray-900 text-white shadow-sm opacity-90 transition hover:bg-[#E11D48] sm:opacity-0 sm:group-hover:opacity-100"
+                                className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#475569] text-white shadow-sm opacity-90 transition hover:bg-[#E11D48] sm:opacity-0 sm:group-hover:opacity-100"
                               >
                                 <X className="h-2.5 w-2.5" />
                               </button>
 
                               {/* Slot Role Pill */}
                               <span
-                                className={`mb-1 rounded px-1.5 py-0.5 font-mono text-[8.5px] font-black leading-none tracking-tight ${
+                                className={`mb-1 rounded px-1.5 py-0.5 text-[10px] font-black leading-none tracking-tight ${
                                   playerIsGk
                                     ? "bg-amber-100 text-amber-800"
-                                    : "bg-[#0B4631] text-white"
+                                    : "bg-[#ECFDF5] text-[#007A4D]"
                                 }`}
                               >
-                                {slot.label}
+                                {getPositionKoreanLabel(slot.label)}
                               </span>
 
                               <PlayerAvatar
@@ -1123,14 +1128,16 @@ export default function SquadFeedTabView({
                                 size={32}
                               />
 
-                              <span className="mt-1 w-full truncate text-center text-[10px] sm:text-[11px] font-extrabold text-gray-900">
+                              <span className="mt-1 w-full truncate text-center text-[11px] font-extrabold text-[#0F172A]">
                                 {displayName.pitch}
                               </span>
 
-                              <div className="flex items-center gap-0.5 font-mono text-[8.5px] font-bold text-gray-500 tabular-nums">
-                                <span>{assigned.player.position}</span>
+                              <div className="flex items-center gap-0.5 text-[10px] font-bold text-[#475569] tabular-nums">
+                                <span className="truncate">
+                                  {getPositionKoreanLabel(assigned.player.position)}
+                                </span>
                                 <span>·</span>
-                                <span className="text-[#00985f]">
+                                <span className="font-mono text-[#007A4D]">
                                   {assigned.quantity}주
                                 </span>
                               </div>
@@ -1147,32 +1154,32 @@ export default function SquadFeedTabView({
                           data-testid={`pitch-slot-${slot.slotIndex}`}
                           onClick={() => handleOpenSlotPicker(slot.slotIndex)}
                           style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
-                          className={`group absolute z-10 flex w-[64px] sm:w-[78px] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-xl border-[1.5px] border-dashed px-1.5 py-2 backdrop-blur-[2px] transition-[left,top,background-color,border-color,transform] duration-300 ease-out hover:scale-105 ${
+                          className={`group absolute z-10 flex w-[68px] sm:w-[82px] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-xl border-[1.5px] border-dashed px-1.5 py-2 backdrop-blur-[2px] transition-[left,top,background-color,border-color,transform] duration-300 ease-out hover:scale-105 ${
                             isSelectedSlot
-                              ? "border-[#10B981] bg-[#10B981]/30 ring-2 ring-[#10B981]/60"
+                              ? "border-[#00985F] bg-[#ECFDF5] ring-2 ring-[#00985F]/40"
                               : isGkSlot
-                              ? "border-amber-300/80 bg-amber-400/15 hover:bg-amber-400/25"
-                              : "border-white/50 bg-white/15 hover:border-white hover:bg-white/25"
+                              ? "border-amber-400 bg-amber-50/90 hover:bg-amber-100/90"
+                              : "border-[#6EE7B7] bg-[#FFFFFF]/85 hover:border-[#00985F] hover:bg-[#FFFFFF]"
                           }`}
                         >
                           <span
                             className={`flex h-7 w-7 items-center justify-center rounded-full border transition ${
                               isGkSlot
-                                ? "border-amber-200/80 bg-amber-400/25 text-amber-100"
-                                : "border-white/40 bg-black/20 text-white group-hover:bg-[#10B981] group-hover:border-[#10B981]"
+                                ? "border-amber-300 bg-amber-100 text-amber-800"
+                                : "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D] group-hover:bg-[#00985F] group-hover:border-[#00985F] group-hover:text-white"
                             }`}
                           >
                             <Plus className="h-4 w-4" />
                           </span>
                           <span
-                            className={`mt-1 font-mono text-[10px] font-black tracking-tight ${
-                              isGkSlot ? "text-amber-200" : "text-white"
+                            className={`mt-1 text-[11px] font-black tracking-tight ${
+                              isGkSlot ? "text-amber-800" : "text-[#0F172A]"
                             }`}
                           >
-                            {slot.label}
+                            {getPositionKoreanLabel(slot.label)}
                           </span>
                           {isGkSlot && (
-                            <span className="text-[8px] font-bold text-amber-200/90">
+                            <span className="text-[10px] font-bold text-amber-700">
                               필수
                             </span>
                           )}
@@ -1181,8 +1188,8 @@ export default function SquadFeedTabView({
                     })}
                   </div>
 
-                  <p className="px-1 text-[11px] font-medium text-gray-500">
-                    피치의 <strong className="text-gray-700">+ 슬롯</strong>을 클릭하면 보유 선수 목록이 열립니다. 포메이션을 바꾸면 배치된 선수가 새 포지션으로 자동 이동합니다.
+                  <p className="px-1 text-xs font-medium text-[#475569]">
+                    피치의 <strong className="text-[#0F172A]">+ 슬롯</strong>을 클릭하면 보유 선수 목록이 열립니다. 포메이션을 바꾸면 배치된 선수가 새 포지션으로 자동 이동합니다.
                   </p>
                 </section>
 
@@ -1190,65 +1197,65 @@ export default function SquadFeedTabView({
                 <aside className="w-full shrink-0 lg:sticky lg:top-20 lg:w-[340px] xl:w-[360px]">
                   <form
                     onSubmit={handlePublish}
-                    className="rounded-2xl border border-gray-200/90 bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-4"
+                    className="rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] p-4 shadow-sm space-y-4"
                   >
                     {/* Squad Live Telemetry Header */}
-                    <div className="flex items-end justify-between border-b border-gray-100 pb-3">
+                    <div className="flex items-end justify-between border-b border-[#EFF4F2] pb-3">
                       <div>
-                        <span className="text-[11px] font-bold text-gray-500">
+                        <span className="text-xs font-bold text-[#475569]">
                           배치 현황 ({draftFormation})
                         </span>
                         <div className="mt-0.5 flex items-baseline gap-1 font-mono tabular-nums">
-                          <span className="text-2xl font-black tracking-tight text-gray-900">
+                          <span className="text-2xl font-black tracking-tight text-[#0F172A]">
                             {assignedPlayerIds.length}
                           </span>
-                          <span className="text-sm font-bold text-gray-400">
+                          <span className="text-sm font-bold text-[#475569]">
                             / {REQUIRED_SQUAD_SIZE}명
                           </span>
                         </div>
                       </div>
 
                       <div className="text-right">
-                        <span className="block text-[10px] font-bold text-gray-400">
+                        <span className="block text-xs font-bold text-[#475569]">
                           배치 종목 보유 평가
                         </span>
-                        <span className="font-mono text-sm font-extrabold text-gray-900 tabular-nums">
+                        <span className="font-mono text-sm font-extrabold text-[#0F172A] tabular-nums">
                           {squadValuation.totalPoints.toLocaleString()}P
                         </span>
-                        <span className="block font-mono text-[10px] font-semibold text-gray-400 tabular-nums">
+                        <span className="block font-mono text-xs font-semibold text-[#475569] tabular-nums">
                           총 {squadValuation.totalShares}주
                         </span>
                       </div>
                     </div>
 
                     {/* Line Breakdown Pills */}
-                    <div className="grid grid-cols-4 gap-1.5 text-center font-mono text-[11px] font-extrabold tabular-nums">
-                      <div className="rounded-lg bg-gray-50 py-1.5 border border-gray-100">
-                        <span className="block text-[9px] text-gray-400">FW</span>
-                        <span className="text-gray-900">
+                    <div className="grid grid-cols-4 gap-1.5 text-center font-mono text-xs font-extrabold tabular-nums">
+                      <div className="rounded-lg bg-[#F6F8F7] py-1.5 border border-[#D5DDE5]">
+                        <span className="block text-[11px] font-sans text-[#475569]">공격</span>
+                        <span className="text-[#0F172A]">
                           {selectedLineCounts.FW}
                         </span>
                       </div>
-                      <div className="rounded-lg bg-gray-50 py-1.5 border border-gray-100">
-                        <span className="block text-[9px] text-gray-400">MF</span>
-                        <span className="text-gray-900">
+                      <div className="rounded-lg bg-[#F6F8F7] py-1.5 border border-[#D5DDE5]">
+                        <span className="block text-[11px] font-sans text-[#475569]">미드</span>
+                        <span className="text-[#0F172A]">
                           {selectedLineCounts.MF}
                         </span>
                       </div>
-                      <div className="rounded-lg bg-gray-50 py-1.5 border border-gray-100">
-                        <span className="block text-[9px] text-gray-400">DF</span>
-                        <span className="text-gray-900">
+                      <div className="rounded-lg bg-[#F6F8F7] py-1.5 border border-[#D5DDE5]">
+                        <span className="block text-[11px] font-sans text-[#475569]">수비</span>
+                        <span className="text-[#0F172A]">
                           {selectedLineCounts.DF}
                         </span>
                       </div>
                       <div
                         className={`rounded-lg py-1.5 border ${
                           selectedLineCounts.GK >= 1
-                            ? "bg-emerald-50 border-emerald-200 text-[#00985f]"
-                            : "bg-rose-50/70 border-rose-200 text-[#E11D48]"
+                            ? "bg-[#ECFDF5] border-[#6EE7B7] text-[#007A4D]"
+                            : "bg-[#FFF1F2] border-[#FDA4AF] text-[#BE123C]"
                         }`}
                       >
-                        <span className="block text-[9px]">GK</span>
+                        <span className="block text-[11px] font-sans">골키퍼</span>
                         <span>{selectedLineCounts.GK}</span>
                       </div>
                     </div>
@@ -1257,7 +1264,7 @@ export default function SquadFeedTabView({
                     <div>
                       <label
                         htmlFor="squad-title-input"
-                        className="mb-1 block text-[11px] font-extrabold text-gray-700"
+                        className="mb-1 block text-xs font-extrabold text-[#0F172A]"
                       >
                         스쿼드 제목 *
                       </label>
@@ -1271,7 +1278,7 @@ export default function SquadFeedTabView({
                         }}
                         maxLength={MAX_SQUAD_TITLE_LENGTH}
                         placeholder="예: 이번 라운드 무실점 노리는 베스트 11"
-                        className="w-full rounded-xl border border-gray-200 bg-[#F7F9F8] px-3 py-2.5 text-xs font-semibold text-gray-900 placeholder:text-gray-400 focus:border-[#00A878] focus:bg-white focus:outline-none"
+                        className="w-full rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2.5 text-xs font-semibold text-[#0F172A] placeholder:text-[#64748B] focus:border-[#00985F] focus:bg-white focus:outline-none"
                       />
                     </div>
 
@@ -1279,10 +1286,10 @@ export default function SquadFeedTabView({
                     <div>
                       <label
                         htmlFor="squad-comment-input"
-                        className="mb-1 flex items-center justify-between text-[11px] font-extrabold text-gray-700"
+                        className="mb-1 flex items-center justify-between text-xs font-extrabold text-[#0F172A]"
                       >
                         <span>전략 코멘트 (선택)</span>
-                        <span className="font-mono text-[10px] font-semibold text-gray-400 tabular-nums">
+                        <span className="font-mono text-xs font-semibold text-[#475569] tabular-nums">
                           {draftDescription.length}/{MAX_SQUAD_DESCRIPTION_LENGTH}
                         </span>
                       </label>
@@ -1293,61 +1300,61 @@ export default function SquadFeedTabView({
                         onChange={(e) => setDraftDescription(e.target.value)}
                         maxLength={MAX_SQUAD_DESCRIPTION_LENGTH}
                         placeholder="전술 포인트, 핵심 매수 선수, 경기 예상 시나리오를 남겨보세요."
-                        className="w-full resize-none rounded-xl border border-gray-200 bg-[#F7F9F8] px-3 py-2 text-xs text-gray-900 placeholder:text-gray-400 focus:border-[#00A878] focus:bg-white focus:outline-none"
+                        className="w-full resize-none rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2 text-xs text-[#0F172A] placeholder:text-[#64748B] focus:border-[#00985F] focus:bg-white focus:outline-none"
                       />
                     </div>
 
                     {/* Compact Publish Requirements Checklist */}
-                    <div className="space-y-1.5 rounded-xl border border-gray-100 bg-[#F9FAFB] p-3 text-[11px] font-bold">
+                    <div className="space-y-1.5 rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] p-3 text-xs font-bold">
                       <div
                         className={`flex items-center gap-2 ${
                           assignedPlayerIds.length === REQUIRED_SQUAD_SIZE
-                            ? "text-[#00985f]"
-                            : "text-gray-600"
+                            ? "text-[#007A4D]"
+                            : "text-[#475569]"
                         }`}
                       >
                         <CheckCircle2
                           className={`h-3.5 w-3.5 shrink-0 ${
                             assignedPlayerIds.length === REQUIRED_SQUAD_SIZE
-                              ? "text-[#00A878]"
-                              : "text-gray-300"
+                              ? "text-[#00985F]"
+                              : "text-[#94A3B8]"
                           }`}
                         />
-                        <span>
+                        <span className="tabular-nums">
                           서로 다른 보유 선수 11명 배치 ({assignedPlayerIds.length}/11)
                         </span>
                       </div>
                       <div
                         className={`flex items-center gap-2 ${
                           selectedLineCounts.GK >= 1
-                            ? "text-[#00985f]"
-                            : "text-[#E11D48]"
+                            ? "text-[#007A4D]"
+                            : "text-[#BE123C]"
                         }`}
                       >
                         <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                        <span>
-                          골키퍼(GK) 최소 1명 포함 ({selectedLineCounts.GK}명)
+                        <span className="tabular-nums">
+                          골키퍼 최소 1명 포함 ({selectedLineCounts.GK}명)
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 text-gray-500">
-                        <Lock className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+                      <div className="flex items-center gap-2 text-[#475569]">
+                        <Lock className="h-3.5 w-3.5 shrink-0 text-[#475569]" />
                         <span>발행 후 수정 불가 (삭제만 가능)</span>
                       </div>
                     </div>
 
                     {/* Validation Error / Live Guidance */}
                     {makerFeedback?.type === "error" ? (
-                      <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold text-[#E11D48]">
+                      <div className="flex items-start gap-2 rounded-xl border border-[#FDA4AF] bg-[#FFF1F2] px-3 py-2 text-xs font-bold text-[#BE123C]">
                         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                         <span>{makerFeedback.text}</span>
                       </div>
                     ) : !draftValidation.valid ? (
-                      <div className="flex items-start gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                      <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
                         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
                         <span>{draftValidation.message}</span>
                       </div>
                     ) : (
-                      <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-[#00985f]">
+                      <div className="flex items-center gap-2 rounded-xl border border-[#6EE7B7] bg-[#ECFDF5] px-3 py-2 text-xs font-bold text-[#007A4D]">
                         <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                         <span>발행 조건 충족! 커뮤니티에 스쿼드를 등록할 수 있습니다.</span>
                       </div>
@@ -1360,8 +1367,8 @@ export default function SquadFeedTabView({
                         data-testid="publish-squad-btn"
                         className={`w-full rounded-xl py-3 text-xs font-extrabold transition active:scale-[0.99] ${
                           draftValidation.valid
-                            ? "bg-[#00A878] text-white shadow-sm hover:opacity-95"
-                            : "bg-gray-200 text-gray-500 hover:bg-gray-300"
+                            ? "bg-[#00985F] text-white shadow-sm hover:bg-[#007A4D]"
+                            : "bg-[#EFF4F2] text-[#475569] border border-[#D5DDE5] hover:bg-[#D5DDE5]/60"
                         }`}
                       >
                         스쿼드 피드 발행하기
@@ -1371,7 +1378,7 @@ export default function SquadFeedTabView({
                         type="button"
                         data-testid="reset-squad-btn"
                         onClick={handleResetMaker}
-                        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white py-2.5 text-xs font-bold text-gray-600 transition hover:bg-gray-50 hover:text-gray-900 active:scale-[0.99]"
+                        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] py-2.5 text-xs font-bold text-[#475569] transition hover:bg-[#F6F8F7] hover:text-[#0F172A] active:scale-[0.99]"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
                         스쿼드 초기화

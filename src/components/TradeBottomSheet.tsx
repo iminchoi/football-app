@@ -35,6 +35,7 @@ import {
   resolveMatchForPlayerView,
 } from "@/lib/matchSync";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
+import { getPositionKoreanLabel } from "@/lib/positionLabel";
 import { getTierConfig, getAvailableShares } from "@/utils/tier";
 import { getCircuitBreakerRemainingSec } from "@/lib/orderGate";
 import { WEIGHTS } from "@/lib/weights";
@@ -632,10 +633,10 @@ function TradeBottomSheetInner({
           <div
             className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-extrabold text-white shadow-xl border ${
               toast.tradeType === "AUTH"
-                ? "bg-rose-600 border-rose-400/40"
+                ? "bg-[#E11D48] border-[#FDA4AF]"
                 : toast.tradeType === "BUY"
-                ? "bg-[#00A878] border-emerald-400/40"
-                : "bg-[#F07868] border-rose-300/40"
+                ? "bg-[#00985F] border-[#6EE7B7]"
+                : "bg-[#E11D48] border-[#FDA4AF]"
             }`}
           >
             {toast.tradeType === "AUTH" ? (
@@ -659,34 +660,34 @@ function TradeBottomSheetInner({
         </div>
 
         {/* Sticky Top Header: Player Profile + Watchlist Star + Live Price + Buy/Sell Mode Switch */}
-        <div className="shrink-0 border-b border-gray-100 px-5 pb-2.5 pt-1">
+        <div className="shrink-0 border-b border-[#D5DDE5] px-5 pb-2.5 pt-1">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-3 min-w-0">
               <PlayerAvatar player={player} size={44} />
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="rounded-md bg-gray-100 px-1.5 py-0.5 text-[10px] font-bold text-gray-700">
-                    {player.position}
+                  <span className="rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-2 py-0.5 text-[11px] font-extrabold text-[#475569]">
+                    {getPositionKoreanLabel(player.position)}
                   </span>
                   <span
-                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-black ${
+                    className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-black ${
                       playerTier === "S"
-                        ? "bg-amber-100 text-amber-800 border border-amber-300"
+                        ? "bg-amber-100 text-amber-900 border border-amber-300"
                         : playerTier === "A"
-                        ? "bg-[#00A878]/10 text-[#00A878] border border-[#00A878]/25"
-                        : "bg-gray-100 text-gray-600"
+                        ? "bg-[#ECFDF5] text-[#007A4D] border border-[#6EE7B7]"
+                        : "bg-[#EFF4F2] text-[#475569] border border-[#D5DDE5]"
                     }`}
                   >
                     {playerTier}티어
                   </span>
-                  <span className="text-xs font-semibold text-gray-500">
+                  <span className="text-[12px] font-bold text-[#475569]">
                     {player.teamName}
                   </span>
-                  <span className="rounded-md bg-[#00A878]/10 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#00A878]">
+                  <span className="rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-[#007A4D] tabular-nums">
                     ★ {(player.stats?.rating ?? 7.0).toFixed(1)}
                   </span>
                 </div>
-                <h3 className="mt-0.5 truncate text-lg font-black tracking-tight text-gray-900">
+                <h3 className="mt-0.5 truncate text-lg font-black tracking-tight text-[#0F172A]">
                   {playerDisplayName}
                 </h3>
               </div>
@@ -701,7 +702,7 @@ function TradeBottomSheetInner({
                 className={`rounded-full p-2 border transition active:scale-90 ${
                   isWatched
                     ? "border-amber-300 bg-amber-50 text-amber-500"
-                    : "border-gray-200 bg-gray-50 text-gray-400 hover:text-gray-700"
+                    : "border-[#D5DDE5] bg-[#EFF4F2] text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
                 <Star
@@ -712,7 +713,7 @@ function TradeBottomSheetInner({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-full bg-gray-100 p-2 text-gray-500 transition hover:bg-gray-200 hover:text-gray-800"
+                className="rounded-full bg-[#EFF4F2] p-2 text-[#475569] transition hover:bg-[#D5DDE5] hover:text-[#0F172A]"
                 aria-label="닫기"
               >
                 <X className="h-4 w-4" />
@@ -724,16 +725,16 @@ function TradeBottomSheetInner({
           <div className="mt-2 flex items-end justify-between gap-2">
             <div>
               <div className="flex items-baseline gap-2">
-                <span className="font-mono text-2xl font-black tracking-tight text-gray-900">
+                <span className="font-mono text-2xl font-black tracking-tight text-[#0F172A] tabular-nums">
                   {currentPrice.toLocaleString()} P
                 </span>
                 <span
-                  className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-mono text-xs font-extrabold ${
+                  className={`inline-flex items-center gap-0.5 rounded-md border px-2 py-0.5 font-mono text-[12px] font-black tabular-nums ${
                     diffFromBase > 0
-                      ? "bg-[#00A878]/10 text-[#00A878]"
+                      ? "bg-[#ECFDF5] border-[#6EE7B7] text-[#007A4D]"
                       : diffFromBase < 0
-                      ? "bg-[#F07868]/10 text-[#F07868]"
-                      : "bg-[#A8B2BC]/15 text-[#A8B2BC]"
+                      ? "bg-[#FFF1F2] border-[#FDA4AF] text-[#BE123C]"
+                      : "bg-[#EFF4F2] border-[#CBD5E1] text-[#475569]"
                   }`}
                 >
                   {diffFromBase > 0 ? (
@@ -745,13 +746,13 @@ function TradeBottomSheetInner({
                   {pctFromBase.toFixed(2)}%
                 </span>
               </div>
-              <p className="mt-0.5 font-mono text-[11px] text-gray-500">
+              <p className="mt-0.5 font-mono text-[12px] font-semibold text-[#475569] tabular-nums">
                 시가 {openPrice.toLocaleString()}P · 고가{" "}
-                <span className="text-[#00A878] font-bold">
+                <span className="text-[#007A4D] font-extrabold">
                   {highPrice.toLocaleString()}P
                 </span>{" "}
                 · 저가{" "}
-                <span className="text-[#F07868] font-bold">
+                <span className="text-[#BE123C] font-extrabold">
                   {lowPrice.toLocaleString()}P
                 </span>{" "}
                 · 거래량 {volume.toLocaleString()}주
@@ -759,17 +760,17 @@ function TradeBottomSheetInner({
             </div>
 
             {/* Compact Buy / Sell Switch */}
-            <div className="grid grid-cols-2 rounded-xl bg-[#f1f3f5] p-1 w-36 shrink-0">
+            <div className="grid grid-cols-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1 w-36 shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   setTradeType("BUY");
                   setFeedback(null);
                 }}
-                className={`rounded-lg py-1.5 text-xs font-extrabold transition ${
+                className={`rounded-lg py-1.5 text-[12px] font-black transition ${
                   tradeType === "BUY"
-                    ? "bg-[#00A878] text-white shadow-sm"
-                    : "text-gray-600 hover:text-gray-900"
+                    ? "bg-[#00985F] text-white shadow-sm"
+                    : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
                 매수
@@ -780,10 +781,10 @@ function TradeBottomSheetInner({
                   setTradeType("SELL");
                   setFeedback(null);
                 }}
-                className={`rounded-lg py-1.5 text-xs font-extrabold transition ${
+                className={`rounded-lg py-1.5 text-[12px] font-black transition ${
                   tradeType === "SELL"
-                    ? "bg-[#F07868] text-white shadow-sm"
-                    : "text-gray-600 hover:text-gray-900"
+                    ? "bg-[#E11D48] text-white shadow-sm"
+                    : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
                 매도
@@ -801,15 +802,15 @@ function TradeBottomSheetInner({
           />
 
           {/* B. FotMob Style Horizontal Gauge Bar Stats (7 Rows) */}
-          <div className="bg-gray-50 border border-gray-100 rounded-xl p-2.5">
+          <div className="bg-[#F6F8F7] border border-[#D5DDE5] rounded-xl p-2.5">
             <div className="mb-2 flex items-center justify-between">
               <div className="flex items-center gap-1.5">
-                <BarChart3 className="h-3.5 w-3.5 text-[#00985f]" />
-                <span className="text-xs font-extrabold text-gray-800">
-                  오늘 경기 핵심 스탯 ({player.position})
+                <BarChart3 className="h-4 w-4 text-[#00985F]" />
+                <span className="text-[13px] font-extrabold text-[#0F172A]">
+                  오늘 경기 핵심 스탯 ({getPositionKoreanLabel(player.position)})
                 </span>
               </div>
-              <span className="text-[10px] font-medium text-gray-400">
+              <span className="text-[11px] font-semibold text-[#475569]">
                 {hasRealMatchStats
                   ? "API-Football 실측 경기 스탯"
                   : "FotMob 퍼포먼스 지표 (7개 항목)"}
@@ -1041,13 +1042,13 @@ function TradeBottomSheetInner({
               )}
             </div>
 
-            <div className="flex items-center justify-between border-t border-gray-200/70 pt-1">
-              <span className="font-bold text-gray-900">
+            <div className="flex items-center justify-between border-t border-[#D5DDE5] pt-1.5">
+              <span className="text-[13px] font-black text-[#0F172A]">
                 {tradeType === "BUY" ? "총 필요 포인트" : "총 매도 정산 포인트"}
               </span>
               <span
-                className={`font-mono text-base font-black ${
-                  tradeType === "BUY" ? "text-[#00A878]" : "text-[#F07868]"
+                className={`font-mono text-base font-black tabular-nums ${
+                  tradeType === "BUY" ? "text-[#007A4D]" : "text-[#BE123C]"
                 }`}
               >
                 {totalAmount.toLocaleString()} P
@@ -1057,27 +1058,27 @@ function TradeBottomSheetInner({
 
           {/* Finished Match Settlement Banner */}
           {isMatchFinished && (
-            <div className="flex items-center justify-between rounded-xl bg-slate-100 border border-slate-200 px-3 py-1.5 text-[11px] font-extrabold text-slate-700">
+            <div className="flex items-center justify-between rounded-xl bg-[#EFF4F2] border border-[#D5DDE5] px-3 py-1.5 text-[12px] font-bold text-[#475569]">
               <span>🏁 경기 종료 · 거래 마감 (주문 마감)</span>
             </div>
           )}
 
           {/* 30s Circuit Breaker Banner */}
           {!isMatchFinished && isCircuitLocked && (
-            <div className="flex items-center justify-between rounded-xl bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] font-extrabold text-amber-800">
+            <div className="flex items-center justify-between rounded-xl bg-amber-50 border border-amber-300 px-3 py-1.5 text-[12px] font-bold text-amber-900 tabular-nums">
               <span>⚡ 서킷 브레이커 작동 중 ({cbRemainingSec}초 후 주문 가능)</span>
             </div>
           )}
 
           {/* Upper (+15%) / Lower (-15%) Price Limit Notice Banner */}
           {isAtUpperLimit && (
-            <div className="flex items-center justify-between rounded-xl bg-rose-50 border border-rose-200 px-3 py-1.5 text-[11px] font-extrabold text-rose-600">
+            <div className="flex items-center justify-between rounded-xl bg-[#FFF1F2] border border-[#FDA4AF] px-3 py-1.5 text-[12px] font-bold text-[#BE123C] tabular-nums">
               <span>🔥 상한가(+15%) 도달 · 매수 제한 (매도만 가능)</span>
               <span className="font-mono">{maxCapPrice.toLocaleString()}P</span>
             </div>
           )}
           {isAtLowerLimit && (
-            <div className="flex items-center justify-between rounded-xl bg-sky-50 border border-sky-200 px-3 py-1.5 text-[11px] font-extrabold text-sky-700">
+            <div className="flex items-center justify-between rounded-xl bg-sky-50 border border-sky-200 px-3 py-1.5 text-[12px] font-bold text-sky-800 tabular-nums">
               <span>❄️ 하한가(-15%) 도달 · 매도 제한 (매수만 가능)</span>
               <span className="font-mono">{minFloorPrice.toLocaleString()}P</span>
             </div>
@@ -1085,8 +1086,8 @@ function TradeBottomSheetInner({
 
           {/* Error Alert (when order fails) */}
           {feedback && feedback.type === "error" && (
-            <div className="flex items-center gap-2 rounded-xl bg-rose-50 border border-rose-200 px-3 py-1.5 text-xs font-bold text-rose-600">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            <div className="flex items-center gap-2 rounded-xl bg-[#FFF1F2] border border-[#FDA4AF] px-3 py-1.5 text-[12px] font-bold text-[#BE123C]">
+              <AlertCircle className="h-4 w-4 shrink-0" />
               <span className="truncate">{feedback.text}</span>
             </div>
           )}
@@ -1095,14 +1096,14 @@ function TradeBottomSheetInner({
           <button
             type="submit"
             disabled={!canExecute}
-            className={`w-full rounded-2xl py-3 text-sm font-extrabold text-white shadow-md transition-transform active:scale-95 ${
+            className={`w-full rounded-2xl py-3 text-[14px] font-black text-white shadow-sm transition-transform active:scale-95 ${
               !user
-                ? "bg-gray-900 hover:bg-gray-800"
+                ? "bg-[#00985F] hover:bg-[#007A4D]"
                 : !canExecute
-                ? "cursor-not-allowed bg-gray-300 text-gray-500 shadow-none"
+                ? "cursor-not-allowed bg-[#D5DDE5] text-[#475569] shadow-none"
                 : tradeType === "BUY"
-                ? "bg-[#00A878] hover:opacity-95"
-                : "bg-[#F07868] hover:opacity-95"
+                ? "bg-[#00985F] hover:bg-[#007A4D]"
+                : "bg-[#E11D48] hover:bg-[#BE123C]"
             }`}
           >
             {!user
