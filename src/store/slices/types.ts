@@ -1,0 +1,138 @@
+import type {
+  ActiveMatchContext,
+  BottomTab,
+  ChartEventType,
+  Holding,
+  Match,
+  PersistedPlayerPrice,
+  Player,
+  PointTransaction,
+  SquadFeedComment,
+  SquadFeedPost,
+  StoredUserAccount,
+  UserRole,
+  UserSession,
+} from "../../types/index.ts";
+import type { SquadValidationErrorCode } from "../../lib/squadFeed.ts";
+
+export interface AuthActionResult {
+  success: boolean;
+  message: string;
+  role?: UserRole;
+}
+
+export interface ForceGoalResult {
+  player: Player;
+  prevPrice: number;
+  nextPrice: number;
+  ratePct: number;
+  capped: boolean;
+}
+
+export interface TradeExecutionResult {
+  success: boolean;
+  message: string;
+  executedPrice?: number;
+}
+
+export interface SquadActionResult {
+  success: boolean;
+  message: string;
+  code?: SquadValidationErrorCode;
+  feed?: SquadFeedPost;
+  comment?: SquadFeedComment;
+}
+
+export interface SquadFeedPublishInput {
+  title: string;
+  description?: string;
+  formation?: string;
+  playerIds?: string[];
+  slotAssignments?: Record<number, string>;
+}
+
+export interface AuthSlice {
+  user: UserSession | null;
+  accounts: Record<string, StoredUserAccount>;
+  login: (id: string, password: string) => AuthActionResult;
+  signup: (id: string, password: string, name?: string) => AuthActionResult;
+  syncAuthSessionFromServer: () => Promise<UserSession | null>;
+  signOutAll: () => Promise<void>;
+}
+
+export interface MarketSlice {
+  matches: Match[];
+  todayMatches: Match[];
+  isLoadingTodayMatches: boolean;
+  hasFetchedTodayMatches: boolean;
+  players: Player[];
+  playerPrices: Record<string, PersistedPlayerPrice>;
+  activeTab: BottomTab;
+  expandedMatchIds: string[];
+  activeMatchContext: ActiveMatchContext | null;
+  setActiveTab: (tab: BottomTab) => void;
+  toggleExpandMatch: (matchId: string) => void;
+  ensurePlayerInStore: (player: Player) => string;
+  selectPlayer: (
+    player: Player,
+    matchContext?: ActiveMatchContext | null
+  ) => string;
+  syncPlayersFromMatches: (matches: Match[]) => void;
+  setTodayMatches: (matches: Match[]) => void;
+  fetchTodayMatches: () => Promise<void>;
+  tickMarket: () => void;
+  triggerForceGoalEvent: (targetPlayerId?: string) => ForceGoalResult | null;
+  triggerMatchEvent: (
+    targetPlayerId?: string,
+    eventType?: ChartEventType
+  ) => ForceGoalResult | null;
+}
+
+export interface PortfolioSlice {
+  cash: number;
+  realizedPnL: number;
+  holdings: Record<string, Holding>;
+  transactions: PointTransaction[];
+  watchlist: string[];
+  toggleWatchlist: (playerId: string) => void;
+  buyPlayer: (playerId: string, quantity: number) => TradeExecutionResult;
+  sellPlayer: (playerId: string, quantity: number) => TradeExecutionResult;
+  hydratePortfolioFromServer: (userOverride?: {
+    id: string;
+    name?: string;
+  }) => Promise<void>;
+  submitOrder: (
+    side: "BUY" | "SELL",
+    playerId: string,
+    quantity: number
+  ) => Promise<TradeExecutionResult>;
+  addAdminCash: (amount?: number) => { added: number; nextCash: number };
+}
+
+export interface SquadSlice {
+  squadFeeds: SquadFeedPost[];
+  publishSquadFeed: (input: SquadFeedPublishInput) => SquadActionResult;
+  deleteSquadFeed: (feedId: string) => SquadActionResult;
+  addSquadComment: (feedId: string, content: string) => SquadActionResult;
+  deleteSquadComment: (feedId: string, commentId: string) => SquadActionResult;
+  hydrateSquadFeedsFromServer: () => Promise<void>;
+  submitSquadFeedPost: (
+    input: SquadFeedPublishInput
+  ) => Promise<SquadActionResult>;
+  removeSquadFeedPost: (feedId: string) => Promise<SquadActionResult>;
+  submitSquadComment: (
+    feedId: string,
+    content: string
+  ) => Promise<SquadActionResult>;
+  removeSquadComment: (
+    feedId: string,
+    commentId: string
+  ) => Promise<SquadActionResult>;
+}
+
+export type TradeStoreState = AuthSlice &
+  MarketSlice &
+  PortfolioSlice &
+  SquadSlice & {
+    resetAll: () => void;
+  };
