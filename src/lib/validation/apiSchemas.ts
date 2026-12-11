@@ -1,0 +1,1019 @@
+import type {
+  ActiveMatchContext,
+  MatchStatus,
+  Position,
+  TradeType,
+} from "../../types/index.ts";
+import type { SquadSlotDraftInput } from "../repositories/squadFeedRepository.ts";
+import {
+  MAX_SQUAD_COMMENT_LENGTH,
+  MAX_SQUAD_DESCRIPTION_LENGTH,
+  MAX_SQUAD_TITLE_LENGTH,
+  SQUAD_FORMATIONS,
+} from "../squadFeed.ts";
+
+export interface SchemaValidationSuccess<T> {
+  ok: true;
+  data: T;
+}
+
+export interface SchemaValidationFailure {
+  ok: false;
+  code: "INVALID_INPUT";
+  message: string;
+  fieldErrors: Record<string, string>;
+}
+
+export type SchemaValidationResult<T> =
+  | SchemaValidationSuccess<T>
+  | SchemaValidationFailure;
+
+export const MAX_ORDER_QUANTITY = 10_000;
+export const MAX_ORDER_PRICE = 10_000_000;
+export const MAX_TOPUP_AMOUNT = 10_000_000;
+export const MAX_QUERY_LIMIT = 200;
+export const MAX_SQUAD_FEED_LIMIT = 100;
+export const MAX_ID_LENGTH = 128;
+export const MAX_NAME_LENGTH = 120;
+export const MAX_EMAIL_LENGTH = 254;
+export const MAX_SLOTS_ARRAY_LENGTH = 25;
+
+const VALID_TRADE_SIDES = new Set<TradeType>(["BUY", "SELL"]);
+const VALID_MATCH_STATUSES = new Set<MatchStatus>(["UPCOMING", "LIVE", "FT"]);
+const VALID_CONTEXT_STATUSES = new Set<ActiveMatchContext["status"]>([
+  "PRE",
+  "LIVE",
+  "FT",
+]);
+const VALID_PORTFOLIO_ACTIONS = new Set<PortfolioAction>([
+  "INIT_USER",
+  "ADMIN_TOPUP",
+  "RESET",
+]);
+const VALID_SQUAD_FORMATIONS = new Set<string>(SQUAD_FORMATIONS);
+const VALID_POSITIONS = new Set<string>([
+  "FW",
+  "MF",
+  "DF",
+  "GK",
+  "ST",
+  "CF",
+  "LW",
+  "RW",
+  "LAM",
+  "CAM",
+  "RAM",
+  "LM",
+  "CM",
+  "RM",
+  "DM",
+  "CDM",
+  "LB",
+  "CB",
+  "RB",
+  "LWB",
+  "RWB",
+  "WB",
+]);
+
+export type PortfolioAction = "INIT_USER" | "ADMIN_TOPUP" | "RESET";
+
+export interface ParsedOrdersGetQuery {
+  userId?: string;
+  limit: number;
+}
+
+export interface ParsedOrdersPostBody {
+  userId?: string;
+  nickname?: string;
+  email?: string;
+  side: TradeType;
+  playerId: string;
+  playerName?: string;
+  teamShort?: string;
+  quantity: number;
+  matchStatus: MatchStatus;
+  basePrice: number;
+  currentPrice: number;
+  lastMajorEventAt?: number;
+  matchContext?: ActiveMatchContext | null;
+  nowMs?: number;
+}
+
+export interface ParsedPortfolioGetQuery {
+  userId?: string;
+  nickname?: string;
+  email?: string;
+  limit: number;
+}
+
+export interface ParsedPortfolioPostBody {
+  action: PortfolioAction;
+  userId?: string;
+  nickname?: string;
+  email?: string;
+  amount?: number;
+}
+
+export interface ParsedSquadFeedGetQuery {
+  authorId?: string;
+  limit: number;
+}
+
+export interface ParsedSquadPostCreateBody {
+  authorId?: string;
+  authorName?: string;
+  title: string;
+  description?: string;
+  formation?: string;
+  slots: SquadSlotDraftInput[];
+  nowMs?: number;
+}
+
+export interface ParsedSquadCommentCreateBody {
+  authorId?: string;
+  authorName?: string;
+  content: string;
+  nowMs?: number;
+}
+
+export interface ParsedMatchesGetQuery {
+  date?: string;
+  fixtureId?: string;
+  numericFixtureId?: number;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+function fail(
+  message: string,
+  fieldErrors: Record<string, string>
+): SchemaValidationFailure {
+  return {
+    ok: false,
+    code: "INVALID_INPUT",
+    message,
+    fieldErrors,
+  };
+}
+
+function readOptionalBoundedString(
+  raw: unknown,
+  field: string,
+  maxLen: number,
+  fieldErrors: Record<string, string>
+): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "string") {
+    fieldErrors[field] = "문자열 형식이어야 합니다.";
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > maxLen) {
+    fieldErrors[field] = `최대 ${maxLen}자 이내여야 합니다.`;
+    return undefined;
+  }
+  return trimmed;
+}
+
+function readOptionalFiniteTimestamp(
+  raw: unknown,
+  field: string,
+  fieldErrors: Record<string, string>
+): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) {
+    fieldErrors[field] = "유효한 숫자 타임스탬프여야 합니다.";
+    return undefined;
+  }
+  return raw;
+}
+
+function parseQueryLimit(
+  raw: string | number | null | undefined,
+  defaultLimit: number,
+  maxLimit: number,
+  fieldErrors: Record<string, string>
+): number {
+  if (raw === undefined || raw === null || raw === "") {
+    return defaultLimit;
+  }
+  const num =
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "string" && /^\d+$/.test(raw.trim())
+      ? Number(raw.trim())
+      : Number.NaN;
+  if (!Number.isInteger(num) || num < 1 || num > maxLimit) {
+    fieldErrors.limit = `limit은 1 이상 ${maxLimit} 이하의 정수여야 합니다.`;
+    return defaultLimit;
+  }
+  return num;
+}
+
+function parseMatchContext(
+  raw: unknown,
+  fieldErrors: Record<string, string>
+): ActiveMatchContext | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  if (!isPlainObject(raw)) {
+    fieldErrors.matchContext = "matchContext는 객체 또는 null이어야 합니다.";
+    return undefined;
+  }
+
+  const matchId = readOptionalBoundedString(
+    raw.matchId,
+    "matchContext.matchId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  if (!matchId) {
+    fieldErrors["matchContext.matchId"] = "경기 ID가 필요합니다.";
+  }
+
+  const competition =
+    readOptionalBoundedString(
+      raw.competition,
+      "matchContext.competition",
+      MAX_NAME_LENGTH,
+      fieldErrors
+    ) ?? "";
+  const homeTeam =
+    readOptionalBoundedString(
+      raw.homeTeam,
+      "matchContext.homeTeam",
+      MAX_NAME_LENGTH,
+      fieldErrors
+    ) ?? "";
+  const awayTeam =
+    readOptionalBoundedString(
+      raw.awayTeam,
+      "matchContext.awayTeam",
+      MAX_NAME_LENGTH,
+      fieldErrors
+    ) ?? "";
+  const kickoffTime =
+    readOptionalBoundedString(
+      raw.kickoffTime,
+      "matchContext.kickoffTime",
+      40,
+      fieldErrors
+    ) ?? "";
+  const rawStatus = readOptionalBoundedString(
+    raw.rawStatus,
+    "matchContext.rawStatus",
+    40,
+    fieldErrors
+  );
+
+  const statusRaw = raw.status;
+  if (
+    typeof statusRaw !== "string" ||
+    !VALID_CONTEXT_STATUSES.has(statusRaw as ActiveMatchContext["status"])
+  ) {
+    fieldErrors["matchContext.status"] =
+      "경기 상태는 PRE, LIVE, FT 중 하나여야 합니다.";
+  }
+
+  const homeScore = raw.homeScore;
+  if (
+    typeof homeScore !== "number" ||
+    !Number.isInteger(homeScore) ||
+    homeScore < 0 ||
+    homeScore > 99
+  ) {
+    fieldErrors["matchContext.homeScore"] = "유효한 홈 스코어가 아닙니다.";
+  }
+
+  const awayScore = raw.awayScore;
+  if (
+    typeof awayScore !== "number" ||
+    !Number.isInteger(awayScore) ||
+    awayScore < 0 ||
+    awayScore > 99
+  ) {
+    fieldErrors["matchContext.awayScore"] = "유효한 원정 스코어가 아닙니다.";
+  }
+
+  let minute: number | undefined;
+  if (raw.minute !== undefined && raw.minute !== null) {
+    if (
+      typeof raw.minute !== "number" ||
+      !Number.isFinite(raw.minute) ||
+      raw.minute < 0 ||
+      raw.minute > 150
+    ) {
+      fieldErrors["matchContext.minute"] = "유효한 경기 시간(분)이 아닙니다.";
+    } else {
+      minute = raw.minute;
+    }
+  }
+
+  if (Object.keys(fieldErrors).some((k) => k.startsWith("matchContext"))) {
+    return undefined;
+  }
+
+  return {
+    matchId: matchId!,
+    competition,
+    homeTeam,
+    awayTeam,
+    homeScore: homeScore as number,
+    awayScore: awayScore as number,
+    status: statusRaw as ActiveMatchContext["status"],
+    ...(rawStatus ? { rawStatus } : {}),
+    kickoffTime,
+    ...(minute !== undefined ? { minute } : {}),
+  };
+}
+
+/**
+ * Safely extract `userId` / `authorId` / `nickname` / `email` from an untrusted
+ * JSON body before full schema validation so 401/403 authentication checks run first.
+ */
+export function extractActorHintsFromBody(
+  raw: unknown,
+  idField: "userId" | "authorId" = "userId"
+): {
+  isObject: boolean;
+  requestedUserId?: string;
+  requestedNickname?: string;
+  requestedEmail?: string;
+} {
+  if (!isPlainObject(raw)) {
+    return { isObject: false };
+  }
+  const rawId = raw[idField];
+  const rawNick =
+    idField === "authorId" ? raw.authorName : raw.nickname;
+  const rawEmail = raw.email;
+  return {
+    isObject: true,
+    requestedUserId:
+      typeof rawId === "string" && rawId.trim() ? rawId.trim() : undefined,
+    requestedNickname:
+      typeof rawNick === "string" && rawNick.trim()
+        ? rawNick.trim()
+        : undefined,
+    requestedEmail:
+      typeof rawEmail === "string" && rawEmail.trim()
+        ? rawEmail.trim()
+        : undefined,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 1. Orders API Schemas (`GET/POST /api/orders`)
+// ---------------------------------------------------------------------------
+
+export function parseOrdersGetQuery(input: {
+  userId?: string | null;
+  limit?: string | number | null;
+}): SchemaValidationResult<ParsedOrdersGetQuery> {
+  const fieldErrors: Record<string, string> = {};
+  const userId = readOptionalBoundedString(
+    input.userId,
+    "userId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const limit = parseQueryLimit(input.limit, 40, MAX_QUERY_LIMIT, fieldErrors);
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return fail("조회 파라미터 형식이 올바르지 않습니다.", fieldErrors);
+  }
+  return { ok: true, data: { userId, limit } };
+}
+
+export function parseOrdersPostBody(
+  raw: unknown
+): SchemaValidationResult<ParsedOrdersPostBody> {
+  if (!isPlainObject(raw)) {
+    return fail("주문 요청 본문은 JSON 객체여야 합니다.", {
+      body: "JSON 객체 형식이 필요합니다.",
+    });
+  }
+
+  const fieldErrors: Record<string, string> = {};
+
+  const userId = readOptionalBoundedString(
+    raw.userId,
+    "userId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const nickname = readOptionalBoundedString(
+    raw.nickname,
+    "nickname",
+    MAX_NAME_LENGTH,
+    fieldErrors
+  );
+  const email = readOptionalBoundedString(
+    raw.email,
+    "email",
+    MAX_EMAIL_LENGTH,
+    fieldErrors
+  );
+  const playerId = readOptionalBoundedString(
+    raw.playerId,
+    "playerId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  if (!playerId && !fieldErrors.playerId) {
+    fieldErrors.playerId = "선수 ID가 필요합니다.";
+  }
+
+  const playerName = readOptionalBoundedString(
+    raw.playerName,
+    "playerName",
+    MAX_NAME_LENGTH,
+    fieldErrors
+  );
+  const teamShort = readOptionalBoundedString(
+    raw.teamShort,
+    "teamShort",
+    20,
+    fieldErrors
+  );
+
+  const sideRaw = raw.side;
+  if (
+    typeof sideRaw !== "string" ||
+    !VALID_TRADE_SIDES.has(sideRaw as TradeType)
+  ) {
+    fieldErrors.side = "주문 구분은 BUY 또는 SELL이어야 합니다.";
+  }
+
+  const quantityRaw = raw.quantity;
+  if (
+    typeof quantityRaw !== "number" ||
+    !Number.isInteger(quantityRaw) ||
+    quantityRaw < 1 ||
+    quantityRaw > MAX_ORDER_QUANTITY
+  ) {
+    fieldErrors.quantity = `수량은 1주 이상 ${MAX_ORDER_QUANTITY.toLocaleString()}주 이하의 정수여야 합니다.`;
+  }
+
+  let matchStatus: MatchStatus = "LIVE";
+  if (raw.matchStatus !== undefined && raw.matchStatus !== null) {
+    if (
+      typeof raw.matchStatus !== "string" ||
+      !VALID_MATCH_STATUSES.has(raw.matchStatus as MatchStatus)
+    ) {
+      fieldErrors.matchStatus =
+        "matchStatus는 UPCOMING, LIVE, FT 중 하나여야 합니다.";
+    } else {
+      matchStatus = raw.matchStatus as MatchStatus;
+    }
+  }
+
+  const basePriceRaw = raw.basePrice;
+  if (
+    typeof basePriceRaw !== "number" ||
+    !Number.isFinite(basePriceRaw) ||
+    basePriceRaw <= 0 ||
+    basePriceRaw > MAX_ORDER_PRICE
+  ) {
+    fieldErrors.basePrice = "유효한 기준 시가(basePrice)가 아닙니다.";
+  }
+
+  const currentPriceRaw = raw.currentPrice;
+  if (
+    typeof currentPriceRaw !== "number" ||
+    !Number.isFinite(currentPriceRaw) ||
+    currentPriceRaw <= 0 ||
+    currentPriceRaw > MAX_ORDER_PRICE
+  ) {
+    fieldErrors.currentPrice = "유효한 현재 시세(currentPrice)가 아닙니다.";
+  }
+
+  const lastMajorEventAt = readOptionalFiniteTimestamp(
+    raw.lastMajorEventAt,
+    "lastMajorEventAt",
+    fieldErrors
+  );
+  const nowMs = readOptionalFiniteTimestamp(raw.nowMs, "nowMs", fieldErrors);
+  const matchContext = parseMatchContext(raw.matchContext, fieldErrors);
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return fail(
+      "필수 주문 파라미터가 누락되었거나 형식이 올바르지 않습니다.",
+      fieldErrors
+    );
+  }
+
+  return {
+    ok: true,
+    data: {
+      userId,
+      nickname,
+      email,
+      side: sideRaw as TradeType,
+      playerId: playerId!,
+      playerName,
+      teamShort,
+      quantity: quantityRaw as number,
+      matchStatus,
+      basePrice: basePriceRaw as number,
+      currentPrice: currentPriceRaw as number,
+      lastMajorEventAt,
+      matchContext,
+      nowMs,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Portfolio API Schemas (`GET/POST /api/portfolio`)
+// ---------------------------------------------------------------------------
+
+export function parsePortfolioGetQuery(input: {
+  userId?: string | null;
+  nickname?: string | null;
+  email?: string | null;
+  limit?: string | number | null;
+}): SchemaValidationResult<ParsedPortfolioGetQuery> {
+  const fieldErrors: Record<string, string> = {};
+  const userId = readOptionalBoundedString(
+    input.userId,
+    "userId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const nickname = readOptionalBoundedString(
+    input.nickname,
+    "nickname",
+    MAX_NAME_LENGTH,
+    fieldErrors
+  );
+  const email = readOptionalBoundedString(
+    input.email,
+    "email",
+    MAX_EMAIL_LENGTH,
+    fieldErrors
+  );
+  const limit = parseQueryLimit(input.limit, 40, MAX_QUERY_LIMIT, fieldErrors);
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return fail("포트폴리오 조회 파라미터 형식이 올바르지 않습니다.", fieldErrors);
+  }
+  return { ok: true, data: { userId, nickname, email, limit } };
+}
+
+export function parsePortfolioPostBody(
+  raw: unknown
+): SchemaValidationResult<ParsedPortfolioPostBody> {
+  if (!isPlainObject(raw)) {
+    return fail("포트폴리오 요청 본문은 JSON 객체여야 합니다.", {
+      body: "JSON 객체 형식이 필요합니다.",
+    });
+  }
+
+  const fieldErrors: Record<string, string> = {};
+
+  let action: PortfolioAction = "INIT_USER";
+  if (raw.action !== undefined && raw.action !== null) {
+    if (
+      typeof raw.action !== "string" ||
+      !VALID_PORTFOLIO_ACTIONS.has(raw.action as PortfolioAction)
+    ) {
+      fieldErrors.action = "지원하지 않는 action입니다.";
+    } else {
+      action = raw.action as PortfolioAction;
+    }
+  }
+
+  const userId = readOptionalBoundedString(
+    raw.userId,
+    "userId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const nickname = readOptionalBoundedString(
+    raw.nickname,
+    "nickname",
+    MAX_NAME_LENGTH,
+    fieldErrors
+  );
+  const email = readOptionalBoundedString(
+    raw.email,
+    "email",
+    MAX_EMAIL_LENGTH,
+    fieldErrors
+  );
+
+  let amount: number | undefined;
+  if (raw.amount !== undefined && raw.amount !== null) {
+    if (
+      typeof raw.amount !== "number" ||
+      !Number.isFinite(raw.amount) ||
+      !Number.isInteger(raw.amount) ||
+      raw.amount <= 0 ||
+      raw.amount > MAX_TOPUP_AMOUNT
+    ) {
+      fieldErrors.amount = `amount는 1 이상 ${MAX_TOPUP_AMOUNT.toLocaleString()} 이하의 정수여야 합니다.`;
+    } else {
+      amount = raw.amount;
+    }
+  }
+
+  if (Object.keys(fieldErrors).length > 0) {
+    const firstMsg = fieldErrors.action
+      ? fieldErrors.action
+      : "포트폴리오 요청 형식이 올바르지 않습니다.";
+    return fail(firstMsg, fieldErrors);
+  }
+
+  return {
+    ok: true,
+    data: {
+      action,
+      userId,
+      nickname,
+      email,
+      amount,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 3. Squad Feed & Comments API Schemas
+// ---------------------------------------------------------------------------
+
+export function parseSquadFeedGetQuery(input: {
+  authorId?: string | null;
+  limit?: string | number | null;
+}): SchemaValidationResult<ParsedSquadFeedGetQuery> {
+  const fieldErrors: Record<string, string> = {};
+  const authorId = readOptionalBoundedString(
+    input.authorId,
+    "authorId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const limit = parseQueryLimit(
+    input.limit,
+    50,
+    MAX_SQUAD_FEED_LIMIT,
+    fieldErrors
+  );
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return fail("스쿼드 피드 조회 파라미터 형식이 올바르지 않습니다.", fieldErrors);
+  }
+  return { ok: true, data: { authorId, limit } };
+}
+
+export function parseEntityIdParam(
+  raw: unknown,
+  field: "postId" | "commentId"
+): SchemaValidationResult<string> {
+  if (typeof raw !== "string") {
+    return fail("유효하지 않은 식별자입니다.", {
+      [field]: "문자열 식별자가 필요합니다.",
+    });
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_ID_LENGTH) {
+    return fail("유효하지 않은 식별자입니다.", {
+      [field]: `식별자는 1자 이상 ${MAX_ID_LENGTH}자 이내여야 합니다.`,
+    });
+  }
+  return { ok: true, data: trimmed };
+}
+
+export function parseSquadPostCreateBody(
+  raw: unknown
+): SchemaValidationResult<ParsedSquadPostCreateBody> {
+  if (!isPlainObject(raw)) {
+    return fail("스쿼드 발행 요청 본문은 JSON 객체여야 합니다.", {
+      body: "JSON 객체 형식이 필요합니다.",
+    });
+  }
+
+  const fieldErrors: Record<string, string> = {};
+
+  const authorId = readOptionalBoundedString(
+    raw.authorId,
+    "authorId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const authorName = readOptionalBoundedString(
+    raw.authorName,
+    "authorName",
+    MAX_NAME_LENGTH,
+    fieldErrors
+  );
+
+  let title = "";
+  if (raw.title !== undefined && raw.title !== null) {
+    if (typeof raw.title !== "string") {
+      fieldErrors.title = "스쿼드 제목은 문자열이어야 합니다.";
+    } else if (raw.title.trim().length > MAX_SQUAD_TITLE_LENGTH) {
+      fieldErrors.title = `스쿼드 제목은 최대 ${MAX_SQUAD_TITLE_LENGTH}자 이내여야 합니다.`;
+    } else {
+      title = raw.title.trim();
+    }
+  }
+
+  let description: string | undefined;
+  if (raw.description !== undefined && raw.description !== null) {
+    if (typeof raw.description !== "string") {
+      fieldErrors.description = "스쿼드 설명은 문자열이어야 합니다.";
+    } else if (raw.description.trim().length > MAX_SQUAD_DESCRIPTION_LENGTH) {
+      fieldErrors.description = `스쿼드 설명은 최대 ${MAX_SQUAD_DESCRIPTION_LENGTH}자 이내여야 합니다.`;
+    } else {
+      description = raw.description.trim() || undefined;
+    }
+  }
+
+  let formation: string | undefined;
+  if (raw.formation !== undefined && raw.formation !== null) {
+    if (typeof raw.formation !== "string" || !raw.formation.trim()) {
+      fieldErrors.formation = "포메이션 형식이 올바르지 않습니다.";
+    } else if (!VALID_SQUAD_FORMATIONS.has(raw.formation.trim())) {
+      fieldErrors.formation = "지원하지 않는 포메이션입니다.";
+    } else {
+      formation = raw.formation.trim();
+    }
+  }
+
+  const slots: SquadSlotDraftInput[] = [];
+  if (raw.slots !== undefined) {
+    if (!Array.isArray(raw.slots)) {
+      fieldErrors.slots = "slots는 배열이어야 합니다.";
+    } else if (raw.slots.length > MAX_SLOTS_ARRAY_LENGTH) {
+      fieldErrors.slots = `slots는 최대 ${MAX_SLOTS_ARRAY_LENGTH}개까지만 전달할 수 있습니다.`;
+    } else {
+      for (let i = 0; i < raw.slots.length; i += 1) {
+        const entry = raw.slots[i];
+        const prefix = `slots[${i}]`;
+        if (!isPlainObject(entry)) {
+          fieldErrors[prefix] = "슬롯 항목은 객체여야 합니다.";
+          continue;
+        }
+        const slotIndex = entry.slotIndex;
+        if (
+          typeof slotIndex !== "number" ||
+          !Number.isInteger(slotIndex) ||
+          slotIndex < 0 ||
+          slotIndex > 10
+        ) {
+          fieldErrors[`${prefix}.slotIndex`] =
+            "slotIndex는 0~10 사이의 정수여야 합니다.";
+        }
+        const playerId = readOptionalBoundedString(
+          entry.playerId,
+          `${prefix}.playerId`,
+          MAX_ID_LENGTH,
+          fieldErrors
+        );
+        if (!playerId && !fieldErrors[`${prefix}.playerId`]) {
+          fieldErrors[`${prefix}.playerId`] = "선수 ID가 필요합니다.";
+        }
+        const playerName = readOptionalBoundedString(
+          entry.playerName,
+          `${prefix}.playerName`,
+          MAX_NAME_LENGTH,
+          fieldErrors
+        );
+        if (!playerName && !fieldErrors[`${prefix}.playerName`]) {
+          fieldErrors[`${prefix}.playerName`] = "선수 이름이 필요합니다.";
+        }
+
+        const englishName = readOptionalBoundedString(
+          entry.englishName,
+          `${prefix}.englishName`,
+          MAX_NAME_LENGTH,
+          fieldErrors
+        );
+        const teamName = readOptionalBoundedString(
+          entry.teamName,
+          `${prefix}.teamName`,
+          MAX_NAME_LENGTH,
+          fieldErrors
+        );
+        const teamShort = readOptionalBoundedString(
+          entry.teamShort,
+          `${prefix}.teamShort`,
+          20,
+          fieldErrors
+        );
+        const teamColor = readOptionalBoundedString(
+          entry.teamColor,
+          `${prefix}.teamColor`,
+          30,
+          fieldErrors
+        );
+        const slotLabel = readOptionalBoundedString(
+          entry.slotLabel,
+          `${prefix}.slotLabel`,
+          20,
+          fieldErrors
+        );
+
+        const posRaw = entry.position;
+        if (
+          typeof posRaw !== "string" ||
+          !VALID_POSITIONS.has(posRaw.trim().toUpperCase())
+        ) {
+          fieldErrors[`${prefix}.position`] = "유효하지 않은 포지션입니다.";
+        }
+
+        let backNumber: number | undefined;
+        if (entry.backNumber !== undefined && entry.backNumber !== null) {
+          if (
+            typeof entry.backNumber !== "number" ||
+            !Number.isInteger(entry.backNumber) ||
+            entry.backNumber < 0 ||
+            entry.backNumber > 99
+          ) {
+            fieldErrors[`${prefix}.backNumber`] = "유효한 등번호가 아닙니다.";
+          } else {
+            backNumber = entry.backNumber;
+          }
+        }
+
+        let currentPrice: number | undefined;
+        if (entry.currentPrice !== undefined && entry.currentPrice !== null) {
+          if (
+            typeof entry.currentPrice !== "number" ||
+            !Number.isFinite(entry.currentPrice) ||
+            entry.currentPrice <= 0 ||
+            entry.currentPrice > MAX_ORDER_PRICE
+          ) {
+            fieldErrors[`${prefix}.currentPrice`] = "유효한 선수 시세가 아닙니다.";
+          } else {
+            currentPrice = entry.currentPrice;
+          }
+        }
+
+        if (
+          typeof slotIndex === "number" &&
+          playerId &&
+          playerName &&
+          typeof posRaw === "string"
+        ) {
+          slots.push({
+            slotIndex,
+            playerId,
+            playerName,
+            ...(englishName ? { englishName } : {}),
+            teamName: teamName ?? "",
+            teamShort: teamShort ?? "CLB",
+            teamColor: teamColor ?? "#0F172A",
+            position: posRaw.trim().toUpperCase() as Position,
+            ...(backNumber !== undefined ? { backNumber } : {}),
+            ...(currentPrice !== undefined ? { currentPrice } : {}),
+            ...(slotLabel ? { slotLabel } : {}),
+          });
+        }
+      }
+    }
+  }
+
+  const nowMs = readOptionalFiniteTimestamp(raw.nowMs, "nowMs", fieldErrors);
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return fail("스쿼드 발행 입력 형식이 올바르지 않습니다.", fieldErrors);
+  }
+
+  return {
+    ok: true,
+    data: {
+      authorId,
+      authorName,
+      title,
+      description,
+      formation,
+      slots,
+      nowMs,
+    },
+  };
+}
+
+export function parseSquadCommentCreateBody(
+  raw: unknown
+): SchemaValidationResult<ParsedSquadCommentCreateBody> {
+  if (!isPlainObject(raw)) {
+    return fail("코멘트 요청 본문은 JSON 객체여야 합니다.", {
+      body: "JSON 객체 형식이 필요합니다.",
+    });
+  }
+
+  const fieldErrors: Record<string, string> = {};
+  const authorId = readOptionalBoundedString(
+    raw.authorId,
+    "authorId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const authorName = readOptionalBoundedString(
+    raw.authorName,
+    "authorName",
+    MAX_NAME_LENGTH,
+    fieldErrors
+  );
+
+  let content = "";
+  if (raw.content !== undefined && raw.content !== null) {
+    if (typeof raw.content !== "string") {
+      fieldErrors.content = "코멘트 내용은 문자열이어야 합니다.";
+    } else if (raw.content.trim().length > MAX_SQUAD_COMMENT_LENGTH) {
+      fieldErrors.content = `코멘트는 최대 ${MAX_SQUAD_COMMENT_LENGTH}자 이내여야 합니다.`;
+    } else {
+      content = raw.content.trim();
+    }
+  }
+
+  const nowMs = readOptionalFiniteTimestamp(raw.nowMs, "nowMs", fieldErrors);
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return fail("코멘트 입력 형식이 올바르지 않습니다.", fieldErrors);
+  }
+
+  return {
+    ok: true,
+    data: {
+      authorId,
+      authorName,
+      content,
+      nowMs,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 4. Matches API Schema (`GET /api/matches`)
+// ---------------------------------------------------------------------------
+
+function isRealCalendarDate(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+export function parseMatchesGetQuery(input: {
+  date?: string | null;
+  fixtureId?: string | null;
+}): SchemaValidationResult<ParsedMatchesGetQuery> {
+  const fieldErrors: Record<string, string> = {};
+  const rawDate = (input.date ?? "").trim();
+  const rawFixtureId = (input.fixtureId ?? "").trim();
+
+  let date: string | undefined;
+  if (rawDate) {
+    if (!isRealCalendarDate(rawDate)) {
+      fieldErrors.date = "date 파라미터는 유효한 YYYY-MM-DD 날짜여야 합니다.";
+    } else {
+      date = rawDate;
+    }
+  }
+
+  let fixtureId: string | undefined;
+  let numericFixtureId: number | undefined;
+  if (rawFixtureId) {
+    const m = /^(?:af-)?(\d{1,12})$/.exec(rawFixtureId);
+    if (!m) {
+      fieldErrors.fixtureId =
+        "fixtureId 파라미터는 숫자 또는 af-{숫자} 형식이어야 합니다.";
+    } else {
+      const parsed = Number(m[1]);
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+        fieldErrors.fixtureId = "fixtureId 파라미터는 양의 정수여야 합니다.";
+      } else {
+        fixtureId = rawFixtureId;
+        numericFixtureId = parsed;
+      }
+    }
+  }
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return fail("경기 조회 파라미터 형식이 올바르지 않습니다.", fieldErrors);
+  }
+
+  return {
+    ok: true,
+    data: {
+      date,
+      fixtureId,
+      numericFixtureId,
+    },
+  };
+}

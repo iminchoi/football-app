@@ -8,11 +8,10 @@ import {
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const requestedUserId = (searchParams.get("userId") ?? "").trim() || undefined;
-  const requestedNickname =
-    (searchParams.get("nickname") ?? "").trim() || undefined;
-  const requestedEmail = (searchParams.get("email") ?? "").trim() || undefined;
-  const rawLimit = Number(searchParams.get("limit") ?? "40");
+  const requestedUserId = searchParams.get("userId") ?? undefined;
+  const requestedNickname = searchParams.get("nickname") ?? undefined;
+  const requestedEmail = searchParams.get("email") ?? undefined;
+  const rawLimit = searchParams.get("limit");
 
   try {
     const auth = await getAuthRequestContext();
@@ -37,21 +36,17 @@ export async function GET(request: NextRequest) {
   }
 }
 
-interface PortfolioActionBody {
-  action?: "INIT_USER" | "ADMIN_TOPUP" | "RESET";
-  userId?: string;
-  nickname?: string;
-  email?: string;
-  amount?: number;
-}
-
 export async function POST(request: NextRequest) {
-  let body: PortfolioActionBody;
+  let body: unknown;
   try {
-    body = (await request.json()) as PortfolioActionBody;
+    body = await request.json();
   } catch {
     return NextResponse.json(
-      { success: false, message: "유효하지 않은 JSON 요청 본문입니다." },
+      {
+        success: false,
+        code: "INVALID_INPUT",
+        message: "유효하지 않은 JSON 요청 본문입니다.",
+      },
       { status: 400 }
     );
   }
@@ -63,11 +58,7 @@ export async function POST(request: NextRequest) {
     const result = await handlePortfolioPost({
       auth,
       repo,
-      action: body.action,
-      requestedUserId: body.userId,
-      requestedNickname: body.nickname,
-      requestedEmail: body.email,
-      amount: body.amount,
+      body,
     });
 
     return NextResponse.json(result.body, { status: result.status });

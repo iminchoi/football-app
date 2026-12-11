@@ -3,26 +3,20 @@ import { getAuthRequestContext } from "../../../../../lib/supabase/server.ts";
 import { getDefaultSquadFeedRepository } from "../../../../../lib/repositories/squadFeedRepository.ts";
 import { handleSquadCommentCreate } from "../../../../../lib/auth/apiAuthService.ts";
 
-interface AddCommentBody {
-  authorId?: string;
-  authorName?: string;
-  content?: string;
-}
-
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ postId: string }> }
 ) {
   const { postId } = await context.params;
 
-  let body: AddCommentBody;
+  let body: unknown;
   try {
-    body = (await request.json()) as AddCommentBody;
+    body = await request.json();
   } catch {
     return NextResponse.json(
       {
         success: false,
-        code: "EMPTY_COMMENT",
+        code: "INVALID_INPUT",
         message: "유효하지 않은 JSON 요청 본문입니다.",
       },
       { status: 400 }

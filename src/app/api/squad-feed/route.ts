@@ -1,22 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthRequestContext } from "../../../lib/supabase/server.ts";
-import {
-  getDefaultSquadFeedRepository,
-  type SquadSlotDraftInput,
-} from "../../../lib/repositories/squadFeedRepository.ts";
+import { getDefaultSquadFeedRepository } from "../../../lib/repositories/squadFeedRepository.ts";
 import { handleSquadPostCreate } from "../../../lib/auth/apiAuthService.ts";
+import { parseSquadFeedGetQuery } from "../../../lib/validation/apiSchemas.ts";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const authorId = (searchParams.get("authorId") ?? "").trim() || undefined;
-  const rawLimit = Number(searchParams.get("limit") ?? "50");
-  const limit = Number.isFinite(rawLimit)
-    ? Math.max(1, Math.min(100, Math.floor(rawLimit)))
-    : 50;
+  const parsedQuery = parseSquadFeedGetQuery({
+    authorId: searchParams.get("authorId"),
+    limit: searchParams.get("limit"),
+  });
+  if (!parsedQuery.ok) {
+    return NextResponse.json(
+      {
+        success: false,
+        code: parsedQuery.code,
+        message: parsedQuery.message,
+        fieldErrors: parsedQuery.fieldErrors,
+      },
+      { status: 400 }
+    );
+  }
 
   try {
     const repo = getDefaultSquadFeedRepository();
-    const posts = await repo.listPosts({ authorId, limit });
+    const posts = await repo.listPosts({
+      authorId: parsedQuery.data.authorId,
+      limit: parsedQuery.data.limit,
+    });
     return NextResponse.json({
       success: true,
       source: repo.kind,
@@ -31,24 +42,15 @@ export async function GET(request: NextRequest) {
   }
 }
 
-interface CreatePostBody {
-  authorId?: string;
-  authorName?: string;
-  title?: string;
-  description?: string;
-  formation?: string;
-  slots?: SquadSlotDraftInput[];
-}
-
 export async function POST(request: NextRequest) {
-  let body: CreatePostBody;
+  let body: unknown;
   try {
-    body = (await request.json()) as CreatePostBody;
+    body = await request.json();
   } catch {
     return NextResponse.json(
       {
         success: false,
-        code: "INVALID_COUNT",
+        code: "INVALID_INPUT",
         message: "유효하지 않은 JSON 요청 본문입니다.",
       },
       { status: 400 }

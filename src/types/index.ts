@@ -338,6 +338,8 @@ export interface ApiMatchEvent {
   playerOutId?: string;
   playerOutName?: string;
   source?: EventSource;
+  detectedAt?: number;
+  triggeredAt?: number;
   estimated?: boolean;
   metadata?: { estimated?: boolean };
 }

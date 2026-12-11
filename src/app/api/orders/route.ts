@@ -1,36 +1,44 @@
 import { NextRequest, NextResponse } from "next/server";
-import type {
-  ActiveMatchContext,
-  MatchStatus,
-  TradeType,
-} from "../../../types/index.ts";
+import {
+  INITIAL_MATCHES,
+  INITIAL_PLAYERS,
+  NATIONAL_TEAM_DUMMY_MATCHES,
+} from "@/data/dummyData";
 import { getAuthRequestContext } from "../../../lib/supabase/server.ts";
 import { getDefaultLedgerRepository } from "../../../lib/repositories/ledgerRepository.ts";
+import { getDefaultFixtureCacheRepository } from "../../../lib/repositories/fixtureCacheRepository.ts";
+import {
+  createOrderPriceVerifier,
+  type OrderPriceVerifier,
+} from "../../../lib/orders/orderPriceVerifier.ts";
 import {
   handleOrdersGet,
   handleOrdersPost,
 } from "../../../lib/auth/apiAuthService.ts";
 
-interface OrderRequestBody {
-  userId?: string;
-  nickname?: string;
-  email?: string;
-  side?: TradeType;
-  playerId?: string;
-  playerName?: string;
-  teamShort?: string;
-  quantity?: number;
-  matchStatus?: MatchStatus;
-  basePrice?: number;
-  currentPrice?: number;
-  lastMajorEventAt?: number;
-  matchContext?: ActiveMatchContext | null;
+const STATIC_MATCHES = [...INITIAL_MATCHES, ...NATIONAL_TEAM_DUMMY_MATCHES];
+const verifierByCache = new WeakMap<
+  ReturnType<typeof getDefaultFixtureCacheRepository>,
+  OrderPriceVerifier
+>();
+
+function getServerOrderPriceVerifier(): OrderPriceVerifier {
+  const fixtureCache = getDefaultFixtureCacheRepository();
+  const cached = verifierByCache.get(fixtureCache);
+  if (cached) return cached;
+  const created = createOrderPriceVerifier({
+    fixtureCache,
+    staticPlayers: INITIAL_PLAYERS,
+    staticMatches: STATIC_MATCHES,
+  });
+  verifierByCache.set(fixtureCache, created);
+  return created;
 }
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const requestedUserId = (searchParams.get("userId") ?? "").trim() || undefined;
-  const rawLimit = Number(searchParams.get("limit") ?? "40");
+  const requestedUserId = searchParams.get("userId") ?? undefined;
+  const rawLimit = searchParams.get("limit");
 
   try {
     const auth = await getAuthRequestContext();
@@ -54,9 +62,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  let body: OrderRequestBody;
+  let body: unknown;
   try {
-    body = (await request.json()) as OrderRequestBody;
+    body = await request.json();
   } catch {
     return NextResponse.json(
       {
@@ -71,11 +79,13 @@ export async function POST(request: NextRequest) {
   try {
     const auth = await getAuthRequestContext();
     const repo = getDefaultLedgerRepository();
+    const priceVerifier = getServerOrderPriceVerifier();
 
     const result = await handleOrdersPost({
       auth,
       repo,
       body,
+      priceVerifier,
     });
 
     return NextResponse.json(result.body, { status: result.status });

@@ -1,18 +1,22 @@
-import type {
-  ActiveMatchContext,
-  MatchStatus,
-  TradeType,
-} from "../../types/index.ts";
 import type { AuthenticatedUser } from "../supabase/config.ts";
 import {
   INITIAL_SEED_CASH,
   normalizeLedgerUserId,
   type LedgerRepository,
 } from "../repositories/ledgerRepository.ts";
-import type {
-  SquadFeedRepository,
-  SquadSlotDraftInput,
-} from "../repositories/squadFeedRepository.ts";
+import type { SquadFeedRepository } from "../repositories/squadFeedRepository.ts";
+import type { OrderPriceVerifier } from "../orders/orderPriceVerifier.ts";
+import {
+  extractActorHintsFromBody,
+  parseEntityIdParam,
+  parseOrdersGetQuery,
+  parseOrdersPostBody,
+  parsePortfolioGetQuery,
+  parsePortfolioPostBody,
+  parseSquadCommentCreateBody,
+  parseSquadPostCreateBody,
+  type PortfolioAction,
+} from "../validation/apiSchemas.ts";
 
 export interface ApiActor {
   id: string;
@@ -133,10 +137,20 @@ function toAuthErrorResponse(
   };
 }
 
-function clampQueryLimit(rawLimit: number | undefined, fallback = 40): number {
-  return typeof rawLimit === "number" && Number.isFinite(rawLimit)
-    ? Math.max(1, Math.min(200, Math.floor(rawLimit)))
-    : fallback;
+function toValidationErrorResponse(error: {
+  code: "INVALID_INPUT";
+  message: string;
+  fieldErrors: Record<string, string>;
+}): ApiServiceResponse {
+  return {
+    status: 400,
+    body: {
+      success: false,
+      code: error.code,
+      message: error.message,
+      fieldErrors: error.fieldErrors,
+    },
+  };
 }
 
 function deleteFailureStatus(code?: string): number {
@@ -155,14 +169,24 @@ export async function handlePortfolioGet(params: {
   requestedUserId?: string;
   requestedNickname?: string;
   requestedEmail?: string;
-  limit?: number;
+  limit?: number | string | null;
 }): Promise<ApiServiceResponse> {
+  const parsedQuery = parsePortfolioGetQuery({
+    userId: params.requestedUserId,
+    nickname: params.requestedNickname,
+    email: params.requestedEmail,
+    limit: params.limit,
+  });
+  if (!parsedQuery.ok) {
+    return toValidationErrorResponse(parsedQuery);
+  }
+
   const resolved = resolveApiActorFromContext({
     authConfigured: params.auth.authConfigured,
     sessionUser: params.auth.sessionUser,
-    requestedUserId: params.requestedUserId,
-    requestedNickname: params.requestedNickname,
-    requestedEmail: params.requestedEmail,
+    requestedUserId: parsedQuery.data.userId,
+    requestedNickname: parsedQuery.data.nickname,
+    requestedEmail: parsedQuery.data.email,
     missingFallbackStatus: 400,
     missingFallbackMessage: "userId 파라미터가 필요합니다.",
   });
@@ -171,13 +195,11 @@ export async function handlePortfolioGet(params: {
     return toAuthErrorResponse(resolved);
   }
 
-  const limit = clampQueryLimit(params.limit);
-
   const portfolio = await params.repo.getPortfolio(resolved.actor.id, {
     nickname: resolved.actor.nickname,
     email: resolved.actor.email,
     autoCreate: true,
-    limit,
+    limit: parsedQuery.data.limit,
   });
 
   if (!portfolio) {
@@ -204,19 +226,40 @@ export async function handlePortfolioGet(params: {
 export async function handlePortfolioPost(params: {
   auth: AuthRequestContext;
   repo: LedgerRepository;
-  action?: "INIT_USER" | "ADMIN_TOPUP" | "RESET";
+  body?: unknown;
+  action?: PortfolioAction;
   requestedUserId?: string;
   requestedNickname?: string;
   requestedEmail?: string;
   amount?: number;
   nodeEnv?: string;
 }): Promise<ApiServiceResponse> {
+  const rawBody: unknown =
+    params.body !== undefined
+      ? params.body
+      : {
+          action: params.action,
+          userId: params.requestedUserId,
+          nickname: params.requestedNickname,
+          email: params.requestedEmail,
+          amount: params.amount,
+        };
+
+  const hints = extractActorHintsFromBody(rawBody, "userId");
+  if (!hints.isObject) {
+    return toValidationErrorResponse({
+      code: "INVALID_INPUT",
+      message: "포트폴리오 요청 본문은 JSON 객체여야 합니다.",
+      fieldErrors: { body: "JSON 객체 형식이 필요합니다." },
+    });
+  }
+
   const resolved = resolveApiActorFromContext({
     authConfigured: params.auth.authConfigured,
     sessionUser: params.auth.sessionUser,
-    requestedUserId: params.requestedUserId,
-    requestedNickname: params.requestedNickname,
-    requestedEmail: params.requestedEmail,
+    requestedUserId: hints.requestedUserId,
+    requestedNickname: hints.requestedNickname,
+    requestedEmail: hints.requestedEmail,
     missingFallbackStatus: 400,
     missingFallbackMessage: "userId가 필요합니다.",
   });
@@ -225,7 +268,12 @@ export async function handlePortfolioPost(params: {
     return toAuthErrorResponse(resolved);
   }
 
-  const action = params.action ?? "INIT_USER";
+  const parsedBody = parsePortfolioPostBody(rawBody);
+  if (!parsedBody.ok) {
+    return toValidationErrorResponse(parsedBody);
+  }
+
+  const action = parsedBody.data.action;
   const envName = params.nodeEnv ?? process.env.NODE_ENV;
 
   if (action === "INIT_USER") {
@@ -269,12 +317,7 @@ export async function handlePortfolioPost(params: {
         },
       };
     }
-    const delta =
-      typeof params.amount === "number" &&
-      Number.isFinite(params.amount) &&
-      params.amount > 0
-        ? params.amount
-        : 1_000_000;
+    const delta = parsedBody.data.amount ?? 1_000_000;
     const user = await params.repo.adjustCash({
       userId: resolved.actor.id,
       delta,
@@ -293,29 +336,19 @@ export async function handlePortfolioPost(params: {
     };
   }
 
-  if (action === "RESET") {
-    const portfolio = await params.repo.resetUser({
-      userId: resolved.actor.id,
-      initialCash: INITIAL_SEED_CASH,
-      nickname: resolved.actor.nickname,
-      email: resolved.actor.email,
-    });
-    return {
-      status: 200,
-      body: {
-        success: true,
-        source: params.repo.kind,
-        authSource: resolved.actor.source,
-        ...portfolio,
-      },
-    };
-  }
-
+  const portfolio = await params.repo.resetUser({
+    userId: resolved.actor.id,
+    initialCash: INITIAL_SEED_CASH,
+    nickname: resolved.actor.nickname,
+    email: resolved.actor.email,
+  });
   return {
-    status: 400,
+    status: 200,
     body: {
-      success: false,
-      message: "지원하지 않는 action입니다.",
+      success: true,
+      source: params.repo.kind,
+      authSource: resolved.actor.source,
+      ...portfolio,
     },
   };
 }
@@ -328,12 +361,20 @@ export async function handleOrdersGet(params: {
   auth: AuthRequestContext;
   repo: LedgerRepository;
   requestedUserId?: string;
-  limit?: number;
+  limit?: number | string | null;
 }): Promise<ApiServiceResponse> {
+  const parsedQuery = parseOrdersGetQuery({
+    userId: params.requestedUserId,
+    limit: params.limit,
+  });
+  if (!parsedQuery.ok) {
+    return toValidationErrorResponse(parsedQuery);
+  }
+
   const resolved = resolveApiActorFromContext({
     authConfigured: params.auth.authConfigured,
     sessionUser: params.auth.sessionUser,
-    requestedUserId: params.requestedUserId,
+    requestedUserId: parsedQuery.data.userId,
     missingFallbackStatus: 400,
     missingFallbackMessage: "userId 파라미터가 필요합니다.",
   });
@@ -342,12 +383,11 @@ export async function handleOrdersGet(params: {
     return toAuthErrorResponse(resolved);
   }
 
-  const limit = clampQueryLimit(params.limit);
   const portfolio = await params.repo.getPortfolio(resolved.actor.id, {
     nickname: resolved.actor.nickname,
     email: resolved.actor.email,
     autoCreate: true,
-    limit,
+    limit: parsedQuery.data.limit,
   });
 
   return {
@@ -365,29 +405,24 @@ export async function handleOrdersGet(params: {
 export async function handleOrdersPost(params: {
   auth: AuthRequestContext;
   repo: LedgerRepository;
-  body: {
-    userId?: string;
-    nickname?: string;
-    email?: string;
-    side?: TradeType;
-    playerId?: string;
-    playerName?: string;
-    teamShort?: string;
-    quantity?: number;
-    matchStatus?: MatchStatus;
-    basePrice?: number;
-    currentPrice?: number;
-    lastMajorEventAt?: number;
-    matchContext?: ActiveMatchContext | null;
-    nowMs?: number;
-  };
+  body: unknown;
+  priceVerifier?: OrderPriceVerifier;
 }): Promise<ApiServiceResponse> {
+  const hints = extractActorHintsFromBody(params.body, "userId");
+  if (!hints.isObject) {
+    return toValidationErrorResponse({
+      code: "INVALID_INPUT",
+      message: "주문 요청 본문은 JSON 객체여야 합니다.",
+      fieldErrors: { body: "JSON 객체 형식이 필요합니다." },
+    });
+  }
+
   const resolved = resolveApiActorFromContext({
     authConfigured: params.auth.authConfigured,
     sessionUser: params.auth.sessionUser,
-    requestedUserId: params.body.userId,
-    requestedNickname: params.body.nickname,
-    requestedEmail: params.body.email,
+    requestedUserId: hints.requestedUserId,
+    requestedNickname: hints.requestedNickname,
+    requestedEmail: hints.requestedEmail,
     missingFallbackStatus: 400,
     missingFallbackMessage:
       "필수 주문 파라미터가 누락되었거나 형식이 올바르지 않습니다.",
@@ -397,45 +432,68 @@ export async function handleOrdersPost(params: {
     return toAuthErrorResponse(resolved);
   }
 
-  const playerId = (params.body.playerId ?? "").trim();
-  const side = params.body.side;
-  const quantity = params.body.quantity;
-  const matchStatus = params.body.matchStatus ?? "LIVE";
-  const basePrice = params.body.basePrice;
-  const currentPrice = params.body.currentPrice;
+  const parsedBody = parseOrdersPostBody(params.body);
+  if (!parsedBody.ok) {
+    return toValidationErrorResponse(parsedBody);
+  }
 
-  if (
-    !playerId ||
-    (side !== "BUY" && side !== "SELL") ||
-    typeof quantity !== "number" ||
-    typeof basePrice !== "number" ||
-    typeof currentPrice !== "number"
-  ) {
-    return {
-      status: 400,
-      body: {
-        success: false,
-        code: "INVALID_INPUT",
-        message: "필수 주문 파라미터가 누락되었거나 형식이 올바르지 않습니다.",
-      },
-    };
+  let effectiveMatchStatus = parsedBody.data.matchStatus;
+  let effectiveBasePrice = parsedBody.data.basePrice;
+  let effectiveCurrentPrice = parsedBody.data.currentPrice;
+  let effectiveLastMajorEventAt = parsedBody.data.lastMajorEventAt;
+  let priceSource: string | undefined;
+
+  if (params.priceVerifier) {
+    const verification = await params.priceVerifier.verify({
+      playerId: parsedBody.data.playerId,
+      playerName: parsedBody.data.playerName,
+      teamShort: parsedBody.data.teamShort,
+      matchStatus: parsedBody.data.matchStatus,
+      basePrice: parsedBody.data.basePrice,
+      currentPrice: parsedBody.data.currentPrice,
+      lastMajorEventAt: parsedBody.data.lastMajorEventAt,
+      matchContext: parsedBody.data.matchContext,
+      nowMs: parsedBody.data.nowMs,
+    });
+
+    if (!verification.ok) {
+      return {
+        status: verification.status,
+        body: {
+          success: false,
+          code: verification.code,
+          message: verification.message,
+          ...(verification.executedPrice !== undefined
+            ? { executedPrice: verification.executedPrice }
+            : {}),
+          source: params.repo.kind,
+          authSource: resolved.actor.source,
+        },
+      };
+    }
+
+    effectiveMatchStatus = verification.matchStatus;
+    effectiveBasePrice = verification.basePrice;
+    effectiveCurrentPrice = verification.currentPrice;
+    effectiveLastMajorEventAt = verification.lastMajorEventAt;
+    priceSource = verification.priceSource;
   }
 
   const result = await params.repo.executeOrder({
     userId: resolved.actor.id,
     nickname: resolved.actor.nickname,
     email: resolved.actor.email,
-    side,
-    playerId,
-    playerName: params.body.playerName,
-    teamShort: params.body.teamShort,
-    quantity,
-    matchStatus,
-    basePrice,
-    currentPrice,
-    lastMajorEventAt: params.body.lastMajorEventAt,
-    matchContext: params.body.matchContext,
-    nowMs: params.body.nowMs,
+    side: parsedBody.data.side,
+    playerId: parsedBody.data.playerId,
+    playerName: parsedBody.data.playerName,
+    teamShort: parsedBody.data.teamShort,
+    quantity: parsedBody.data.quantity,
+    matchStatus: effectiveMatchStatus,
+    basePrice: effectiveBasePrice,
+    currentPrice: effectiveCurrentPrice,
+    lastMajorEventAt: effectiveLastMajorEventAt,
+    matchContext: parsedBody.data.matchContext,
+    nowMs: parsedBody.data.nowMs,
   });
 
   if (!result.success) {
@@ -451,6 +509,7 @@ export async function handleOrdersPost(params: {
         ...result,
         source: params.repo.kind,
         authSource: resolved.actor.source,
+        ...(priceSource ? { priceSource } : {}),
       },
     };
   }
@@ -461,6 +520,7 @@ export async function handleOrdersPost(params: {
       ...result,
       source: params.repo.kind,
       authSource: resolved.actor.source,
+      ...(priceSource ? { priceSource } : {}),
     },
   };
 }
@@ -472,21 +532,22 @@ export async function handleOrdersPost(params: {
 export async function handleSquadPostCreate(params: {
   auth: AuthRequestContext;
   repo: SquadFeedRepository;
-  body: {
-    authorId?: string;
-    authorName?: string;
-    title?: string;
-    description?: string;
-    formation?: string;
-    slots?: SquadSlotDraftInput[];
-    nowMs?: number;
-  };
+  body: unknown;
 }): Promise<ApiServiceResponse> {
+  const hints = extractActorHintsFromBody(params.body, "authorId");
+  if (!hints.isObject) {
+    return toValidationErrorResponse({
+      code: "INVALID_INPUT",
+      message: "스쿼드 발행 요청 본문은 JSON 객체여야 합니다.",
+      fieldErrors: { body: "JSON 객체 형식이 필요합니다." },
+    });
+  }
+
   const resolved = resolveApiActorFromContext({
     authConfigured: params.auth.authConfigured,
     sessionUser: params.auth.sessionUser,
-    requestedUserId: params.body.authorId,
-    requestedNickname: params.body.authorName,
+    requestedUserId: hints.requestedUserId,
+    requestedNickname: hints.requestedNickname,
     missingFallbackStatus: 401,
     missingFallbackMessage: "로그인이 필요한 서비스입니다.",
   });
@@ -495,14 +556,19 @@ export async function handleSquadPostCreate(params: {
     return toAuthErrorResponse(resolved);
   }
 
+  const parsedBody = parseSquadPostCreateBody(params.body);
+  if (!parsedBody.ok) {
+    return toValidationErrorResponse(parsedBody);
+  }
+
   const result = await params.repo.createPost({
     authorId: resolved.actor.id,
     authorName: resolved.actor.nickname ?? resolved.actor.id,
-    title: params.body.title ?? "",
-    description: params.body.description,
-    formation: params.body.formation,
-    slots: Array.isArray(params.body.slots) ? params.body.slots : [],
-    nowMs: params.body.nowMs,
+    title: parsedBody.data.title,
+    description: parsedBody.data.description,
+    formation: parsedBody.data.formation,
+    slots: parsedBody.data.slots,
+    nowMs: parsedBody.data.nowMs,
   });
 
   if (!result.success) {
@@ -545,8 +611,13 @@ export async function handleSquadPostDelete(params: {
     return toAuthErrorResponse(resolved);
   }
 
+  const parsedPostId = parseEntityIdParam(params.postId, "postId");
+  if (!parsedPostId.ok) {
+    return toValidationErrorResponse(parsedPostId);
+  }
+
   const result = await params.repo.deletePost({
-    postId: params.postId,
+    postId: parsedPostId.data,
     requesterId: resolved.actor.id,
   });
 
@@ -575,18 +646,22 @@ export async function handleSquadCommentCreate(params: {
   auth: AuthRequestContext;
   repo: SquadFeedRepository;
   postId: string;
-  body: {
-    authorId?: string;
-    authorName?: string;
-    content?: string;
-    nowMs?: number;
-  };
+  body: unknown;
 }): Promise<ApiServiceResponse> {
+  const hints = extractActorHintsFromBody(params.body, "authorId");
+  if (!hints.isObject) {
+    return toValidationErrorResponse({
+      code: "INVALID_INPUT",
+      message: "코멘트 요청 본문은 JSON 객체여야 합니다.",
+      fieldErrors: { body: "JSON 객체 형식이 필요합니다." },
+    });
+  }
+
   const resolved = resolveApiActorFromContext({
     authConfigured: params.auth.authConfigured,
     sessionUser: params.auth.sessionUser,
-    requestedUserId: params.body.authorId,
-    requestedNickname: params.body.authorName,
+    requestedUserId: hints.requestedUserId,
+    requestedNickname: hints.requestedNickname,
     missingFallbackStatus: 401,
     missingFallbackMessage: "로그인 후 코멘트를 작성할 수 있습니다.",
   });
@@ -595,12 +670,22 @@ export async function handleSquadCommentCreate(params: {
     return toAuthErrorResponse(resolved);
   }
 
+  const parsedPostId = parseEntityIdParam(params.postId, "postId");
+  if (!parsedPostId.ok) {
+    return toValidationErrorResponse(parsedPostId);
+  }
+
+  const parsedBody = parseSquadCommentCreateBody(params.body);
+  if (!parsedBody.ok) {
+    return toValidationErrorResponse(parsedBody);
+  }
+
   const result = await params.repo.addComment({
-    postId: params.postId,
+    postId: parsedPostId.data,
     authorId: resolved.actor.id,
     authorName: resolved.actor.nickname ?? resolved.actor.id,
-    content: params.body.content ?? "",
-    nowMs: params.body.nowMs,
+    content: parsedBody.data.content,
+    nowMs: parsedBody.data.nowMs,
   });
 
   if (!result.success) {
@@ -649,9 +734,19 @@ export async function handleSquadCommentDelete(params: {
     return toAuthErrorResponse(resolved);
   }
 
+  const parsedPostId = parseEntityIdParam(params.postId, "postId");
+  if (!parsedPostId.ok) {
+    return toValidationErrorResponse(parsedPostId);
+  }
+
+  const parsedCommentId = parseEntityIdParam(params.commentId, "commentId");
+  if (!parsedCommentId.ok) {
+    return toValidationErrorResponse(parsedCommentId);
+  }
+
   const result = await params.repo.deleteComment({
-    postId: params.postId,
-    commentId: params.commentId,
+    postId: parsedPostId.data,
+    commentId: parsedCommentId.data,
     requesterId: resolved.actor.id,
   });
 

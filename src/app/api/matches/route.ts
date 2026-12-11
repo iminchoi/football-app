@@ -17,6 +17,7 @@ import {
   ApiFootballProvider,
   getActiveMatchDataProvider,
 } from "@/lib/providers";
+import { parseMatchesGetQuery } from "@/lib/validation/apiSchemas";
 
 const FOOTBALL_DATA_BASE_URL = "https://api.football-data.org/v4/matches";
 
@@ -603,16 +604,32 @@ function shiftDateString(dateStr: string, deltaDays: number): string {
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const rawFixtureIdParam = (searchParams.get("fixtureId") || "").trim();
-  const rawDateParam = (searchParams.get("date") || "").trim();
+  const parsedQuery = parseMatchesGetQuery({
+    date: searchParams.get("date"),
+    fixtureId: searchParams.get("fixtureId"),
+  });
+  if (!parsedQuery.ok) {
+    return NextResponse.json(
+      {
+        success: false,
+        code: parsedQuery.code,
+        message: parsedQuery.message,
+        fieldErrors: parsedQuery.fieldErrors,
+      },
+      { status: 400 }
+    );
+  }
+
+  const rawFixtureIdParam = parsedQuery.data.fixtureId ?? "";
+  const rawDateParam = parsedQuery.data.date ?? "";
 
   const rawAfKey = process.env.API_FOOTBALL_KEY?.trim() ?? "";
   const isAfKeyConfigured = ApiFootballProvider.isConfigured(rawAfKey);
 
   // On-demand single-fixture detail lookup (`/api/matches?fixtureId=af-1557467` or `1557467`)
   if (rawFixtureIdParam) {
-    const numericIdMatch = /^(?:af-)?(\d+)$/.exec(rawFixtureIdParam);
-    if (!numericIdMatch || !isAfKeyConfigured) {
+    const numericFixtureId = parsedQuery.data.numericFixtureId;
+    if (!numericFixtureId || !isAfKeyConfigured) {
       return NextResponse.json(
         { source: "API_FOOTBALL", match: null, fromCache: false },
         { status: 200 }
@@ -620,7 +637,7 @@ export async function GET(request: NextRequest) {
     }
     try {
       const afProvider = new ApiFootballProvider();
-      const detail = await afProvider.fetchFixtureDetail(Number(numericIdMatch[1]));
+      const detail = await afProvider.fetchFixtureDetail(numericFixtureId);
       return NextResponse.json({
         source: "API_FOOTBALL",
         fromCache: detail.fromCache,

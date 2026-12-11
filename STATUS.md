@@ -1,15 +1,16 @@
 ## Current State
 - PitchTrade engine v2.5 frozen (`v2.5-engine-freeze`); Supabase PostgreSQL + Drizzle ORM (7 tables) and Supabase Auth SSR session enforcement remain intact.
-- Completed all QA report items (7 Major + 5 Minor): unified light brand tokens (`#F6F8F7`, `#FFFFFF`, `#EFF4F2`, `#D5DDE5`, `#0F172A`, `#475569`, `#00985F`/`#007A4D`, `#E11D48`/`#BE123C`), Korean position labels (`getPositionKoreanLabel()`), `tabular-nums`, and valid Tailwind v3.4 utility classes across all tabs, modals, and charts.
-- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (104/104).
+- Implemented P1 server-side authoritative order price/status verification (`POST /api/orders`) and zero-dependency runtime input schema validation across all API routes (`orders`, `portfolio`, `squad-feed`, `squad-feed/[postId]`, `comments`, `matches`).
+- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (107/107).
 
 ## Recent Changes
-- `src/components/TradeBottomSheet.tsx`, `src/components/PlayerDetailModal.tsx`, `src/components/market/FullScreenCandleChartModal.tsx`: Replaced standalone English position codes with `getPositionKoreanLabel()`, removed dark CTAs/badges (`bg-gray-900`, `bg-slate-900`, `bg-slate-800`) and legacy `#00A878`/`#F07868`, updated `py-0.2` to `py-0.5`, and unified chart/button tokens.
-- `src/components/market/MarketChartTabView.tsx`, `src/components/portfolio/PortfolioTabView.tsx`, `src/components/squad/SquadFeedTabView.tsx`, `src/components/squad/SquadPlayerPickerModal.tsx`, `src/components/AuthModal.tsx`: Unified light pitch (`#E3F5EC`~`#EDF9F3` + `#9BD8BA` border) and brand tokens, converted position badges/filters to Korean labels, added `tabular-nums`, and replaced Tailwind v4 `shadow-xs` with `shadow-sm`.
+- `src/lib/validation/apiSchemas.ts`: Added strict runtime schema validators for query params, path IDs, and JSON bodies across all API routes (returning `400 INVALID_INPUT` + `fieldErrors` while preserving `401`/`403` auth precedence).
+- `src/lib/orders/orderPriceVerifier.ts`: Added server-side authoritative quote/status verifier backed by `FixtureCacheRepository` and static match/player catalogs (blocks tampered prices with `409 PRICE_MISMATCH`, blocks FT spoofing and recent-goal circuit breakers with `422 ORDER_GATE_REJECTED`, rejects unknown players with `422 PLAYER_NOT_FOUND`).
+- `src/lib/auth/apiAuthService.ts`, `src/app/api/{orders,portfolio,matches,squad-feed}/**`, `src/types/index.ts`, `tests/apiValidationAndPriceVerification.test.ts`: Wired schema validation and production order price verification across all routes and added unit tests.
 
 ## Known Issues & Next Steps
-- Verify unified light UI across tabs/modals in a live browser session (desktop/tablet/mobile).
-- Add server-side authoritative price/status verification for `POST /api/orders`, runtime schema validation for API routes, and split `src/store/useTradeStore.ts` into domain slices.
+- Verify unified light UI and real order submission flows in a live browser session.
+- Split `src/store/useTradeStore.ts` (~4,100 lines) into domain slices (auth, market, portfolio, squad).
 
 ## Known Engine Limitations
 - Position-level expected rate `E` (not per-player shrinkage yet); `RATES` tolerance band is roughly `-17% ~ +32%` for `<= 1.0%p` max position spread.

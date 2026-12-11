@@ -5,15 +5,28 @@ import {
 } from "../../../../lib/supabase/server.ts";
 import { getDefaultSquadFeedRepository } from "../../../../lib/repositories/squadFeedRepository.ts";
 import { handleSquadPostDelete } from "../../../../lib/auth/apiAuthService.ts";
+import { parseEntityIdParam } from "../../../../lib/validation/apiSchemas.ts";
 
 export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ postId: string }> }
 ) {
   const { postId } = await context.params;
+  const parsedId = parseEntityIdParam(postId, "postId");
+  if (!parsedId.ok) {
+    return NextResponse.json(
+      {
+        success: false,
+        code: parsedId.code,
+        message: parsedId.message,
+        fieldErrors: parsedId.fieldErrors,
+      },
+      { status: 400 }
+    );
+  }
   try {
     const repo = getDefaultSquadFeedRepository();
-    const post = await repo.getPostById(postId);
+    const post = await repo.getPostById(parsedId.data);
     if (!post) {
       return NextResponse.json(
         {
