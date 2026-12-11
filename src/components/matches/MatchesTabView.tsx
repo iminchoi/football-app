@@ -497,15 +497,15 @@ export default function MatchesTabView({
           <button
             type="button"
             onClick={() => setIsCalendarOpen((open) => !open)}
-            className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-4 py-2 text-[14px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF] active:scale-[0.99]"
+            className="flex min-w-0 flex-1 items-center justify-center gap-1.5 sm:gap-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-2.5 sm:px-4 py-2 text-[12px] sm:text-[14px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF] active:scale-[0.99]"
           >
-            <CalendarIcon className="h-4 w-4 text-[#00985F]" />
+            <CalendarIcon className="h-4 w-4 shrink-0 text-[#00985F]" />
             {badge && (
-              <span className="rounded-md bg-[#00985F] px-2 py-0.5 text-[12px] font-black text-white">
+              <span className="shrink-0 whitespace-nowrap rounded-md bg-[#00985F] px-2 py-0.5 text-[12px] font-black text-white">
                 {badge}
               </span>
             )}
-            <span className="font-mono text-[14px] font-black tracking-tight text-[#0F172A] tabular-nums">
+            <span className="shrink-0 whitespace-nowrap font-mono text-[12px] sm:text-[14px] font-black tracking-tight text-[#0F172A] tabular-nums">
               {mainText}
             </span>
           </button>

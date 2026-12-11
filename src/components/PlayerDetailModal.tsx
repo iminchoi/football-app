@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   X,
   Trophy,
@@ -395,6 +395,24 @@ function PlayerDetailModalContent({
 }) {
   const matches = useTradeStore((s) => s.matches);
   const activeMatchContext = useTradeStore((s) => s.activeMatchContext);
+  const [radarNode, setRadarNode] = useState<HTMLDivElement | null>(null);
+  const [isRadarReady, setIsRadarReady] = useState(false);
+
+  useEffect(() => {
+    if (!radarNode) {
+      setIsRadarReady(false);
+      return;
+    }
+    const update = () => {
+      const rect = radarNode.getBoundingClientRect();
+      setIsRadarReady(rect.width > 0 && rect.height > 0);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(radarNode);
+    return () => observer.disconnect();
+  }, [radarNode]);
   const profile = useMemo(() => buildDetailedProfileForPlayer(player), [player]);
   const displayName = useMemo(() => resolvePlayerDisplayName(player), [player]);
 
@@ -663,8 +681,9 @@ function PlayerDetailModalContent({
               </span>
             </div>
 
-            <div className="h-60 w-full">
-              <ResponsiveContainer width="100%" height="100%">
+            <div ref={setRadarNode} className="h-60 w-full min-w-0">
+              {isRadarReady && (
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
                 <RadarChart
                   cx="50%"
                   cy="50%"
@@ -705,6 +724,7 @@ function PlayerDetailModalContent({
                   />
                 </RadarChart>
               </ResponsiveContainer>
+              )}
             </div>
 
             {/* 6 Radar Metric Badges */}

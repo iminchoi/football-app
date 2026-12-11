@@ -160,21 +160,21 @@ const MatchEventTimeline = React.memo(function MatchEventTimeline({
                       onSelectEvent ? "cursor-pointer" : ""
                     } ${
                       isSelected
-                        ? "border-[#00A878] bg-emerald-50/60"
-                        : "border-gray-100 bg-white hover:border-gray-200"
+                        ? "border-[#00985F] bg-[#ECFDF5]"
+                        : "border-[#D5DDE5] bg-[#FFFFFF] hover:border-[#00985F]/50"
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-8 shrink-0 font-mono text-[11px] font-bold text-[#00A878]">
+                      <span className="w-8 shrink-0 font-mono text-[12px] font-bold text-[#007A4D] tabular-nums">
                         {formatMinuteLabel(ev.minute)}
                       </span>
                       <span className="shrink-0 text-xs">{cfg.icon}</span>
-                      <span className="truncate text-xs font-semibold text-gray-800">
+                      <span className="truncate text-[12px] font-semibold text-[#0F172A]">
                         {ev.description}
                       </span>
                     </div>
                     <span
-                      className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-extrabold ${cfg.badgeStyle}`}
+                      className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[12px] font-extrabold tabular-nums ${cfg.badgeStyle}`}
                     >
                       {impact > 0 ? "+" : ""}
                       {impact.toFixed(1)}%

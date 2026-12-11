@@ -416,9 +416,20 @@ export function createMarketSlice(
           const clock = resolveMatchClock(m);
           if (!clock.isLive || clock.isHalfTime) return m;
           const prevMin = m.minute ?? 45;
+          const maxEventMin =
+            Array.isArray(m.events) && m.events.length > 0
+              ? m.events.reduce((max, ev) => {
+                  const evMin =
+                    typeof ev.minute === "number" && Number.isFinite(ev.minute)
+                      ? Math.min(90, Math.max(1, Math.round(ev.minute)))
+                      : 0;
+                  return Math.max(max, evMin);
+                }, 0)
+              : 0;
+          const wrapFloor = Math.max(46, maxEventMin);
           const didWrap = prevMin >= 90;
           if (didWrap) wrappedMatchIds.add(m.id);
-          const nextMin = didWrap ? 46 : prevMin + 1;
+          const nextMin = didWrap ? wrapFloor : Math.max(wrapFloor, prevMin + 1);
           return { ...m, minute: nextMin };
         });
 

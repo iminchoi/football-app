@@ -41,7 +41,7 @@ const PlayerAvatar = React.memo(function PlayerAvatar({
   teamColorOverride,
   className = "",
 }: PlayerAvatarProps) {
-  const kitColor = teamColorOverride || player.teamColor || "#00A878";
+  const kitColor = teamColorOverride || player.teamColor || "#00985F";
   const lightKit = isLightHex(kitColor);
   const inkColor = lightKit ? "#111827" : "#FFFFFF";
   const trimColor = lightKit ? "#1E293B" : "#FFFFFF";

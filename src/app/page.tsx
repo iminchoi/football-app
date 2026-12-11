@@ -31,6 +31,7 @@ export default function HomePage() {
   );
 
   const [mounted, setMounted] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
@@ -41,28 +42,31 @@ export default function HomePage() {
 
   useEffect(() => {
     setMounted(true);
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const updateViewport = () => setIsDesktopViewport(mq.matches);
+    updateViewport();
+    mq.addEventListener("change", updateViewport);
     void fetchTodayMatches();
     void hydrateSquadFeedsFromServer();
     void syncAuthSessionFromServer();
 
     const supabase = getSupabaseBrowserClient();
-    if (!supabase) return;
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event) => {
-      if (
-        event === "SIGNED_IN" ||
-        event === "SIGNED_OUT" ||
-        event === "TOKEN_REFRESHED" ||
-        event === "USER_UPDATED"
-      ) {
-        void syncAuthSessionFromServer();
-      }
-    });
+    const authSubscription = supabase
+      ? supabase.auth.onAuthStateChange((event) => {
+          if (
+            event === "SIGNED_IN" ||
+            event === "SIGNED_OUT" ||
+            event === "TOKEN_REFRESHED" ||
+            event === "USER_UPDATED"
+          ) {
+            void syncAuthSessionFromServer();
+          }
+        }).data.subscription
+      : null;
 
     return () => {
-      subscription.unsubscribe();
+      mq.removeEventListener("change", updateViewport);
+      authSubscription?.unsubscribe();
     };
   }, [
     fetchTodayMatches,
@@ -184,13 +188,15 @@ export default function HomePage() {
         </main>
 
         {/* PC (lg+) Docked Right Trading Panel */}
-        <RightTradeDockPanel
-          playerId={selectedPlayerId}
-          tradeType={modalTradeType}
-          onChangeTradeType={setModalTradeType}
-          onClose={handleCloseTradeSheet}
-          onRequireAuth={handleOpenAuthModal}
-        />
+        {isDesktopViewport && (
+          <RightTradeDockPanel
+            playerId={selectedPlayerId}
+            tradeType={modalTradeType}
+            onChangeTradeType={setModalTradeType}
+            onClose={handleCloseTradeSheet}
+            onRequireAuth={handleOpenAuthModal}
+          />
+        )}
 
         {/* PC (lg+) Rightmost Slim Vertical Quick Rail (w-16) */}
         <RightQuickRail
@@ -201,14 +207,16 @@ export default function HomePage() {
       </div>
 
       {/* 3. Mobile (< lg) Trade Bottom Sheet Modal */}
-      <div className="lg:hidden">
-        <TradeBottomSheet
-          playerId={selectedPlayerId}
-          initialTradeType={modalTradeType}
-          onClose={handleCloseTradeSheet}
-          onRequireAuth={handleOpenAuthModal}
-        />
-      </div>
+      {!isDesktopViewport && (
+        <div className="lg:hidden">
+          <TradeBottomSheet
+            playerId={selectedPlayerId}
+            initialTradeType={modalTradeType}
+            onClose={handleCloseTradeSheet}
+            onRequireAuth={handleOpenAuthModal}
+          />
+        </div>
+      )}
 
       {/* 4. Auth Login / Signup Modal */}
       <AuthModal

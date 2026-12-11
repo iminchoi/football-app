@@ -103,6 +103,7 @@ export function computeMatchPlayerSync(
       match.providerMode !== "SCORE_ONLY" &&
       !match.usesDummyLineup;
     const sides: TeamInfo[] = [match.homeTeam, match.awayTeam].filter(Boolean);
+    const matchedRosterPlayerIndices = new Set<number>();
 
     for (const team of sides) {
       const rosterItems = [
@@ -175,9 +176,19 @@ export function computeMatchPlayerSync(
             "";
 
         if (existingIdx !== -1) {
+          matchedRosterPlayerIndices.add(existingIdx);
           // Existing store player: preserve currentPrice, priceHistory, marketSupply; update names & team/nationalTeam if changed
           const existing = nextPlayers[existingIdx];
           let updated = existing;
+
+          if (
+            !isAMatch &&
+            matchClock.isLive &&
+            Array.isArray(match.events) &&
+            existing.matchId !== match.id
+          ) {
+            updated = { ...updated, matchId: match.id };
+          }
 
           const existingCanonicalNames = canonicalizeIncomingPlayerNames({
             id: existing.id,
@@ -228,7 +239,7 @@ export function computeMatchPlayerSync(
             }
           }
 
-          if (existing.matchId === match.id) {
+          if (updated.matchId === match.id) {
             if (
               item.isCaptain !== undefined &&
               existing.isCaptain !== item.isCaptain
@@ -534,6 +545,7 @@ export function computeMatchPlayerSync(
         };
 
         playerIndexById.set(newId, nextPlayers.length);
+        matchedRosterPlayerIndices.add(nextPlayers.length);
         nextPlayers.push(newListedPlayer);
         nextPlayerPrices[newId] = toPersistedPlayerPrice(derived);
         playersChanged = true;
@@ -574,11 +586,23 @@ export function computeMatchPlayerSync(
 
       const homeTeamKey = canonicalizeTeamKey(match.homeTeam);
       const awayTeamKey = canonicalizeTeamKey(match.awayTeam);
+      const matchPlayerIndexSet = new Set<number>();
       const matchPlayerIndices: number[] = [];
       for (let i = 0; i < nextPlayers.length; i++) {
         const p = nextPlayers[i];
         if (!p.id.startsWith("pitch-") && p.matchId === match.id) {
+          matchPlayerIndexSet.add(i);
           matchPlayerIndices.push(i);
+        }
+      }
+      for (const idx of matchedRosterPlayerIndices) {
+        if (
+          !matchPlayerIndexSet.has(idx) &&
+          nextPlayers[idx] &&
+          !nextPlayers[idx].id.startsWith("pitch-")
+        ) {
+          matchPlayerIndexSet.add(idx);
+          matchPlayerIndices.push(idx);
         }
       }
 

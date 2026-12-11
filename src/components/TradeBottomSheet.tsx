@@ -522,7 +522,7 @@ function TradeBottomSheetInner({
   const isMatchFinished = effectiveStatus === "FT";
 
   // Max purchasable or sellable quantity (bounded by cash points on BUY)
-  const affordableQty = user ? Math.max(0, Math.floor(cash / currentPrice)) : 9999;
+  const affordableQty = user ? Math.max(0, Math.floor(cash / currentPrice)) : 0;
   const maxBuyQty = affordableQty;
   const maxSellQty = ownedQty;
   const maxQty = tradeType === "BUY" ? maxBuyQty : maxSellQty;
@@ -725,7 +725,7 @@ function TradeBottomSheetInner({
           <div className="mt-2 flex items-end justify-between gap-2">
             <div>
               <div className="flex items-baseline gap-2">
-                <span className="font-mono text-2xl font-black tracking-tight text-[#0F172A] tabular-nums">
+                <span className="whitespace-nowrap font-mono text-2xl font-black tracking-tight text-[#0F172A] tabular-nums">
                   {currentPrice.toLocaleString()} P
                 </span>
                 <span
@@ -878,28 +878,28 @@ function TradeBottomSheetInner({
         {/* Sticky Bottom Order Execution Section with Mobile Safe Area Padding */}
         <form
           onSubmit={handleSubmit}
-          className="shrink-0 border-t border-gray-200/80 bg-white px-5 pt-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-2"
+          className="shrink-0 border-t border-[#D5DDE5] bg-[#FFFFFF] px-5 pt-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-2"
         >
           {/* Market Supply & Remaining Shares Liquidity Progress Bar */}
-          <div className="rounded-xl bg-gray-50 border border-gray-100 px-3 py-2 space-y-1.5">
-            <div className="flex items-center justify-between text-[11px]">
-              <div className="flex items-center gap-1.5">
-                <span className="font-bold text-gray-700">
+          <div className="rounded-xl bg-[#EFF4F2] border border-[#D5DDE5] px-3 py-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[12px]">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="font-bold text-[#0F172A] shrink-0">
                   시장 잔여:
                 </span>
-                <span className="font-mono font-extrabold text-[#00985f]">
+                <span className="font-mono font-extrabold text-[#007A4D] tabular-nums truncate">
                   {availableShares.toLocaleString()}주 /{" "}
                   {totalShares.toLocaleString()}주
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5">
-                <span className="font-mono text-[10px] font-semibold text-gray-400">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="font-mono text-[12px] font-semibold text-[#475569] tabular-nums">
                   유통 잔여 {remainPct}%
                 </span>
 
                 {ownedQty > 0 && (
-                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#00985f] border border-emerald-200/60">
+                  <span className="rounded bg-[#ECFDF5] px-1.5 py-0.5 font-mono text-[12px] font-extrabold text-[#007A4D] border border-[#6EE7B7] tabular-nums">
                     내 보유 {ownedQty}주 ({unrealizedPnL >= 0 ? "+" : ""}
                     {unrealizedPct.toFixed(1)}%)
                   </span>
@@ -908,10 +908,10 @@ function TradeBottomSheetInner({
             </div>
 
             {/* Liquidity Progress Bar */}
-            <div className="h-2 w-full overflow-hidden rounded-full bg-gray-200/80">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[#D5DDE5]">
               <div
                 style={{ width: `${remainPct}%` }}
-                className="h-full rounded-full bg-[#00985f] transition-all duration-300"
+                className="h-full rounded-full bg-[#00985F] transition-all duration-300"
               />
             </div>
           </div>
@@ -919,16 +919,16 @@ function TradeBottomSheetInner({
           {/* Compact Resized Quantity Selector Row */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="text-xs font-extrabold text-gray-800 block">
+              <span className="text-[12px] font-extrabold text-[#0F172A] block">
                 주문 수량 선택
               </span>
-              <span className="text-[11px] text-gray-500">
+              <span className="text-[12px] text-[#475569] tabular-nums">
                 {tradeType === "BUY" ? "매수 가능" : "보유 수량"}:{" "}
-                <strong className="font-mono text-gray-900">
-                  {maxQty.toLocaleString()}주
+                <strong className="font-mono font-extrabold text-[#0F172A] tabular-nums">
+                  {user ? `${maxQty.toLocaleString()}주` : "로그인 필요"}
                 </strong>
-                {ownedQty > 0 && tradeType === "BUY" && (
-                  <span className="ml-1 text-gray-400">
+                {user && ownedQty > 0 && tradeType === "BUY" && (
+                  <span className="ml-1 text-[#475569] tabular-nums">
                     (내 보유 {ownedQty}주)
                   </span>
                 )}
@@ -941,7 +941,7 @@ function TradeBottomSheetInner({
                 type="button"
                 onClick={() => handleAdjust(-1)}
                 disabled={isBuyBlockedByCap || quantity <= 1}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-gray-200 bg-gray-50 text-gray-700 transition hover:bg-gray-100 active:scale-95 disabled:opacity-40"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] transition hover:bg-[#D5DDE5]/60 active:scale-95 disabled:opacity-40"
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
@@ -976,9 +976,9 @@ function TradeBottomSheetInner({
                     }
                     setFeedback(null);
                   }}
-                  className="h-9 w-full rounded-xl border border-gray-200 bg-[#f8f9fa] pr-5 pl-2 text-center font-mono text-sm font-black text-gray-900 focus:border-[#00985f] focus:bg-white focus:outline-none disabled:opacity-50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  className="h-9 w-full rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] pr-5 pl-2 text-center font-mono text-sm font-black text-[#0F172A] tabular-nums focus:border-[#00985F] focus:outline-none disabled:opacity-50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                 />
-                <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-gray-400">
+                <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[12px] font-bold text-[#475569]">
                   주
                 </span>
               </div>
@@ -986,8 +986,12 @@ function TradeBottomSheetInner({
               <button
                 type="button"
                 onClick={() => handleAdjust(1)}
-                disabled={isBuyBlockedByCap || (maxQty > 0 && quantity >= maxQty)}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-gray-200 bg-gray-50 text-gray-700 transition hover:bg-gray-100 active:scale-95 disabled:opacity-40"
+                disabled={
+                  isBuyBlockedByCap ||
+                  !user ||
+                  (maxQty > 0 && quantity >= maxQty)
+                }
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] transition hover:bg-[#D5DDE5]/60 active:scale-95 disabled:opacity-40"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
@@ -995,8 +999,12 @@ function TradeBottomSheetInner({
               <button
                 type="button"
                 onClick={() => handleAdjust(5)}
-                disabled={isBuyBlockedByCap || (maxQty > 0 && quantity >= maxQty)}
-                className="h-9 rounded-xl bg-[#f1f3f5] px-2.5 font-mono text-xs font-bold text-gray-700 transition hover:bg-gray-200 active:scale-95 disabled:opacity-40"
+                disabled={
+                  isBuyBlockedByCap ||
+                  !user ||
+                  (maxQty > 0 && quantity >= maxQty)
+                }
+                className="h-9 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-2.5 font-mono text-[12px] font-bold text-[#0F172A] tabular-nums transition hover:bg-[#D5DDE5]/60 active:scale-95 disabled:opacity-40"
               >
                 +5
               </button>
@@ -1004,8 +1012,8 @@ function TradeBottomSheetInner({
               <button
                 type="button"
                 onClick={handleSetMax}
-                disabled={isBuyBlockedByCap || maxQty <= 0}
-                className="h-9 rounded-xl bg-emerald-50 border border-emerald-200 px-2.5 font-mono text-xs font-extrabold text-[#00985f] transition hover:bg-emerald-100 active:scale-95 disabled:opacity-40"
+                disabled={isBuyBlockedByCap || !user || maxQty <= 0}
+                className="h-9 rounded-xl bg-[#ECFDF5] border border-[#6EE7B7] px-2.5 font-mono text-[12px] font-extrabold text-[#007A4D] transition hover:bg-[#D8F5E7] active:scale-95 disabled:opacity-40"
               >
                 MAX
               </button>
@@ -1013,30 +1021,30 @@ function TradeBottomSheetInner({
           </div>
 
           {/* [보유 잔액 변화 안내] -> [총 필요 포인트] */}
-          <div className="rounded-2xl bg-[#f8f9fa] border border-gray-200/80 px-3.5 py-2 space-y-1 text-xs">
-            <div className="flex items-center justify-between text-[11px] text-gray-500">
+          <div className="rounded-2xl bg-[#EFF4F2] border border-[#D5DDE5] px-3.5 py-2 space-y-1.5 text-[12px]">
+            <div className="flex items-center justify-between text-[12px] text-[#475569] tabular-nums">
               {user ? (
                 <>
                   <span className="flex items-center gap-1">
-                    <Wallet className="h-3 w-3 text-gray-400" />
+                    <Wallet className="h-3.5 w-3.5 text-[#475569]" />
                     보유 {cash.toLocaleString()} P → 잔여{" "}
                     <strong
                       className={
-                        balanceAfter < 0 ? "text-rose-600" : "text-gray-800"
+                        balanceAfter < 0 ? "text-[#BE123C]" : "text-[#0F172A]"
                       }
                     >
                       {balanceAfter.toLocaleString()} P
                     </strong>
                   </span>
-                  <span className="flex items-center gap-1 font-mono">
-                    <ShoppingBag className="h-3 w-3 text-gray-400" />
+                  <span className="flex items-center gap-1 font-mono tabular-nums">
+                    <ShoppingBag className="h-3.5 w-3.5 text-[#475569]" />
                     {ownedQty}주 →{" "}
-                    <strong className="text-[#00985f]">{holdingsAfter}주</strong>
+                    <strong className="text-[#007A4D]">{holdingsAfter}주</strong>
                   </span>
                 </>
               ) : (
-                <span className="flex items-center gap-1 text-gray-500 font-semibold">
-                  <Wallet className="h-3 w-3 text-gray-400" />
+                <span className="flex items-center gap-1.5 text-[#475569] font-semibold">
+                  <Wallet className="h-3.5 w-3.5 shrink-0 text-[#475569]" />
                   로그인 후 보유 포인트 및 주문 가능 수량을 확인할 수 있습니다
                 </span>
               )}
@@ -1107,7 +1115,7 @@ function TradeBottomSheetInner({
             }`}
           >
             {!user
-              ? "[🔒 로그인 후 거래하기]"
+              ? "🔒 로그인 후 거래하기"
               : isMatchFinished
               ? "경기 종료 · 거래 마감"
               : isBuyBlockedByCap

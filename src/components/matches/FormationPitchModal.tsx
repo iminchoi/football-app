@@ -291,8 +291,8 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
           {displayName.pitch}
         </p>
 
-        {/* Bottom Row: Stacked on mobile (< sm) for zero clipping, side-by-side on sm+ */}
-        <div className="mt-auto flex w-full flex-col items-start gap-0.5 pt-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-1">
+        {/* Bottom Row: Stacked below xl so 375px and 1024px 4-back cards never truncate Korean positions */}
+        <div className="mt-auto flex w-full flex-col items-start gap-0.5 pt-0.5 xl:flex-row xl:items-baseline xl:justify-between xl:gap-1">
           <span className="truncate text-[11px] sm:text-[12px] font-bold text-[#475569]">
             {koPosition}
           </span>
@@ -1402,11 +1402,11 @@ export function FormationPitchContent({
     <div className="space-y-4">
       {/* Top Team Switcher + Heatmap Legend + Collapse */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="grid flex-1 min-w-[260px] grid-cols-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1 text-[13px] font-extrabold">
+        <div className="grid flex-1 min-w-[260px] grid-cols-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1 text-[12px] sm:text-[13px] font-extrabold">
           <button
             type="button"
             onClick={() => handleSelectTeam("HOME")}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 transition ${
+            className={`flex min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-lg py-2 px-1.5 sm:px-2.5 transition ${
               selectedSide === "HOME"
                 ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
                 : "text-[#475569] hover:text-[#0F172A]"
@@ -1417,7 +1417,7 @@ export function FormationPitchContent({
               className="h-2.5 w-2.5 shrink-0 rounded-full"
             />
             <span className="truncate">{syncedMatch.homeTeam.name}</span>
-            <span className="font-mono text-[12px] font-bold text-[#475569] tabular-nums">
+            <span className="shrink-0 whitespace-nowrap font-mono text-[12px] font-bold text-[#475569] tabular-nums">
               ({resolvePitchFormationLabel(syncedMatch.homeTeam.formation, "HOME")})
             </span>
           </button>
@@ -1425,7 +1425,7 @@ export function FormationPitchContent({
           <button
             type="button"
             onClick={() => handleSelectTeam("AWAY")}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 transition ${
+            className={`flex min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-lg py-2 px-1.5 sm:px-2.5 transition ${
               selectedSide === "AWAY"
                 ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
                 : "text-[#475569] hover:text-[#0F172A]"
@@ -1436,7 +1436,7 @@ export function FormationPitchContent({
               className="h-2.5 w-2.5 shrink-0 rounded-full"
             />
             <span className="truncate">{syncedMatch.awayTeam.name}</span>
-            <span className="font-mono text-[12px] font-bold text-[#475569] tabular-nums">
+            <span className="shrink-0 whitespace-nowrap font-mono text-[12px] font-bold text-[#475569] tabular-nums">
               ({resolvePitchFormationLabel(syncedMatch.awayTeam.formation, "AWAY")})
             </span>
           </button>
@@ -1493,8 +1493,11 @@ export function FormationPitchContent({
           <div className="flex items-center justify-between gap-2 px-1 text-[12px] sm:text-[13px] text-[#475569]">
             <span className="flex items-center gap-1.5 font-bold truncate">
               <Sparkles className="h-4 w-4 shrink-0 text-[#00985F]" />
-              <span className="truncate">
+              <span className="hidden lg:inline truncate">
                 선수를 클릭하면 우측 도킹 패널에서 바로 차트·주문이 갱신됩니다
+              </span>
+              <span className="lg:hidden truncate">
+                선수를 터치하면 바로 주문 시트가 열립니다
               </span>
             </span>
             <span className="shrink-0 font-mono text-[13px] font-black text-[#0F172A] tabular-nums">

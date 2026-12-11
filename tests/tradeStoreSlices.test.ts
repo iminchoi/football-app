@@ -874,4 +874,102 @@ describe("P2 TradeStore domain slices", () => {
       globalThis.fetch = prevFetch;
     }
   });
+
+  it("QA Browser Major 2: syncPlayersFromMatches binds events to cross-match roster players and tickMarket never rewinds below max event minute", () => {
+    const oldClubMatch = makeMatch({
+      id: "m-tot-ars",
+      status: "LIVE",
+      minute: 67,
+    });
+    const odegaard = makePlayer({
+      id: "p-odegaard",
+      name: "마르틴 외데고르",
+      englishName: "Martin Odegaard",
+      nationalTeam: "노르웨이",
+      matchId: "m-tot-ars",
+      teamId: "ars",
+      teamName: "아스날",
+      teamShort: "ARS",
+      position: "CAM",
+      basePrice: 13_200,
+      openPrice: 13_200,
+      currentPrice: 13_200,
+    });
+    const newArsMatch = makeMatch({
+      id: "m-new-ars",
+      status: "LIVE",
+      minute: 90,
+      homeTeam: {
+        id: "new",
+        name: "Newcastle",
+        shortName: "NEW",
+        color: "#241F20",
+        score: 1,
+      },
+      awayTeam: {
+        id: "ars",
+        name: "Arsenal",
+        shortName: "ARS",
+        color: "#EF0107",
+        score: 2,
+        lineup: [
+          {
+            id: "p-ars-odegaard",
+            name: "Ødegaard",
+            position: "CAM",
+            shirtNumber: 8,
+            isCaptain: true,
+          },
+        ],
+      },
+      events: [
+        {
+          id: "ev-na-a1",
+          minute: 19,
+          type: "ASSIST",
+          playerId: "p-ars-odegaard",
+          playerName: "Ødegaard",
+          source: "REAL",
+        },
+        {
+          id: "ev-na-g3",
+          minute: 70,
+          type: "GOAL",
+          playerId: "p-ars-eze",
+          playerName: "Eze",
+          source: "REAL",
+        },
+      ],
+    });
+
+    const store = createTestStore({
+      matches: [oldClubMatch],
+      players: [odegaard],
+    });
+
+    store.getState().syncPlayersFromMatches([newArsMatch]);
+    const syncedOdegaard = store
+      .getState()
+      .players.find((p) => p.id === "p-odegaard");
+    assert.ok(syncedOdegaard);
+    assert.equal(syncedOdegaard.matchId, "m-new-ars");
+    assert.ok(
+      syncedOdegaard.events?.some((e) => e.minute === 19 && e.type === "ASSIST"),
+      "19' ASSIST from m-new-ars must bind to canonical p-odegaard"
+    );
+    assert.ok(
+      syncedOdegaard.currentPrice >
+        (syncedOdegaard.openPrice ??
+          syncedOdegaard.basePrice ??
+          syncedOdegaard.initialPrice),
+      "p-odegaard quote must reflect 19' ASSIST instead of staying at 0.00%"
+    );
+
+    // tickMarket at minute 90 must wrap to maxEventMinute (70), never rewinding to 46'
+    store.getState().tickMarket();
+    const tickedMatch = store
+      .getState()
+      .matches.find((m) => m.id === "m-new-ars");
+    assert.equal(tickedMatch?.minute, 70);
+  });
 });

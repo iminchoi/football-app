@@ -97,12 +97,12 @@ export const EVENT_PIN_CONFIG: Record<
   SUB_IN: {
     icon: "🔄",
     shortTitle: "교체 투입",
-    fill: "#00A878",
+    fill: "#00985F",
     stroke: "#a7f3d0",
-    ring: "rgba(0, 168, 120, 0.22)",
-    chipBg: "bg-emerald-50",
-    chipText: "text-emerald-700",
-    chipBorder: "border-emerald-300",
+    ring: "rgba(0, 152, 95, 0.22)",
+    chipBg: "bg-[#ECFDF5]",
+    chipText: "text-[#007A4D]",
+    chipBorder: "border-[#6EE7B7]",
   },
   SUB: {
     icon: "🔄",
@@ -278,6 +278,32 @@ function formatXAxisTick(min: number): string {
   return `${min}'`;
 }
 
+function useVisibleChartContainer(): {
+  containerRef: (node: HTMLDivElement | null) => void;
+  isReady: boolean;
+} {
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  const [isReady, setIsReady] = useState(false);
+
+  useEffect(() => {
+    if (!node) {
+      setIsReady(false);
+      return;
+    }
+    const update = () => {
+      const rect = node.getBoundingClientRect();
+      setIsReady(rect.width > 0 && rect.height > 0);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node]);
+
+  return { containerRef: setNode, isReady };
+}
+
 export default function MatchTimelineChart({
   player,
   footerAction,
@@ -292,6 +318,10 @@ export default function MatchTimelineChart({
   const [selectedEventMinute, setSelectedEventMinute] = useState<number | null>(
     null
   );
+  const { containerRef: timelineChartRef, isReady: isTimelineChartReady } =
+    useVisibleChartContainer();
+  const { containerRef: overallChartRef, isReady: isOverallChartReady } =
+    useVisibleChartContainer();
 
   useEffect(() => {
     // Every newly selected player opens on the match timeline so the chart
@@ -599,7 +629,7 @@ export default function MatchTimelineChart({
       {/* 3. Main Chart Area */}
       {viewMode === "MATCH_TIMELINE" ? (
         <>
-          <div className="relative mt-2 h-64 w-full rounded-2xl bg-[#FFFFFF] border border-[#D5DDE5] pt-2.5 pr-2 pb-1 pl-1">
+          <div className="relative mt-2 flex w-full flex-col rounded-2xl bg-[#FFFFFF] border border-[#D5DDE5] pt-2.5 pr-2 pb-1.5 pl-1">
             <div className="flex flex-wrap items-center gap-2.5 px-3 pb-1 text-[12px] font-bold text-[#475569] tabular-nums">
               <span className="inline-flex items-center gap-1">
                 <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-[#00985F]" />
@@ -612,7 +642,7 @@ export default function MatchTimelineChart({
             </div>
 
             {matchStatus === "UPCOMING" && !isViewingLastMatch ? (
-              <div className="relative flex h-56 flex-col items-center justify-center px-4 text-center">
+              <div className="relative flex h-[216px] flex-col items-center justify-center px-4 text-center">
                 <div className="pointer-events-none absolute inset-x-4 top-1/2 -translate-y-1/2 border-t border-dashed border-[#CBD5E1]" />
                 <div className="relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3.5 py-2 text-[12px] font-bold text-[#0F172A] shadow-sm backdrop-blur-sm">
                   <span>⏱ KICK-OFF 대기 · 경기 시작 후 실시간 시세 및 이벤트 반영</span>
@@ -633,8 +663,9 @@ export default function MatchTimelineChart({
                 </button>
               </div>
             ) : (
-              <div className="h-60 w-full">
-                <ResponsiveContainer width="100%" height="100%">
+              <div ref={timelineChartRef} className="h-[216px] w-full min-w-0">
+                {isTimelineChartReady && (
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
                   <AreaChart
                     data={timelineData}
                     margin={{ top: 22, right: 16, left: 0, bottom: 6 }}
@@ -929,6 +960,7 @@ export default function MatchTimelineChart({
                     />
                   </AreaChart>
                 </ResponsiveContainer>
+                )}
               </div>
             )}
           </div>
@@ -980,8 +1012,12 @@ export default function MatchTimelineChart({
             </span>
           </div>
 
-          <div className="mt-1.5 h-60 w-full rounded-2xl bg-[#FFFFFF] border border-[#D5DDE5] pt-3 pr-2 pb-1 pl-1">
-            <ResponsiveContainer width="100%" height="100%">
+          <div
+            ref={overallChartRef}
+            className="mt-1.5 h-60 w-full min-w-0 rounded-2xl bg-[#FFFFFF] border border-[#D5DDE5] pt-3 pr-2 pb-1.5 pl-1"
+          >
+            {isOverallChartReady && (
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
               <AreaChart
                 data={overallSeries}
                 margin={{ top: 12, right: 14, left: 0, bottom: 4 }}
@@ -1071,6 +1107,7 @@ export default function MatchTimelineChart({
                 />
               </AreaChart>
             </ResponsiveContainer>
+            )}
           </div>
         </div>
       )}
