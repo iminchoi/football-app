@@ -1,9 +1,7 @@
 import {
-  getPositionLine,
   normalizeDetailedPosition,
   type ActiveMatchContext,
   type ApiLineupPlayer,
-  type ChartEventType,
   type Match,
   type MatchEvent,
   type MatchStatus,
@@ -14,6 +12,10 @@ import {
 import { getTierConfig } from "../../utils/tier.ts";
 import { buildTeamLineupForMatch } from "../lineupBuilder.ts";
 import { doesIdentityMatchPlayer } from "../lineupStatus.ts";
+import {
+  computeAutoBasePrice,
+  MATCH_EVENT_PRICING_SPEC,
+} from "../marketPricingSpec.ts";
 import {
   canonicalizeTeamKey,
   isApiBackedMatch,
@@ -42,20 +44,7 @@ const CIRCUIT_BREAKER_EVENT_TYPES = new Set<string>([
   "PENALTY",
 ]);
 
-const SERVER_MATCH_EVENT_BASE_RATE: Record<
-  Exclude<ChartEventType, "SUB_OUT" | "SUB_IN" | "SUB">,
-  { baseRate: number; description: string }
-> = {
-  GOAL: { baseRate: 0.085, description: "실경기 득점 성공" },
-  ASSIST: { baseRate: 0.05, description: "실경기 결정적 어시스트" },
-  SAVE: { baseRate: 0.04, description: "실경기 결정적 슈퍼세이브" },
-  CONCEDED: { baseRate: -0.03, description: "실경기 실점 허용" },
-  DEFENSIVE_ACTION: { baseRate: 0.038, description: "실경기 결정적 수비 차단" },
-  KEY_PLAY: { baseRate: 0.035, description: "실경기 결정적 기회 창출" },
-  BIG_CHANCE_MISS: { baseRate: -0.028, description: "실경기 빅찬스 미스" },
-  YELLOW_CARD: { baseRate: -0.03, description: "실경기 옐로카드 경고" },
-  RED_CARD: { baseRate: -0.1, description: "실경기 레드카드 퇴장" },
-};
+export { computeAutoBasePrice };
 
 export interface VerifyOrderPriceRequest {
   playerId: string;
@@ -189,51 +178,6 @@ function doesStaticPlayerBelongToMatch(player: Player, match: Match): boolean {
     doesStaticPlayerBelongToTeam(player, match.homeTeam, isAMatch) ||
     doesStaticPlayerBelongToTeam(player, match.awayTeam, isAMatch)
   );
-}
-
-/**
- * Deterministic auto base-price formula for dynamically listed API-Football players.
- * Mirrors the store's `computeAutoBasePrice` so server verification and UI agree 1:1.
- */
-export function computeAutoBasePrice(
-  pos: Position,
-  leagueId: string,
-  age?: number,
-  seedStr = ""
-): number {
-  let hash = 0;
-  for (let i = 0; i < seedStr.length; i += 1) {
-    hash = (hash * 31 + seedStr.charCodeAt(i)) | 0;
-  }
-  const absHash = Math.abs(hash);
-
-  const isWonderkid = typeof age === "number" && age > 0 && age <= 21;
-  if (isWonderkid) {
-    return roundToTen(4300 + (absHash % 6) * 100);
-  }
-
-  const line = getPositionLine(pos);
-  const roleBase =
-    line === "FW"
-      ? 11600
-      : line === "MF"
-      ? 10400
-      : line === "DF"
-      ? 9000
-      : 8400;
-
-  const lid = leagueId.toLowerCase();
-  const prestigeBonus =
-    lid.includes("cl") ||
-    lid.includes("pl") ||
-    lid === "epl" ||
-    lid === "wc" ||
-    lid === "ec"
-      ? 1200
-      : 400;
-
-  const variance = ((absHash % 9) - 3) * 200;
-  return roundToTen(Math.max(5200, roleBase + prestigeBonus + variance));
 }
 
 function buildCanonicalLineupPlayerId(
@@ -403,9 +347,9 @@ function deriveEventsFromServerMatch(params: {
     if (alreadyApplied) continue;
 
     const spec =
-      SERVER_MATCH_EVENT_BASE_RATE[
-        normalizedType as keyof typeof SERVER_MATCH_EVENT_BASE_RATE
-      ] ?? SERVER_MATCH_EVENT_BASE_RATE.GOAL;
+      MATCH_EVENT_PRICING_SPEC[
+        normalizedType as keyof typeof MATCH_EVENT_PRICING_SPEC
+      ] ?? MATCH_EVENT_PRICING_SPEC.GOAL;
     const impactPct = Number(
       (spec.baseRate * tierCfg.volatilityMultiplier * 100).toFixed(1)
     );

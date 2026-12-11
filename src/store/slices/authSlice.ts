@@ -18,9 +18,12 @@ export function createAuthSlice(
   deps: AuthSliceDeps
 ): StateCreator<TradeStoreState, [], [], AuthSlice> {
   const { initialCash, signOutSupabase } = deps;
-  let inFlightAuthSyncPromise: Promise<UserSession | null> | null = null;
 
-  return (set, get) => ({
+  return (set, get) => {
+    let inFlightAuthSyncPromise: Promise<UserSession | null> | null = null;
+    let authEpoch = 0;
+
+    return {
     user: null,
     accounts: {},
 
@@ -62,6 +65,8 @@ export function createAuthSlice(
             createdAt: existingAdmin?.createdAt ?? new Date().toISOString(),
           };
 
+          authEpoch += 1;
+          inFlightAuthSyncPromise = null;
           set({
             accounts: {
               ...nextAccounts,
@@ -118,6 +123,8 @@ export function createAuthSlice(
       const restoredTransactions = targetAccount.transactions ?? [];
       const restoredWatchlist = targetAccount.watchlist ?? [];
 
+      authEpoch += 1;
+      inFlightAuthSyncPromise = null;
       set({
         accounts: nextAccounts,
         cash: restoredCash,
@@ -206,6 +213,8 @@ export function createAuthSlice(
         createdAt: new Date().toISOString(),
       };
 
+      authEpoch += 1;
+      inFlightAuthSyncPromise = null;
       set({
         accounts: {
           ...nextAccounts,
@@ -243,18 +252,21 @@ export function createAuthSlice(
       if (inFlightAuthSyncPromise) {
         return inFlightAuthSyncPromise;
       }
+      const syncEpoch = authEpoch;
       const task = (async (): Promise<UserSession | null> => {
         try {
           const res = await fetch("/api/auth/me", {
             method: "GET",
             cache: "no-store",
           });
+          if (syncEpoch !== authEpoch) return get().user;
           if (!res.ok) return get().user;
           const data = (await res.json()) as {
             success: boolean;
             authEnabled?: boolean;
             user?: UserSession | null;
           };
+          if (syncEpoch !== authEpoch) return get().user;
           if (!data.authEnabled) {
             return get().user;
           }
@@ -300,6 +312,7 @@ export function createAuthSlice(
             id: nextUser.id,
             name: nextUser.name,
           });
+          if (syncEpoch !== authEpoch) return get().user;
           void get().hydrateSquadFeedsFromServer();
           return nextUser;
         } catch {
@@ -318,6 +331,8 @@ export function createAuthSlice(
     },
 
     signOutAll: async () => {
+      authEpoch += 1;
+      inFlightAuthSyncPromise = null;
       if (typeof window !== "undefined" && signOutSupabase) {
         try {
           await signOutSupabase();
@@ -337,5 +352,6 @@ export function createAuthSlice(
         watchlist: [],
       });
     },
-  });
+  };
+  };
 }

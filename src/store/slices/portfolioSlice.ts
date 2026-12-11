@@ -480,7 +480,6 @@ export function createPortfolioSlice(
       const {
         user,
         cash,
-        realizedPnL,
         players,
         matches,
         holdings,
@@ -492,6 +491,14 @@ export function createPortfolioSlice(
           message: "로그인이 필요한 서비스입니다.",
         };
       }
+      const requestUserKey = normalizeAccountKey(user.id);
+      const isCurrentUserMatchingRequest = (): boolean => {
+        const currentUser = get().user;
+        return (
+          Boolean(currentUser) &&
+          normalizeAccountKey(currentUser!.id) === requestUserKey
+        );
+      };
 
       const player = players.find((p) => p.id === playerId);
       if (!player) {
@@ -572,8 +579,9 @@ export function createPortfolioSlice(
         const data = (await res.json()) as ServerOrderResponsePayload;
         if (!res.ok || !data.success || !data.portfolio) {
           if (
-            data.code === "INSUFFICIENT_FUNDS" ||
-            data.code === "INSUFFICIENT_HOLDINGS"
+            (data.code === "INSUFFICIENT_FUNDS" ||
+              data.code === "INSUFFICIENT_HOLDINGS") &&
+            isCurrentUserMatchingRequest()
           ) {
             void get().hydratePortfolioFromServer();
           } else if (
@@ -619,11 +627,22 @@ export function createPortfolioSlice(
         }
 
         const latestState = get();
+        if (
+          !latestState.user ||
+          normalizeAccountKey(latestState.user.id) !== requestUserKey
+        ) {
+          return {
+            success: true,
+            executedPrice: data.executedPrice,
+            message: data.message,
+          };
+        }
+
         const nextCash = roundToTen(data.portfolio.cashBalance);
         const nextHoldings = data.portfolio.holdings ?? {};
         const nextRealizedPnL =
           side === "SELL" && data.realizedPnL !== undefined
-            ? roundToTen(realizedPnL + data.realizedPnL)
+            ? roundToTen(latestState.realizedPnL + data.realizedPnL)
             : latestState.realizedPnL;
 
         const nextTransactions = mapServerEntriesToTransactions(
@@ -644,9 +663,7 @@ export function createPortfolioSlice(
           accounts: nextAccounts,
           cash: nextCash,
           realizedPnL: nextRealizedPnL,
-          user: latestState.user
-            ? { ...latestState.user, cash: nextCash }
-            : null,
+          user: { ...latestState.user, cash: nextCash },
           holdings: nextHoldings,
           transactions: nextTransactions,
         });
@@ -659,6 +676,12 @@ export function createPortfolioSlice(
           message: data.message,
         };
       } catch {
+        if (!isCurrentUserMatchingRequest()) {
+          return {
+            success: false,
+            message: "사용자 세션이 변경되어 주문을 취소했습니다.",
+          };
+        }
         return side === "BUY"
           ? get().buyPlayer(playerId, quantity)
           : get().sellPlayer(playerId, quantity);

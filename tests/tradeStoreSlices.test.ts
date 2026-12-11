@@ -10,10 +10,17 @@ import {
 } from "../src/store/slices/composeTradeStore.ts";
 import { hashPassword, normalizeAccountKey } from "../src/store/slices/authHelpers.ts";
 import {
+  computeAutoBasePrice as storeComputeAutoBasePrice,
   doesPlayerBelongToMatch,
   doesPlayerBelongToTeam,
   isNationalTeamMatch,
+  SYNC_MATCH_EVENT_SPEC,
 } from "../src/store/slices/marketHelpers.ts";
+import {
+  computeAutoBasePrice as sharedComputeAutoBasePrice,
+  MATCH_EVENT_PRICING_SPEC,
+} from "../src/lib/marketPricingSpec.ts";
+import { computeAutoBasePrice as verifierComputeAutoBasePrice } from "../src/lib/orders/orderPriceVerifier.ts";
 
 const INITIAL_CASH = 100_000;
 
@@ -601,5 +608,270 @@ describe("P2 TradeStore domain slices", () => {
     assert.deepEqual(store.getState().holdings, {});
     assert.deepEqual(store.getState().watchlist, []);
     assert.equal(store.getState().activeMatchContext, null);
+    assert.deepEqual(store.getState().todayMatches, []);
+    assert.equal(store.getState().hasFetchedTodayMatches, false);
+  });
+
+  it("QA Major 1: submitOrder discards stale user response, accumulates latest realizedPnL, and authEpoch blocks post-signOut restore", async () => {
+    const store = createTestStore();
+    store.getState().signup("UserA", "pass1234", "유저A");
+    store.getState().buyPlayer("p-son", 5);
+
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: { removeItem: () => {} } },
+      configurable: true,
+    });
+
+    try {
+      // (1) UserA submits order, then switches to UserB before /api/orders resolves
+      let resolveOrderA!: (res: Response) => void;
+      globalThis.fetch = ((url: string | URL | Request) => {
+        const u = String(url);
+        if (u.startsWith("/api/orders")) {
+          return new Promise<Response>((resolve) => {
+            resolveOrderA = resolve;
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            source: "file",
+            cashBalance: INITIAL_CASH,
+            holdings: {},
+            entries: [],
+            posts: [],
+          }),
+        } as Response);
+      }) as typeof fetch;
+
+      const orderAPromise = store.getState().submitOrder("BUY", "p-son", 1);
+      store.getState().signup("UserB", "pass1234", "유저B");
+      const userBCashBefore = store.getState().cash;
+
+      resolveOrderA({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          message: "매수 완료",
+          executedPrice: 10_000,
+          portfolio: {
+            cashBalance: 12_340,
+            holdings: {
+              "p-son": { playerId: "p-son", quantity: 99, avgBuyPrice: 10_000 },
+            },
+            entries: [],
+          },
+        }),
+      } as Response);
+
+      await orderAPromise;
+      assert.equal(store.getState().user?.id, "UserB");
+      assert.equal(store.getState().cash, userBCashBefore);
+      assert.deepEqual(store.getState().holdings, {});
+
+      // (2) Overlapping SELL orders accumulate onto latestState.realizedPnL (no lost PnL)
+      store.getState().login("UserA", "pass1234");
+      const resolvers: Array<(res: Response) => void> = [];
+      globalThis.fetch = ((url: string | URL | Request) => {
+        const u = String(url);
+        if (u.startsWith("/api/orders")) {
+          return new Promise<Response>((resolve) => {
+            resolvers.push(resolve);
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            source: "file",
+            cashBalance: INITIAL_CASH,
+            holdings: {},
+            entries: [],
+            posts: [],
+          }),
+        } as Response);
+      }) as typeof fetch;
+
+      const sell1 = store.getState().submitOrder("SELL", "p-son", 1);
+      const sell2 = store.getState().submitOrder("SELL", "p-son", 1);
+      assert.equal(resolvers.length, 2);
+
+      resolvers[0]({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          message: "매도 1 완료",
+          executedPrice: 10_300,
+          realizedPnL: 300,
+          portfolio: {
+            cashBalance: 60_000,
+            holdings: {
+              "p-son": { playerId: "p-son", quantity: 4, avgBuyPrice: 10_000 },
+            },
+            entries: [],
+          },
+        }),
+      } as Response);
+      await sell1;
+      assert.equal(store.getState().realizedPnL, 300);
+
+      resolvers[1]({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          message: "매도 2 완료",
+          executedPrice: 10_500,
+          realizedPnL: 500,
+          portfolio: {
+            cashBalance: 70_500,
+            holdings: {
+              "p-son": { playerId: "p-son", quantity: 3, avgBuyPrice: 10_000 },
+            },
+            entries: [],
+          },
+        }),
+      } as Response);
+      await sell2;
+      assert.equal(store.getState().realizedPnL, 800);
+
+      // (3) Late /api/auth/me response arriving after signOutAll() is discarded via authEpoch
+      let resolveAuthMe!: (res: Response) => void;
+      globalThis.fetch = (() =>
+        new Promise<Response>((resolve) => {
+          resolveAuthMe = resolve;
+        })) as typeof fetch;
+
+      const syncPromise = store.getState().syncAuthSessionFromServer();
+      await store.getState().signOutAll();
+      assert.equal(store.getState().user, null);
+
+      resolveAuthMe({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          authEnabled: true,
+          user: {
+            id: "supa-user-1",
+            name: "SupabaseUser",
+            role: "user",
+            cash: 95_000,
+          },
+        }),
+      } as Response);
+
+      await syncPromise;
+      assert.equal(
+        store.getState().user,
+        null,
+        "stale /api/auth/me response must not resurrect session after signOutAll"
+      );
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it("QA Major 2: mergePersistedTradeStoreState whitelists keys and survives corrupted holdings/transactions", () => {
+    const freshStore = createTestStore();
+    const initialMatches = freshStore.getState().matches;
+
+    const merged = mergePersistedTradeStoreState(
+      {
+        cash: 50_000,
+        holdings: null,
+        transactions: null,
+        watchlist: ["p-son", 123, null],
+        accounts: "corrupted",
+        playerPrices: null,
+        // Malicious/corrupted extra keys that must NEVER overwrite actions or master state
+        buyPlayer: "NOT_A_FUNCTION",
+        matches: [],
+        activeTab: "INVALID_TAB",
+      },
+      freshStore.getState()
+    );
+
+    assert.equal(typeof merged.buyPlayer, "function");
+    assert.deepEqual(merged.matches, initialMatches);
+    assert.equal(merged.activeTab, "MATCHES");
+    assert.deepEqual(merged.holdings, {});
+    assert.deepEqual(Object.values(merged.holdings), []);
+    assert.deepEqual(merged.transactions, []);
+    assert.deepEqual(merged.watchlist, ["p-son"]);
+    assert.deepEqual(merged.accounts, {});
+  });
+
+  it("QA Major 3 & Minor 5/6: single SSOT pricing spec, instance-scoped in-flight promises, and resetAll clears todayMatches", async () => {
+    // Single SSOT reference identity between client marketHelpers and server orderPriceVerifier
+    assert.equal(storeComputeAutoBasePrice, sharedComputeAutoBasePrice);
+    assert.equal(verifierComputeAutoBasePrice, sharedComputeAutoBasePrice);
+    assert.equal(SYNC_MATCH_EVENT_SPEC, MATCH_EVENT_PRICING_SPEC);
+
+    // Reusing one creator across two store instances must isolate in-flight promises
+    const sharedCreator = createTradeStoreCreator({
+      initialCash: INITIAL_CASH,
+      initialMatches: [makeMatch()],
+      initialPlayers: [makePlayer()],
+    });
+    const store1 = createStore(sharedCreator);
+    const store2 = createStore(sharedCreator);
+
+    store1.getState().setTodayMatches([makeMatch()]);
+    assert.equal(store1.getState().todayMatches.length, 1);
+    assert.equal(store1.getState().hasFetchedTodayMatches, true);
+    store1.getState().resetAll();
+    assert.deepEqual(store1.getState().todayMatches, []);
+    assert.equal(store1.getState().hasFetchedTodayMatches, false);
+
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    const pendingResolvers: Array<(res: Response) => void> = [];
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: { removeItem: () => {} } },
+      configurable: true,
+    });
+    globalThis.fetch = (() => {
+      fetchCalls += 1;
+      return new Promise<Response>((resolve) => {
+        pendingResolvers.push(resolve);
+      });
+    }) as typeof fetch;
+
+    try {
+      const p1 = store1.getState().fetchTodayMatches();
+      const p2 = store2.getState().fetchTodayMatches();
+      assert.equal(
+        fetchCalls,
+        2,
+        "each store instance must maintain its own inFlightTodayMatchesPromise"
+      );
+      for (const resolve of pendingResolvers) {
+        resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ source: "MOCK_DEMO", matches: [makeMatch()] }),
+        } as Response);
+      }
+      await Promise.all([p1, p2]);
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      globalThis.fetch = prevFetch;
+    }
   });
 });

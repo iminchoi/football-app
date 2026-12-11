@@ -1,5 +1,13 @@
 import type { StateCreator } from "zustand";
-import type { Match, Player } from "../../types/index.ts";
+import type {
+  Holding,
+  Match,
+  PersistedPlayerPrice,
+  Player,
+  PointTransaction,
+  StoredUserAccount,
+  UserSession,
+} from "../../types/index.ts";
 import { roundToTen } from "../../lib/priceEngine.ts";
 import { sanitizePersistedSquadFeeds } from "../../lib/squadFeed.ts";
 import { syncActiveUserToAccounts } from "./authHelpers.ts";
@@ -80,6 +88,8 @@ export function createTradeStoreCreator(
         realizedPnL: 0,
         user: user ? { ...user, cash: initialCash } : null,
         matches: initialMatches,
+        todayMatches: [],
+        hasFetchedTodayMatches: false,
         players: normalizedInitialPlayers,
         playerPrices: {},
         holdings: {},
@@ -123,43 +133,109 @@ export function partializeTradeStoreState(state: TradeStoreState) {
   };
 }
 
-/** Rehydrate persisted storage snapshot onto normalized initial store state. */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function sanitizePersistedHoldings(
+  raw: unknown
+): Record<string, Holding> {
+  if (!isPlainRecord(raw)) return {};
+  const result: Record<string, Holding> = {};
+  for (const [key, entry] of Object.entries(raw)) {
+    if (
+      isPlainRecord(entry) &&
+      typeof entry.playerId === "string" &&
+      typeof entry.quantity === "number" &&
+      Number.isFinite(entry.quantity) &&
+      typeof entry.avgBuyPrice === "number" &&
+      Number.isFinite(entry.avgBuyPrice)
+    ) {
+      result[key] = entry as unknown as Holding;
+    }
+  }
+  return result;
+}
+
+function sanitizePersistedUser(
+  raw: unknown,
+  cash: number
+): UserSession | null {
+  if (
+    !isPlainRecord(raw) ||
+    typeof raw.id !== "string" ||
+    typeof raw.name !== "string" ||
+    (raw.role !== "admin" && raw.role !== "user")
+  ) {
+    return null;
+  }
+  return {
+    id: raw.id,
+    name: raw.name,
+    role: raw.role,
+    cash,
+    ...(typeof raw.email === "string" ? { email: raw.email } : {}),
+    ...(raw.authProvider === "supabase" || raw.authProvider === "local"
+      ? { authProvider: raw.authProvider }
+      : {}),
+  };
+}
+
+/**
+ * Rehydrate only the 9 whitelisted persisted fields onto normalized initial
+ * store state so corrupted localStorage payloads cannot crash selectors or
+ * overwrite slice actions / master fixtures.
+ */
 export function mergePersistedTradeStoreState(
   persistedState: unknown,
   currentState: TradeStoreState
 ): TradeStoreState {
-  const persisted = (persistedState as Partial<TradeStoreState>) ?? {};
-  const cash = roundToTen(persisted.cash ?? currentState.cash);
-  const realizedPnL = roundToTen(
-    persisted.realizedPnL ?? currentState.realizedPnL
-  );
-  const playerPrices = persisted.playerPrices ?? {};
+  const persisted = isPlainRecord(persistedState) ? persistedState : {};
+  const cash =
+    typeof persisted.cash === "number" && Number.isFinite(persisted.cash)
+      ? roundToTen(persisted.cash)
+      : currentState.cash;
+  const realizedPnL =
+    typeof persisted.realizedPnL === "number" &&
+    Number.isFinite(persisted.realizedPnL)
+      ? roundToTen(persisted.realizedPnL)
+      : currentState.realizedPnL;
+  const playerPrices: Record<string, PersistedPlayerPrice> = isPlainRecord(
+    persisted.playerPrices
+  )
+    ? (persisted.playerPrices as Record<string, PersistedPlayerPrice>)
+    : {};
   const mergedPlayers = applyPersistedPrices(
     currentState.players,
     playerPrices,
     currentState.matches
   );
-  const accounts = { ...(persisted.accounts ?? {}) };
+  const accounts: Record<string, StoredUserAccount> = isPlainRecord(
+    persisted.accounts
+  )
+    ? { ...(persisted.accounts as Record<string, StoredUserAccount>) }
+    : {};
+  const holdings = sanitizePersistedHoldings(persisted.holdings);
+  const transactions: PointTransaction[] = Array.isArray(persisted.transactions)
+    ? (persisted.transactions as PointTransaction[])
+    : [];
   const watchlist = Array.isArray(persisted.watchlist)
-    ? persisted.watchlist
+    ? persisted.watchlist.filter((id): id is string => typeof id === "string")
     : currentState.watchlist;
   const squadFeeds = sanitizePersistedSquadFeeds(persisted.squadFeeds);
+  const user = sanitizePersistedUser(persisted.user, cash);
 
   return {
     ...currentState,
-    ...persisted,
     accounts,
+    holdings,
+    transactions,
     watchlist,
     squadFeeds,
     cash,
     realizedPnL,
     playerPrices,
     players: mergedPlayers,
-    user: persisted.user
-      ? {
-          ...persisted.user,
-          cash,
-        }
-      : null,
+    user,
   };
 }
