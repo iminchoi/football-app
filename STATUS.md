@@ -1,13 +1,15 @@
 ## Current State
-- PitchTrade engine v2.5 frozen (`v2.5-engine-freeze`); Supabase PostgreSQL + Drizzle ORM (7 tables) and Supabase Auth SSR session enforcement are live with offline fallbacks.
-- Squad feed sale badge status enum is unified to `SquadSaleBadgeStatus` (`HOLDING` | `PARTIAL_SOLD` | `FULLY_SOLD`) across server repositories, shared types, store payloads, UI, and tests.
-- `npx tsc --noEmit --incremental false` and `node --experimental-strip-types --test tests/*.test.ts` (104/104 across 17 suites) pass.
+- PitchTrade engine v2.5 frozen (`v2.5-engine-freeze`); Supabase PostgreSQL + Drizzle ORM (7 tables), Supabase Auth SSR, and API-Football v3 live fixture caching are active and verified end-to-end.
+- Resolved Supabase PgBouncer Transaction Pooler (`port 6543`) query deadlock (`fetch_types: false`), switched fixture detail DB lookups to single `inArray` batch queries, and coalesced concurrent date/auth requests.
+- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (104/104 across 17 suites); live browser load & reload verified with 0 console errors.
 
 ## Recent Changes
-- `src/types/index.ts`, `src/lib/repositories/squadFeedRepository.ts`, `src/store/useTradeStore.ts`, `tests/squadFeedRepository.test.ts`: Unified `FULL_SOLD` to `FULLY_SOLD` (`SquadSaleBadgeStatus`) and aliased `ServerSaleBadgeStatus` to `SquadSaleBadgeStatus`.
+- `src/db/index.ts`: Added `fetch_types: false`, increased pool `max` (`5` dev / `10` prod), and added config-keyed HMR pool refresh to prevent PgBouncer startup handshake deadlocks.
+- `src/lib/repositories/fixtureCacheRepository.ts`, `src/lib/providers/ApiFootballProvider.ts`: Added batched `getFixtureDetails` (`inArray`), singleton Postgres repository reuse per `db`, and per-date in-flight request coalescing.
+- `src/store/useTradeStore.ts`: Added in-flight promise deduplication for `syncAuthSessionFromServer` to prevent duplicate `/api/auth/me` and `/api/portfolio` bursts during login and reload.
 
 ## Known Issues & Next Steps
-- Configure `API_FOOTBALL_KEY`, `DATABASE_URL`/`DIRECT_URL`, and `NEXT_PUBLIC_SUPABASE_URL`/`NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env.local` and verify live Supabase Auth + DB browser E2E flow.
+- Complete manual email signup/login + admin `app_metadata.role` check in live Supabase Auth, then verify order execution & post-reload DB persistence.
 - Add server-side authoritative price/status verification for `POST /api/orders`, runtime schema validation for API routes, and split `src/store/useTradeStore.ts` into domain slices.
 
 ## Known Engine Limitations

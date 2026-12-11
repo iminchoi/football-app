@@ -24,9 +24,11 @@ export function isDatabaseConfigured(
   return /^postgres(?:ql)?:\/\/.+/i.test(clean);
 }
 
+const DB_POOL_CONFIG_KEY = "pgbouncer-v2";
+
 /**
  * Return a singleton Drizzle + postgres.js client safe for Next.js HMR and serverless runtimes.
- * Uses `prepare: false` for full compatibility with Supabase Transaction Pooler (port 6543 / PgBouncer).
+ * Uses `prepare: false` and `fetch_types: false` for full compatibility with Supabase Transaction Pooler (port 6543 / PgBouncer).
  * Returns `null` without opening a socket or throwing when `DATABASE_URL` is unset.
  */
 export function getDb(
@@ -37,17 +39,25 @@ export function getDb(
   }
 
   const connectionString = (rawUrl ?? "").trim();
+  const registryKey = `${DB_POOL_CONFIG_KEY}:${connectionString}`;
   if (
     globalRegistry.__pitchTradeDb &&
-    globalRegistry.__pitchTradeDbUrl === connectionString
+    globalRegistry.__pitchTradeDbUrl === registryKey
   ) {
     return globalRegistry.__pitchTradeDb;
   }
 
+  if (globalRegistry.__pitchTradeSql) {
+    void globalRegistry.__pitchTradeSql.end({ timeout: 1 }).catch(() => {});
+  }
+
   const sql = postgres(connectionString, {
-    // Required for Supabase Transaction Pooler (PgBouncer port 6543)
+    // Required for Supabase Transaction Pooler (PgBouncer port 6543):
+    // `prepare: false` disables named prepared statements, and `fetch_types: false`
+    // avoids startup pg_type handshake deadlocks under concurrent pooled queries.
     prepare: false,
-    max: process.env.NODE_ENV === "production" ? 5 : 3,
+    fetch_types: false,
+    max: process.env.NODE_ENV === "production" ? 10 : 5,
     idle_timeout: 20,
     connect_timeout: 10,
   });
@@ -55,7 +65,7 @@ export function getDb(
   const db = drizzle(sql, { schema });
   globalRegistry.__pitchTradeSql = sql;
   globalRegistry.__pitchTradeDb = db;
-  globalRegistry.__pitchTradeDbUrl = connectionString;
+  globalRegistry.__pitchTradeDbUrl = registryKey;
 
   return db;
 }

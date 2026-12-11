@@ -1045,6 +1045,17 @@ export class ApiFootballProvider implements MatchDataProvider {
     CacheRecord<ApiFootballRawPlayerStatsTeam[]>
   >();
   private static batchIdsSupported: boolean | null = null;
+  private static inFlightDateRequests = new WeakMap<
+    FixtureCacheRepository,
+    Map<
+      string,
+      Promise<{
+        matches: Match[];
+        fromCache: boolean;
+        staleFallback: boolean;
+      }>
+    >
+  >();
 
   private readonly apiKey: string;
   private readonly fetchImpl: typeof fetch;
@@ -1076,6 +1087,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     ApiFootballProvider.eventsByFixtureCache.clear();
     ApiFootballProvider.playersByFixtureCache.clear();
     ApiFootballProvider.batchIdsSupported = null;
+    ApiFootballProvider.inFlightDateRequests = new WeakMap();
     clearDefaultFixtureCacheRepositoryForTesting();
   }
 
@@ -1509,6 +1521,34 @@ export class ApiFootballProvider implements MatchDataProvider {
     fromCache: boolean;
     staleFallback: boolean;
   }> {
+    const requestKey = `${targetDate}:${options?.enrichTopDetailsCount ?? "default"}`;
+    let repoInFlight = ApiFootballProvider.inFlightDateRequests.get(this.cacheRepo);
+    const existingInFlight = repoInFlight?.get(requestKey);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+
+    const work = this.fetchMatchesForDateInternal(targetDate, options);
+    if (!repoInFlight) {
+      repoInFlight = new Map();
+      ApiFootballProvider.inFlightDateRequests.set(this.cacheRepo, repoInFlight);
+    }
+    repoInFlight.set(requestKey, work);
+    try {
+      return await work;
+    } finally {
+      repoInFlight.delete(requestKey);
+    }
+  }
+
+  private async fetchMatchesForDateInternal(
+    targetDate: string,
+    options?: { enrichTopDetailsCount?: number }
+  ): Promise<{
+    matches: Match[];
+    fromCache: boolean;
+    staleFallback: boolean;
+  }> {
     const now = this.nowFn();
     const cached = ApiFootballProvider.fixturesByDateCache.get(targetDate);
     if (cached && now < cached.expiresAt) {
@@ -1609,11 +1649,20 @@ export class ApiFootballProvider implements MatchDataProvider {
           }
         }
 
-        const dbDetailResults = await Promise.all(
-          missingMemoryCandidates.map((c) =>
-            this.cacheRepo.getFixtureDetail(c.fixtureId, now)
-          )
-        );
+        const dbDetailsMap =
+          missingMemoryCandidates.length > 0 && this.cacheRepo.getFixtureDetails
+            ? await this.cacheRepo.getFixtureDetails(
+                missingMemoryCandidates.map((c) => c.fixtureId),
+                now
+              )
+            : null;
+        const dbDetailResults = dbDetailsMap
+          ? missingMemoryCandidates.map((c) => dbDetailsMap.get(c.fixtureId) ?? null)
+          : await Promise.all(
+              missingMemoryCandidates.map((c) =>
+                this.cacheRepo.getFixtureDetail(c.fixtureId, now)
+              )
+            );
 
         const prioritizedCandidates: Array<{
           fixtureId: number;

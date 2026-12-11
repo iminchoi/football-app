@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { Match } from "../../types/index.ts";
 import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import {
@@ -42,6 +42,10 @@ export interface FixtureCacheRepository {
     fixtureId: number,
     nowMs?: number
   ): Promise<CachedFixtureDetailRecord | null>;
+  getFixtureDetails?(
+    fixtureIds: readonly number[],
+    nowMs?: number
+  ): Promise<Map<number, CachedFixtureDetailRecord>>;
   getStaleFixtureDetail(
     fixtureId: number
   ): Promise<CachedFixtureDetailRecord | null>;
@@ -137,6 +141,20 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
     const rec = this.byFixture.get(fixtureId);
     if (!rec) return null;
     return isRecordFresh(rec.expiresAtMs, nowMs) ? rec : null;
+  }
+
+  async getFixtureDetails(
+    fixtureIds: readonly number[],
+    nowMs = Date.now()
+  ): Promise<Map<number, CachedFixtureDetailRecord>> {
+    const out = new Map<number, CachedFixtureDetailRecord>();
+    for (const fixtureId of fixtureIds) {
+      const rec = this.byFixture.get(fixtureId);
+      if (rec && isRecordFresh(rec.expiresAtMs, nowMs)) {
+        out.set(fixtureId, rec);
+      }
+    }
+    return out;
   }
 
   async getStaleFixtureDetail(
@@ -280,6 +298,41 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
     return isRecordFresh(rec.expiresAtMs, nowMs) ? rec : null;
   }
 
+  async getFixtureDetails(
+    fixtureIds: readonly number[],
+    nowMs = Date.now()
+  ): Promise<Map<number, CachedFixtureDetailRecord>> {
+    const out = new Map<number, CachedFixtureDetailRecord>();
+    if (fixtureIds.length === 0) return out;
+    try {
+      const uniqueIds = Array.from(new Set(fixtureIds));
+      const keys = uniqueIds.map((id) => fixtureDetailCacheKey(id));
+      const rows = await this.db
+        .select()
+        .from(fixturesCache)
+        .where(inArray(fixturesCache.cacheKey, keys));
+      for (const row of rows) {
+        if (!row || Array.isArray(row.payload)) continue;
+        const fId =
+          row.fixtureId ??
+          Number(row.cacheKey.replace(/^fixture:/, ""));
+        if (!Number.isFinite(fId)) continue;
+        const expiresAtMs = row.expiresAt ? row.expiresAt.getTime() : null;
+        if (!isRecordFresh(expiresAtMs, nowMs)) continue;
+        out.set(fId, {
+          fixtureId: fId,
+          match: row.payload as Match,
+          status: row.status,
+          fetchedAtMs: row.fetchedAt.getTime(),
+          expiresAtMs,
+        });
+      }
+    } catch {
+      // Non-fatal: caller falls back to upstream fetch
+    }
+    return out;
+  }
+
   async getStaleFixtureDetail(
     fixtureId: number
   ): Promise<CachedFixtureDetailRecord | null> {
@@ -374,6 +427,7 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
 }
 
 const defaultMemoryRepo = new MemoryFixtureCacheRepository();
+const postgresRepoByDb = new WeakMap<PitchTradeDb, PostgresFixtureCacheRepository>();
 
 /**
  * Factory returning `PostgresFixtureCacheRepository` when `DATABASE_URL` is configured,
@@ -386,7 +440,11 @@ export function getDefaultFixtureCacheRepository(
   if (!db) {
     return defaultMemoryRepo;
   }
-  return new PostgresFixtureCacheRepository(db);
+  const cached = postgresRepoByDb.get(db);
+  if (cached) return cached;
+  const created = new PostgresFixtureCacheRepository(db);
+  postgresRepoByDb.set(db, created);
+  return created;
 }
 
 export function clearDefaultFixtureCacheRepositoryForTesting(): void {
