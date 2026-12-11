@@ -174,7 +174,7 @@ export function AdminDebugMenu({ onClose }: AdminDebugMenuProps) {
         <button
           type="button"
           onClick={handleChargeOneMillion}
-          className="flex w-full items-center justify-between rounded-xl bg-[#00985F] px-3.5 py-2.5 text-[13px] font-extrabold text-white shadow-xs transition hover:bg-[#007A4D] active:scale-[0.99]"
+          className="flex w-full items-center justify-between rounded-xl bg-[#00985F] px-3.5 py-2.5 text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#007A4D] active:scale-[0.99]"
         >
           <span className="flex items-center gap-1.5">
             <Coins className="h-4 w-4" />

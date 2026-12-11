@@ -46,8 +46,8 @@ export default function BottomTabBar() {
   ];
 
   return (
-    <nav className="lg:hidden fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 border-t border-[#D5DDE5] bg-[#FFFFFF]/95 backdrop-blur-xs">
-      <div className="grid grid-cols-4 h-16">
+    <nav className="lg:hidden fixed inset-x-0 bottom-0 z-30 w-full border-t border-[#D5DDE5] bg-[#FFFFFF]/95 backdrop-blur-sm">
+      <div className="mx-auto grid h-16 w-full max-w-[640px] grid-cols-4">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.key;
@@ -68,7 +68,7 @@ export default function BottomTabBar() {
               <div className="relative">
                 <Icon className="h-5 w-5" />
                 {tab.badge !== undefined && (
-                  <span className="absolute -right-3.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#00985F] px-1 text-[10px] font-black text-white shadow-xs">
+                  <span className="absolute -right-3.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#00985F] px-1 text-[10px] font-black text-white tabular-nums shadow-sm">
                     {tab.badge}
                   </span>
                 )}

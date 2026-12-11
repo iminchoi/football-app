@@ -103,7 +103,7 @@ function MatchCardBadges({
           key={`yc-${idx}`}
           data-testid="yellow-card-badge"
           title="옐로카드"
-          className={`inline-block ${cardDim} border border-amber-500/70 bg-[#FACC15] shadow-xs`}
+          className={`inline-block ${cardDim} border border-amber-500/70 bg-[#FACC15] shadow-sm`}
         />
       ))}
       {Array.from({ length: redCount }).map((_, idx) => (
@@ -111,7 +111,7 @@ function MatchCardBadges({
           key={`rc-${idx}`}
           data-testid="red-card-badge"
           title="레드카드"
-          className={`inline-block ${cardDim} border border-rose-700/70 bg-[#EF4444] shadow-xs`}
+          className={`inline-block ${cardDim} border border-rose-700/70 bg-[#EF4444] shadow-sm`}
         />
       ))}
     </span>
@@ -159,42 +159,32 @@ interface PitchPlayerNodeProps {
   teamColor: string;
   holdingQty: number;
   status: PlayerMatchLineupStatus;
-  isUpcoming?: boolean;
+  matchStatus: MatchStatus;
   isSelected?: boolean;
   onSelect: (player: Player) => void;
 }
 
 /**
  * Sample G Two-Tone Header Player Card:
- * - Top heatmap status bar: change % + match rating
- * - Dedicated non-overlapping meta row: jersey number, captain, holdings | events (goal/assist/cards/sub)
+ * - Top heatmap status bar: change % + match rating (sourced from resolvePlayerQuote for SSOT)
+ * - Dedicated non-overlapping flex-wrap meta row: jersey #, captain, holdings | events
  * - Pure white lower body: bold player name, Korean position label, tabular-nums price
+ *   (stacks position and price vertically on < sm so 4~5-player rows never clip on 375px)
  */
 const PitchPlayerNode = React.memo(function PitchPlayerNode({
   player,
   teamColor,
   holdingQty,
   status,
-  isUpcoming = false,
+  matchStatus,
   isSelected = false,
   onSelect,
 }: PitchPlayerNodeProps) {
-  const base = roundToTen(
-    player.basePrice ??
-      player.openPrice ??
-      player.initialPrice ??
-      player.currentPrice
-  );
-  const open = isUpcoming
-    ? base
-    : roundToTen(player.openPrice ?? player.basePrice ?? player.initialPrice);
-  const displayPrice = isUpcoming ? base : roundToTen(player.currentPrice);
-  const diff = isUpcoming ? 0 : displayPrice - open;
-  const pctNum = isUpcoming
-    ? 0
-    : calculateChangePercentFromOpen(displayPrice, open);
-  const isUp = diff > 0;
-  const isDown = diff < 0;
+  const quote = resolvePlayerQuote(player, matchStatus);
+  const displayPrice = quote.currentPrice;
+  const pctNum = quote.changePct;
+  const isUp = quote.diff > 0;
+  const isDown = quote.diff < 0;
   const displayName = resolvePlayerDisplayName(player);
   const koPosition = getPositionKoreanLabel(player.position);
   const heat = getPriceHeatmapStyles(pctNum);
@@ -213,7 +203,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
       data-selected={isSelected ? "true" : "false"}
       title={`${displayName.full} (${koPosition})`}
       onClick={() => onSelect(player)}
-      className={`group flex min-w-0 flex-1 max-w-[144px] sm:max-w-[162px] flex-col overflow-hidden rounded-xl border-[1.5px] bg-[#FFFFFF] text-left shadow-[0_3px_10px_rgba(15,23,42,0.07)] transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none active:scale-[0.98] ${
+      className={`group flex min-w-[66px] sm:min-w-[104px] flex-1 max-w-[144px] sm:max-w-[162px] flex-col overflow-hidden rounded-xl border-[1.5px] bg-[#FFFFFF] text-left shadow-[0_3px_10px_rgba(15,23,42,0.07)] transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none active:scale-[0.98] ${
         isSelected
           ? "border-[#00985F] ring-2 ring-[#00985F]/40"
           : `${heat.borderClass} hover:border-[#00985F]`
@@ -221,9 +211,9 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
     >
       {/* Top Heatmap Bar (Sample G): Change % + Rating */}
       <div
-        className={`flex w-full items-center justify-between gap-1 px-2 py-1 font-mono text-[11px] sm:text-[12px] font-black tabular-nums leading-none ${heat.headerClass}`}
+        className={`flex w-full flex-wrap items-center justify-between gap-x-1 gap-y-0.5 px-1.5 sm:px-2 py-1 font-mono text-[10px] sm:text-[12px] tracking-tighter sm:tracking-normal font-black tabular-nums leading-none ${heat.headerClass}`}
       >
-        <span className="truncate">
+        <span>
           {isUp ? "+" : isDown ? "-" : ""}
           {Math.abs(pctNum).toFixed(2)}%
         </span>
@@ -233,10 +223,10 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
       </div>
 
       {/* Pure White Body */}
-      <div className="flex w-full flex-col gap-1 bg-[#FFFFFF] px-2 py-1.5 sm:px-2.5 sm:py-2">
-        {/* Dedicated Non-Overlapping Meta Row: Jersey # / Captain / Holdings | Events */}
-        <div className="flex min-h-[18px] w-full items-center justify-between gap-1">
-          <div className="flex items-center gap-1 min-w-0">
+      <div className="flex w-full flex-1 flex-col gap-1 bg-[#FFFFFF] px-1.5 py-1.5 sm:px-2.5 sm:py-2">
+        {/* Dedicated Non-Overlapping Meta Row (wraps safely on narrow cards) */}
+        <div className="flex min-h-[18px] w-full flex-wrap items-center justify-between gap-x-1 gap-y-0.5">
+          <div className="flex flex-wrap items-center gap-1 min-w-0">
             <span
               style={{ backgroundColor: teamColor }}
               className="inline-flex h-[18px] min-w-[20px] shrink-0 items-center justify-center rounded-md px-1 font-mono text-[11px] font-black text-white tabular-nums leading-none"
@@ -253,7 +243,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
               </span>
             )}
             {holdingQty > 0 && (
-              <span className="inline-flex h-[17px] shrink-0 items-center justify-center rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1 text-[10px] font-black text-[#007A4D] leading-none">
+              <span className="inline-flex h-[17px] shrink-0 items-center justify-center rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1 text-[10px] font-black text-[#007A4D] tabular-nums leading-none">
                 {holdingQty}주
               </span>
             )}
@@ -262,7 +252,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
           {hasEventBadges && (
             <div
               data-testid="pitch-goal-assist-badges"
-              className="flex items-center gap-1 shrink-0"
+              className="flex flex-wrap items-center gap-1"
             >
               {status.goals > 0 && (
                 <span
@@ -297,16 +287,16 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
         </div>
 
         {/* Player Name */}
-        <p className="truncate text-[13px] sm:text-[14px] font-black tracking-tight text-[#0F172A] leading-tight">
+        <p className="truncate text-[12px] sm:text-[14px] font-black tracking-tight text-[#0F172A] leading-tight">
           {displayName.pitch}
         </p>
 
-        {/* Bottom Row: Korean Position + Current Price */}
-        <div className="flex w-full items-baseline justify-between gap-1 pt-0.5">
+        {/* Bottom Row: Stacked on mobile (< sm) for zero clipping, side-by-side on sm+ */}
+        <div className="mt-auto flex w-full flex-col items-start gap-0.5 pt-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-1">
           <span className="truncate text-[11px] sm:text-[12px] font-bold text-[#475569]">
             {koPosition}
           </span>
-          <span className="shrink-0 font-mono text-[12px] sm:text-[13px] font-black text-[#0F172A] tabular-nums">
+          <span className="shrink-0 font-mono text-[11px] sm:text-[13px] font-black text-[#0F172A] tabular-nums">
             {displayPrice.toLocaleString()}P
           </span>
         </div>
@@ -465,6 +455,8 @@ type FormationDockTab = "ORDER" | "LINEUP";
 
 interface FormationDockPanelProps {
   selectedPlayer: Player | null;
+  resolvedStorePlayerId: string | null;
+  matchCtx: ActiveMatchContext;
   startingPlayers: Player[];
   holdings: Record<string, Holding>;
   teamStatusById: Record<string, PlayerMatchLineupStatus>;
@@ -481,10 +473,12 @@ interface FormationDockPanelProps {
 /**
  * Sample E + Sample A Right Docking Panel inside Formation View:
  * - Tab 1 ("선택 선수 주문"): mini timeline chart, 3 key match stats, instant BUY/SELL order form, detail modal button
- * - Tab 2 ("선발 11명 시세"): starting XI sorted by change % descending, synced bidirectionally with the left pitch
+ * - Tab 2 ("선발 N명 시세"): starting XI sorted by change % descending, synced bidirectionally with the left pitch
  */
 function FormationDockPanel({
   selectedPlayer,
+  resolvedStorePlayerId,
+  matchCtx,
   startingPlayers,
   holdings,
   teamStatusById,
@@ -502,6 +496,7 @@ function FormationDockPanel({
   const storePlayers = useTradeStore((s) => s.players);
   const watchlist = useTradeStore((s) => s.watchlist);
   const toggleWatchlist = useTradeStore((s) => s.toggleWatchlist);
+  const selectPlayer = useTradeStore((s) => s.selectPlayer);
   const submitOrder = useTradeStore((s) => s.submitOrder);
 
   const [tradeType, setTradeType] = useState<TradeType>("BUY");
@@ -515,19 +510,26 @@ function FormationDockPanel({
   const [isDetailModalOpen, setIsDetailModalOpen] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
+  // Resolve against canonical store ID first (handles API-Football af-p-... merged into p-...)
   const liveSelectedPlayer = useMemo(() => {
     if (!selectedPlayer) return null;
     return (
-      storePlayers.find((p) => p.id === selectedPlayer.id) ?? selectedPlayer
+      (resolvedStorePlayerId
+        ? storePlayers.find((p) => p.id === resolvedStorePlayerId)
+        : undefined) ??
+      storePlayers.find((p) => p.id === selectedPlayer.id) ??
+      selectedPlayer
     );
-  }, [selectedPlayer, storePlayers]);
+  }, [selectedPlayer, resolvedStorePlayerId, storePlayers]);
+
+  const canonicalWatchId = resolvedStorePlayerId ?? liveSelectedPlayer?.id ?? "";
 
   useEffect(() => {
     setQuantity(1);
     setFeedback(null);
     setIsDetailModalOpen(false);
     setIsCandleModalOpen(false);
-  }, [liveSelectedPlayer?.id, tradeType]);
+  }, [selectedPlayer?.id, resolvedStorePlayerId, tradeType]);
 
   const cbRemainingSec = getCircuitBreakerRemainingSec(
     liveSelectedPlayer?.lastMajorEventAt,
@@ -582,13 +584,19 @@ function FormationDockPanel({
     [liveSelectedPlayer, matchStatus]
   );
 
-  const selectedStatus = liveSelectedPlayer
-    ? teamStatusById[liveSelectedPlayer.id]
+  const selectedStatus = selectedPlayer
+    ? teamStatusById[selectedPlayer.id] ??
+      (liveSelectedPlayer ? teamStatusById[liveSelectedPlayer.id] : undefined)
     : undefined;
   const holdingQty =
-    user && liveSelectedPlayer ? holdings[liveSelectedPlayer.id]?.quantity ?? 0 : 0;
-  const isWatched = liveSelectedPlayer
-    ? watchlist.includes(liveSelectedPlayer.id)
+    user && selectedPlayer
+      ? holdings[canonicalWatchId]?.quantity ??
+        holdings[selectedPlayer.id]?.quantity ??
+        0
+      : 0;
+  const isWatched = canonicalWatchId
+    ? watchlist.includes(canonicalWatchId) ||
+      (selectedPlayer ? watchlist.includes(selectedPlayer.id) : false)
     : false;
 
   const basePrice = liveSelectedPlayer
@@ -637,7 +645,10 @@ function FormationDockPanel({
 
     setIsSubmittingOrder(true);
     try {
-      const res = await submitOrder(tradeType, liveSelectedPlayer.id, quantity);
+      // Re-sync canonical store ID and this card's exact matchCtx right before submitting
+      // so multi-expanded matches or merged API-Football IDs never misfire.
+      const canonicalId = selectPlayer(liveSelectedPlayer, matchCtx);
+      const res = await submitOrder(tradeType, canonicalId, quantity);
       setFeedback({
         type: res.success ? "success" : "error",
         text: res.message,
@@ -675,7 +686,7 @@ function FormationDockPanel({
             onClick={() => onChangeTab("ORDER")}
             className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-[13px] font-black transition ${
               activeTab === "ORDER"
-                ? "bg-[#FFFFFF] text-[#0F172A] shadow-xs ring-1 ring-[#D5DDE5]"
+                ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm ring-1 ring-[#D5DDE5]"
                 : "text-[#475569] hover:text-[#0F172A]"
             }`}
           >
@@ -687,9 +698,9 @@ function FormationDockPanel({
             role="tab"
             aria-selected={activeTab === "LINEUP"}
             onClick={() => onChangeTab("LINEUP")}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-[13px] font-black transition ${
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-[13px] font-black tabular-nums transition ${
               activeTab === "LINEUP"
-                ? "bg-[#FFFFFF] text-[#0F172A] shadow-xs ring-1 ring-[#D5DDE5]"
+                ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm ring-1 ring-[#D5DDE5]"
                 : "text-[#475569] hover:text-[#0F172A]"
             }`}
           >
@@ -734,7 +745,7 @@ function FormationDockPanel({
                           </span>
                         )}
                       </div>
-                      <p className="mt-0.5 truncate text-[12px] font-bold text-[#475569]">
+                      <p className="mt-0.5 truncate text-[12px] font-bold text-[#475569] tabular-nums">
                         #{liveSelectedPlayer.backNumber} ·{" "}
                         {liveSelectedPlayer.teamName} · 평점{" "}
                         <span className="font-mono font-black text-[#0F172A] tabular-nums">
@@ -746,7 +757,9 @@ function FormationDockPanel({
 
                   <button
                     type="button"
-                    onClick={() => toggleWatchlist(liveSelectedPlayer.id)}
+                    onClick={() =>
+                      canonicalWatchId && toggleWatchlist(canonicalWatchId)
+                    }
                     title={isWatched ? "관심선수 해제" : "관심선수 등록"}
                     className="shrink-0 rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] p-2 text-[#475569] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
                   >
@@ -828,7 +841,7 @@ function FormationDockPanel({
                       onClick={() => setTradeType("BUY")}
                       className={`rounded-lg py-2 transition ${
                         tradeType === "BUY"
-                          ? "bg-[#00985F] text-white shadow-xs"
+                          ? "bg-[#00985F] text-white shadow-sm"
                           : "text-[#475569] hover:text-[#0F172A]"
                       }`}
                     >
@@ -839,7 +852,7 @@ function FormationDockPanel({
                       onClick={() => setTradeType("SELL")}
                       className={`rounded-lg py-2 transition ${
                         tradeType === "SELL"
-                          ? "bg-[#E11D48] text-white shadow-xs"
+                          ? "bg-[#E11D48] text-white shadow-sm"
                           : "text-[#475569] hover:text-[#0F172A]"
                       }`}
                     >
@@ -854,7 +867,7 @@ function FormationDockPanel({
                   )}
 
                   {!isFinished && isCircuitLocked && (
-                    <div className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] font-bold text-amber-900">
+                    <div className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] font-bold text-amber-900 tabular-nums">
                       <AlertTriangle className="h-4 w-4 shrink-0" />
                       <span>
                         서킷 브레이커 작동 중 ({cbRemainingSec}초 후 주문 가능)
@@ -865,7 +878,7 @@ function FormationDockPanel({
                   {!isFinished &&
                     ((tradeType === "BUY" && isAtUpperLimit) ||
                       (tradeType === "SELL" && isAtLowerLimit)) && (
-                      <div className="flex items-center gap-1.5 rounded-xl border border-[#FDA4AF] bg-[#FFF1F2] px-3 py-2 text-[12px] font-bold text-[#BE123C]">
+                      <div className="flex items-center gap-1.5 rounded-xl border border-[#FDA4AF] bg-[#FFF1F2] px-3 py-2 text-[12px] font-bold text-[#BE123C] tabular-nums">
                         <AlertTriangle className="h-4 w-4 shrink-0" />
                         <span>
                           {tradeType === "BUY"
@@ -987,7 +1000,7 @@ function FormationDockPanel({
                           (isAtLowerLimit || holdingQty <= 0))
                       }
                       onClick={handleSubmitOrder}
-                      className={`flex h-11 w-full items-center justify-center rounded-xl text-[14px] font-black text-white shadow-xs transition active:scale-[0.99] disabled:opacity-45 ${
+                      className={`flex h-11 w-full items-center justify-center rounded-xl text-[14px] font-black text-white shadow-sm transition active:scale-[0.99] disabled:opacity-45 ${
                         tradeType === "BUY"
                           ? "bg-[#00985F] hover:bg-[#007A4D]"
                           : "bg-[#E11D48] hover:bg-[#BE123C]"
@@ -1007,7 +1020,7 @@ function FormationDockPanel({
                     <button
                       type="button"
                       onClick={() => onOpenAuthModal?.()}
-                      className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] text-[13px] font-extrabold text-white transition hover:bg-[#1E293B]"
+                      className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#00985F] text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#007A4D]"
                     >
                       <Lock className="h-4 w-4" />
                       <span>로그인 후 즉시 주문하기</span>
@@ -1033,8 +1046,8 @@ function FormationDockPanel({
         {/* Tab 2: Starting XI Live Quotes Sorted by Change % (Sample A) */}
         {activeTab === "LINEUP" && (
           <div className="divide-y divide-[#EFF4F2]">
-            <div className="flex items-center justify-between bg-[#F6F8F7] px-4 py-2 text-[12px] font-bold text-[#475569]">
-              <span>선발 11명 실시간 시세</span>
+            <div className="flex items-center justify-between bg-[#F6F8F7] px-4 py-2 text-[12px] font-bold text-[#475569] tabular-nums">
+              <span>선발 {startingPlayers.length}명 실시간 시세</span>
               <span>{isUpcoming ? "장전 기준가" : "등락률 높은 순"}</span>
             </div>
 
@@ -1045,7 +1058,9 @@ function FormationDockPanel({
             ) : (
               <div className="max-h-[540px] overflow-y-auto divide-y divide-[#EFF4F2]">
                 {sortedStarters.map(({ player, quote, status }) => {
-                  const isRowSelected = liveSelectedPlayer?.id === player.id;
+                  const isRowSelected =
+                    selectedPlayer?.id === player.id ||
+                    liveSelectedPlayer?.id === player.id;
                   const heat = getPriceHeatmapStyles(quote.changePct);
                   const isUp = quote.changePct > 0;
                   const koPosition = getPositionKoreanLabel(player.position);
@@ -1097,7 +1112,7 @@ function FormationDockPanel({
                             ★ {player.stats.rating.toFixed(1)}
                           </span>
                           {qty > 0 && (
-                            <span className="rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-1.5 py-0.2 text-[11px] font-extrabold text-[#007A4D]">
+                            <span className="rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-1.5 py-0.5 text-[11px] font-extrabold text-[#007A4D] tabular-nums">
                               보유 {qty}주
                             </span>
                           )}
@@ -1169,8 +1184,19 @@ export interface FormationPitchContentProps {
     type: TradeType,
     matchContext?: ActiveMatchContext
   ) => void;
+  onTrackRecentPlayer?: (playerId: string) => void;
+  onCloseGlobalTradeDock?: () => void;
+  isGlobalDockOpen?: boolean;
   onOpenAuthModal?: () => void;
   onCollapseInline?: () => void;
+}
+
+function isMobileViewport(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(max-width: 1023px)").matches
+  );
 }
 
 export function FormationPitchContent({
@@ -1180,6 +1206,9 @@ export function FormationPitchContent({
   providerEventsByPlayer,
   isLoadingDetail = false,
   onSelectPlayerTrade,
+  onTrackRecentPlayer,
+  onCloseGlobalTradeDock,
+  isGlobalDockOpen = false,
   onOpenAuthModal,
   onCollapseInline,
 }: FormationPitchContentProps) {
@@ -1194,22 +1223,27 @@ export function FormationPitchContent({
   const [selectedSide, setSelectedSide] = useState<"HOME" | "AWAY">("HOME");
   const [isBenchOpen, setIsBenchOpen] = useState<boolean>(true);
   const [dockTab, setDockTab] = useState<FormationDockTab>("ORDER");
-  const [dockPlayerId, setDockPlayerId] = useState<string | null>(null);
+  // Keep original lineup player ID separate from canonical store ID returned by selectPlayer()
+  const [dockDisplayId, setDockDisplayId] = useState<string | null>(null);
+  const [dockStoreId, setDockStoreId] = useState<string | null>(null);
 
   const activeTeam =
     selectedSide === "HOME" ? syncedMatch.homeTeam : syncedMatch.awayTeam;
 
   const handleSelectTeam = useCallback((side: "HOME" | "AWAY") => {
     setSelectedSide(side);
-    setDockPlayerId(null);
+    setDockDisplayId(null);
+    setDockStoreId(null);
   }, []);
 
   useEffect(() => {
     setSelectedSide("HOME");
     setIsBenchOpen(true);
-    setDockPlayerId(null);
+    setDockDisplayId(null);
+    setDockStoreId(null);
     setDockTab("ORDER");
-  }, [syncedMatch.id]);
+    onCloseGlobalTradeDock?.();
+  }, [syncedMatch.id, onCloseGlobalTradeDock]);
 
   const currentTeamLineup = useMemo(
     () =>
@@ -1254,52 +1288,71 @@ export function FormationPitchContent({
   }, [startingPlayers, clock.status]);
 
   const selectedDockPlayer = useMemo(() => {
-    if (dockPlayerId) {
-      const found = allTeamPlayers.find((p) => p.id === dockPlayerId);
+    if (dockDisplayId) {
+      const found = allTeamPlayers.find((p) => p.id === dockDisplayId);
       if (found) return found;
     }
     return defaultDockPlayer;
-  }, [dockPlayerId, allTeamPlayers, defaultDockPlayer]);
+  }, [dockDisplayId, allTeamPlayers, defaultDockPlayer]);
 
-  // Sync default docked player into store so instant orders and charts have valid matchContext
+  // Sync selected/default docked player into store and retain canonical store ID
   useEffect(() => {
     if (selectedDockPlayer) {
-      selectPlayer(selectedDockPlayer, matchCtx);
+      const resolvedId = selectPlayer(selectedDockPlayer, matchCtx);
+      setDockStoreId(resolvedId);
     }
   }, [selectedDockPlayer, matchCtx, selectPlayer]);
 
-  // Clicking a player on the pitch immediately updates the right docking panel without opening a popup
+  // Desktop: update inline right dock + record recent player + close duplicate global dock
+  // Mobile (< lg): open TradeBottomSheet immediately so user never misses off-screen dock
   const handleSelectPitchPlayer = useCallback(
     (player: Player) => {
+      setDockDisplayId(player.id);
+      if (isMobileViewport()) {
+        onSelectPlayerTrade(player, "BUY", matchCtx);
+        return;
+      }
+      onCloseGlobalTradeDock?.();
       const resolvedId = selectPlayer(player, matchCtx);
-      setDockPlayerId(resolvedId || player.id);
+      setDockStoreId(resolvedId);
+      onTrackRecentPlayer?.(resolvedId);
       setDockTab("ORDER");
     },
-    [selectPlayer, matchCtx]
+    [selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer]
   );
 
-  // Clicking a row in the 11-player live quote list syncs pitch selection; clicking "주문" opens ORDER tab
   const handleSelectFromLineupList = useCallback(
     (player: Player, openOrderTab: boolean) => {
+      setDockDisplayId(player.id);
+      if (isMobileViewport() && openOrderTab) {
+        onSelectPlayerTrade(player, "BUY", matchCtx);
+        return;
+      }
+      onCloseGlobalTradeDock?.();
       const resolvedId = selectPlayer(player, matchCtx);
-      setDockPlayerId(resolvedId || player.id);
+      setDockStoreId(resolvedId);
+      onTrackRecentPlayer?.(resolvedId);
       if (openOrderTab) {
         setDockTab("ORDER");
       }
     },
-    [selectPlayer, matchCtx]
+    [selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer]
   );
 
   const handleSelectBenchPlayer = useCallback(
     (player: Player, type: TradeType) => {
+      setDockDisplayId(player.id);
+      if (isMobileViewport()) {
+        onSelectPlayerTrade(player, type, matchCtx);
+        return;
+      }
+      onCloseGlobalTradeDock?.();
       const resolvedId = selectPlayer(player, matchCtx);
-      setDockPlayerId(resolvedId || player.id);
+      setDockStoreId(resolvedId);
+      onTrackRecentPlayer?.(resolvedId);
       setDockTab("ORDER");
-      // Preserve callback contract for any parent tracking recent players when needed
-      void type;
-      void onSelectPlayerTrade;
     },
-    [selectPlayer, matchCtx, onSelectPlayerTrade]
+    [selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer]
   );
 
   const teamStatusById = useMemo(() => {
@@ -1355,7 +1408,7 @@ export function FormationPitchContent({
             onClick={() => handleSelectTeam("HOME")}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 transition ${
               selectedSide === "HOME"
-                ? "bg-[#FFFFFF] text-[#0F172A] shadow-xs"
+                ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
                 : "text-[#475569] hover:text-[#0F172A]"
             }`}
           >
@@ -1364,7 +1417,7 @@ export function FormationPitchContent({
               className="h-2.5 w-2.5 shrink-0 rounded-full"
             />
             <span className="truncate">{syncedMatch.homeTeam.name}</span>
-            <span className="font-mono text-[12px] font-bold text-[#475569]">
+            <span className="font-mono text-[12px] font-bold text-[#475569] tabular-nums">
               ({resolvePitchFormationLabel(syncedMatch.homeTeam.formation, "HOME")})
             </span>
           </button>
@@ -1374,7 +1427,7 @@ export function FormationPitchContent({
             onClick={() => handleSelectTeam("AWAY")}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 transition ${
               selectedSide === "AWAY"
-                ? "bg-[#FFFFFF] text-[#0F172A] shadow-xs"
+                ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
                 : "text-[#475569] hover:text-[#0F172A]"
             }`}
           >
@@ -1383,7 +1436,7 @@ export function FormationPitchContent({
               className="h-2.5 w-2.5 shrink-0 rounded-full"
             />
             <span className="truncate">{syncedMatch.awayTeam.name}</span>
-            <span className="font-mono text-[12px] font-bold text-[#475569]">
+            <span className="font-mono text-[12px] font-bold text-[#475569] tabular-nums">
               ({resolvePitchFormationLabel(syncedMatch.awayTeam.formation, "AWAY")})
             </span>
           </button>
@@ -1392,19 +1445,19 @@ export function FormationPitchContent({
         <div className="flex items-center gap-2">
           <div className="hidden md:flex items-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-1.5 text-[11px] font-extrabold text-[#475569]">
             <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-xs bg-[#00985F]" />
+              <span className="h-2.5 w-2.5 rounded-sm bg-[#00985F]" />
               급등 +5%↑
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-xs border border-[#6EE7B7] bg-[#D8F5E7]" />
+              <span className="h-2.5 w-2.5 rounded-sm border border-[#6EE7B7] bg-[#D8F5E7]" />
               상승
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-xs border border-[#FDA4AF] bg-[#FFE4E8]" />
+              <span className="h-2.5 w-2.5 rounded-sm border border-[#FDA4AF] bg-[#FFE4E8]" />
               하락
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-xs bg-[#E11D48]" />
+              <span className="h-2.5 w-2.5 rounded-sm bg-[#E11D48]" />
               급락 -4%↓
             </span>
           </div>
@@ -1427,8 +1480,14 @@ export function FormationPitchContent({
         </div>
       )}
 
-      {/* A + E + G 2-Column Responsive Split: Left Tactical Pitch + Right Tabbed Dock */}
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.95fr)] gap-4 items-start">
+      {/* A + E + G 2-Column Responsive Split (defers split to 2xl if global dock is open) */}
+      <div
+        className={`grid grid-cols-1 gap-4 items-start ${
+          isGlobalDockOpen
+            ? "2xl:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.95fr)]"
+            : "lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.95fr)]"
+        }`}
+      >
         {/* Left Column: Tactical Pitch (Sample G Two-Tone Header Cards) */}
         <div className="space-y-2.5 min-w-0">
           <div className="flex items-center justify-between gap-2 px-1 text-[12px] sm:text-[13px] text-[#475569]">
@@ -1457,14 +1516,14 @@ export function FormationPitchContent({
 
             {/* Players Positioned by Preserved Formation Rows */}
             <div
-              className={`relative z-10 flex flex-col justify-between gap-3 sm:gap-4 py-4 sm:py-6 px-2 sm:px-3.5 ${
+              className={`relative z-10 flex flex-col justify-between gap-3 sm:gap-4 py-4 sm:py-6 px-2 sm:px-3.5 overflow-x-auto no-scrollbar ${
                 startingRows.length >= 5
                   ? "min-h-[500px] sm:min-h-[560px]"
                   : "min-h-[440px] sm:min-h-[500px]"
               }`}
             >
               {startingRows.length === 0 ? (
-                <div className="my-auto mx-auto max-w-[320px] rounded-2xl border border-[#9BD8BA] bg-[#FFFFFF]/95 px-5 py-6 text-center shadow-xs">
+                <div className="my-auto mx-auto max-w-[320px] rounded-2xl border border-[#9BD8BA] bg-[#FFFFFF]/95 px-5 py-6 text-center shadow-sm">
                   <p className="text-[14px] font-black text-[#0F172A]">
                     {isLoadingDetail
                       ? "공식 선발 라인업을 불러오는 중..."
@@ -1503,7 +1562,7 @@ export function FormationPitchContent({
                             teamSide: selectedSide,
                           })
                         }
-                        isUpcoming={isUpcoming}
+                        matchStatus={clock.status}
                         isSelected={selectedDockPlayer?.id === player.id}
                         onSelect={handleSelectPitchPlayer}
                       />
@@ -1518,6 +1577,8 @@ export function FormationPitchContent({
         {/* Right Column: Sample E (Selected Player Order) + Sample A (Starting XI Live Quotes) */}
         <FormationDockPanel
           selectedPlayer={selectedDockPlayer}
+          resolvedStorePlayerId={dockStoreId}
+          matchCtx={matchCtx}
           startingPlayers={startingPlayers}
           holdings={holdings}
           teamStatusById={teamStatusById}

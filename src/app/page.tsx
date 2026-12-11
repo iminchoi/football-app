@@ -75,6 +75,16 @@ export default function HomePage() {
     void hydratePortfolioFromServer();
   }, [mounted, user?.id, hydratePortfolioFromServer]);
 
+  const handleTrackRecentPlayer = useCallback((resolvedPlayerId: string) => {
+    if (!resolvedPlayerId) return;
+    setRecentPlayerIds((prev) =>
+      [resolvedPlayerId, ...prev.filter((id) => id !== resolvedPlayerId)].slice(
+        0,
+        10
+      )
+    );
+  }, []);
+
   const handleOpenTradeSheet = useCallback(
     (
       player: Player,
@@ -84,14 +94,9 @@ export default function HomePage() {
       const resolvedPlayerId = selectPlayer(player, matchContext ?? null);
       setSelectedPlayerId(resolvedPlayerId);
       setModalTradeType(type);
-      setRecentPlayerIds((prev) =>
-        [resolvedPlayerId, ...prev.filter((id) => id !== resolvedPlayerId)].slice(
-          0,
-          10
-        )
-      );
+      handleTrackRecentPlayer(resolvedPlayerId);
     },
-    [selectPlayer]
+    [selectPlayer, handleTrackRecentPlayer]
   );
 
   const handleCloseTradeSheet = useCallback(() => {
@@ -150,6 +155,9 @@ export default function HomePage() {
           {activeTab === "MATCHES" && (
             <MatchesTabView
               onSelectPlayerTrade={handleOpenTradeSheet}
+              onTrackRecentPlayer={handleTrackRecentPlayer}
+              onCloseGlobalTradeDock={handleCloseTradeSheet}
+              isGlobalDockOpen={Boolean(selectedPlayerId)}
               onOpenAuthModal={handleOpenAuthModal}
             />
           )}

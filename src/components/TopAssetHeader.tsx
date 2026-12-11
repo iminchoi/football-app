@@ -229,32 +229,34 @@ export default function TopAssetHeader({
   }, [players, searchQuery]);
 
   return (
-    <header className="sticky top-0 z-30 h-16 border-b border-[#D5DDE5] bg-[#FFFFFF]/95 backdrop-blur-xs">
-      <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between gap-3 px-4 lg:px-6">
+    <header className="sticky top-0 z-30 h-16 border-b border-[#D5DDE5] bg-[#FFFFFF]/95 backdrop-blur-sm">
+      <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between gap-2 xl:gap-3 px-3 sm:px-4 lg:px-5">
         {/* Left: Logo + Main Navigation Tabs */}
-        <div className="flex items-center gap-6 min-w-0">
+        <div className="flex items-center gap-3 xl:gap-5 min-w-0">
           <button
             type="button"
             onClick={() => setActiveTab("MATCHES")}
-            className="flex items-center gap-2 shrink-0 text-left"
+            className="flex items-center gap-1.5 sm:gap-2 shrink-0 text-left"
           >
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#00985F] text-white font-black text-sm tracking-tighter shadow-xs">
+            <div className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl bg-[#00985F] text-white font-black text-sm tracking-tighter shadow-sm">
               PT
             </div>
-            <span className="text-[18px] font-black tracking-tight text-[#0F172A]">
+            <span className="text-[16px] sm:text-[18px] font-black tracking-tight text-[#0F172A] whitespace-nowrap">
               Pitch<span className="text-[#00985F]">Trade</span>
             </span>
             <span
               title="시뮬레이션 및 더미 데이터 기반 데모 프로토타입"
-              className="hidden sm:inline-block rounded-md bg-amber-100 border border-amber-300 px-1.5 py-0.5 font-mono text-[11px] font-black tracking-wide text-amber-900 shrink-0"
+              className="hidden md:inline-block rounded-md bg-amber-100 border border-amber-300 px-1.5 py-0.5 font-mono text-[11px] font-black tracking-wide text-amber-900 shrink-0"
             >
               DEMO
             </span>
-            <MarketCountdownBadge externalCountdown={countdown} />
+            <span className="hidden sm:inline-flex">
+              <MarketCountdownBadge externalCountdown={countdown} />
+            </span>
           </button>
 
           {/* Desktop Main Navigation Tabs */}
-          <nav className="hidden lg:flex items-center gap-1.5">
+          <nav className="hidden lg:flex items-center gap-1 shrink-0">
             {NAV_TABS.map((tab) => {
               const isActive = activeTab === tab.key;
               return (
@@ -262,7 +264,7 @@ export default function TopAssetHeader({
                   key={tab.key}
                   type="button"
                   onClick={() => setActiveTab(tab.key)}
-                  className={`rounded-xl px-3.5 py-2 text-[14px] transition ${
+                  className={`whitespace-nowrap rounded-xl px-2.5 xl:px-3.5 py-2 text-[13px] xl:text-[14px] transition ${
                     isActive
                       ? "bg-[#ECFDF5] font-extrabold text-[#007A4D] border border-[#6EE7B7]"
                       : "font-bold text-[#475569] border border-transparent hover:bg-[#EFF4F2] hover:text-[#0F172A]"
@@ -276,12 +278,12 @@ export default function TopAssetHeader({
         </div>
 
         {/* Right: Active Match Pill + Global Search Bar + Auth / Profile */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
           {headerClock && headerScore && (syncedHeaderMatch || activeMatchContext) && (
             <button
               type="button"
               onClick={() => setActiveTab("MATCHES")}
-              className="hidden 2xl:inline-flex items-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 py-1.5 text-[12px] transition hover:border-[#00985F]"
+              className="hidden 2xl:inline-flex items-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-2.5 py-1.5 text-[12px] whitespace-nowrap transition hover:border-[#00985F]"
             >
               <span
                 className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-extrabold tabular-nums ${
@@ -304,8 +306,11 @@ export default function TopAssetHeader({
             </button>
           )}
 
-          {/* Global Search Input */}
-          <div ref={searchBoxRef} className="relative hidden sm:block w-56 md:w-72">
+          {/* Global Search Input (width budgeted per breakpoint to prevent overflow) */}
+          <div
+            ref={searchBoxRef}
+            className="relative hidden sm:block w-44 md:w-52 lg:w-44 xl:w-56 2xl:w-64"
+          >
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#475569]" />
             <input
               ref={searchInputRef}
@@ -316,8 +321,8 @@ export default function TopAssetHeader({
                 onSearchQueryChange(e.target.value);
                 setIsSearchFocused(true);
               }}
-              placeholder="선수명, 구단명, 리그 검색"
-              className="h-10 w-full rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] pl-9 pr-11 text-[13px] font-semibold text-[#0F172A] placeholder:text-[#475569] transition focus:border-[#00985F] focus:bg-[#FFFFFF] focus:outline-none"
+              placeholder="선수명, 구단명 검색"
+              className="h-9 xl:h-10 w-full rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] pl-9 pr-9 text-[13px] font-semibold text-[#0F172A] placeholder:text-[#475569] transition focus:border-[#00985F] focus:bg-[#FFFFFF] focus:outline-none"
             />
             {searchQuery ? (
               <button
@@ -409,15 +414,15 @@ export default function TopAssetHeader({
             )}
           </div>
 
-          {/* Compact Asset Chip (Desktop when logged in) */}
+          {/* Compact Asset Chip (Desktop xl+) */}
           {user && (
             <button
               type="button"
               onClick={() => setActiveTab("PORTFOLIO")}
-              className="hidden xl:inline-flex items-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3.5 py-2 transition hover:border-[#00985F] hover:bg-[#ECFDF5]"
+              className="hidden xl:inline-flex items-center gap-1.5 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 py-1.5 whitespace-nowrap transition hover:border-[#00985F] hover:bg-[#ECFDF5]"
             >
               <span className="text-[12px] font-bold text-[#475569]">총 자산</span>
-              <span className="font-mono text-[15px] font-black text-[#0F172A] tabular-nums">
+              <span className="font-mono text-[14px] font-black text-[#0F172A] tabular-nums">
                 {totalAssets.toLocaleString()}P
               </span>
             </button>
@@ -430,10 +435,12 @@ export default function TopAssetHeader({
                 type="button"
                 onClick={onOpenAuthModal}
                 title="계정 전환 모달 열기"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 py-2 text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-2.5 py-1.5 sm:py-2 text-[12px] sm:text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
               >
-                <User className="h-4 w-4 text-[#00985F]" />
-                <span className="max-w-[92px] truncate">{user.name}</span>
+                <User className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#00985F] shrink-0" />
+                <span className="max-w-[58px] sm:max-w-[76px] xl:max-w-[92px] truncate">
+                  {user.name}
+                </span>
               </button>
 
               {canUseAdminTools && (
@@ -443,23 +450,23 @@ export default function TopAssetHeader({
                     aria-expanded={isAdminMenuOpen}
                     onClick={() => setIsAdminMenuOpen((prev) => !prev)}
                     title="관리자 디버그 도구 열기"
-                    className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-[12px] font-black tracking-wide text-white shadow-xs transition active:scale-95 ${
+                    className={`inline-flex items-center gap-1 rounded-xl px-2 sm:px-2.5 py-1.5 sm:py-2 text-[11px] sm:text-[12px] font-black tracking-wide text-white shadow-sm whitespace-nowrap transition active:scale-95 ${
                       isAdminMenuOpen
                         ? "bg-[#BE123C] ring-2 ring-[#FDA4AF]"
                         : "bg-[#E11D48] hover:bg-[#BE123C]"
                     }`}
                   >
-                    <ShieldAlert className="h-3.5 w-3.5" />
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
                     <span>ADMIN</span>
                     <ChevronDown
-                      className={`h-3.5 w-3.5 transition-transform ${
+                      className={`h-3.5 w-3.5 shrink-0 transition-transform ${
                         isAdminMenuOpen ? "rotate-180" : ""
                       }`}
                     />
                   </button>
 
                   {isAdminMenuOpen && (
-                    <div className="absolute right-0 top-12 z-50">
+                    <div className="fixed right-4 top-[68px] sm:absolute sm:right-0 sm:top-12 z-50">
                       <AdminDebugMenu onClose={() => setIsAdminMenuOpen(false)} />
                     </div>
                   )}
@@ -470,17 +477,17 @@ export default function TopAssetHeader({
                 type="button"
                 onClick={() => void signOutAll()}
                 title="로그아웃"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2 text-[13px] font-bold text-[#475569] transition hover:border-[#FDA4AF] hover:bg-[#FFF1F2] hover:text-[#BE123C]"
+                className="inline-flex items-center gap-1 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-2.5 py-1.5 sm:py-2 text-[12px] sm:text-[13px] font-bold text-[#475569] whitespace-nowrap transition hover:border-[#FDA4AF] hover:bg-[#FFF1F2] hover:text-[#BE123C]"
               >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">로그아웃</span>
+                <LogOut className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden xl:inline">로그아웃</span>
               </button>
             </div>
           ) : (
             <button
               type="button"
               onClick={onOpenAuthModal}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#00985F] px-4 py-2 text-[13px] font-extrabold text-white shadow-xs transition hover:bg-[#007A4D] active:scale-95"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#00985F] px-3.5 py-2 text-[13px] font-extrabold text-white shadow-sm whitespace-nowrap transition hover:bg-[#007A4D] active:scale-95"
             >
               <LogIn className="h-4 w-4" />
               <span>로그인 / 프로필</span>

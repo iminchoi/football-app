@@ -213,7 +213,7 @@ function RightTradeDockPanelInner({
                   {tierCfg.tier}티어
                 </span>
               </div>
-              <p className="truncate text-[12px] font-semibold text-[#475569]">
+              <p className="truncate text-[12px] font-semibold text-[#475569] tabular-nums">
                 #{player.backNumber} · {player.teamName} · 평점 {player.stats.rating.toFixed(1)}
               </p>
             </div>
@@ -285,7 +285,7 @@ function RightTradeDockPanelInner({
                 onClick={() => onChangeTradeType("BUY")}
                 className={`rounded-lg py-2 transition ${
                   tradeType === "BUY"
-                    ? "bg-[#00985F] text-white shadow-xs"
+                    ? "bg-[#00985F] text-white shadow-sm"
                     : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
@@ -296,7 +296,7 @@ function RightTradeDockPanelInner({
                 onClick={() => onChangeTradeType("SELL")}
                 className={`rounded-lg py-2 transition ${
                   tradeType === "SELL"
-                    ? "bg-[#E11D48] text-white shadow-xs"
+                    ? "bg-[#E11D48] text-white shadow-sm"
                     : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
@@ -306,15 +306,15 @@ function RightTradeDockPanelInner({
 
             {/* Finished Match Settlement Notice */}
             {isMatchFinished && (
-              <div className="flex items-center gap-1.5 rounded-xl bg-slate-100 border border-slate-200 px-3 py-2 text-[11px] font-bold text-slate-700">
+              <div className="flex items-center gap-1.5 rounded-xl bg-[#EFF4F2] border border-[#D5DDE5] px-3 py-2 text-[12px] font-bold text-[#475569]">
                 <span>🏁 경기 종료 · 거래 마감 (주문 마감)</span>
               </div>
             )}
 
             {/* 30s Circuit Breaker Guard Notice */}
             {!isMatchFinished && isCircuitLocked && (
-              <div className="flex items-center gap-1.5 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-bold text-amber-800">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <div className="flex items-center gap-1.5 rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-[12px] font-bold text-amber-900 tabular-nums">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
                 <span>
                   주요 이벤트 발생 · 서킷 브레이커 ({cbRemainingSec}초 후 주문 가능)
                 </span>
@@ -324,8 +324,8 @@ function RightTradeDockPanelInner({
             {/* Price Cap / Floor Guard Notice */}
             {((tradeType === "BUY" && isAtUpperLimit) ||
               (tradeType === "SELL" && isAtLowerLimit)) && (
-              <div className="flex items-center gap-1.5 rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-[11px] font-bold text-rose-700">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <div className="flex items-center gap-1.5 rounded-xl bg-[#FFF1F2] border border-[#FDA4AF] px-3 py-2 text-[12px] font-bold text-[#BE123C] tabular-nums">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
                 <span>
                   {tradeType === "BUY"
                     ? `상한가(+15%, ${capPrice.toLocaleString()}P) 도달 · 매수 제한`
@@ -335,13 +335,13 @@ function RightTradeDockPanelInner({
             )}
 
             {/* Quantity Stepper */}
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2">
-              <span className="text-xs font-bold text-gray-500">주문 수량</span>
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2">
+              <span className="text-[13px] font-extrabold text-[#475569]">주문 수량</span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] hover:bg-[#D5DDE5]/60"
                 >
                   <Minus className="h-3.5 w-3.5" />
                 </button>
@@ -353,14 +353,14 @@ function RightTradeDockPanelInner({
                   onChange={(e) =>
                     setQuantity(Math.max(1, Number(e.target.value) || 1))
                   }
-                  className="w-12 text-center font-mono text-sm font-black text-gray-900 focus:outline-none"
+                  className="w-14 text-center font-mono text-[15px] font-black text-[#0F172A] tabular-nums focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() =>
                     setQuantity((q) => Math.min(Math.max(1, maxQty || 999), q + 1))
                   }
-                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] hover:bg-[#D5DDE5]/60"
                 >
                   <Plus className="h-3.5 w-3.5" />
                 </button>
@@ -382,7 +382,7 @@ function RightTradeDockPanelInner({
                   onClick={() =>
                     setQuantity(Math.max(1, Math.floor(maxQty * btn.ratio)))
                   }
-                  className="rounded-lg border border-gray-200 bg-white py-1.5 text-[11px] font-bold text-gray-600 transition hover:bg-gray-100 disabled:opacity-40"
+                  className="rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] py-1.5 text-[12px] font-extrabold text-[#475569] transition hover:border-[#00985F] hover:text-[#0F172A] disabled:opacity-40"
                 >
                   {btn.label}
                 </button>
@@ -390,12 +390,12 @@ function RightTradeDockPanelInner({
             </div>
 
             {/* Balance & Supply Info */}
-            <div className="space-y-1 text-[11px] font-medium text-gray-500">
+            <div className="space-y-1.5 text-[12px] font-bold text-[#475569]">
               <div className="flex justify-between">
                 <span>
                   {tradeType === "BUY" ? "주문 가능 포인트" : "보유 수량"}
                 </span>
-                <span className="font-mono font-bold text-gray-800">
+                <span className="font-mono font-black text-[#0F172A] tabular-nums">
                   {user
                     ? tradeType === "BUY"
                       ? `${cash.toLocaleString()}P`
@@ -405,28 +405,30 @@ function RightTradeDockPanelInner({
               </div>
               <div className="flex justify-between">
                 <span>주문 방식</span>
-                <span className="font-mono font-bold text-gray-800">
+                <span className="font-semibold text-[#0F172A]">
                   보유 포인트 한도 내 자유 체결
                 </span>
               </div>
-              <div className="flex justify-between border-t border-gray-200/80 pt-1.5 text-xs font-extrabold text-gray-900">
+              <div className="flex justify-between border-t border-[#D5DDE5] pt-2 text-[13px] font-black text-[#0F172A]">
                 <span>예상 주문 금액</span>
-                <span className="font-mono">{totalAmount.toLocaleString()}P</span>
+                <span className="font-mono text-[15px] tabular-nums">
+                  {totalAmount.toLocaleString()}P
+                </span>
               </div>
             </div>
 
             {feedback && (
               <div
-                className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-[11px] font-bold ${
+                className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-[12px] font-bold ${
                   feedback.type === "success"
-                    ? "bg-emerald-50 text-[#00A878] border border-emerald-200"
-                    : "bg-rose-50 text-rose-700 border border-rose-200"
+                    ? "bg-[#ECFDF5] text-[#007A4D] border border-[#6EE7B7]"
+                    : "bg-[#FFF1F2] text-[#BE123C] border border-[#FDA4AF]"
                 }`}
               >
                 {feedback.type === "success" ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
                 ) : (
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
                 )}
                 <span>{feedback.text}</span>
               </div>
@@ -444,7 +446,7 @@ function RightTradeDockPanelInner({
                     (isAtLowerLimit || holdingQty <= 0))
                 }
                 onClick={handleSubmitOrder}
-                className={`flex h-11 w-full items-center justify-center rounded-xl text-[14px] font-black text-white shadow-xs transition active:scale-[0.99] disabled:opacity-45 ${
+                className={`flex h-11 w-full items-center justify-center rounded-xl text-[14px] font-black text-white shadow-sm transition active:scale-[0.99] disabled:opacity-45 ${
                   tradeType === "BUY"
                     ? "bg-[#00985F] hover:bg-[#007A4D]"
                     : "bg-[#E11D48] hover:bg-[#BE123C]"
@@ -464,11 +466,11 @@ function RightTradeDockPanelInner({
               <button
                 type="button"
                 onClick={onRequireAuth}
-                className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-gray-900 text-xs font-extrabold text-white transition hover:bg-gray-800"
+                className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#00985F] text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#007A4D]"
               >
-                <Lock className="h-3.5 w-3.5" />
+                <Lock className="h-4 w-4" />
                 <span>로그인 후 즉시 주문하기</span>
-                <LogIn className="h-3.5 w-3.5" />
+                <LogIn className="h-4 w-4" />
               </button>
             )}
           </div>

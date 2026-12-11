@@ -36,6 +36,9 @@ interface MatchesTabViewProps {
     type: TradeType,
     matchContext?: ActiveMatchContext
   ) => void;
+  onTrackRecentPlayer?: (playerId: string) => void;
+  onCloseGlobalTradeDock?: () => void;
+  isGlobalDockOpen?: boolean;
   onOpenAuthModal?: () => void;
 }
 
@@ -91,6 +94,9 @@ function formatKoreanDateLabel(dateStr: string, todayStr: string): {
 
 export default function MatchesTabView({
   onSelectPlayerTrade,
+  onTrackRecentPlayer,
+  onCloseGlobalTradeDock,
+  isGlobalDockOpen = false,
   onOpenAuthModal,
 }: MatchesTabViewProps) {
   const user = useTradeStore((s) => s.user);
@@ -365,7 +371,7 @@ export default function MatchesTabView({
     for (let d = 1; d <= daysInMonth; d++) cells.push(d);
 
     return (
-      <div className="absolute left-1/2 top-full z-40 mt-2 w-72 -translate-x-1/2 rounded-2xl border border-gray-200 bg-white p-3.5 shadow-xl animate-fadeIn">
+      <div className="absolute left-1/2 top-full z-40 mt-2 w-72 -translate-x-1/2 rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] p-3.5 shadow-xl animate-fadeIn">
         {/* Month Header */}
         <div className="mb-2.5 flex items-center justify-between">
           <button
@@ -373,11 +379,11 @@ export default function MatchesTabView({
             onClick={() =>
               setCalendarViewMonth(new Date(year, month - 1, 1))
             }
-            className=" flex h-7 w-7 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#475569] hover:bg-[#EFF4F2] hover:text-[#0F172A]"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
-          <span className="font-mono text-xs font-extrabold text-gray-900">
+          <span className="font-mono text-[13px] font-black text-[#0F172A] tabular-nums">
             {year}년 {month + 1}월
           </span>
           <button
@@ -385,19 +391,19 @@ export default function MatchesTabView({
             onClick={() =>
               setCalendarViewMonth(new Date(year, month + 1, 1))
             }
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#475569] hover:bg-[#EFF4F2] hover:text-[#0F172A]"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
         </div>
 
         {/* Day of Week Row */}
-        <div className="grid grid-cols-7 text-center text-[10px] font-bold text-gray-400 mb-1">
+        <div className="mb-1.5 grid grid-cols-7 text-center text-[12px] font-extrabold text-[#475569]">
           {WEEKDAYS_KO.map((w, i) => (
             <span
               key={w}
               className={
-                i === 0 ? "text-rose-500" : i === 6 ? "text-sky-600" : ""
+                i === 0 ? "text-[#BE123C]" : i === 6 ? "text-sky-700" : ""
               }
             >
               {w}
@@ -426,12 +432,12 @@ export default function MatchesTabView({
                   setSelectedDateStr(cellDateStr);
                   setIsCalendarOpen(false);
                 }}
-                className={`relative flex h-8 w-full items-center justify-center rounded-xl font-mono text-xs transition ${
+                className={`relative flex h-8 w-full items-center justify-center rounded-xl font-mono text-[13px] tabular-nums transition ${
                   isSelected
-                    ? "bg-[#00985f] font-extrabold text-white shadow-sm"
+                    ? "bg-[#00985F] font-black text-white shadow-sm"
                     : isToday
-                    ? "border border-[#00985f] bg-emerald-50/70 font-bold text-[#00985f]"
-                    : "text-gray-700 hover:bg-gray-100"
+                    ? "border border-[#00985F] bg-[#ECFDF5] font-extrabold text-[#007A4D]"
+                    : "font-semibold text-[#0F172A] hover:bg-[#EFF4F2]"
                 }`}
               >
                 {day}
@@ -441,14 +447,14 @@ export default function MatchesTabView({
         </div>
 
         {/* Footer Quick Buttons inside Calendar */}
-        <div className="mt-3 flex items-center justify-between border-t border-gray-100 pt-2.5 text-[11px]">
+        <div className="mt-3 flex items-center justify-between border-t border-[#D5DDE5] pt-2.5 text-[12px]">
           <button
             type="button"
             onClick={() => {
               setSelectedDateStr(todayStr);
               setIsCalendarOpen(false);
             }}
-            className="font-bold text-[#00985f] hover:underline"
+            className="font-extrabold text-[#007A4D] hover:underline"
           >
             오늘로 이동
           </button>
@@ -458,7 +464,7 @@ export default function MatchesTabView({
               setSelectedDateStr(getNearestSaturdayStr(selectedDateStr));
               setIsCalendarOpen(false);
             }}
-            className="font-semibold text-gray-500 hover:text-gray-900"
+            className="font-bold text-[#475569] hover:text-[#0F172A]"
           >
             이번 주말 보기
           </button>
@@ -474,7 +480,7 @@ export default function MatchesTabView({
       {/* FotMob-Style Date Navigation Bar: Left Arrow (<) | Center Date + Calendar Popover | Right Arrow (>) */}
       <div
         ref={calendarRef}
-        className="sticky top-[64px] z-20 border-b border-[#D5DDE5] bg-[#FFFFFF]/95 px-4 py-2.5 backdrop-blur-xs"
+        className="sticky top-[64px] z-20 border-b border-[#D5DDE5] bg-[#FFFFFF]/95 px-4 py-2.5 backdrop-blur-sm"
       >
         <div className="relative flex items-center justify-between gap-2">
           {/* Left: Previous Day Arrow Button */}
@@ -536,7 +542,7 @@ export default function MatchesTabView({
 
       {/* API Data Source / Guide Banner */}
       <div className="mx-4 mt-3.5 space-y-2">
-        <div className="flex items-center justify-between gap-2 rounded-xl bg-[#ECFDF5] border border-[#6EE7B7] px-4 py-2.5 text-[13px] font-semibold text-[#0F172A]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#ECFDF5] border border-[#6EE7B7] px-4 py-2.5 text-[13px] font-semibold text-[#0F172A]">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-[#00985F] shrink-0" />
             <span>
@@ -596,7 +602,7 @@ export default function MatchesTabView({
           ))}
         </div>
       ) : apiMatches.length === 0 ? (
-        <div className="mx-4 mt-4 rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] py-12 px-5 text-center shadow-xs">
+        <div className="mx-4 mt-4 rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] py-12 px-5 text-center shadow-sm">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EFF4F2] text-[#475569]">
             <CalendarIcon className="h-6 w-6" />
           </div>
@@ -606,7 +612,7 @@ export default function MatchesTabView({
             다른 날짜나 주말을 선택해주세요.
           </p>
           <p className="mt-1.5 text-[13px] font-semibold text-[#475569]">
-            조회 기준일: <span className="font-mono font-bold text-[#0F172A]">{selectedDateStr}</span> (PL, PD, BL1, SA, FL1, CL, WC, EC)
+            조회 기준일: <span className="font-mono font-bold text-[#0F172A] tabular-nums">{selectedDateStr}</span> (PL, PD, BL1, SA, FL1, CL, WC, EC)
           </p>
 
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
@@ -624,7 +630,7 @@ export default function MatchesTabView({
               onClick={() =>
                 setSelectedDateStr(getNearestSaturdayStr(selectedDateStr))
               }
-              className="rounded-xl bg-[#00985F] px-4 py-2.5 text-[13px] font-extrabold text-white shadow-xs transition hover:bg-[#007A4D]"
+              className="rounded-xl bg-[#00985F] px-4 py-2.5 text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#007A4D]"
             >
               다가오는 주말 경기 보기
             </button>
@@ -648,10 +654,10 @@ export default function MatchesTabView({
                     <img
                       src={group.leagueEmblem}
                       alt={group.leagueName}
-                      className="h-7 w-7 rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] p-0.5 object-contain shadow-xs"
+                      className="h-7 w-7 rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] p-0.5 object-contain shadow-sm"
                     />
                   ) : (
-                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] shadow-xs text-[#00985F]">
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] shadow-sm text-[#00985F]">
                       <Trophy className="h-4 w-4" />
                     </div>
                   )}
@@ -686,6 +692,9 @@ export default function MatchesTabView({
                         isLoadingDetail={loadingDetailIdSet.has(match.id)}
                         onToggleExpand={toggleExpandMatch}
                         onSelectPlayerTrade={onSelectPlayerTrade}
+                        onTrackRecentPlayer={onTrackRecentPlayer}
+                        onCloseGlobalTradeDock={onCloseGlobalTradeDock}
+                        isGlobalDockOpen={isGlobalDockOpen}
                         onOpenAuthModal={onOpenAuthModal}
                       />
                     </div>

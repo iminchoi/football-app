@@ -463,37 +463,37 @@ export default function MatchTimelineChart({
   const matchTabLabel = matchClock.chartLabel;
   const playerDisplayName = formatPlayerDisplayName(player, "full");
 
-  // Standardized PitchTrade Palette: Up = #00A878, Down = #F07868, Flat = #A8B2BC
+  // Unified PitchTrade Light Palette: Up = #00985F, Down = #E11D48, Flat = #64748B
   const strokeColor = isUpFromOpen
-    ? "#00A878"
+    ? "#00985F"
     : isDownFromOpen
-    ? "#F07868"
-    : "#A8B2BC";
+    ? "#E11D48"
+    : "#64748B";
   const gradientId = `matchAreaGrad-${player.id}`;
   const overallGradientId = `overallAreaGrad-${player.id}`;
 
   return (
-    <div className="rounded-2xl border border-gray-200/90 bg-[#f8f9fa] p-3 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+    <div className="rounded-2xl border border-[#D5DDE5] bg-[#F6F8F7] p-3">
       {/* 1. Compact 1-Row Header: [당일 경기 | 전체 시세] + [↗ 확대] */}
       <div className="flex items-center justify-between gap-1.5">
-        <div className="grid flex-1 grid-cols-2 gap-1 rounded-xl bg-gray-200/80 p-1">
+        <div className="grid flex-1 grid-cols-2 gap-1 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1">
           <button
             type="button"
             onClick={() => setViewMode("MATCH_TIMELINE")}
-            className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-extrabold transition ${
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-extrabold transition ${
               viewMode === "MATCH_TIMELINE"
-                ? "bg-gray-900 text-white shadow-xs"
-                : "text-gray-600 hover:text-gray-900"
+                ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm ring-1 ring-[#D5DDE5]"
+                : "text-[#475569] hover:text-[#0F172A]"
             }`}
           >
             {matchClock.isLive && (
-              <span className="relative flex h-1.5 w-1.5 shrink-0">
+              <span className="relative flex h-2 w-2 shrink-0">
                 {!matchClock.isHalfTime && (
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#F07868] opacity-75" />
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#00985F] opacity-75" />
                 )}
                 <span
-                  className={`relative inline-flex h-1.5 w-1.5 rounded-full ${
-                    matchClock.isHalfTime ? "bg-amber-400" : "bg-[#F07868]"
+                  className={`relative inline-flex h-2 w-2 rounded-full ${
+                    matchClock.isHalfTime ? "bg-amber-500" : "bg-[#00985F]"
                   }`}
                 />
               </span>
@@ -504,10 +504,10 @@ export default function MatchTimelineChart({
           <button
             type="button"
             onClick={() => setViewMode("OVERALL_MARKET")}
-            className={`flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-extrabold transition ${
+            className={`flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[12px] font-extrabold transition ${
               viewMode === "OVERALL_MARKET"
-                ? "bg-gray-900 text-white shadow-xs"
-                : "text-gray-600 hover:text-gray-900"
+                ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm ring-1 ring-[#D5DDE5]"
+                : "text-[#475569] hover:text-[#0F172A]"
             }`}
           >
             <span>전체 시세</span>
@@ -519,9 +519,9 @@ export default function MatchTimelineChart({
             type="button"
             onClick={onOpenFullScreenCandle}
             title="캔들 차트 크게 보기"
-            className="inline-flex h-[34px] shrink-0 items-center gap-1 rounded-xl border border-gray-200 bg-white px-2.5 text-[11px] font-bold text-gray-700 transition hover:border-[#00A878]/50 hover:text-[#00A878] active:scale-95"
+            className="inline-flex h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-2.5 text-[12px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:text-[#007A4D] active:scale-95"
           >
-            <Maximize2 className="h-3 w-3" />
+            <Maximize2 className="h-3.5 w-3.5" />
             <span>확대</span>
           </button>
         )}
@@ -530,14 +530,14 @@ export default function MatchTimelineChart({
       {/* 2. Slim 1-Line Match Subheader + Simulation Source Badge + Optional PRE/LAST_FT Toggle */}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-0.5">
         <div className="flex items-center gap-1.5 min-w-0">
-          <p className="truncate text-[11px] font-semibold text-gray-500">
+          <p className="truncate text-[12px] font-bold text-[#475569]">
             {isViewingLastMatch && lastMatchReview ? (
-              <span className="text-slate-700">{lastMatchReview.matchLabel}</span>
+              <span className="text-[#0F172A]">{lastMatchReview.matchLabel}</span>
             ) : playerMatch ? (
               <>
                 <span>{playerMatch.leagueName}</span>
-                <span className="mx-1 text-gray-300">·</span>
-                <span className="font-mono font-bold text-gray-800 tabular-nums">
+                <span className="mx-1 text-[#CBD5E1]">·</span>
+                <span className="font-mono font-black text-[#0F172A] tabular-nums">
                   {playerMatch.homeTeam.shortName} {matchScore.display}{" "}
                   {playerMatch.awayTeam.shortName}
                 </span>
@@ -545,8 +545,8 @@ export default function MatchTimelineChart({
             ) : activeMatchContext ? (
               <>
                 <span>{activeMatchContext.competition}</span>
-                <span className="mx-1 text-gray-300">·</span>
-                <span className="font-mono font-bold text-gray-800 tabular-nums">
+                <span className="mx-1 text-[#CBD5E1]">·</span>
+                <span className="font-mono font-black text-[#0F172A] tabular-nums">
                   {activeMatchContext.homeTeam} {matchScore.display}{" "}
                   {activeMatchContext.awayTeam}
                 </span>
@@ -556,14 +556,14 @@ export default function MatchTimelineChart({
             )}
           </p>
           {hasSimulatedEvents && (
-            <span className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-800">
+            <span className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-extrabold text-amber-900">
               시뮬레이션 이벤트 포함
             </span>
           )}
         </div>
 
         {matchStatus === "UPCOMING" && viewMode === "MATCH_TIMELINE" && (
-          <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 text-[10px] font-bold">
+          <div className="inline-flex rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] p-0.5 text-[12px] font-extrabold">
             <button
               type="button"
               onClick={() => {
@@ -572,8 +572,8 @@ export default function MatchTimelineChart({
               }}
               className={`rounded-md px-2 py-1 transition ${
                 preMatchMode === "PRE"
-                  ? "bg-[#E8F5EF] text-[#00A878]"
-                  : "text-gray-500 hover:text-gray-900"
+                  ? "bg-[#FFFFFF] text-[#007A4D] shadow-sm"
+                  : "text-[#475569] hover:text-[#0F172A]"
               }`}
             >
               오늘 경기 (PRE)
@@ -586,8 +586,8 @@ export default function MatchTimelineChart({
               }}
               className={`rounded-md px-2 py-1 transition ${
                 preMatchMode === "LAST_FT"
-                  ? "bg-slate-900 text-white"
-                  : "text-gray-500 hover:text-gray-900"
+                  ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
+                  : "text-[#475569] hover:text-[#0F172A]"
               }`}
             >
               지난 경기 (FT)
@@ -599,14 +599,14 @@ export default function MatchTimelineChart({
       {/* 3. Main Chart Area */}
       {viewMode === "MATCH_TIMELINE" ? (
         <>
-          <div className="relative mt-2 h-64 w-full rounded-2xl bg-white border border-gray-100 pt-2.5 pr-2 pb-1 pl-1 shadow-inner">
-            <div className="flex items-center gap-2.5 px-3 pb-1 text-[10px] font-semibold text-gray-400">
+          <div className="relative mt-2 h-64 w-full rounded-2xl bg-[#FFFFFF] border border-[#D5DDE5] pt-2.5 pr-2 pb-1 pl-1">
+            <div className="flex flex-wrap items-center gap-2.5 px-3 pb-1 text-[12px] font-bold text-[#475569] tabular-nums">
               <span className="inline-flex items-center gap-1">
-                <span className="inline-block h-0.5 w-3 border-t border-dashed border-[#00A878]" />
+                <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-[#00985F]" />
                 {isViewingLastMatch ? "직전 종가" : "현재가"} ({closePrice.toLocaleString()}P)
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="inline-block h-2.5 w-0.5 border-l border-dashed border-amber-500" />
+                <span className="inline-block h-2.5 w-0.5 border-l-2 border-dashed border-amber-500" />
                 45&apos; HT
               </span>
             </div>
@@ -614,12 +614,12 @@ export default function MatchTimelineChart({
             {matchStatus === "UPCOMING" && !isViewingLastMatch ? (
               <div className="relative flex h-56 flex-col items-center justify-center px-4 text-center">
                 <div className="pointer-events-none absolute inset-x-4 top-1/2 -translate-y-1/2 border-t border-dashed border-[#CBD5E1]" />
-                <div className="relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#FFFFFF]/90 px-3.5 py-2 text-xs font-semibold text-[#0F172A] shadow-sm backdrop-blur-sm">
+                <div className="relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3.5 py-2 text-[12px] font-bold text-[#0F172A] shadow-sm backdrop-blur-sm">
                   <span>⏱ KICK-OFF 대기 · 경기 시작 후 실시간 시세 및 이벤트 반영</span>
                 </div>
-                <p className="relative z-10 mt-2 font-sans tabular-nums text-[11px] font-medium text-[#64748B]">
+                <p className="relative z-10 mt-2 font-sans tabular-nums text-[12px] font-semibold text-[#475569]">
                   기준 시가{" "}
-                  <strong className="font-bold text-[#0F172A]">
+                  <strong className="font-black text-[#0F172A]">
                     {openPrice.toLocaleString()}P
                   </strong>{" "}
                   · 장전 주문 가능
@@ -627,7 +627,7 @@ export default function MatchTimelineChart({
                 <button
                   type="button"
                   onClick={() => setPreMatchMode("LAST_FT")}
-                  className="relative z-10 mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#00A878]/30 bg-[#E8F5EF] px-3.5 py-1.5 text-xs font-bold text-[#00A878] transition hover:bg-[#00A878] hover:text-white active:scale-95"
+                  className="relative z-10 mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-1.5 text-[12px] font-extrabold text-[#007A4D] transition hover:bg-[#00985F] hover:text-white active:scale-95"
                 >
                   <span>📊 지난 경기 시세 차트 바로 보기 →</span>
                 </button>
@@ -717,7 +717,7 @@ export default function MatchTimelineChart({
                     {/* Current Price Brand Green Dashed Reference Line */}
                     <ReferenceLine
                       y={closePrice}
-                      stroke="#00A878"
+                      stroke="#00985F"
                       strokeDasharray="5 3"
                       strokeWidth={1.3}
                     />
@@ -727,7 +727,7 @@ export default function MatchTimelineChart({
                         x={activeEventPoint.minute}
                         stroke={
                           EVENT_PIN_CONFIG[activeEventPoint.event.type]?.fill ??
-                          "#00A878"
+                          "#00985F"
                         }
                         strokeDasharray="2 2"
                         strokeWidth={1.5}
@@ -751,8 +751,8 @@ export default function MatchTimelineChart({
                         const pinCfg = ev ? EVENT_PIN_CONFIG[ev.type] : null;
 
                         return (
-                          <div className="rounded-xl border border-slate-700 bg-slate-900/95 px-3 py-2 text-white shadow-xl backdrop-blur-xs">
-                            <div className="flex items-center justify-between gap-3 text-[11px] font-bold text-slate-300">
+                          <div className="rounded-xl border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3 py-2 text-[#0F172A] shadow-lg backdrop-blur-sm">
+                            <div className="flex items-center justify-between gap-3 text-[12px] font-bold text-[#475569]">
                               <span>
                                 ⏱️{" "}
                                 {pt.minute === 0
@@ -764,23 +764,23 @@ export default function MatchTimelineChart({
                                   : `${pt.timeLabel ?? `${pt.minute}'`} 경과`}
                               </span>
                               <span
-                                className={`font-mono font-extrabold ${
+                                className={`font-mono font-black tabular-nums ${
                                   up
-                                    ? "text-[#00A878]"
+                                    ? "text-[#007A4D]"
                                     : down
-                                    ? "text-[#F07868]"
-                                    : "text-[#A8B2BC]"
+                                    ? "text-[#BE123C]"
+                                    : "text-[#475569]"
                                 }`}
                               >
                                 시가대비 {up ? "+" : ""}
                                 {pct}%
                               </span>
                             </div>
-                            <div className="mt-0.5 font-mono text-sm font-black text-white">
+                            <div className="mt-0.5 font-mono text-[15px] font-black text-[#0F172A] tabular-nums">
                               {pt.price.toLocaleString()} P
                             </div>
                             {ev && pinCfg && (
-                              <div className="mt-1.5 flex items-center gap-1.5 rounded-lg bg-white/10 px-2 py-1 text-[11px] font-extrabold text-amber-300">
+                              <div className="mt-1.5 flex items-center gap-1.5 rounded-lg border border-[#6EE7B7] bg-[#ECFDF5] px-2 py-1 text-[12px] font-extrabold text-[#007A4D]">
                                 <span>{pinCfg.icon}</span>
                                 <span>{ev.label}</span>
                               </div>
@@ -886,10 +886,10 @@ export default function MatchTimelineChart({
                                 r={7}
                                 fill={
                                   isUpFromOpen
-                                    ? "rgba(0, 168, 120, 0.25)"
+                                    ? "rgba(0, 152, 95, 0.22)"
                                     : isDownFromOpen
-                                    ? "rgba(240, 120, 104, 0.25)"
-                                    : "rgba(168, 178, 188, 0.25)"
+                                    ? "rgba(225, 29, 72, 0.22)"
+                                    : "rgba(100, 116, 139, 0.22)"
                                 }
                               />
                               <circle
@@ -948,7 +948,7 @@ export default function MatchTimelineChart({
       ) : (
         /* Tab 2: [📈 전체 시세] (1분 / 일 / 주 / 월) */
         <div className="mt-2.5">
-          <div className="flex items-center justify-between gap-1 rounded-xl bg-gray-200/75 p-1">
+          <div className="flex items-center justify-between gap-1 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1">
             {OVERALL_PERIOD_TABS.map((tab) => {
               const active = overallPeriod === tab.key;
               return (
@@ -956,10 +956,10 @@ export default function MatchTimelineChart({
                   key={tab.key}
                   type="button"
                   onClick={() => setOverallPeriod(tab.key)}
-                  className={`flex-1 rounded-lg py-1 text-[11px] font-extrabold transition ${
+                  className={`flex-1 rounded-lg py-1.5 text-[12px] font-extrabold transition ${
                     active
-                      ? "bg-white text-gray-900 shadow-xs"
-                      : "text-gray-600 hover:text-gray-900"
+                      ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
+                      : "text-[#475569] hover:text-[#0F172A]"
                   }`}
                 >
                   {tab.label}
@@ -968,19 +968,19 @@ export default function MatchTimelineChart({
             })}
           </div>
 
-          <div className="mt-1.5 flex items-center justify-between px-1 text-[11px] text-gray-500">
+          <div className="mt-1.5 flex items-center justify-between px-1 text-[12px] font-semibold text-[#475569]">
             <span>
               {
                 OVERALL_PERIOD_TABS.find((t) => t.key === overallPeriod)
                   ?.desc
               }
             </span>
-            <span className="font-mono font-bold text-gray-700">
+            <span className="font-mono font-extrabold text-[#0F172A] tabular-nums">
               기준가 {basePrice.toLocaleString()}P
             </span>
           </div>
 
-          <div className="mt-1.5 h-60 w-full rounded-2xl bg-white border border-gray-100 pt-3 pr-2 pb-1 pl-1 shadow-inner">
+          <div className="mt-1.5 h-60 w-full rounded-2xl bg-[#FFFFFF] border border-[#D5DDE5] pt-3 pr-2 pb-1 pl-1">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart
                 data={overallSeries}
@@ -1008,27 +1008,27 @@ export default function MatchTimelineChart({
                 </defs>
                 <CartesianGrid
                   strokeDasharray="3 3"
-                  stroke="#f1f5f9"
+                  stroke="#E2E8F0"
                   vertical={false}
                 />
                 <XAxis
                   dataKey="timeLabel"
-                  tick={{ fontSize: 10, fill: "#64748b", fontWeight: 600 }}
-                  axisLine={{ stroke: "#e2e8f0" }}
+                  tick={{ fontSize: 11, fill: "#475569", fontWeight: 700 }}
+                  axisLine={{ stroke: "#D5DDE5" }}
                   tickLine={false}
                 />
                 <YAxis
                   domain={["auto", "auto"]}
                   orientation="right"
-                  width={52}
+                  width={54}
                   tickFormatter={(v: number) => `${v.toLocaleString()}`}
-                  tick={{ fontSize: 10, fill: "#94a3b8", fontWeight: 600 }}
+                  tick={{ fontSize: 11, fill: "#475569", fontWeight: 700 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <ReferenceLine
                   y={closePrice}
-                  stroke="#00A878"
+                  stroke="#00985F"
                   strokeDasharray="4 3"
                 />
                 <Tooltip
@@ -1037,13 +1037,25 @@ export default function MatchTimelineChart({
                       return null;
                     const pt = payload[0].payload as OverallPoint;
                     return (
-                      <div className="rounded-xl bg-slate-900/95 px-3 py-1.5 text-xs text-white shadow-lg">
-                        <div className="font-bold text-slate-300">
+                      <div className="rounded-xl border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3 py-2 text-[12px] text-[#0F172A] shadow-lg backdrop-blur-sm">
+                        <div className="font-bold text-[#475569]">
                           {pt.timeLabel}
                         </div>
-                        <div className="font-mono font-black">
-                          {pt.price.toLocaleString()} P ({pt.changePct >= 0 ? "+" : ""}
-                          {pt.changePct}%)
+                        <div className="mt-0.5 font-mono text-[14px] font-black tabular-nums">
+                          {pt.price.toLocaleString()} P (
+                          <span
+                            className={
+                              pt.changePct > 0
+                                ? "text-[#007A4D]"
+                                : pt.changePct < 0
+                                ? "text-[#BE123C]"
+                                : "text-[#475569]"
+                            }
+                          >
+                            {pt.changePct >= 0 ? "+" : ""}
+                            {pt.changePct}%
+                          </span>
+                          )
                         </div>
                       </div>
                     );
@@ -1064,8 +1076,8 @@ export default function MatchTimelineChart({
       )}
 
       {/* Optional Footer (Latest Event Feed + Quick Order Action) */}
-      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-gray-200/70 pt-2.5 text-xs">
-        <span className="truncate text-gray-600 font-medium">
+      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#D5DDE5] pt-2.5 text-[12px]">
+        <span className="truncate font-semibold text-[#475569]">
           {player.lastEvent.text}
         </span>
         {footerAction}

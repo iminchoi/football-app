@@ -176,7 +176,7 @@ export default function RightQuickRail({
             <p className="truncate text-[13px] font-extrabold text-[#0F172A]">
               {formatPlayerDisplayName(player, "full")}
             </p>
-            <p className="truncate text-[12px] font-medium text-[#475569]">
+            <p className="truncate text-[12px] font-medium text-[#475569] tabular-nums">
               {subtitle ??
                 `${player.teamShort} · ${getPositionKoreanLabel(player.position)}`}
             </p>
@@ -304,7 +304,7 @@ export default function RightQuickRail({
               <Icon className="h-4 w-4" />
               <span className="leading-tight">{btn.label}</span>
               {btn.count !== undefined && (
-                <span className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#00985F] px-1 text-[10px] font-black text-white">
+                <span className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#00985F] px-1 text-[10px] font-black text-white tabular-nums">
                   {btn.count}
                 </span>
               )}

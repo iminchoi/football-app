@@ -1,15 +1,14 @@
 ## Current State
-- PitchTrade engine v2.5 frozen (`v2.5-engine-freeze`); Supabase PostgreSQL + Drizzle ORM (7 tables) and Supabase Auth SSR session enforcement remain untouched and intact.
-- Common UI contrast/typography upgraded to unified light brand tokens (`#F6F8F7`, `#FFFFFF`, `#EFF4F2`, `#D5DDE5`, `#0F172A`, `#475569`, `#00985F`, `#E11D48`), Admin tools docked into the header `ADMIN` badge dropdown, match list upgraded to a 2-column widescreen grid, and formation screen redesigned with the A+E+G combination.
+- PitchTrade engine v2.5 frozen (`v2.5-engine-freeze`); Supabase PostgreSQL + Drizzle ORM (7 tables) and Supabase Auth SSR session enforcement remain intact.
+- Resolved all 7 Major and 4 targeted Minor QA findings on the A+E+G formation redesign and unified light brand chrome (canonical `selectPlayer` ID/context sync, mobile `TradeBottomSheet` + recent-player tracking, header width budget & viewport-anchored mobile ADMIN dropdown, exclusive global/inline docking, 4~5-back mobile anti-clipping, light tokens in `MatchTimelineChart`/`MatchEventTimeline`/`RightTradeDockPanel`, Tailwind v3.4 valid utilities, `resolvePlayerQuote` SSOT in pitch cards, `tabular-nums`, full-width `BottomTabBar`).
 - `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (104/104 across 17 suites).
 
 ## Recent Changes
-- `src/lib/positionLabel.ts`: Added Korean tactical position label mapping (`getPositionKoreanLabel`) and unified light heatmap color helpers (`getPriceHeatmapStyles`).
-- `src/app/globals.css`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/components/TopAssetHeader.tsx`, `src/components/AdminPanel.tsx`, `src/components/RightQuickRail.tsx`, `src/components/BottomTabBar.tsx`, `src/components/RightTradeDockPanel.tsx`: Applied unified light brand tokens, increased text contrast/scale, and moved Admin debug tools from floating bottom-center into the header `ADMIN` dropdown.
-- `src/components/matches/MatchesTabView.tsx`, `src/components/matches/MatchAccordionCard.tsx`, `src/components/matches/FormationPitchModal.tsx`: Added 2-column widescreen match grid (full-width span when expanded) and redesigned formation view with 2-column A+E split, Sample G two-tone heatmap player cards (Korean positions + non-overlapping meta row), and tabbed right dock (`선택 선수 주문` | `선발 11명 시세`).
+- `src/components/matches/FormationPitchModal.tsx`, `src/components/matches/MatchAccordionCard.tsx`, `src/components/matches/MatchesTabView.tsx`, `src/app/page.tsx`: Separated lineup display ID vs canonical store ID, resynced `selectPlayer(liveSelectedPlayer, matchCtx)` right before `submitOrder`, restored mobile `TradeBottomSheet` & desktop `recentPlayerIds` tracking, auto-closed global `RightTradeDockPanel` when inline pitch opens, added 4~5-back mobile wrap/stack layout, switched `PitchPlayerNode` to `resolvePlayerQuote(player, matchStatus)`, and updated mini calendar + guide banner wrap.
+- `src/components/TopAssetHeader.tsx`, `src/components/AdminPanel.tsx`, `src/components/BottomTabBar.tsx`, `src/components/RightQuickRail.tsx`, `src/components/RightTradeDockPanel.tsx`, `src/components/market/MatchTimelineChart.tsx`, `src/components/MatchEventTimeline.tsx`: Budgeted header widths across `375px`~`1440px`, viewport-anchored mobile ADMIN dropdown, unified light tokens/CTAs/tooltips, replaced Tailwind v4-only classes with v3.4 equivalents, added `tabular-nums`, and widened `BottomTabBar` to full viewport width.
 
 ## Known Issues & Next Steps
-- Verify the redesigned UI visually in a running browser session (`localhost:3000`) across desktop (1440px+) and mobile viewports.
+- Unify remaining tabs/modals (`TradeBottomSheet`, `PlayerDetailModal`, `FullScreenCandleChartModal`, `MarketChartTabView`, `PortfolioTabView`, `SquadFeedTabView`, `SquadPlayerPickerModal`) to `getPositionKoreanLabel()` and unified light brand tokens.
 - Add server-side authoritative price/status verification for `POST /api/orders`, runtime schema validation for API routes, and split `src/store/useTradeStore.ts` into domain slices.
 
 ## Known Engine Limitations

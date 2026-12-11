@@ -52,6 +52,9 @@ interface MatchAccordionCardProps {
     type: TradeType,
     matchContext?: ActiveMatchContext
   ) => void;
+  onTrackRecentPlayer?: (playerId: string) => void;
+  onCloseGlobalTradeDock?: () => void;
+  isGlobalDockOpen?: boolean;
   onOpenAuthModal?: () => void;
 }
 
@@ -63,6 +66,9 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
   isLoadingDetail = false,
   onToggleExpand,
   onSelectPlayerTrade,
+  onTrackRecentPlayer,
+  onCloseGlobalTradeDock,
+  isGlobalDockOpen = false,
   onOpenAuthModal,
 }: MatchAccordionCardProps) {
   const user = useTradeStore((s) => s.user);
@@ -92,6 +98,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
   const handleOpenPitch = () => {
     if (!isExpanded) onToggleExpand(match.id);
     setIsInlinePitchOpen(true);
+    onCloseGlobalTradeDock?.();
   };
 
   const handleSummaryClick = () => {
@@ -102,6 +109,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
       } else {
         if (!isExpanded) onToggleExpand(match.id);
         setIsInlinePitchOpen(true);
+        onCloseGlobalTradeDock?.();
       }
       return;
     }
@@ -272,7 +280,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
             ) : (
               <div
                 style={{ backgroundColor: syncedMatch.homeTeam.color }}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-black text-white shadow-xs"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-black text-white shadow-sm"
               >
                 {syncedMatch.homeTeam.shortName}
               </div>
@@ -305,7 +313,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
             ) : (
               <div
                 style={{ backgroundColor: syncedMatch.awayTeam.color }}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-black text-white shadow-xs"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-black text-white shadow-sm"
               >
                 {syncedMatch.awayTeam.shortName}
               </div>
@@ -332,6 +340,9 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
               holdings={holdings}
               isLoadingDetail={isLoadingDetail}
               onSelectPlayerTrade={onSelectPlayerTrade}
+              onTrackRecentPlayer={onTrackRecentPlayer}
+              onCloseGlobalTradeDock={onCloseGlobalTradeDock}
+              isGlobalDockOpen={isGlobalDockOpen}
               onOpenAuthModal={onOpenAuthModal}
               onCollapseInline={() => {
                 setIsInlinePitchOpen(false);
@@ -348,7 +359,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                     onClick={() => handleSelectTeam("HOME")}
                     className={`rounded-lg px-3.5 py-1.5 transition ${
                       selectedSide === "HOME"
-                        ? "bg-[#FFFFFF] text-[#0F172A] shadow-xs"
+                        ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
                         : "text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
@@ -359,7 +370,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                     onClick={() => handleSelectTeam("AWAY")}
                     className={`rounded-lg px-3.5 py-1.5 transition ${
                       selectedSide === "AWAY"
-                        ? "bg-[#FFFFFF] text-[#0F172A] shadow-xs"
+                        ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
                         : "text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
@@ -469,7 +480,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                         {playerStatus.subInMinute !== undefined && (
                           <span
                             title={`${formatMinuteLabel(playerStatus.subInMinute)} 교체 투입`}
-                            className="shrink-0 font-mono text-[11px] font-extrabold text-[#007A4D]"
+                            className="shrink-0 font-mono text-[11px] font-extrabold text-[#007A4D] tabular-nums"
                           >
                             {formatMinuteLabel(playerStatus.subInMinute)}→
                           </span>
@@ -477,7 +488,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                         {playerStatus.subOutMinute !== undefined && (
                           <span
                             title={`${formatMinuteLabel(playerStatus.subOutMinute)} 교체 아웃`}
-                            className="shrink-0 font-mono text-[11px] font-extrabold text-[#BE123C]"
+                            className="shrink-0 font-mono text-[11px] font-extrabold text-[#BE123C] tabular-nums"
                           >
                             {formatMinuteLabel(playerStatus.subOutMinute)}←
                           </span>
@@ -488,13 +499,13 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                             품절
                           </span>
                         ) : availableShares <= 50 ? (
-                          <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-800 border border-amber-200">
+                          <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-800 border border-amber-200 tabular-nums">
                             잔여 {availableShares}주
                           </span>
                         ) : null}
 
                         {holding && holding.quantity > 0 && (
-                          <span className="shrink-0 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-extrabold text-[#007A4D] border border-[#6EE7B7]">
+                          <span className="shrink-0 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-extrabold text-[#007A4D] border border-[#6EE7B7] tabular-nums">
                             {holding.quantity}주
                           </span>
                         )}
@@ -522,7 +533,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                             if (isFinished) return;
                             onSelectPlayerTrade(player, "BUY", matchCtx);
                           }}
-                          className={`rounded-xl px-3 py-1.5 text-[13px] font-extrabold shadow-xs transition ${
+                          className={`rounded-xl px-3 py-1.5 text-[13px] font-extrabold shadow-sm transition ${
                             isFinished || isSoldOut
                               ? "cursor-not-allowed bg-[#EFF4F2] text-[#475569] shadow-none"
                               : "bg-[#00985F] text-white hover:bg-[#007A4D] active:scale-95"
