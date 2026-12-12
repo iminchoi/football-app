@@ -51,6 +51,7 @@ interface ServerOrderResponsePayload {
   executedPrice?: number;
   totalAmount?: number;
   realizedPnL?: number;
+  idempotentReplay?: boolean;
   entry?: ServerLedgerEntryPayload;
   portfolio?: {
     cashBalance: number;
@@ -645,8 +646,14 @@ export function createPortfolioSlice(
 
         const nextCash = roundToTen(data.portfolio.cashBalance);
         const nextHoldings = data.portfolio.holdings ?? {};
+        const isDuplicateSellEntry =
+          Boolean(data.idempotentReplay) ||
+          (typeof data.entry?.id === "string" &&
+            latestState.transactions.some((tx) => tx.id === data.entry?.id));
         const nextRealizedPnL =
-          side === "SELL" && data.realizedPnL !== undefined
+          side === "SELL" &&
+          data.realizedPnL !== undefined &&
+          !isDuplicateSellEntry
             ? roundToTen(latestState.realizedPnL + data.realizedPnL)
             : latestState.realizedPnL;
 

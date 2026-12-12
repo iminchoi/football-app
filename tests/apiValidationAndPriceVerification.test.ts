@@ -1079,6 +1079,37 @@ test("4. ApiFootballProvider stamps persistent detectedAt on live GOAL events, s
     assert.equal(futureTsBypass.status, 422);
     assert.equal(futureTsBypass.body.code, "ORDER_GATE_REJECTED");
 
+    // Cross-instance NTP skew (serverTs slightly > nowMs by 50ms) MUST clamp to nowMs and keep 30s CB active
+    const ntpSkewCheck = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs: fakeNow - 50,
+      body: {
+        idempotencyKey: "qa4-ntp-skew-cb",
+        side: "BUY",
+        playerId: "af-p-1460",
+        playerName: "Bukayo Saka",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: sakaBase,
+        currentPrice: expectedSakaPrice,
+        matchContext: {
+          matchId: "af-991234",
+          competition: "프리미어리그",
+          homeTeam: "ARS",
+          awayTeam: "CHE",
+          homeScore: 1,
+          awayScore: 0,
+          status: "LIVE",
+          kickoffTime: "21:00",
+          minute: 71,
+        },
+      },
+    });
+    assert.equal(ntpSkewCheck.status, 422);
+    assert.equal(ntpSkewCheck.body.code, "ORDER_GATE_REJECTED");
+
     // 45s later: TTL expired & provider re-fetches same GOAL -> first-seen detectedAt (T0) MUST be preserved!
     const firstSeenTs = fakeNow;
     fakeNow += 45_000;

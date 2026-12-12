@@ -370,8 +370,9 @@ function deriveEventsFromServerMatch(params: {
 
 /**
  * Merge server-detected major event timestamp with an optional client hint.
- * Rejects future client timestamps (`> nowMs`) so a forged future timestamp can
- * never trigger `nowMs - ts < 0` and bypass the 30-second circuit breaker.
+ * Clamps trusted server timestamps to `nowMs` so small cross-instance NTP skew
+ * preserves the 30-second circuit breaker, while rejecting future client
+ * timestamps (`> nowMs`) so a forged hint can never bypass it.
  */
 function mergeLastMajorEventAt(
   serverTs: number | undefined,
@@ -381,9 +382,8 @@ function mergeLastMajorEventAt(
   const s =
     typeof serverTs === "number" &&
     Number.isFinite(serverTs) &&
-    serverTs > 0 &&
-    serverTs <= nowMs
-      ? serverTs
+    serverTs > 0
+      ? Math.min(serverTs, nowMs)
       : 0;
   const c =
     typeof clientTs === "number" &&

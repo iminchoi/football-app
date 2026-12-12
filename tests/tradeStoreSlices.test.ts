@@ -740,16 +740,77 @@ describe("P2 TradeStore domain slices", () => {
           message: "매도 2 완료",
           executedPrice: 10_500,
           realizedPnL: 500,
+          entry: {
+            id: "le-sell-2",
+            playerId: "p-son",
+            side: "SELL",
+            quantity: 1,
+            executedPrice: 10_500,
+            totalAmount: 10_500,
+            createdAt: "2026-12-12T10:00:00.000Z",
+          },
           portfolio: {
             cashBalance: 70_500,
             holdings: {
               "p-son": { playerId: "p-son", quantity: 3, avgBuyPrice: 10_000 },
             },
-            entries: [],
+            entries: [
+              {
+                id: "le-sell-2",
+                playerId: "p-son",
+                side: "SELL",
+                quantity: 1,
+                executedPrice: 10_500,
+                totalAmount: 10_500,
+                createdAt: "2026-12-12T10:00:00.000Z",
+              },
+            ],
           },
         }),
       } as Response);
       await sell2;
+      assert.equal(store.getState().realizedPnL, 800);
+
+      // (2-b) Idempotent replay / duplicate entry.id SELL response MUST NOT double-count realizedPnL
+      const replaySell = store.getState().submitOrder("SELL", "p-son", 1);
+      resolvers[2]({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          idempotentReplay: true,
+          message: "매도 2 완료",
+          executedPrice: 10_500,
+          realizedPnL: 500,
+          entry: {
+            id: "le-sell-2",
+            playerId: "p-son",
+            side: "SELL",
+            quantity: 1,
+            executedPrice: 10_500,
+            totalAmount: 10_500,
+            createdAt: "2026-12-12T10:00:00.000Z",
+          },
+          portfolio: {
+            cashBalance: 70_500,
+            holdings: {
+              "p-son": { playerId: "p-son", quantity: 3, avgBuyPrice: 10_000 },
+            },
+            entries: [
+              {
+                id: "le-sell-2",
+                playerId: "p-son",
+                side: "SELL",
+                quantity: 1,
+                executedPrice: 10_500,
+                totalAmount: 10_500,
+                createdAt: "2026-12-12T10:00:00.000Z",
+              },
+            ],
+          },
+        }),
+      } as Response);
+      await replaySell;
       assert.equal(store.getState().realizedPnL, 800);
 
       // (3) Late /api/auth/me response arriving after signOutAll() is discarded via authEpoch
