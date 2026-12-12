@@ -206,7 +206,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
 
   return (
     <div
-      className={`overflow-hidden rounded-2xl border bg-[#FFFFFF] transition-all ${
+      className={`overflow-clip rounded-2xl border bg-[#FFFFFF] transition-all ${
         isExpanded
           ? "border-[#00985F]/60 shadow-sm"
           : "border-[#D5DDE5] shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-[#9BD8BA]"

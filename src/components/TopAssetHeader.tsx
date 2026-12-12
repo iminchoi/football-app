@@ -230,7 +230,7 @@ export default function TopAssetHeader({
 
   return (
     <header className="sticky top-0 z-30 h-16 border-b border-[#D5DDE5] bg-[#FFFFFF]/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between gap-2 xl:gap-3 px-3 sm:px-4 lg:px-5">
+      <div className="mx-auto flex h-full w-full max-w-[1440px] 2xl:max-w-[1600px] items-center justify-between gap-2 xl:gap-3 px-3 sm:px-4 lg:px-5">
         {/* Left: Logo + Main Navigation Tabs */}
         <div className="flex items-center gap-3 xl:gap-5 min-w-0">
           <button

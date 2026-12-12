@@ -153,7 +153,7 @@ export default function HomePage() {
       />
 
       {/* 2. Responsive 3-Column Adaptive Workspace (Document Scroll, No Double-Nested Scroll) */}
-      <div className="mx-auto flex w-full max-w-[1440px]">
+      <div className="mx-auto flex w-full max-w-[1440px] 2xl:max-w-[1600px]">
         {/* Left/Center Main Content */}
         <main className="min-w-0 flex-1 pb-20 lg:pb-8">
           {activeTab === "MATCHES" && (

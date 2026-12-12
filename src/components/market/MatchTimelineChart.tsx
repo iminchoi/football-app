@@ -51,6 +51,8 @@ interface MatchTimelineChartProps {
   footerAction?: React.ReactNode;
   /** Callback to open the dedicated FullScreenCandleChartModal */
   onOpenFullScreenCandle?: () => void;
+  /** Compact density for side-by-side formation dock so chart + order form fit above the fold on 13" laptops */
+  compact?: boolean;
 }
 
 interface OverallPoint {
@@ -308,6 +310,7 @@ export default function MatchTimelineChart({
   player,
   footerAction,
   onOpenFullScreenCandle,
+  compact = false,
 }: MatchTimelineChartProps) {
   const matches = useTradeStore((s) => s.matches);
   const activeMatchContext = useTradeStore((s) => s.activeMatchContext);
@@ -502,8 +505,14 @@ export default function MatchTimelineChart({
   const gradientId = `matchAreaGrad-${player.id}`;
   const overallGradientId = `overallAreaGrad-${player.id}`;
 
+  const isPreWaiting = matchStatus === "UPCOMING" && !isViewingLastMatch;
+
   return (
-    <div className="rounded-2xl border border-[#D5DDE5] bg-[#F6F8F7] p-3">
+    <div
+      className={`border border-[#D5DDE5] bg-[#F6F8F7] ${
+        compact ? "rounded-xl p-2.5" : "rounded-2xl p-3"
+      }`}
+    >
       {/* 1. Compact 1-Row Header: [당일 경기 | 전체 시세] + [↗ 확대] */}
       <div className="flex items-center justify-between gap-1.5">
         <div className="grid flex-1 grid-cols-2 gap-1 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1">
@@ -629,25 +638,39 @@ export default function MatchTimelineChart({
       {/* 3. Main Chart Area */}
       {viewMode === "MATCH_TIMELINE" ? (
         <>
-          <div className="relative mt-2 flex w-full flex-col rounded-2xl bg-[#FFFFFF] border border-[#D5DDE5] pt-2.5 pr-2 pb-1.5 pl-1">
-            <div className="flex flex-wrap items-center gap-2.5 px-3 pb-1 text-[12px] font-bold text-[#475569] tabular-nums">
-              <span className="inline-flex items-center gap-1">
-                <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-[#00985F]" />
-                {isViewingLastMatch ? "직전 종가" : "현재가"} ({closePrice.toLocaleString()}P)
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="inline-block h-2.5 w-0.5 border-l-2 border-dashed border-amber-500" />
-                45&apos; HT
-              </span>
-            </div>
+          <div
+            className={`relative mt-2 flex w-full flex-col rounded-xl bg-[#FFFFFF] border border-[#D5DDE5] ${
+              compact ? "pt-2 pr-1.5 pb-1 pl-1" : "rounded-2xl pt-2.5 pr-2 pb-1.5 pl-1"
+            }`}
+          >
+            {!isPreWaiting && (
+              <div className="flex flex-wrap items-center gap-2.5 px-3 pb-1 text-[12px] font-bold text-[#475569] tabular-nums">
+                <span className="inline-flex items-center gap-1">
+                  <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-[#00985F]" />
+                  {isViewingLastMatch ? "직전 종가" : "현재가"} ({closePrice.toLocaleString()}P)
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="inline-block h-2.5 w-0.5 border-l-2 border-dashed border-amber-500" />
+                  45&apos; HT
+                </span>
+              </div>
+            )}
 
-            {matchStatus === "UPCOMING" && !isViewingLastMatch ? (
-              <div className="relative flex h-[216px] flex-col items-center justify-center px-4 text-center">
+            {isPreWaiting ? (
+              <div
+                className={`relative flex flex-col items-center justify-center px-3 text-center ${
+                  compact ? "h-[118px]" : "h-[216px]"
+                }`}
+              >
                 <div className="pointer-events-none absolute inset-x-4 top-1/2 -translate-y-1/2 border-t border-dashed border-[#CBD5E1]" />
-                <div className="relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3.5 py-2 text-[12px] font-bold text-[#0F172A] shadow-sm backdrop-blur-sm">
-                  <span>⏱ KICK-OFF 대기 · 경기 시작 후 실시간 시세 및 이벤트 반영</span>
+                <div
+                  className={`relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D5DDE5] bg-[#FFFFFF]/95 font-bold text-[#0F172A] shadow-sm backdrop-blur-sm ${
+                    compact ? "px-3 py-1 text-[11px]" : "px-3.5 py-2 text-[12px]"
+                  }`}
+                >
+                  <span>⏱ KICK-OFF 대기 · 시작 후 실시간 시세 반영</span>
                 </div>
-                <p className="relative z-10 mt-2 font-sans tabular-nums text-[12px] font-semibold text-[#475569]">
+                <p className="relative z-10 mt-1.5 font-sans tabular-nums text-[12px] font-semibold text-[#475569]">
                   기준 시가{" "}
                   <strong className="font-black text-[#0F172A]">
                     {openPrice.toLocaleString()}P
@@ -657,15 +680,25 @@ export default function MatchTimelineChart({
                 <button
                   type="button"
                   onClick={() => setPreMatchMode("LAST_FT")}
-                  className="relative z-10 mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-1.5 text-[12px] font-extrabold text-[#007A4D] transition hover:bg-[#00985F] hover:text-white active:scale-95"
+                  className={`relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] font-extrabold text-[#007A4D] transition hover:bg-[#00985F] hover:text-white active:scale-95 ${
+                    compact ? "mt-2 px-3 py-1 text-[11px]" : "mt-3 px-3.5 py-1.5 text-[12px]"
+                  }`}
                 >
                   <span>📊 지난 경기 시세 차트 바로 보기 →</span>
                 </button>
               </div>
             ) : (
-              <div ref={timelineChartRef} className="h-[216px] w-full min-w-0">
+              <div
+                ref={timelineChartRef}
+                className={`w-full min-w-0 ${compact ? "h-[164px]" : "h-[216px]"}`}
+              >
                 {isTimelineChartReady && (
-                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
+                <ResponsiveContainer
+                  width="100%"
+                  height="100%"
+                  minWidth={0}
+                  minHeight={compact ? 148 : 180}
+                >
                   <AreaChart
                     data={timelineData}
                     margin={{ top: 22, right: 16, left: 0, bottom: 6 }}
@@ -965,17 +998,19 @@ export default function MatchTimelineChart({
             )}
           </div>
 
-          {/* 4. Shared SSOT Match Event Timeline Chips (Single Slim Row) */}
-          <div className="mt-2">
-            <MatchEventTimeline
-              events={canonicalEvents}
-              selectedMinute={activeEventPoint?.minute ?? null}
-              onSelectEvent={(ev) => setSelectedEventMinute(ev.minute)}
-              variant="CHIPS"
-              title="경기 이벤트"
-              subtitle=""
-            />
-          </div>
+          {/* 4. Shared SSOT Match Event Timeline Chips (Single Slim Row; hidden when empty in compact dock) */}
+          {(!compact || canonicalEvents.length > 0) && (
+            <div className="mt-2">
+              <MatchEventTimeline
+                events={canonicalEvents}
+                selectedMinute={activeEventPoint?.minute ?? null}
+                onSelectEvent={(ev) => setSelectedEventMinute(ev.minute)}
+                variant="CHIPS"
+                title="경기 이벤트"
+                subtitle=""
+              />
+            </div>
+          )}
         </>
       ) : (
         /* Tab 2: [📈 전체 시세] (1분 / 일 / 주 / 월) */
@@ -1014,10 +1049,17 @@ export default function MatchTimelineChart({
 
           <div
             ref={overallChartRef}
-            className="mt-1.5 h-60 w-full min-w-0 rounded-2xl bg-[#FFFFFF] border border-[#D5DDE5] pt-3 pr-2 pb-1.5 pl-1"
+            className={`mt-1.5 w-full min-w-0 rounded-2xl bg-[#FFFFFF] border border-[#D5DDE5] pt-3 pr-2 pb-1.5 pl-1 ${
+              compact ? "h-[164px]" : "h-60"
+            }`}
           >
             {isOverallChartReady && (
-            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
+            <ResponsiveContainer
+              width="100%"
+              height="100%"
+              minWidth={0}
+              minHeight={compact ? 148 : 180}
+            >
               <AreaChart
                 data={overallSeries}
                 margin={{ top: 12, right: 14, left: 0, bottom: 4 }}
@@ -1113,12 +1155,14 @@ export default function MatchTimelineChart({
       )}
 
       {/* Optional Footer (Latest Event Feed + Quick Order Action) */}
-      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#D5DDE5] pt-2.5 text-[12px]">
-        <span className="truncate font-semibold text-[#475569]">
-          {player.lastEvent.text}
-        </span>
-        {footerAction}
-      </div>
+      {(!compact || Boolean(footerAction)) && (
+        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#D5DDE5] pt-2.5 text-[12px]">
+          <span className="truncate font-semibold text-[#475569]">
+            {player.lastEvent.text}
+          </span>
+          {footerAction}
+        </div>
+      )}
     </div>
   );
 }

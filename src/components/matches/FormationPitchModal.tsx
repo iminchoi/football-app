@@ -670,21 +670,32 @@ function FormationDockPanel({
   const selectedAssists =
     selectedStatus?.assists ?? liveSelectedPlayer?.stats.assists ?? 0;
 
+  const hasLiveStats =
+    !isUpcoming ||
+    selectedGoals > 0 ||
+    selectedAssists > 0 ||
+    (liveSelectedPlayer?.stats.shotsOnTarget ?? 0) > 0 ||
+    (liveSelectedPlayer?.stats.keyPasses ?? 0) > 0 ||
+    (liveSelectedPlayer?.stats.saves ?? 0) > 0;
+
   return (
     <>
-      <aside className="flex flex-col overflow-hidden rounded-2xl border-[1.5px] border-[#D5DDE5] bg-[#FFFFFF] shadow-[0_2px_8px_rgba(15,23,42,0.05)] lg:sticky lg:top-[76px]">
-        {/* Top Segmented Tabs: [선택 선수 주문 | 선발 11명 시세] */}
+      <aside
+        data-testid="formation-dock-panel"
+        className="flex flex-col overflow-clip rounded-2xl border-[1.5px] border-[#D5DDE5] bg-[#FFFFFF] shadow-[0_2px_8px_rgba(15,23,42,0.05)] lg:sticky lg:top-[132px] lg:max-h-[calc(100dvh-144px)]"
+      >
+        {/* Top Segmented Tabs: [선택 선수 주문 | 선발 11명 시세] (Pinned) */}
         <div
           role="tablist"
           aria-label="포메이션 우측 도킹 패널 탭"
-          className="grid grid-cols-2 gap-1 border-b border-[#D5DDE5] bg-[#EFF4F2] p-1.5"
+          className="grid shrink-0 grid-cols-2 gap-1 border-b border-[#D5DDE5] bg-[#EFF4F2] p-1"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "ORDER"}
             onClick={() => onChangeTab("ORDER")}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-[13px] font-black transition ${
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-[13px] font-black transition ${
               activeTab === "ORDER"
                 ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm ring-1 ring-[#D5DDE5]"
                 : "text-[#475569] hover:text-[#0F172A]"
@@ -698,7 +709,7 @@ function FormationDockPanel({
             role="tab"
             aria-selected={activeTab === "LINEUP"}
             onClick={() => onChangeTab("LINEUP")}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-[13px] font-black tabular-nums transition ${
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-[13px] font-black tabular-nums transition ${
               activeTab === "LINEUP"
                 ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm ring-1 ring-[#D5DDE5]"
                 : "text-[#475569] hover:text-[#0F172A]"
@@ -709,344 +720,354 @@ function FormationDockPanel({
           </button>
         </div>
 
-        {/* Tab 1: Selected Player Instant Order & Mini Chart (Sample E) */}
+        {/* Tab 1: Selected Player Instant Order & Compact Chart */}
         {activeTab === "ORDER" && (
-          <div className="p-4 space-y-3.5">
+          <>
             {!liveSelectedPlayer || !selectedQuote || !selectedHeat ? (
-              <div className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-4 py-10 text-center">
-                <p className="text-[14px] font-extrabold text-[#0F172A]">
-                  좌측 피치에서 선수를 선택해 주세요
-                </p>
-                <p className="mt-1 text-[12px] font-semibold text-[#475569]">
-                  클릭 즉시 미니 시세 차트와 주문 패널이 표시됩니다.
-                </p>
+              <div className="p-4">
+                <div className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-4 py-10 text-center">
+                  <p className="text-[14px] font-extrabold text-[#0F172A]">
+                    좌측 피치에서 선수를 선택해 주세요
+                  </p>
+                  <p className="mt-1 text-[12px] font-semibold text-[#475569]">
+                    클릭 즉시 주문 패널과 미니 시세 차트가 표시됩니다.
+                  </p>
+                </div>
               </div>
             ) : (
               <>
-                {/* Selected Player Header */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <PlayerAvatar
-                      player={liveSelectedPlayer}
-                      teamColorOverride={teamColor}
-                      size={44}
-                    />
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h4 className="truncate text-[16px] font-black text-[#0F172A] tracking-tight">
-                          {formatPlayerDisplayName(liveSelectedPlayer, "full")}
-                        </h4>
-                        <span className="rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-[11px] font-extrabold text-[#475569]">
-                          {getPositionKoreanLabel(liveSelectedPlayer.position)}
-                        </span>
-                        {selectedTier && (
-                          <span className="rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 font-mono text-[11px] font-black text-[#007A4D]">
-                            {selectedTier.tier}티어
+                {/* Pinned Compact Player Identity + Live Price Strip (Never Scrolls Out of View) */}
+                <div className="shrink-0 border-b border-[#D5DDE5] bg-[#FFFFFF] px-3.5 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <PlayerAvatar
+                        player={liveSelectedPlayer}
+                        teamColorOverride={teamColor}
+                        size={38}
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <h4 className="truncate text-[14px] font-black text-[#0F172A] tracking-tight">
+                            {formatPlayerDisplayName(liveSelectedPlayer, "full")}
+                          </h4>
+                          <span className="shrink-0 rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-[10px] font-extrabold text-[#475569]">
+                            {getPositionKoreanLabel(liveSelectedPlayer.position)}
                           </span>
-                        )}
+                          {selectedTier && (
+                            <span className="shrink-0 rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 font-mono text-[10px] font-black text-[#007A4D]">
+                              {selectedTier.tier}티어
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] font-bold text-[#475569] tabular-nums">
+                          #{liveSelectedPlayer.backNumber} · {liveSelectedPlayer.teamName} · 평점{" "}
+                          <span className="font-mono font-black text-[#0F172A] tabular-nums">
+                            ★ {liveSelectedPlayer.stats.rating.toFixed(1)}
+                          </span>
+                        </p>
                       </div>
-                      <p className="mt-0.5 truncate text-[12px] font-bold text-[#475569] tabular-nums">
-                        #{liveSelectedPlayer.backNumber} ·{" "}
-                        {liveSelectedPlayer.teamName} · 평점{" "}
-                        <span className="font-mono font-black text-[#0F172A] tabular-nums">
-                          ★ {liveSelectedPlayer.stats.rating.toFixed(1)}
-                        </span>
-                      </p>
                     </div>
-                  </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      canonicalWatchId && toggleWatchlist(canonicalWatchId)
-                    }
-                    title={isWatched ? "관심선수 해제" : "관심선수 등록"}
-                    className="shrink-0 rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] p-2 text-[#475569] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
-                  >
-                    <Star
-                      className={`h-4 w-4 ${
-                        isWatched
-                          ? "fill-amber-400 text-amber-400"
-                          : "text-[#475569]"
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Price Hero */}
-                <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3.5 py-2.5">
-                  <div className="tabular-nums">
-                    <span className="font-mono text-[22px] font-black tracking-tight text-[#0F172A]">
-                      {displayPrice.toLocaleString()}
-                    </span>
-                    <span className="ml-0.5 text-[13px] font-extrabold text-[#475569]">
-                      P
-                    </span>
-                  </div>
-                  <span
-                    className={`rounded-lg px-2.5 py-1 font-mono text-[13px] font-black tabular-nums ${selectedHeat.pillClass}`}
-                  >
-                    {selectedQuote.diff > 0 ? "+" : ""}
-                    {selectedQuote.diff.toLocaleString()}P (
-                    {selectedQuote.changePct > 0 ? "+" : ""}
-                    {selectedQuote.changePct.toFixed(2)}%)
-                  </span>
-                </div>
-
-                {/* Inline Mini Price Chart */}
-                <MatchTimelineChart
-                  player={liveSelectedPlayer}
-                  onOpenFullScreenCandle={() => setIsCandleModalOpen(true)}
-                />
-
-                {/* Key Match Stats 3-Cell Grid */}
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-2.5 py-2 text-center">
-                    <span className="block text-[11px] font-bold text-[#475569]">
-                      득점 / 도움
-                    </span>
-                    <strong className="mt-0.5 block font-mono text-[15px] font-black text-[#0F172A] tabular-nums">
-                      {selectedGoals} / {selectedAssists}
-                    </strong>
-                  </div>
-                  <div className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-2.5 py-2 text-center">
-                    <span className="block text-[11px] font-bold text-[#475569]">
-                      {isSelectedGK ? "선방" : "유효슈팅"}
-                    </span>
-                    <strong className="mt-0.5 block font-mono text-[15px] font-black text-[#0F172A] tabular-nums">
-                      {isSelectedGK
-                        ? `${liveSelectedPlayer.stats.saves ?? 0}회`
-                        : `${liveSelectedPlayer.stats.shotsOnTarget}회`}
-                    </strong>
-                  </div>
-                  <div className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-2.5 py-2 text-center">
-                    <span className="block text-[11px] font-bold text-[#475569]">
-                      {liveSelectedPlayer.stats.passAccuracy !== undefined
-                        ? "패스 성공률"
-                        : "키패스"}
-                    </span>
-                    <strong className="mt-0.5 block font-mono text-[15px] font-black text-[#0F172A] tabular-nums">
-                      {liveSelectedPlayer.stats.passAccuracy !== undefined
-                        ? `${liveSelectedPlayer.stats.passAccuracy}%`
-                        : `${liveSelectedPlayer.stats.keyPasses}회`}
-                    </strong>
-                  </div>
-                </div>
-
-                {/* Instant Order Form */}
-                <div className="rounded-2xl border border-[#D5DDE5] bg-[#F6F8F7] p-3.5 space-y-2.5">
-                  <div className="grid grid-cols-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1 text-[13px] font-black">
                     <button
                       type="button"
-                      onClick={() => setTradeType("BUY")}
-                      className={`rounded-lg py-2 transition ${
-                        tradeType === "BUY"
-                          ? "bg-[#00985F] text-white shadow-sm"
-                          : "text-[#475569] hover:text-[#0F172A]"
-                      }`}
+                      onClick={() =>
+                        canonicalWatchId && toggleWatchlist(canonicalWatchId)
+                      }
+                      aria-label={isWatched ? "관심선수 해제" : "관심선수 등록"}
+                      title={isWatched ? "관심선수 해제" : "관심선수 등록"}
+                      className="shrink-0 rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] p-1.5 text-[#475569] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
                     >
-                      매수
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTradeType("SELL")}
-                      className={`rounded-lg py-2 transition ${
-                        tradeType === "SELL"
-                          ? "bg-[#E11D48] text-white shadow-sm"
-                          : "text-[#475569] hover:text-[#0F172A]"
-                      }`}
-                    >
-                      매도
+                      <Star
+                        className={`h-4 w-4 ${
+                          isWatched
+                            ? "fill-amber-400 text-amber-400"
+                            : "text-[#475569]"
+                        }`}
+                      />
                     </button>
                   </div>
 
-                  {isFinished && (
-                    <div className="rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 py-2 text-[12px] font-bold text-[#475569]">
-                      경기 종료 · 거래 마감 (주문 불가)
-                    </div>
-                  )}
-
-                  {!isFinished && isCircuitLocked && (
-                    <div className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] font-bold text-amber-900 tabular-nums">
-                      <AlertTriangle className="h-4 w-4 shrink-0" />
-                      <span>
-                        서킷 브레이커 작동 중 ({cbRemainingSec}초 후 주문 가능)
+                  {/* Unified Inline Price Row inside Pinned Strip */}
+                  <div className="mt-2 flex items-baseline justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-1.5">
+                    <div className="tabular-nums whitespace-nowrap">
+                      <span className="font-mono text-[20px] font-black tracking-tight text-[#0F172A]">
+                        {displayPrice.toLocaleString()}
+                      </span>
+                      <span className="ml-0.5 text-[12px] font-extrabold text-[#475569]">
+                        P
                       </span>
                     </div>
-                  )}
+                    <span
+                      className={`shrink-0 whitespace-nowrap rounded-lg px-2 py-0.5 font-mono text-[12px] font-black tabular-nums ${selectedHeat.pillClass}`}
+                    >
+                      {selectedQuote.diff > 0 ? "+" : ""}
+                      {selectedQuote.diff.toLocaleString()}P (
+                      {selectedQuote.changePct > 0 ? "+" : ""}
+                      {selectedQuote.changePct.toFixed(2)}%)
+                    </span>
+                  </div>
+                </div>
 
-                  {!isFinished &&
-                    ((tradeType === "BUY" && isAtUpperLimit) ||
-                      (tradeType === "SELL" && isAtLowerLimit)) && (
-                      <div className="flex items-center gap-1.5 rounded-xl border border-[#FDA4AF] bg-[#FFF1F2] px-3 py-2 text-[12px] font-bold text-[#BE123C] tabular-nums">
+                {/* Scrollable Body (Fits above-the-fold on 13.3" M1; smooth contained scroll when alerts/events expand) */}
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] p-3 space-y-2.5">
+                  {/* 1. Instant Order Form First (Immediately actionable without scrolling) */}
+                  <div className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] p-3 space-y-2">
+                    <div className="grid grid-cols-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-0.5 text-[13px] font-black">
+                      <button
+                        type="button"
+                        onClick={() => setTradeType("BUY")}
+                        className={`rounded-lg py-1.5 transition ${
+                          tradeType === "BUY"
+                            ? "bg-[#00985F] text-white shadow-sm"
+                            : "text-[#475569] hover:text-[#0F172A]"
+                        }`}
+                      >
+                        매수
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTradeType("SELL")}
+                        className={`rounded-lg py-1.5 transition ${
+                          tradeType === "SELL"
+                            ? "bg-[#E11D48] text-white shadow-sm"
+                            : "text-[#475569] hover:text-[#0F172A]"
+                        }`}
+                      >
+                        매도
+                      </button>
+                    </div>
+
+                    {isFinished && (
+                      <div className="rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 py-1.5 text-[12px] font-bold text-[#475569]">
+                        경기 종료 · 거래 마감 (주문 불가)
+                      </div>
+                    )}
+
+                    {!isFinished && isCircuitLocked && (
+                      <div className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-[12px] font-bold text-amber-900 tabular-nums">
                         <AlertTriangle className="h-4 w-4 shrink-0" />
                         <span>
-                          {tradeType === "BUY"
-                            ? `상한가(+15%, ${capPrice.toLocaleString()}P) 도달 · 매수 제한`
-                            : `하한가(-15%, ${floorPrice.toLocaleString()}P) 도달 · 매도 제한`}
+                          서킷 브레이커 작동 중 ({cbRemainingSec}초 후 주문 가능)
                         </span>
                       </div>
                     )}
 
-                  {/* Quantity Stepper */}
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2">
-                    <span className="text-[13px] font-extrabold text-[#475569]">
-                      주문 수량
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        aria-label="수량 감소"
-                        onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] hover:bg-[#D5DDE5]/60"
-                      >
-                        <Minus className="h-3.5 w-3.5" />
-                      </button>
-                      <input
-                        type="number"
-                        min={1}
-                        max={Math.max(1, maxQty || 999)}
-                        value={quantity}
-                        onChange={(e) =>
-                          setQuantity(Math.max(1, Number(e.target.value) || 1))
-                        }
-                        className="w-14 text-center font-mono text-[15px] font-black text-[#0F172A] tabular-nums focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        aria-label="수량 증가"
-                        onClick={() =>
-                          setQuantity((q) =>
-                            Math.min(Math.max(1, maxQty || 999), q + 1)
-                          )
-                        }
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] hover:bg-[#D5DDE5]/60"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Quick % Buttons */}
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {[
-                      { label: "10%", ratio: 0.1 },
-                      { label: "25%", ratio: 0.25 },
-                      { label: "50%", ratio: 0.5 },
-                      { label: "최대", ratio: 1 },
-                    ].map((btn) => (
-                      <button
-                        key={btn.label}
-                        type="button"
-                        disabled={!user || maxQty <= 0}
-                        onClick={() =>
-                          setQuantity(Math.max(1, Math.floor(maxQty * btn.ratio)))
-                        }
-                        className="rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] py-1.5 text-[12px] font-extrabold text-[#475569] transition hover:border-[#00985F] hover:text-[#0F172A] disabled:opacity-40"
-                      >
-                        {btn.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Balance & Total */}
-                  <div className="space-y-1 text-[12px] font-bold text-[#475569]">
-                    <div className="flex justify-between">
-                      <span>
-                        {tradeType === "BUY" ? "주문 가능 포인트" : "보유 수량"}
-                      </span>
-                      <span className="font-mono font-black text-[#0F172A] tabular-nums">
-                        {user
-                          ? tradeType === "BUY"
-                            ? `${cash.toLocaleString()}P`
-                            : `${holdingQty}주`
-                          : "로그인 필요"}
-                      </span>
-                    </div>
-                    <div className="flex justify-between border-t border-[#D5DDE5] pt-1.5 text-[13px] font-black text-[#0F172A]">
-                      <span>예상 주문 금액</span>
-                      <span className="font-mono text-[15px] tabular-nums">
-                        {totalAmount.toLocaleString()}P
-                      </span>
-                    </div>
-                  </div>
-
-                  {feedback && (
-                    <div
-                      className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-[12px] font-bold ${
-                        feedback.type === "success"
-                          ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
-                          : "border-[#FDA4AF] bg-[#FFF1F2] text-[#BE123C]"
-                      }`}
-                    >
-                      {feedback.type === "success" ? (
-                        <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      ) : (
-                        <AlertTriangle className="h-4 w-4 shrink-0" />
+                    {!isFinished &&
+                      ((tradeType === "BUY" && isAtUpperLimit) ||
+                        (tradeType === "SELL" && isAtLowerLimit)) && (
+                        <div className="flex items-center gap-1.5 rounded-xl border border-[#FDA4AF] bg-[#FFF1F2] px-3 py-1.5 text-[12px] font-bold text-[#BE123C] tabular-nums">
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          <span>
+                            {tradeType === "BUY"
+                              ? `상한가(+15%, ${capPrice.toLocaleString()}P) 도달 · 매수 제한`
+                              : `하한가(-15%, ${floorPrice.toLocaleString()}P) 도달 · 매도 제한`}
+                          </span>
+                        </div>
                       )}
-                      <span>{feedback.text}</span>
+
+                    {/* Quantity Stepper */}
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-1.5">
+                      <span className="text-[12px] font-extrabold text-[#475569]">
+                        주문 수량
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label="수량 감소"
+                          onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] hover:bg-[#D5DDE5]/60"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <input
+                          type="number"
+                          min={1}
+                          max={Math.max(1, maxQty || 999)}
+                          value={quantity}
+                          onChange={(e) =>
+                            setQuantity(Math.max(1, Number(e.target.value) || 1))
+                          }
+                          className="w-14 text-center font-mono text-[14px] font-black text-[#0F172A] tabular-nums focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          aria-label="수량 증가"
+                          onClick={() =>
+                            setQuantity((q) =>
+                              Math.min(Math.max(1, maxQty || 999), q + 1)
+                            )
+                          }
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] hover:bg-[#D5DDE5]/60"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Quick % Buttons */}
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[
+                        { label: "10%", ratio: 0.1 },
+                        { label: "25%", ratio: 0.25 },
+                        { label: "50%", ratio: 0.5 },
+                        { label: "최대", ratio: 1 },
+                      ].map((btn) => (
+                        <button
+                          key={btn.label}
+                          type="button"
+                          disabled={!user || maxQty <= 0}
+                          onClick={() =>
+                            setQuantity(Math.max(1, Math.floor(maxQty * btn.ratio)))
+                          }
+                          className="rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] py-1 text-[12px] font-extrabold text-[#475569] transition hover:border-[#00985F] hover:text-[#0F172A] disabled:opacity-40"
+                        >
+                          {btn.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Balance & Total */}
+                    <div className="space-y-1 text-[12px] font-bold text-[#475569]">
+                      <div className="flex justify-between">
+                        <span>
+                          {tradeType === "BUY" ? "주문 가능 포인트" : "보유 수량"}
+                        </span>
+                        <span className="font-mono font-black text-[#0F172A] tabular-nums">
+                          {user
+                            ? tradeType === "BUY"
+                              ? `${cash.toLocaleString()}P`
+                              : `${holdingQty}주`
+                            : "로그인 필요"}
+                        </span>
+                      </div>
+                      <div className="flex justify-between border-t border-[#D5DDE5] pt-1 text-[13px] font-black text-[#0F172A]">
+                        <span>예상 주문 금액</span>
+                        <span className="font-mono text-[14px] tabular-nums">
+                          {totalAmount.toLocaleString()}P
+                        </span>
+                      </div>
+                    </div>
+
+                    {feedback && (
+                      <div
+                        className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-bold ${
+                          feedback.type === "success"
+                            ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
+                            : "border-[#FDA4AF] bg-[#FFF1F2] text-[#BE123C]"
+                        }`}
+                      >
+                        {feedback.type === "success" ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>{feedback.text}</span>
+                      </div>
+                    )}
+
+                    {user ? (
+                      <button
+                        type="button"
+                        disabled={
+                          isSubmittingOrder ||
+                          isFinished ||
+                          isCircuitLocked ||
+                          (tradeType === "BUY" && isAtUpperLimit) ||
+                          (tradeType === "SELL" &&
+                            (isAtLowerLimit || holdingQty <= 0))
+                        }
+                        onClick={handleSubmitOrder}
+                        className={`flex h-10 w-full items-center justify-center rounded-xl text-[13px] font-black text-white shadow-sm transition active:scale-[0.99] disabled:opacity-45 ${
+                          tradeType === "BUY"
+                            ? "bg-[#00985F] hover:bg-[#007A4D]"
+                            : "bg-[#E11D48] hover:bg-[#BE123C]"
+                        }`}
+                      >
+                        {isFinished
+                          ? "경기 종료 · 거래 마감"
+                          : tradeType === "BUY"
+                          ? isAtUpperLimit
+                            ? "상한가 도달 · 매수 제한"
+                            : `${resolvePlayerDisplayName(liveSelectedPlayer).pitch} · ${quantity}주 즉시 매수`
+                          : isAtLowerLimit
+                          ? "하한가 도달 · 매도 제한"
+                          : `${resolvePlayerDisplayName(liveSelectedPlayer).pitch} · ${quantity}주 즉시 매도`}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAuthModal?.()}
+                        className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#00985F] text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#007A4D]"
+                      >
+                        <Lock className="h-4 w-4" />
+                        <span>로그인 후 즉시 주문하기</span>
+                        <LogIn className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 2. Compact Inline Mini Price Chart */}
+                  <MatchTimelineChart
+                    player={liveSelectedPlayer}
+                    compact
+                    onOpenFullScreenCandle={() => setIsCandleModalOpen(true)}
+                  />
+
+                  {/* 3. Key Match Stats 3-Cell Grid (Hidden in PRE when all 0 to eliminate dead height) */}
+                  {hasLiveStats && (
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-2 py-1.5 text-center">
+                        <span className="block text-[11px] font-bold text-[#475569]">
+                          득점 / 도움
+                        </span>
+                        <strong className="mt-0.5 block font-mono text-[14px] font-black text-[#0F172A] tabular-nums">
+                          {selectedGoals} / {selectedAssists}
+                        </strong>
+                      </div>
+                      <div className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-2 py-1.5 text-center">
+                        <span className="block text-[11px] font-bold text-[#475569]">
+                          {isSelectedGK ? "선방" : "유효슈팅"}
+                        </span>
+                        <strong className="mt-0.5 block font-mono text-[14px] font-black text-[#0F172A] tabular-nums">
+                          {isSelectedGK
+                            ? `${liveSelectedPlayer.stats.saves ?? 0}회`
+                            : `${liveSelectedPlayer.stats.shotsOnTarget}회`}
+                        </strong>
+                      </div>
+                      <div className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-2 py-1.5 text-center">
+                        <span className="block text-[11px] font-bold text-[#475569]">
+                          {liveSelectedPlayer.stats.passAccuracy !== undefined
+                            ? "패스 성공률"
+                            : "키패스"}
+                        </span>
+                        <strong className="mt-0.5 block font-mono text-[14px] font-black text-[#0F172A] tabular-nums">
+                          {liveSelectedPlayer.stats.passAccuracy !== undefined
+                            ? `${liveSelectedPlayer.stats.passAccuracy}%`
+                            : `${liveSelectedPlayer.stats.keyPasses}회`}
+                        </strong>
+                      </div>
                     </div>
                   )}
 
-                  {user ? (
-                    <button
-                      type="button"
-                      disabled={
-                        isSubmittingOrder ||
-                        isFinished ||
-                        isCircuitLocked ||
-                        (tradeType === "BUY" && isAtUpperLimit) ||
-                        (tradeType === "SELL" &&
-                          (isAtLowerLimit || holdingQty <= 0))
-                      }
-                      onClick={handleSubmitOrder}
-                      className={`flex h-11 w-full items-center justify-center rounded-xl text-[14px] font-black text-white shadow-sm transition active:scale-[0.99] disabled:opacity-45 ${
-                        tradeType === "BUY"
-                          ? "bg-[#00985F] hover:bg-[#007A4D]"
-                          : "bg-[#E11D48] hover:bg-[#BE123C]"
-                      }`}
-                    >
-                      {isFinished
-                        ? "경기 종료 · 거래 마감"
-                        : tradeType === "BUY"
-                        ? isAtUpperLimit
-                          ? "상한가 도달 · 매수 제한"
-                          : `${quantity}주 즉시 매수`
-                        : isAtLowerLimit
-                        ? "하한가 도달 · 매도 제한"
-                        : `${quantity}주 즉시 매도`}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => onOpenAuthModal?.()}
-                      className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#00985F] text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#007A4D]"
-                    >
-                      <Lock className="h-4 w-4" />
-                      <span>로그인 후 즉시 주문하기</span>
-                      <LogIn className="h-4 w-4" />
-                    </button>
-                  )}
+                  {/* 4. Detail Chart & History Modal Trigger */}
+                  <button
+                    type="button"
+                    onClick={() => setIsDetailModalOpen(true)}
+                    className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 text-[12px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5]"
+                  >
+                    <BarChart3 className="h-4 w-4 text-[#00985F]" />
+                    <span>상세 차트 · 스탯 히스토리 보기</span>
+                  </button>
                 </div>
-
-                {/* Detail Chart & History Modal Trigger */}
-                <button
-                  type="button"
-                  onClick={() => setIsDetailModalOpen(true)}
-                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5]"
-                >
-                  <BarChart3 className="h-4 w-4 text-[#00985F]" />
-                  <span>상세 차트 · 스탯 히스토리 보기</span>
-                </button>
               </>
             )}
-          </div>
+          </>
         )}
 
         {/* Tab 2: Starting XI Live Quotes Sorted by Change % (Sample A) */}
         {activeTab === "LINEUP" && (
-          <div className="divide-y divide-[#EFF4F2]">
-            <div className="flex items-center justify-between bg-[#F6F8F7] px-4 py-2 text-[12px] font-bold text-[#475569] tabular-nums">
+          <div className="flex min-h-0 flex-1 flex-col divide-y divide-[#EFF4F2]">
+            <div className="flex shrink-0 items-center justify-between bg-[#F6F8F7] px-4 py-2 text-[12px] font-bold text-[#475569] tabular-nums">
               <span>선발 {startingPlayers.length}명 실시간 시세</span>
               <span>{isUpcoming ? "장전 기준가" : "등락률 높은 순"}</span>
             </div>
@@ -1056,7 +1077,7 @@ function FormationDockPanel({
                 선발 라인업 정보가 없습니다.
               </div>
             ) : (
-              <div className="max-h-[540px] overflow-y-auto divide-y divide-[#EFF4F2]">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] divide-y divide-[#EFF4F2]">
                 {sortedStarters.map(({ player, quote, status }) => {
                   const isRowSelected =
                     selectedPlayer?.id === player.id ||
@@ -1226,6 +1247,28 @@ export function FormationPitchContent({
   // Keep original lineup player ID separate from canonical store ID returned by selectPlayer()
   const [dockDisplayId, setDockDisplayId] = useState<string | null>(null);
   const [dockStoreId, setDockStoreId] = useState<string | null>(null);
+  const [isDesktopSplit, setIsDesktopSplit] = useState<boolean>(true);
+  const [is2xlSplit, setIs2xlSplit] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mqLg = window.matchMedia("(min-width: 1024px)");
+    const mq2xl = window.matchMedia("(min-width: 1536px)");
+    const update = () => {
+      setIsDesktopSplit(mqLg.matches);
+      setIs2xlSplit(mq2xl.matches);
+    };
+    update();
+    mqLg.addEventListener("change", update);
+    mq2xl.addEventListener("change", update);
+    return () => {
+      mqLg.removeEventListener("change", update);
+      mq2xl.removeEventListener("change", update);
+    };
+  }, []);
+  const showInlineDock = isDesktopSplit && (!isGlobalDockOpen || is2xlSplit);
 
   const activeTeam =
     selectedSide === "HOME" ? syncedMatch.homeTeam : syncedMatch.awayTeam;
@@ -1480,266 +1523,271 @@ export function FormationPitchContent({
         </div>
       )}
 
-      {/* A + E + G 2-Column Responsive Split (defers split to 2xl if global dock is open) */}
+      {/* Balanced 2-Column Responsive Split: Left = Pitch + Bench/Managers, Right = Sticky Viewport-Capped Dock */}
       <div
+        data-testid="formation-split-grid"
         className={`grid grid-cols-1 gap-4 items-start ${
           isGlobalDockOpen
-            ? "2xl:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.95fr)]"
-            : "lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.95fr)]"
+            ? "2xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,410px)]"
+            : "lg:grid-cols-[minmax(0,1fr)_minmax(332px,368px)] xl:grid-cols-[minmax(0,1.42fr)_minmax(380px,424px)] 2xl:grid-cols-[minmax(0,1.52fr)_minmax(400px,448px)]"
         }`}
       >
-        {/* Left Column: Tactical Pitch (Sample G Two-Tone Header Cards) */}
-        <div className="space-y-2.5 min-w-0">
-          <div className="flex items-center justify-between gap-2 px-1 text-[12px] sm:text-[13px] text-[#475569]">
-            <span className="flex items-center gap-1.5 font-bold truncate">
-              <Sparkles className="h-4 w-4 shrink-0 text-[#00985F]" />
-              <span className="hidden lg:inline truncate">
-                선수를 클릭하면 우측 도킹 패널에서 바로 차트·주문이 갱신됩니다
+        {/* Left Column: Tactical Pitch + Collapsible Bench & Managers (Eliminates empty vertical void) */}
+        <div className="space-y-3 min-w-0">
+          <div className="space-y-2 min-w-0">
+            <div className="flex items-center justify-between gap-2 px-1 text-[12px] sm:text-[13px] text-[#475569]">
+              <span className="flex items-center gap-1.5 font-bold truncate">
+                <Sparkles className="h-4 w-4 shrink-0 text-[#00985F]" />
+                <span className="hidden lg:inline truncate">
+                  선수를 클릭하면 우측 도킹 패널에서 바로 차트·주문이 갱신됩니다
+                </span>
+                <span className="lg:hidden truncate">
+                  선수를 터치하면 바로 주문 시트가 열립니다
+                </span>
               </span>
-              <span className="lg:hidden truncate">
-                선수를 터치하면 바로 주문 시트가 열립니다
+              <span className="shrink-0 font-mono text-[13px] font-black text-[#0F172A] tabular-nums">
+                {formationLabel} · {startingPlayers.length}명
               </span>
-            </span>
-            <span className="shrink-0 font-mono text-[13px] font-black text-[#0F172A] tabular-nums">
-              {formationLabel} · {startingPlayers.length}명
-            </span>
-          </div>
-
-          <div className="relative w-full overflow-hidden rounded-2xl border-[1.5px] border-[#9BD8BA] bg-gradient-to-b from-[#E3F5EC] via-[#EDF9F3] to-[#E3F5EC]">
-            {/* Crisp White Pitch Markings */}
-            <div className="pointer-events-none absolute inset-2.5 sm:inset-3.5 rounded-xl border-[1.5px] border-white/90">
-              <div className="mx-auto h-14 sm:h-16 w-40 sm:w-52 border-x-[1.5px] border-b-[1.5px] border-white/90" />
-              <div className="mx-auto -mt-14 sm:-mt-16 h-6 w-20 sm:w-24 border-x-[1.5px] border-b-[1.5px] border-white/90" />
-              <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 border-t-[1.5px] border-white/90" />
-              <div className="absolute left-1/2 top-1/2 h-20 w-20 sm:h-24 sm:w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-white/90" />
-              <div className="absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/90" />
-              <div className="absolute bottom-0 left-1/2 h-14 sm:h-16 w-40 sm:w-52 -translate-x-1/2 border-x-[1.5px] border-t-[1.5px] border-white/90" />
-              <div className="absolute bottom-0 left-1/2 h-6 w-20 sm:w-24 -translate-x-1/2 border-x-[1.5px] border-t-[1.5px] border-white/90" />
             </div>
 
-            {/* Players Positioned by Preserved Formation Rows */}
-            <div
-              className={`relative z-10 flex flex-col justify-between gap-3 sm:gap-4 py-4 sm:py-6 px-2 sm:px-3.5 overflow-x-auto no-scrollbar ${
-                startingRows.length >= 5
-                  ? "min-h-[500px] sm:min-h-[560px]"
-                  : "min-h-[440px] sm:min-h-[500px]"
-              }`}
+            <div className="relative w-full overflow-hidden rounded-2xl border-[1.5px] border-[#9BD8BA] bg-gradient-to-b from-[#E3F5EC] via-[#EDF9F3] to-[#E3F5EC]">
+              {/* Crisp White Pitch Markings */}
+              <div className="pointer-events-none absolute inset-2.5 sm:inset-3.5 rounded-xl border-[1.5px] border-white/90">
+                <div className="mx-auto h-14 sm:h-16 w-40 sm:w-52 border-x-[1.5px] border-b-[1.5px] border-white/90" />
+                <div className="mx-auto -mt-14 sm:-mt-16 h-6 w-20 sm:w-24 border-x-[1.5px] border-b-[1.5px] border-white/90" />
+                <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 border-t-[1.5px] border-white/90" />
+                <div className="absolute left-1/2 top-1/2 h-20 w-20 sm:h-24 sm:w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-white/90" />
+                <div className="absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/90" />
+                <div className="absolute bottom-0 left-1/2 h-14 sm:h-16 w-40 sm:w-52 -translate-x-1/2 border-x-[1.5px] border-t-[1.5px] border-white/90" />
+                <div className="absolute bottom-0 left-1/2 h-6 w-20 sm:w-24 -translate-x-1/2 border-x-[1.5px] border-t-[1.5px] border-white/90" />
+              </div>
+
+              {/* Players Positioned by Preserved Formation Rows */}
+              <div
+                className={`relative z-10 flex flex-col justify-between gap-2.5 sm:gap-3.5 py-3.5 sm:py-5 px-2 sm:px-3.5 overflow-x-auto no-scrollbar ${
+                  startingRows.length >= 5
+                    ? "min-h-[470px] sm:min-h-[520px]"
+                    : "min-h-[420px] sm:min-h-[468px]"
+                }`}
+              >
+                {startingRows.length === 0 ? (
+                  <div className="my-auto mx-auto max-w-[320px] rounded-2xl border border-[#9BD8BA] bg-[#FFFFFF]/95 px-5 py-6 text-center shadow-sm">
+                    <p className="text-[14px] font-black text-[#0F172A]">
+                      {isLoadingDetail
+                        ? "공식 선발 라인업을 불러오는 중..."
+                        : isUpcoming
+                        ? "공식 선발 라인업 발표 전입니다"
+                        : "공식 선발 라인업 정보 없음"}
+                    </p>
+                    <p className="mt-1.5 text-[12px] font-semibold text-[#475569] leading-relaxed">
+                      {isLoadingDetail
+                        ? "API-Football에서 선발·교체 명단과 경기 이벤트를 조회하고 있습니다."
+                        : isUpcoming
+                        ? "킥오프 약 45분 전 공식 라인업이 공개되면 실제 출전 명단이 자동으로 표시됩니다."
+                        : "이 경기는 API에서 공식 선발 라인업이 제공되지 않았습니다."}
+                    </p>
+                  </div>
+                ) : (
+                  startingRows.map((row, rowIdx) => (
+                    <div
+                      key={`${selectedSide}-row-${rowIdx}`}
+                      data-formation-row={rowIdx}
+                      className="flex items-stretch justify-around gap-1.5 sm:gap-2.5"
+                    >
+                      {row.map((player) => (
+                        <PitchPlayerNode
+                          key={`${player.id}-${player.position}`}
+                          player={player}
+                          teamColor={activeTeam.color}
+                          holdingQty={holdings[player.id]?.quantity ?? 0}
+                          status={
+                            teamStatusById[player.id] ??
+                            resolvePlayerMatchStatus({
+                              player,
+                              match: syncedMatch,
+                              providerPlayerEvents:
+                                providerEventsByPlayer?.[player.id],
+                              teamSide: selectedSide,
+                            })
+                          }
+                          matchStatus={clock.status}
+                          isSelected={selectedDockPlayer?.id === player.id}
+                          onSelect={handleSelectPitchPlayer}
+                        />
+                      ))}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Collapsible Bench (교체명단) & Managers (감독) directly beneath Pitch */}
+          <div className="overflow-hidden rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF]">
+            <button
+              type="button"
+              onClick={() => setIsBenchOpen((prev) => !prev)}
+              className="flex w-full items-center justify-between bg-[#EFF4F2] px-4 py-3 text-left transition hover:bg-[#E3F5EC]/60"
             >
-              {startingRows.length === 0 ? (
-                <div className="my-auto mx-auto max-w-[320px] rounded-2xl border border-[#9BD8BA] bg-[#FFFFFF]/95 px-5 py-6 text-center shadow-sm">
-                  <p className="text-[14px] font-black text-[#0F172A]">
-                    {isLoadingDetail
-                      ? "공식 선발 라인업을 불러오는 중..."
-                      : isUpcoming
-                      ? "공식 선발 라인업 발표 전입니다"
-                      : "공식 선발 라인업 정보 없음"}
-                  </p>
-                  <p className="mt-1.5 text-[12px] font-semibold text-[#475569] leading-relaxed">
-                    {isLoadingDetail
-                      ? "API-Football에서 선발·교체 명단과 경기 이벤트를 조회하고 있습니다."
-                      : isUpcoming
-                      ? "킥오프 약 45분 전 공식 라인업이 공개되면 실제 출전 명단이 자동으로 표시됩니다."
-                      : "이 경기는 API에서 공식 선발 라인업이 제공되지 않았습니다."}
-                  </p>
-                </div>
-              ) : (
-                startingRows.map((row, rowIdx) => (
-                  <div
-                    key={`${selectedSide}-row-${rowIdx}`}
-                    data-formation-row={rowIdx}
-                    className="flex items-stretch justify-around gap-1.5 sm:gap-2.5"
-                  >
-                    {row.map((player) => (
-                      <PitchPlayerNode
-                        key={`${player.id}-${player.position}`}
-                        player={player}
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-[#00985F]" />
+                <span
+                  data-testid="bench-section-title"
+                  className="text-[14px] font-black text-[#0F172A]"
+                >
+                  교체명단 ({benchPlayers.length}명)
+                </span>
+              </div>
+              <div className="flex items-center gap-1 text-[12px] font-bold text-[#475569]">
+                <span>{isBenchOpen ? "접기" : "펼치기"}</span>
+                {isBenchOpen ? (
+                  <ChevronUp className="h-4 w-4" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" />
+                )}
+              </div>
+            </button>
+
+            {isBenchOpen && (
+              <div className="border-t border-[#D5DDE5]">
+                {benchPlayers.length === 0 ? (
+                  <div className="px-4 py-4 text-center text-[13px] font-semibold text-[#475569]">
+                    {isUpcoming
+                      ? "라인업 공개 시 교체 명단이 표시됩니다."
+                      : "제공된 교체 명단이 없습니다."}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-1 p-2.5">
+                    {benchPlayers.map((sub) => (
+                      <BenchPlayerRow
+                        key={`${sub.id}-${sub.position}`}
+                        sub={sub}
                         teamColor={activeTeam.color}
-                        holdingQty={holdings[player.id]?.quantity ?? 0}
+                        holdingQty={holdings[sub.id]?.quantity ?? 0}
                         status={
-                          teamStatusById[player.id] ??
+                          teamStatusById[sub.id] ??
                           resolvePlayerMatchStatus({
-                            player,
+                            player: sub,
                             match: syncedMatch,
-                            providerPlayerEvents:
-                              providerEventsByPlayer?.[player.id],
+                            providerPlayerEvents: providerEventsByPlayer?.[sub.id],
                             teamSide: selectedSide,
                           })
                         }
-                        matchStatus={clock.status}
-                        isSelected={selectedDockPlayer?.id === player.id}
-                        onSelect={handleSelectPitchPlayer}
+                        isUpcoming={isUpcoming}
+                        isSelected={selectedDockPlayer?.id === sub.id}
+                        onSelect={handleSelectBenchPlayer}
                       />
                     ))}
                   </div>
-                ))
-              )}
-            </div>
+                )}
+
+                {/* Non-tradable Team Managers Row (감독) */}
+                <div
+                  data-testid="bench-managers-section"
+                  className="border-t border-[#D5DDE5] bg-[#F6F8F7] px-3.5 py-3"
+                >
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[12px] font-black text-[#0F172A]">
+                      감독
+                    </span>
+                    <span className="text-[12px] font-bold text-[#475569]">
+                      양 팀 사령탑 (비거래)
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {[
+                      {
+                        side: "HOME",
+                        teamName: syncedMatch.homeTeam.name,
+                        shortName: syncedMatch.homeTeam.shortName,
+                        color: syncedMatch.homeTeam.color,
+                        managerName: homeManager ?? "감독 정보 미제공",
+                        isMissing: !homeManager,
+                      },
+                      {
+                        side: "AWAY",
+                        teamName: syncedMatch.awayTeam.name,
+                        shortName: syncedMatch.awayTeam.shortName,
+                        color: syncedMatch.awayTeam.color,
+                        managerName: awayManager ?? "감독 정보 미제공",
+                        isMissing: !awayManager,
+                      },
+                    ].map((mgr) => (
+                      <div
+                        key={mgr.side}
+                        data-testid={`manager-card-${mgr.side.toLowerCase()}`}
+                        className="flex items-center gap-2.5 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2 select-none"
+                      >
+                        <div
+                          className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#D5DDE5] bg-[#EFF4F2]"
+                          aria-label={`${mgr.managerName} 감독`}
+                        >
+                          <svg
+                            viewBox="0 0 64 64"
+                            width={32}
+                            height={32}
+                            className="block h-full w-full"
+                            role="img"
+                            aria-hidden="true"
+                          >
+                            <circle
+                              cx="32"
+                              cy="22"
+                              r="9"
+                              fill={mgr.color}
+                              opacity="0.9"
+                            />
+                            <path
+                              d="M16 53 C16 40 22 34 32 34 C42 34 48 40 48 53 Z"
+                              fill={mgr.color}
+                              opacity="0.88"
+                            />
+                            <path
+                              d="M27 34 L32 45 L37 34"
+                              fill="#FFFFFF"
+                              opacity="0.9"
+                            />
+                          </svg>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`truncate text-[13px] font-black ${
+                              mgr.isMissing ? "text-[#475569]" : "text-[#0F172A]"
+                            }`}
+                          >
+                            {mgr.managerName}
+                          </p>
+                          <p className="truncate text-[12px] font-bold text-[#475569]">
+                            {mgr.teamName} ({mgr.shortName})
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Right Column: Sample E (Selected Player Order) + Sample A (Starting XI Live Quotes) */}
-        <FormationDockPanel
-          selectedPlayer={selectedDockPlayer}
-          resolvedStorePlayerId={dockStoreId}
-          matchCtx={matchCtx}
-          startingPlayers={startingPlayers}
-          holdings={holdings}
-          teamStatusById={teamStatusById}
-          teamColor={activeTeam.color}
-          matchStatus={clock.status}
-          isUpcoming={isUpcoming}
-          isFinished={clock.isFinished}
-          activeTab={dockTab}
-          onChangeTab={setDockTab}
-          onSelectFromList={handleSelectFromLineupList}
-          onOpenAuthModal={onOpenAuthModal}
-        />
-      </div>
-
-      {/* Collapsible Bench (교체명단) & Managers (감독) */}
-      <div className="overflow-hidden rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF]">
-        <button
-          type="button"
-          onClick={() => setIsBenchOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between bg-[#EFF4F2] px-4 py-3 text-left transition hover:bg-[#E3F5EC]/60"
-        >
-          <div className="flex items-center gap-2">
-            <Users className="h-4 w-4 text-[#00985F]" />
-            <span
-              data-testid="bench-section-title"
-              className="text-[14px] font-black text-[#0F172A]"
-            >
-              교체명단 ({benchPlayers.length}명)
-            </span>
-          </div>
-          <div className="flex items-center gap-1 text-[12px] font-bold text-[#475569]">
-            <span>{isBenchOpen ? "접기" : "펼치기"}</span>
-            {isBenchOpen ? (
-              <ChevronUp className="h-4 w-4" />
-            ) : (
-              <ChevronDown className="h-4 w-4" />
-            )}
-          </div>
-        </button>
-
-        {isBenchOpen && (
-          <div className="border-t border-[#D5DDE5]">
-            {benchPlayers.length === 0 ? (
-              <div className="px-4 py-4 text-center text-[13px] font-semibold text-[#475569]">
-                {isUpcoming
-                  ? "라인업 공개 시 교체 명단이 표시됩니다."
-                  : "제공된 교체 명단이 없습니다."}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-1 p-2.5">
-                {benchPlayers.map((sub) => (
-                  <BenchPlayerRow
-                    key={`${sub.id}-${sub.position}`}
-                    sub={sub}
-                    teamColor={activeTeam.color}
-                    holdingQty={holdings[sub.id]?.quantity ?? 0}
-                    status={
-                      teamStatusById[sub.id] ??
-                      resolvePlayerMatchStatus({
-                        player: sub,
-                        match: syncedMatch,
-                        providerPlayerEvents: providerEventsByPlayer?.[sub.id],
-                        teamSide: selectedSide,
-                      })
-                    }
-                    isUpcoming={isUpcoming}
-                    isSelected={selectedDockPlayer?.id === sub.id}
-                    onSelect={handleSelectBenchPlayer}
-                  />
-                ))}
-              </div>
-            )}
-
-            {/* Non-tradable Team Managers Row (감독) */}
-            <div
-              data-testid="bench-managers-section"
-              className="border-t border-[#D5DDE5] bg-[#F6F8F7] px-3.5 py-3"
-            >
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[12px] font-black text-[#0F172A]">
-                  감독
-                </span>
-                <span className="text-[12px] font-bold text-[#475569]">
-                  양 팀 사령탑 (비거래)
-                </span>
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {[
-                  {
-                    side: "HOME",
-                    teamName: syncedMatch.homeTeam.name,
-                    shortName: syncedMatch.homeTeam.shortName,
-                    color: syncedMatch.homeTeam.color,
-                    managerName: homeManager ?? "감독 정보 미제공",
-                    isMissing: !homeManager,
-                  },
-                  {
-                    side: "AWAY",
-                    teamName: syncedMatch.awayTeam.name,
-                    shortName: syncedMatch.awayTeam.shortName,
-                    color: syncedMatch.awayTeam.color,
-                    managerName: awayManager ?? "감독 정보 미제공",
-                    isMissing: !awayManager,
-                  },
-                ].map((mgr) => (
-                  <div
-                    key={mgr.side}
-                    data-testid={`manager-card-${mgr.side.toLowerCase()}`}
-                    className="flex items-center gap-2.5 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2 select-none"
-                  >
-                    <div
-                      className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#D5DDE5] bg-[#EFF4F2]"
-                      aria-label={`${mgr.managerName} 감독`}
-                    >
-                      <svg
-                        viewBox="0 0 64 64"
-                        width={32}
-                        height={32}
-                        className="block h-full w-full"
-                        role="img"
-                        aria-hidden="true"
-                      >
-                        <circle
-                          cx="32"
-                          cy="22"
-                          r="9"
-                          fill={mgr.color}
-                          opacity="0.9"
-                        />
-                        <path
-                          d="M16 53 C16 40 22 34 32 34 C42 34 48 40 48 53 Z"
-                          fill={mgr.color}
-                          opacity="0.88"
-                        />
-                        <path
-                          d="M27 34 L32 45 L37 34"
-                          fill="#FFFFFF"
-                          opacity="0.9"
-                        />
-                      </svg>
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p
-                        className={`truncate text-[13px] font-black ${
-                          mgr.isMissing ? "text-[#475569]" : "text-[#0F172A]"
-                        }`}
-                      >
-                        {mgr.managerName}
-                      </p>
-                      <p className="truncate text-[12px] font-bold text-[#475569]">
-                        {mgr.teamName} ({mgr.shortName})
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
+        {/* Right Column (Desktop lg+ only; hidden below 2xl when global dock is open to prevent duplicate panels) */}
+        {showInlineDock && (
+          <FormationDockPanel
+            selectedPlayer={selectedDockPlayer}
+            resolvedStorePlayerId={dockStoreId}
+            matchCtx={matchCtx}
+            startingPlayers={startingPlayers}
+            holdings={holdings}
+            teamStatusById={teamStatusById}
+            teamColor={activeTeam.color}
+            matchStatus={clock.status}
+            isUpcoming={isUpcoming}
+            isFinished={clock.isFinished}
+            activeTab={dockTab}
+            onChangeTab={setDockTab}
+            onSelectFromList={handleSelectFromLineupList}
+            onOpenAuthModal={onOpenAuthModal}
+          />
         )}
       </div>
     </div>
