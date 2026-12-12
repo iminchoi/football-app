@@ -161,6 +161,7 @@ interface PitchPlayerNodeProps {
   status: PlayerMatchLineupStatus;
   matchStatus: MatchStatus;
   isSelected?: boolean;
+  isDenseFiveCol?: boolean;
   onSelect: (player: Player) => void;
 }
 
@@ -178,6 +179,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
   status,
   matchStatus,
   isSelected = false,
+  isDenseFiveCol = false,
   onSelect,
 }: PitchPlayerNodeProps) {
   const quote = resolvePlayerQuote(player, matchStatus);
@@ -203,33 +205,41 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
       data-selected={isSelected ? "true" : "false"}
       title={`${displayName.full} (${koPosition})`}
       onClick={() => onSelect(player)}
-      className={`group flex min-w-[66px] sm:min-w-[104px] flex-1 max-w-[144px] sm:max-w-[162px] flex-col overflow-hidden rounded-xl border-[1.5px] bg-[#FFFFFF] text-left shadow-[0_3px_10px_rgba(15,23,42,0.07)] transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none active:scale-[0.98] ${
+      className={`group flex shrink-0 grow-0 flex-col overflow-hidden rounded-xl border-[1.5px] bg-[#FFFFFF] text-left shadow-[0_3px_10px_rgba(15,23,42,0.07)] transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none active:scale-[0.98] min-h-[96px] sm:min-h-[106px] xl:min-h-[98px] ${
+        isDenseFiveCol
+          ? "w-[min(140px,calc((100cqi-(var(--pitch-cols)-1)*4px)/var(--pitch-cols)))] sm:w-[min(158px,calc((100cqi-(var(--pitch-cols)-1)*8px)/var(--pitch-cols)))]"
+          : "w-[min(140px,calc((100cqi-(var(--pitch-cols)-1)*6px)/var(--pitch-cols)))] sm:w-[min(158px,calc((100cqi-(var(--pitch-cols)-1)*10px)/var(--pitch-cols)))]"
+      } ${
         isSelected
           ? "border-[#00985F] ring-2 ring-[#00985F]/40"
           : `${heat.borderClass} hover:border-[#00985F]`
       }`}
     >
-      {/* Top Heatmap Bar (Sample G): Change % + Rating */}
+      {/* Top Heatmap Bar (Sample G): Change % + Rating — strictly 1 line so all cards share uniform height */}
       <div
-        className={`flex w-full flex-wrap items-center justify-between gap-x-1 gap-y-0.5 px-1.5 sm:px-2 py-1 font-mono text-[10px] sm:text-[12px] tracking-tighter sm:tracking-normal font-black tabular-nums leading-none ${heat.headerClass}`}
+        className={`flex w-full flex-nowrap items-center justify-between gap-1 whitespace-nowrap px-1 sm:px-2 py-1 font-mono text-[9.5px] sm:text-[11px] xl:text-[12px] tracking-tighter sm:tracking-tight font-black tabular-nums leading-none ${heat.headerClass}`}
       >
-        <span>
+        <span className="truncate">
           {isUp ? "+" : isDown ? "-" : ""}
           {Math.abs(pctNum).toFixed(2)}%
         </span>
-        <span className="shrink-0 opacity-95">
+        <span
+          className={`shrink-0 opacity-95 ${
+            isDenseFiveCol ? "hidden sm:inline" : ""
+          }`}
+        >
           ★{player.stats.rating.toFixed(1)}
         </span>
       </div>
 
       {/* Pure White Body */}
-      <div className="flex w-full flex-1 flex-col gap-1 bg-[#FFFFFF] px-1.5 py-1.5 sm:px-2.5 sm:py-2">
-        {/* Dedicated Non-Overlapping Meta Row (wraps safely on narrow cards) */}
-        <div className="flex min-h-[18px] w-full flex-wrap items-center justify-between gap-x-1 gap-y-0.5">
-          <div className="flex flex-wrap items-center gap-1 min-w-0">
+      <div className="flex w-full flex-1 flex-col gap-1 bg-[#FFFFFF] px-1.5 py-1.5 sm:px-2 sm:py-2 xl:px-2.5">
+        {/* Dedicated Single-Line Meta Row (uniform height across all 11 cards) */}
+        <div className="flex h-[18px] w-full flex-nowrap items-center justify-between gap-1 overflow-hidden">
+          <div className="flex flex-nowrap items-center gap-0.5 sm:gap-1 min-w-0">
             <span
               style={{ backgroundColor: teamColor }}
-              className="inline-flex h-[18px] min-w-[20px] shrink-0 items-center justify-center rounded-md px-1 font-mono text-[11px] font-black text-white tabular-nums leading-none"
+              className="inline-flex h-[17px] min-w-[18px] sm:h-[18px] sm:min-w-[20px] shrink-0 items-center justify-center rounded-md px-1 font-mono text-[10px] sm:text-[11px] font-black text-white tabular-nums leading-none"
             >
               {player.backNumber}
             </span>
@@ -237,13 +247,13 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
               <span
                 data-testid="captain-badge"
                 title="주장"
-                className="inline-flex h-[17px] min-w-[17px] shrink-0 items-center justify-center rounded-md bg-[#0F172A] px-1 text-[10px] font-black text-white leading-none"
+                className="inline-flex h-[16px] min-w-[16px] sm:h-[17px] sm:min-w-[17px] shrink-0 items-center justify-center rounded-md bg-[#0F172A] px-0.5 sm:px-1 text-[9.5px] sm:text-[10px] font-black text-white leading-none"
               >
                 C
               </span>
             )}
             {holdingQty > 0 && (
-              <span className="inline-flex h-[17px] shrink-0 items-center justify-center rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1 text-[10px] font-black text-[#007A4D] tabular-nums leading-none">
+              <span className="inline-flex h-[16px] sm:h-[17px] shrink-0 items-center justify-center rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1 text-[9.5px] sm:text-[10px] font-black text-[#007A4D] tabular-nums leading-none whitespace-nowrap">
                 {holdingQty}주
               </span>
             )}
@@ -252,12 +262,12 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
           {hasEventBadges && (
             <div
               data-testid="pitch-goal-assist-badges"
-              className="flex flex-wrap items-center gap-1"
+              className="flex shrink-0 flex-nowrap items-center gap-0.5 sm:gap-1"
             >
               {status.goals > 0 && (
                 <span
                   title={`득점 ${status.goals}`}
-                  className="text-[11px] font-black leading-none text-[#0F172A]"
+                  className="text-[10px] sm:text-[11px] font-black leading-none text-[#0F172A]"
                 >
                   ⚽{status.goals > 1 ? status.goals : ""}
                 </span>
@@ -265,7 +275,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
               {status.assists > 0 && (
                 <span
                   title={`도움 ${status.assists}`}
-                  className="text-[11px] font-black leading-none text-sky-700"
+                  className="text-[10px] sm:text-[11px] font-black leading-none text-sky-700"
                 >
                   🅰️{status.assists > 1 ? status.assists : ""}
                 </span>
@@ -287,16 +297,16 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
         </div>
 
         {/* Player Name */}
-        <p className="truncate text-[12px] sm:text-[14px] font-black tracking-tight text-[#0F172A] leading-tight">
+        <p className="truncate text-[11px] sm:text-[13px] xl:text-[14px] font-black tracking-tight text-[#0F172A] leading-tight">
           {displayName.pitch}
         </p>
 
-        {/* Bottom Row: Stacked below xl so 375px and 1024px 4-back cards never truncate Korean positions */}
+        {/* Bottom Row: Stacked below xl so 375px and 1024px cards stay crisp & uniform */}
         <div className="mt-auto flex w-full flex-col items-start gap-0.5 pt-0.5 xl:flex-row xl:items-baseline xl:justify-between xl:gap-1">
-          <span className="truncate text-[11px] sm:text-[12px] font-bold text-[#475569]">
+          <span className="max-w-full truncate text-[10px] sm:text-[11px] xl:text-[12px] font-bold text-[#475569] leading-tight">
             {koPosition}
           </span>
-          <span className="shrink-0 font-mono text-[11px] sm:text-[13px] font-black text-[#0F172A] tabular-nums">
+          <span className="shrink-0 whitespace-nowrap font-mono text-[10.5px] sm:text-[12px] xl:text-[13px] font-black text-[#0F172A] tabular-nums leading-tight">
             {displayPrice.toLocaleString()}P
           </span>
         </div>
@@ -1440,6 +1450,11 @@ export function FormationPitchContent({
     () => buildFormationRows(startingPlayers, formationLabel),
     [startingPlayers, formationLabel]
   );
+  const maxRowCols = useMemo(
+    () => Math.max(4, ...startingRows.map((r) => r.length)),
+    [startingRows]
+  );
+  const isDenseFiveCol = maxRowCols >= 5;
 
   return (
     <div className="space-y-4">
@@ -1562,9 +1577,14 @@ export function FormationPitchContent({
                 <div className="absolute bottom-0 left-1/2 h-6 w-20 sm:w-24 -translate-x-1/2 border-x-[1.5px] border-t-[1.5px] border-white/90" />
               </div>
 
-              {/* Players Positioned by Preserved Formation Rows */}
+              {/* Players Positioned by Preserved Formation Rows (Container-Query Uniform Card Sizing) */}
               <div
-                className={`relative z-10 flex flex-col justify-between gap-2.5 sm:gap-3.5 py-3.5 sm:py-5 px-2 sm:px-3.5 overflow-x-auto no-scrollbar ${
+                style={
+                  {
+                    "--pitch-cols": maxRowCols,
+                  } as React.CSSProperties
+                }
+                className={`relative z-10 flex flex-col justify-between gap-2.5 sm:gap-3.5 py-3.5 sm:py-5 px-2 sm:px-3.5 [container-type:inline-size] ${
                   startingRows.length >= 5
                     ? "min-h-[470px] sm:min-h-[520px]"
                     : "min-h-[420px] sm:min-h-[468px]"
@@ -1592,7 +1612,9 @@ export function FormationPitchContent({
                     <div
                       key={`${selectedSide}-row-${rowIdx}`}
                       data-formation-row={rowIdx}
-                      className="flex items-stretch justify-around gap-1.5 sm:gap-2.5"
+                      className={`flex items-stretch justify-around ${
+                        isDenseFiveCol ? "gap-1 sm:gap-2" : "gap-1.5 sm:gap-2.5"
+                      }`}
                     >
                       {row.map((player) => (
                         <PitchPlayerNode
@@ -1612,6 +1634,7 @@ export function FormationPitchContent({
                           }
                           matchStatus={clock.status}
                           isSelected={selectedDockPlayer?.id === player.id}
+                          isDenseFiveCol={isDenseFiveCol}
                           onSelect={handleSelectPitchPlayer}
                         />
                       ))}
