@@ -34,6 +34,7 @@ export const MAX_TOPUP_AMOUNT = 10_000_000;
 export const MAX_QUERY_LIMIT = 200;
 export const MAX_SQUAD_FEED_LIMIT = 100;
 export const MAX_ID_LENGTH = 128;
+export const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 export const MAX_NAME_LENGTH = 120;
 export const MAX_EMAIL_LENGTH = 254;
 export const MAX_SLOTS_ARRAY_LENGTH = 25;
@@ -87,6 +88,7 @@ export interface ParsedOrdersPostBody {
   userId?: string;
   nickname?: string;
   email?: string;
+  idempotencyKey: string;
   side: TradeType;
   playerId: string;
   playerName?: string;
@@ -98,6 +100,8 @@ export interface ParsedOrdersPostBody {
   lastMajorEventAt?: number;
   matchContext?: ActiveMatchContext | null;
 }
+
+export type CreateOrderInput = ParsedOrdersPostBody;
 
 export interface ParsedPortfolioGetQuery {
   userId?: string;
@@ -232,7 +236,7 @@ function parseMatchContext(
     MAX_ID_LENGTH,
     fieldErrors
   );
-  if (!matchId) {
+  if (!matchId && !fieldErrors["matchContext.matchId"]) {
     fieldErrors["matchContext.matchId"] = "경기 ID가 필요합니다.";
   }
 
@@ -419,6 +423,17 @@ export function parseOrdersPostBody(
     MAX_EMAIL_LENGTH,
     fieldErrors
   );
+  const idempotencyKey = readOptionalBoundedString(
+    raw.idempotencyKey,
+    "idempotencyKey",
+    MAX_IDEMPOTENCY_KEY_LENGTH,
+    fieldErrors
+  );
+  if (!idempotencyKey && !fieldErrors.idempotencyKey) {
+    fieldErrors.idempotencyKey =
+      "중복 체결 방지를 위한 idempotencyKey가 필요합니다.";
+  }
+
   const playerId = readOptionalBoundedString(
     raw.playerId,
     "playerId",
@@ -513,6 +528,7 @@ export function parseOrdersPostBody(
       userId,
       nickname,
       email,
+      idempotencyKey: idempotencyKey!,
       side: sideRaw as TradeType,
       playerId: playerId!,
       playerName,
@@ -526,6 +542,12 @@ export function parseOrdersPostBody(
     },
   };
 }
+
+/** Named schema export for `POST /api/orders` payload validation. */
+export const createOrderSchema = {
+  parse: parseOrdersPostBody,
+  safeParse: parseOrdersPostBody,
+} as const;
 
 // ---------------------------------------------------------------------------
 // 2. Portfolio API Schemas (`GET/POST /api/portfolio`)
@@ -767,6 +789,7 @@ export function parseSquadPostCreateBody(
           fieldErrors[`${prefix}.slotIndex`] =
             "slotIndex는 0~10 사이의 정수여야 합니다.";
         }
+
         const playerId = readOptionalBoundedString(
           entry.playerId,
           `${prefix}.playerId`,

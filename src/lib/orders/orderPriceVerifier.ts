@@ -217,7 +217,6 @@ interface MatchedLineupEntry {
 function findPlayerInMatchRoster(
   match: Match,
   targetPlayerId: string,
-  targetPlayerName: string | undefined,
   staticPlayer: Player | undefined
 ): MatchedLineupEntry | null {
   const cleanId = targetPlayerId.trim();
@@ -251,15 +250,7 @@ function findPlayerInMatchRoster(
           entry.name
         );
 
-      const nameMatches =
-        !idMatches &&
-        !staticIdentityMatches &&
-        Boolean(targetPlayerName) &&
-        Boolean(entry.name) &&
-        entry.name.trim().toLowerCase() ===
-          targetPlayerName!.trim().toLowerCase();
-
-      if (idMatches || staticIdentityMatches || nameMatches) {
+      if (idMatches || staticIdentityMatches) {
         const position = normalizeDetailedPosition(
           typeof entry.position === "string" ? entry.position : "CM"
         );
@@ -377,14 +368,30 @@ function deriveEventsFromServerMatch(params: {
   };
 }
 
+/**
+ * Merge server-detected major event timestamp with an optional client hint.
+ * Rejects future client timestamps (`> nowMs`) so a forged future timestamp can
+ * never trigger `nowMs - ts < 0` and bypass the 30-second circuit breaker.
+ */
 function mergeLastMajorEventAt(
-  serverTs?: number,
-  clientTs?: number
+  serverTs: number | undefined,
+  clientTs: number | undefined,
+  nowMs: number
 ): number | undefined {
   const s =
-    typeof serverTs === "number" && Number.isFinite(serverTs) ? serverTs : 0;
+    typeof serverTs === "number" &&
+    Number.isFinite(serverTs) &&
+    serverTs > 0 &&
+    serverTs <= nowMs
+      ? serverTs
+      : 0;
   const c =
-    typeof clientTs === "number" && Number.isFinite(clientTs) ? clientTs : 0;
+    typeof clientTs === "number" &&
+    Number.isFinite(clientTs) &&
+    clientTs > 0 &&
+    clientTs <= nowMs
+      ? clientTs
+      : 0;
   const maxVal = Math.max(s, c);
   return maxVal > 0 ? maxVal : undefined;
 }
@@ -489,7 +496,7 @@ export function createOrderPriceVerifier(
 
       if (playerId.startsWith("af-p-") || playerId.startsWith("api-p-")) {
         for (const m of dateRec.matches) {
-          if (findPlayerInMatchRoster(m, playerId, undefined, undefined)) {
+          if (findPlayerInMatchRoster(m, playerId, undefined)) {
             return { match: m, fromCache: true };
           }
         }
@@ -505,7 +512,7 @@ export function createOrderPriceVerifier(
       }
       if (playerId.startsWith("af-p-") || playerId.startsWith("api-p-")) {
         for (const m of recentMatches) {
-          if (findPlayerInMatchRoster(m, playerId, undefined, undefined)) {
+          if (findPlayerInMatchRoster(m, playerId, undefined)) {
             return { match: m, fromCache: true };
           }
         }
@@ -554,7 +561,6 @@ export function createOrderPriceVerifier(
           const candidateRoster = findPlayerInMatchRoster(
             candidateMatch,
             playerId,
-            req.playerName,
             staticPlayer
           );
           const candidatePitch =
@@ -584,7 +590,6 @@ export function createOrderPriceVerifier(
           rosterMatch = findPlayerInMatchRoster(
             ownStaticMatch,
             playerId,
-            req.playerName,
             staticPlayer
           );
         }
@@ -607,7 +612,6 @@ export function createOrderPriceVerifier(
           const cachedRoster = findPlayerInMatchRoster(
             cached.match,
             playerId,
-            req.playerName,
             staticPlayer
           );
           if (cachedRoster) {
@@ -659,7 +663,11 @@ export function createOrderPriceVerifier(
           matchStatus: "FT",
           basePrice: authoritativeBasePrice,
           currentPrice: authoritativeBasePrice,
-          lastMajorEventAt: req.lastMajorEventAt,
+          lastMajorEventAt: mergeLastMajorEventAt(
+          undefined,
+          req.lastMajorEventAt,
+          nowMs
+        ),
           priceSource: matchFromCache
             ? "fixture_cache_deterministic"
             : "static_match_deterministic",
@@ -722,7 +730,6 @@ export function createOrderPriceVerifier(
         const playerName =
           rosterMatch?.entry.name ??
           resolvedPlayerForBase?.name ??
-          req.playerName ??
           playerId;
 
         // Preserve canonical staticPlayer events on static multi-match fixtures (matches useTradeStore syncPlayersFromMatches);
@@ -780,7 +787,8 @@ export function createOrderPriceVerifier(
           currentPrice: authoritativeCurrentPrice,
           lastMajorEventAt: mergeLastMajorEventAt(
             serverMajorTs,
-            req.lastMajorEventAt
+            req.lastMajorEventAt,
+            nowMs
           ),
           priceSource: matchFromCache
             ? "fixture_cache_deterministic"
@@ -814,7 +822,11 @@ export function createOrderPriceVerifier(
         matchStatus: "LIVE",
         basePrice: authoritativeBasePrice,
         currentPrice: authoritativeCurrentPrice,
-        lastMajorEventAt: req.lastMajorEventAt,
+        lastMajorEventAt: mergeLastMajorEventAt(
+          undefined,
+          req.lastMajorEventAt,
+          nowMs
+        ),
         priceSource: "static_match_simulated_bounded",
       };
     },

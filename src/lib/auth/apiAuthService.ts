@@ -6,15 +6,17 @@ import {
 } from "../repositories/ledgerRepository.ts";
 import type { SquadFeedRepository } from "../repositories/squadFeedRepository.ts";
 import type { OrderPriceVerifier } from "../orders/orderPriceVerifier.ts";
+import { validateTradeOrder } from "../orderGate.ts";
 import {
+  createOrderSchema,
   extractActorHintsFromBody,
   parseEntityIdParam,
   parseOrdersGetQuery,
-  parseOrdersPostBody,
   parsePortfolioGetQuery,
   parsePortfolioPostBody,
   parseSquadCommentCreateBody,
   parseSquadPostCreateBody,
+  type ParsedOrdersPostBody,
   type PortfolioAction,
 } from "../validation/apiSchemas.ts";
 
@@ -447,9 +449,55 @@ export async function handleOrdersPost(params: {
     });
   }
 
-  const resolved = resolveApiActorFromContext({
-    authConfigured: params.auth.authConfigured,
-    sessionUser: params.auth.sessionUser,
+  const parsedBody = createOrderSchema.safeParse(params.body);
+
+  // When auth is configured, always check 401/403 impersonation BEFORE 400 schema errors.
+  if (params.auth.authConfigured) {
+    const resolved = resolveApiActorFromContext({
+      authConfigured: params.auth.authConfigured,
+      sessionUser: params.auth.sessionUser,
+      requestedUserId: hints.requestedUserId,
+      requestedNickname: hints.requestedNickname,
+      requestedEmail: hints.requestedEmail,
+      missingFallbackStatus: 400,
+      missingFallbackMessage:
+        "필수 주문 파라미터가 누락되었거나 형식이 올바르지 않습니다.",
+    });
+    if (!resolved.ok) {
+      return toAuthErrorResponse(resolved);
+    }
+    if (!parsedBody.ok) {
+      return toValidationErrorResponse(parsedBody);
+    }
+
+    return executeValidatedOrderPost({
+      actor: resolved.actor,
+      parsedOrder: parsedBody.data,
+      repo: params.repo,
+      priceVerifier: params.priceVerifier,
+      nowMs: params.nowMs,
+    });
+  }
+
+  // Offline/fallback mode (`authConfigured: false`): include `userId` in standard `fieldErrors`
+  if (!hints.requestedUserId || !parsedBody.ok) {
+    const mergedFieldErrors: Record<string, string> = {
+      ...(parsedBody.ok ? {} : parsedBody.fieldErrors),
+    };
+    if (!hints.requestedUserId && !mergedFieldErrors.userId) {
+      mergedFieldErrors.userId = "userId가 필요합니다.";
+    }
+    return toValidationErrorResponse({
+      code: "INVALID_INPUT",
+      message:
+        "필수 주문 파라미터가 누락되었거나 형식이 올바르지 않습니다.",
+      fieldErrors: mergedFieldErrors,
+    });
+  }
+
+  const resolvedFallback = resolveApiActorFromContext({
+    authConfigured: false,
+    sessionUser: null,
     requestedUserId: hints.requestedUserId,
     requestedNickname: hints.requestedNickname,
     requestedEmail: hints.requestedEmail,
@@ -457,33 +505,72 @@ export async function handleOrdersPost(params: {
     missingFallbackMessage:
       "필수 주문 파라미터가 누락되었거나 형식이 올바르지 않습니다.",
   });
-
-  if (!resolved.ok) {
-    return toAuthErrorResponse(resolved);
+  if (!resolvedFallback.ok) {
+    return toAuthErrorResponse(resolvedFallback);
   }
 
-  const parsedBody = parseOrdersPostBody(params.body);
-  if (!parsedBody.ok) {
-    return toValidationErrorResponse(parsedBody);
+  return executeValidatedOrderPost({
+    actor: resolvedFallback.actor,
+    parsedOrder: parsedBody.data,
+    repo: params.repo,
+    priceVerifier: params.priceVerifier,
+    nowMs: params.nowMs,
+  });
+}
+
+async function executeValidatedOrderPost(params: {
+  actor: ApiActor;
+  parsedOrder: ParsedOrdersPostBody;
+  repo: LedgerRepository;
+  priceVerifier?: OrderPriceVerifier;
+  nowMs?: number;
+}): Promise<ApiServiceResponse> {
+  const { actor, parsedOrder, repo } = params;
+
+  // 1. Fast idempotency check before price verification / DB transaction lock
+  if (repo.findOrderByIdempotencyKey) {
+    const existingReplay = await repo.findOrderByIdempotencyKey({
+      userId: actor.id,
+      idempotencyKey: parsedOrder.idempotencyKey,
+      playerId: parsedOrder.playerId,
+      side: parsedOrder.side,
+      quantity: parsedOrder.quantity,
+      playerName: parsedOrder.playerName,
+    });
+    if (existingReplay) {
+      return {
+        status: existingReplay.success
+          ? 200
+          : existingReplay.code === "CONFLICT"
+          ? 409
+          : 422,
+        body: {
+          ...existingReplay,
+          source: repo.kind,
+          authSource: actor.source,
+        },
+      };
+    }
   }
 
+  // 2. Server-authoritative match & price verification
   const serverNowMs = params.nowMs ?? Date.now();
-  let effectiveMatchStatus = parsedBody.data.matchStatus;
-  let effectiveBasePrice = parsedBody.data.basePrice;
-  let effectiveCurrentPrice = parsedBody.data.currentPrice;
-  let effectiveLastMajorEventAt = parsedBody.data.lastMajorEventAt;
+  let effectiveMatchStatus = parsedOrder.matchStatus;
+  let effectiveBasePrice = parsedOrder.basePrice;
+  let effectiveCurrentPrice = parsedOrder.currentPrice;
+  let effectiveLastMajorEventAt = parsedOrder.lastMajorEventAt;
   let priceSource: string | undefined;
 
   if (params.priceVerifier) {
     const verification = await params.priceVerifier.verify({
-      playerId: parsedBody.data.playerId,
-      playerName: parsedBody.data.playerName,
-      teamShort: parsedBody.data.teamShort,
-      matchStatus: parsedBody.data.matchStatus,
-      basePrice: parsedBody.data.basePrice,
-      currentPrice: parsedBody.data.currentPrice,
-      lastMajorEventAt: parsedBody.data.lastMajorEventAt,
-      matchContext: parsedBody.data.matchContext,
+      playerId: parsedOrder.playerId,
+      playerName: parsedOrder.playerName,
+      teamShort: parsedOrder.teamShort,
+      matchStatus: parsedOrder.matchStatus,
+      basePrice: parsedOrder.basePrice,
+      currentPrice: parsedOrder.currentPrice,
+      lastMajorEventAt: parsedOrder.lastMajorEventAt,
+      matchContext: parsedOrder.matchContext,
       nowMs: serverNowMs,
     });
 
@@ -497,8 +584,8 @@ export async function handleOrdersPost(params: {
           ...(verification.executedPrice !== undefined
             ? { executedPrice: verification.executedPrice }
             : {}),
-          source: params.repo.kind,
-          authSource: resolved.actor.source,
+          source: repo.kind,
+          authSource: actor.source,
         },
       };
     }
@@ -510,20 +597,49 @@ export async function handleOrdersPost(params: {
     priceSource = verification.priceSource;
   }
 
-  const result = await params.repo.executeOrder({
-    userId: resolved.actor.id,
-    nickname: resolved.actor.nickname,
-    email: resolved.actor.email,
-    side: parsedBody.data.side,
-    playerId: parsedBody.data.playerId,
-    playerName: parsedBody.data.playerName,
-    teamShort: parsedBody.data.teamShort,
-    quantity: parsedBody.data.quantity,
+  // 3. Pre-transaction orderGate guard (blocks FT, 30s circuit breaker, ±15% cap/floor BEFORE FOR UPDATE locks)
+  const preTxGate = validateTradeOrder({
+    side: parsedOrder.side,
+    matchStatus: effectiveMatchStatus,
+    basePrice: effectiveBasePrice,
+    currentPrice: effectiveCurrentPrice,
+    quantity: parsedOrder.quantity,
+    cash: Number.MAX_SAFE_INTEGER,
+    holdingQuantity: Number.MAX_SAFE_INTEGER,
+    lastMajorEventAt: effectiveLastMajorEventAt,
+    nowMs: serverNowMs,
+  });
+  if (!preTxGate.allowed) {
+    return {
+      status: 422,
+      body: {
+        success: false,
+        code: "ORDER_GATE_REJECTED",
+        message: preTxGate.message ?? "주문을 실행할 수 없습니다.",
+        executedPrice: preTxGate.executedPrice,
+        source: repo.kind,
+        authSource: actor.source,
+        ...(priceSource ? { priceSource } : {}),
+      },
+    };
+  }
+
+  // 4. Transactional ledger execution (atomic FOR UPDATE lock + idempotency + balance/holdings check)
+  const result = await repo.executeOrder({
+    userId: actor.id,
+    nickname: actor.nickname,
+    email: actor.email,
+    idempotencyKey: parsedOrder.idempotencyKey,
+    side: parsedOrder.side,
+    playerId: parsedOrder.playerId,
+    playerName: parsedOrder.playerName,
+    teamShort: parsedOrder.teamShort,
+    quantity: parsedOrder.quantity,
     matchStatus: effectiveMatchStatus,
     basePrice: effectiveBasePrice,
     currentPrice: effectiveCurrentPrice,
     lastMajorEventAt: effectiveLastMajorEventAt,
-    matchContext: parsedBody.data.matchContext,
+    matchContext: parsedOrder.matchContext,
     nowMs: serverNowMs,
   });
 
@@ -538,8 +654,8 @@ export async function handleOrdersPost(params: {
       status,
       body: {
         ...result,
-        source: params.repo.kind,
-        authSource: resolved.actor.source,
+        source: repo.kind,
+        authSource: actor.source,
         ...(priceSource ? { priceSource } : {}),
       },
     };
@@ -549,8 +665,8 @@ export async function handleOrdersPost(params: {
     status: 200,
     body: {
       ...result,
-      source: params.repo.kind,
-      authSource: resolved.actor.source,
+      source: repo.kind,
+      authSource: actor.source,
       ...(priceSource ? { priceSource } : {}),
     },
   };

@@ -555,6 +555,10 @@ export function createPortfolioSlice(
       const resolvedHoldingContext = playerMatch
         ? buildActiveMatchContext(playerMatch)
         : activeMatchContext ?? prevHolding?.matchContext ?? null;
+      const idempotencyKey =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
       try {
         const res = await fetch("/api/orders", {
@@ -563,6 +567,7 @@ export function createPortfolioSlice(
           body: JSON.stringify({
             userId: user.id,
             nickname: user.name,
+            idempotencyKey,
             side,
             playerId: player.id,
             playerName: displayName,

@@ -497,6 +497,7 @@ test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and
     quantity: number;
     unitPrice: number;
     totalAmount: number;
+    idempotencyKey: string | null;
     createdAt: Date;
   }
 
@@ -575,6 +576,20 @@ test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and
                   return;
                 }
                 if (table === ledgerEntries) {
+                  const incomingKey =
+                    typeof val.idempotencyKey === "string"
+                      ? val.idempotencyKey
+                      : null;
+                  if (
+                    incomingKey &&
+                    working.entries.some(
+                      (e) =>
+                        e.userId === String(val.userId) &&
+                        e.idempotencyKey === incomingKey
+                    )
+                  ) {
+                    throw new Error("duplicate key value violates unique constraint ledger_entries_user_idempotency_uidx");
+                  }
                   working.entries.unshift({
                     id: String(val.id),
                     userId: String(val.userId),
@@ -583,6 +598,7 @@ test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and
                     quantity: Number(val.quantity),
                     unitPrice: Number(val.unitPrice),
                     totalAmount: Number(val.totalAmount),
+                    idempotencyKey: incomingKey,
                     createdAt: (val.createdAt as Date) ?? new Date(),
                   });
                 }
@@ -604,29 +620,52 @@ test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and
         select() {
           return {
             from(table: unknown) {
-              const runSelect = () => {
+              const extractParamValues = (expr: unknown, out: unknown[] = []): unknown[] => {
+                if (!expr || typeof expr !== "object") return out;
+                if ("value" in expr && !Array.isArray((expr as { value: unknown }).value)) {
+                  out.push((expr as { value: unknown }).value);
+                }
+                if ("queryChunks" in expr && Array.isArray((expr as { queryChunks: unknown[] }).queryChunks)) {
+                  for (const chunk of (expr as { queryChunks: unknown[] }).queryChunks) {
+                    extractParamValues(chunk, out);
+                  }
+                }
+                return out;
+              };
+              const runSelect = (whereExpr?: unknown) => {
                 if (table === users) return Array.from(working.users.values());
                 if (table === holdings) return Array.from(working.holdings.values());
-                if (table === ledgerEntries) return [...working.entries];
+                if (table === ledgerEntries) {
+                  const params = extractParamValues(whereExpr);
+                  // Filter by (userId, idempotencyKey) when 2 string params are present
+                  if (params.length >= 2 && typeof params[1] === "string") {
+                    const userParam = String(params[0]);
+                    const keyParam = String(params[1]);
+                    return working.entries.filter(
+                      (e) => e.userId === userParam && e.idempotencyKey === keyParam
+                    );
+                  }
+                  return [...working.entries];
+                }
                 return [];
               };
               return {
-                where() {
+                where(whereExpr?: unknown) {
                   return {
                     for(mode: string) {
                       if (mode === "update") forUpdateLockCount += 1;
-                      return Promise.resolve(runSelect());
+                      return Promise.resolve(runSelect(whereExpr));
                     },
                     orderBy() {
                       return {
-                        limit: async (n: number) => runSelect().slice(0, n),
+                        limit: async (n: number) => runSelect(whereExpr).slice(0, n),
                       };
                     },
-                    limit: async (n: number) => runSelect().slice(0, n),
+                    limit: async (n: number) => runSelect(whereExpr).slice(0, n),
                     then: (
                       resolve: (v: unknown) => void,
                       reject: (e: unknown) => void
-                    ) => Promise.resolve(runSelect()).then(resolve, reject),
+                    ) => Promise.resolve(runSelect(whereExpr)).then(resolve, reject),
                   };
                 },
               };
@@ -790,9 +829,30 @@ test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and
   assert.equal(committedState.users.get("pg-trader")?.cashBalance, 70_000);
   assert.equal(committedState.entries.length, 1);
 
-  // 4) Full SELL (3 shares @ 11,000 P) commits, deletes 0-qty holding, credits +33,000 P -> 103,000 P
+  // 3b) Rejected SELL (insufficient holdings: selling 5 when only 3 owned) -> triggers DB ROLLBACK
+  const oversellFail = await pgRepo.executeOrder({
+    userId: "pg-trader",
+    idempotencyKey: "pg-oversell-fail",
+    side: "SELL",
+    playerId: "af-p-1002",
+    quantity: 5,
+    matchStatus: "LIVE",
+    basePrice: 10_000,
+    currentPrice: 10_000,
+    nowMs: 1_760_000_602_500,
+  });
+
+  assert.equal(oversellFail.success, false);
+  assert.equal(oversellFail.code, "INSUFFICIENT_HOLDINGS");
+  assert.equal(rollbackCount, 3);
+  assert.equal(committedState.users.get("pg-trader")?.cashBalance, 70_000);
+  assert.equal(committedState.holdings.get("pg-trader:af-p-1002")?.quantity, 3);
+  assert.equal(committedState.entries.length, 1);
+
+  // 4) Full SELL (3 shares @ 11,000 P) with idempotencyKey commits once; replaying same key does NOT duplicate
   const fullSell = await pgRepo.executeOrder({
     userId: "pg-trader",
+    idempotencyKey: "pg-full-sell-001",
     side: "SELL",
     playerId: "af-p-1002",
     quantity: 3,
@@ -807,5 +867,40 @@ test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and
   assert.equal(commitCount, 2);
   assert.equal(committedState.users.get("pg-trader")?.cashBalance, 103_000);
   assert.equal(committedState.holdings.size, 0);
+  assert.equal(committedState.entries.length, 2);
+
+  // 5) Replaying identical idempotencyKey returns existing entry with zero duplicate deduction/credit
+  const replaySell = await pgRepo.executeOrder({
+    userId: "pg-trader",
+    idempotencyKey: "pg-full-sell-001",
+    side: "SELL",
+    playerId: "af-p-1002",
+    quantity: 3,
+    matchStatus: "LIVE",
+    basePrice: 10_000,
+    currentPrice: 11_000,
+    nowMs: 1_760_000_604_000,
+  });
+  assert.equal(replaySell.success, true);
+  assert.equal(replaySell.idempotentReplay, true);
+  assert.equal(replaySell.entry?.id, fullSell.entry?.id);
+  assert.equal(committedState.users.get("pg-trader")?.cashBalance, 103_000);
+  assert.equal(committedState.entries.length, 2);
+
+  // 6) Reusing same idempotencyKey with mismatched payload rejects with CONFLICT & rolls back
+  const conflictIdem = await pgRepo.executeOrder({
+    userId: "pg-trader",
+    idempotencyKey: "pg-full-sell-001",
+    side: "BUY",
+    playerId: "af-p-1002",
+    quantity: 1,
+    matchStatus: "LIVE",
+    basePrice: 10_000,
+    currentPrice: 10_000,
+    nowMs: 1_760_000_605_000,
+  });
+  assert.equal(conflictIdem.success, false);
+  assert.equal(conflictIdem.code, "CONFLICT");
+  assert.equal(committedState.users.get("pg-trader")?.cashBalance, 103_000);
   assert.equal(committedState.entries.length, 2);
 });

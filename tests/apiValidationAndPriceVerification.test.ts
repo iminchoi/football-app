@@ -6,6 +6,7 @@ import path from "node:path";
 import type { Match, Player } from "../src/types/index.ts";
 import type { AuthenticatedUser } from "../src/lib/supabase/config.ts";
 import {
+  createOrderSchema,
   parseEntityIdParam,
   parseMatchesGetQuery,
   parseOrdersGetQuery,
@@ -167,7 +168,42 @@ test("1. Runtime API input schema validators reject malformed bodies, strip clie
   }
 
   // Client-supplied nowMs (including 1e20) is ignored and never exposed in parsed output
+  // Missing idempotencyKey fails with 400 INVALID_INPUT via createOrderSchema
+  const missingIdem = createOrderSchema.safeParse({
+    side: "BUY",
+    playerId: "p-haaland",
+    quantity: 1,
+    basePrice: 18_000,
+    currentPrice: 18_000,
+  });
+  assert.equal(missingIdem.ok, false);
+  if (!missingIdem.ok) {
+    assert.equal(missingIdem.code, "INVALID_INPUT");
+    assert.ok(missingIdem.fieldErrors.idempotencyKey);
+  }
+
+  // matchContext.matchId invalid type/length preserves actual error instead of overwriting with missing-ID message
+  const badMatchIdType = createOrderSchema.safeParse({
+    idempotencyKey: "schema-bad-matchid-type",
+    side: "BUY",
+    playerId: "p-haaland",
+    quantity: 1,
+    basePrice: 18_000,
+    currentPrice: 18_000,
+    matchContext: {
+      matchId: 12345,
+      status: "LIVE",
+      homeScore: 0,
+      awayScore: 0,
+    },
+  });
+  assert.equal(badMatchIdType.ok, false);
+  if (!badMatchIdType.ok) {
+    assert.match(badMatchIdType.fieldErrors["matchContext.matchId"] ?? "", /문자열/);
+  }
+
   const orderWithNowMs = parseOrdersPostBody({
+    idempotencyKey: "schema-nowms-1",
     side: "BUY",
     playerId: "p-haaland",
     quantity: 1,
@@ -178,10 +214,12 @@ test("1. Runtime API input schema validators reject malformed bodies, strip clie
   assert.equal(orderWithNowMs.ok, true);
   if (orderWithNowMs.ok) {
     assert.equal("nowMs" in orderWithNowMs.data, false);
+    assert.equal(orderWithNowMs.data.idempotencyKey, "schema-nowms-1");
   }
 
   assert.equal(
     parseOrdersPostBody({
+      idempotencyKey: "schema-qty-overflow",
       side: "BUY",
       playerId: "p-haaland",
       quantity: 99_999,
@@ -575,6 +613,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
       priceVerifier,
       nowMs,
       body: {
+        idempotencyKey: "qa3-ft-cross-spoof",
         side: "BUY",
         playerId: "p-lee",
         quantity: 1,
@@ -604,6 +643,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
       priceVerifier,
       nowMs,
       body: {
+        idempotencyKey: "qa3-low-arb-buy",
         side: "BUY",
         playerId: "p-haaland",
         quantity: 1,
@@ -623,6 +663,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
       priceVerifier,
       nowMs,
       body: {
+        idempotencyKey: "qa3-slight-low-buy",
         side: "BUY",
         playerId: "p-haaland",
         quantity: 1,
@@ -640,6 +681,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
       priceVerifier,
       nowMs,
       body: {
+        idempotencyKey: "qa3-high-arb-sell",
         side: "SELL",
         playerId: "p-haaland",
         quantity: 1,
@@ -658,6 +700,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
       priceVerifier,
       nowMs,
       body: {
+        idempotencyKey: "qa3-cb-bypass",
         side: "BUY",
         playerId: "p-haaland",
         quantity: 1,
@@ -677,6 +720,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
       priceVerifier,
       nowMs,
       body: {
+        idempotencyKey: "qa3-huge-nowms",
         side: "BUY",
         playerId: "p-haaland",
         quantity: 1,
@@ -701,6 +745,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
       priceVerifier,
       nowMs,
       body: {
+        idempotencyKey: "qa3-valid-pitch",
         side: "BUY",
         playerId: syntheticStarter.id,
         playerName: syntheticStarter.name,
@@ -730,6 +775,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
       priceVerifier,
       nowMs,
       body: {
+        idempotencyKey: "qa3-tampered-pitch",
         side: "BUY",
         playerId: syntheticStarter.id,
         quantity: 1,
@@ -781,6 +827,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
       priceVerifier,
       nowMs,
       body: {
+        idempotencyKey: "qa3-valid-son-amatch",
         side: "BUY",
         playerId: "p-son",
         quantity: 1,
@@ -824,6 +871,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
       priceVerifier,
       nowMs,
       body: {
+        idempotencyKey: "qa3-old-date-saliba",
         side: "BUY",
         playerId: "af-p-8801",
         playerName: "William Saliba",
@@ -843,6 +891,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
       priceVerifier,
       nowMs,
       body: {
+        idempotencyKey: "qa3-unknown-player",
         side: "BUY",
         playerId: "p-fake-money-printer",
         quantity: 1,
@@ -974,6 +1023,7 @@ test("4. ApiFootballProvider stamps persistent detectedAt on live GOAL events, s
       priceVerifier,
       nowMs: fakeNow + 10_000,
       body: {
+        idempotencyKey: "qa4-blocked-10s",
         side: "BUY",
         playerId: "af-p-1460",
         playerName: "Bukayo Saka",
@@ -997,6 +1047,38 @@ test("4. ApiFootballProvider stamps persistent detectedAt on live GOAL events, s
     assert.equal(blockedAt10s.status, 422);
     assert.equal(blockedAt10s.body.code, "ORDER_GATE_REJECTED");
 
+    // Critical 1: Client sending future lastMajorEventAt (> nowMs) MUST NOT bypass server 30s circuit breaker!
+    const futureTsBypass = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs: fakeNow + 10_000,
+      body: {
+        idempotencyKey: "qa4-future-ts-bypass",
+        side: "BUY",
+        playerId: "af-p-1460",
+        playerName: "Bukayo Saka",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: sakaBase,
+        currentPrice: expectedSakaPrice,
+        lastMajorEventAt: fakeNow + 120_000,
+        matchContext: {
+          matchId: "af-991234",
+          competition: "프리미어리그",
+          homeTeam: "ARS",
+          awayTeam: "CHE",
+          homeScore: 1,
+          awayScore: 0,
+          status: "LIVE",
+          kickoffTime: "21:00",
+          minute: 71,
+        },
+      },
+    });
+    assert.equal(futureTsBypass.status, 422);
+    assert.equal(futureTsBypass.body.code, "ORDER_GATE_REJECTED");
+
     // 45s later: TTL expired & provider re-fetches same GOAL -> first-seen detectedAt (T0) MUST be preserved!
     const firstSeenTs = fakeNow;
     fakeNow += 45_000;
@@ -1011,6 +1093,7 @@ test("4. ApiFootballProvider stamps persistent detectedAt on live GOAL events, s
       priceVerifier,
       nowMs: fakeNow,
       body: {
+        idempotencyKey: "qa4-allowed-45s",
         side: "BUY",
         playerId: "af-p-1460",
         playerName: "Bukayo Saka",
@@ -1033,6 +1116,429 @@ test("4. ApiFootballProvider stamps persistent detectedAt on live GOAL events, s
     });
     assert.equal(allowedAt45s.status, 200);
     assert.equal(allowedAt45s.body.executedPrice, expectedSakaPrice);
+  } finally {
+    cleanup();
+  }
+});
+
+test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, pre-blocks FT/30s/±15% before tx, and preserves ledger on 422", async () => {
+  cleanup();
+  try {
+    const ledgerRepo = new FileLedgerRepository({
+      ledgerFilePath: TEST_LEDGER_PATH,
+    });
+    const fixtureCache = new MemoryFixtureCacheRepository();
+    const nowMs = 1_770_300_000_000;
+
+    const psgBarFtMatch = makeMatch({
+      id: "m-psg-bar",
+      status: "FT",
+      rawStatus: "FINISHED",
+      minute: 90,
+      homeTeam: { id: "psg", name: "PSG", shortName: "PSG", color: "#004170", score: 2 },
+      awayTeam: { id: "bar", name: "Barcelona", shortName: "BAR", color: "#A50044", score: 1 },
+    });
+
+    const cappedLiveMatch = makeMatch({
+      id: "m-cap-test",
+      status: "LIVE",
+      minute: 75,
+      homeTeam: { id: "mci", name: "Man City", shortName: "MCI", color: "#6CABDD", score: 3 },
+      awayTeam: { id: "liv", name: "Liverpool", shortName: "LIV", color: "#C8102E", score: 0 },
+      events: [
+        { id: "ev-cap-1", minute: 20, type: "GOAL", playerId: "p-cap-star", playerName: "Cap Star", source: "REAL" },
+        { id: "ev-cap-2", minute: 40, type: "GOAL", playerId: "p-cap-star", playerName: "Cap Star", source: "REAL" },
+        { id: "ev-cap-3", minute: 60, type: "GOAL", playerId: "p-cap-star", playerName: "Cap Star", source: "REAL" },
+        { id: "ev-cap-4", minute: 74, type: "GOAL", playerId: "p-cap-star", playerName: "Cap Star", source: "REAL" },
+        { id: "ev-floor-1", minute: 30, type: "RED_CARD", playerId: "p-floor-star", playerName: "Floor Star", source: "REAL" },
+        { id: "ev-floor-2", minute: 50, type: "RED_CARD", playerId: "p-floor-star", playerName: "Floor Star", source: "REAL" },
+        { id: "ev-floor-3", minute: 74, type: "RED_CARD", playerId: "p-floor-star", playerName: "Floor Star", source: "REAL" },
+      ],
+    });
+
+    const liveAfSakaMatch = makeMatch({
+      id: "af-777001",
+      status: "LIVE",
+      minute: 65,
+      homeTeam: {
+        id: "ars",
+        name: "Arsenal",
+        shortName: "ARS",
+        color: "#EF0107",
+        score: 2,
+        lineup: [{ id: 1460, name: "Bukayo Saka", position: "RW", shirtNumber: 7 }],
+      },
+      awayTeam: { id: "che", name: "Chelsea", shortName: "CHE", color: "#034694", score: 0 },
+      events: [
+        {
+          id: "ev-saka-g",
+          minute: 60,
+          type: "GOAL",
+          playerId: "1460",
+          playerName: "Bukayo Saka",
+          source: "REAL",
+          detectedAt: nowMs - 120_000,
+        },
+      ],
+    });
+    await fixtureCache.setFixtureDetail({
+      fixtureId: 777001,
+      match: liveAfSakaMatch,
+      status: "LIVE",
+      fetchedAtMs: nowMs,
+      ttlMs: 300_000,
+    });
+
+    const staticPlayers: Player[] = [
+      makeStaticPlayer({
+        id: "p-lee",
+        name: "이강인",
+        englishName: "Kang-In Lee",
+        matchId: "m-psg-bar",
+        teamId: "psg",
+        teamName: "PSG",
+        teamShort: "PSG",
+        basePrice: 12_000,
+        currentPrice: 12_000,
+      }),
+      makeStaticPlayer({
+        id: "p-cap-star",
+        name: "상한가스타",
+        englishName: "Cap Star",
+        matchId: "m-cap-test",
+        teamId: "mci",
+        teamName: "Man City",
+        teamShort: "MCI",
+        basePrice: 10_000,
+        currentPrice: 11_500,
+      }),
+      makeStaticPlayer({
+        id: "p-floor-star",
+        name: "하한가스타",
+        englishName: "Floor Star",
+        matchId: "m-cap-test",
+        teamId: "liv",
+        teamName: "Liverpool",
+        teamShort: "LIV",
+        basePrice: 10_000,
+        currentPrice: 8_500,
+      }),
+      makeStaticPlayer({
+        id: "p-normal-star",
+        name: "일반스타",
+        englishName: "Normal Star",
+        matchId: "m-cap-test",
+        teamId: "mci",
+        teamName: "Man City",
+        teamShort: "MCI",
+        basePrice: 10_000,
+        currentPrice: 10_000,
+      }),
+    ];
+
+    const priceVerifier = createOrderPriceVerifier({
+      fixtureCache,
+      staticPlayers,
+      staticMatches: [psgBarFtMatch, cappedLiveMatch],
+      resolveKstTodayStr: () => "2026-12-12",
+    });
+
+    // Spy wrapper around ledgerRepo to confirm pre-tx gate blocks FT/30s/±15% BEFORE executeOrder
+    let executeOrderCalls = 0;
+    const spyRepo = {
+      kind: ledgerRepo.kind,
+      ensureUser: ledgerRepo.ensureUser.bind(ledgerRepo),
+      getPortfolio: ledgerRepo.getPortfolio.bind(ledgerRepo),
+      findOrderByIdempotencyKey: ledgerRepo.findOrderByIdempotencyKey.bind(ledgerRepo),
+      executeOrder: async (input: Parameters<typeof ledgerRepo.executeOrder>[0]) => {
+        executeOrderCalls += 1;
+        return ledgerRepo.executeOrder(input);
+      },
+      adjustCash: ledgerRepo.adjustCash.bind(ledgerRepo),
+      resetUser: ledgerRepo.resetUser.bind(ledgerRepo),
+    };
+
+    // (1) Invalid side, quantity <= 0, missing idempotencyKey -> 400 INVALID_INPUT with fieldErrors
+    const badSide = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: spyRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa5-bad-side",
+        side: "SHORT",
+        playerId: "p-normal-star",
+        quantity: 1,
+        basePrice: 10_000,
+        currentPrice: 10_000,
+      },
+    });
+    assert.equal(badSide.status, 400);
+    assert.equal(badSide.body.code, "INVALID_INPUT");
+
+    const missingIdem = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: spyRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        side: "BUY",
+        playerId: "p-normal-star",
+        quantity: 1,
+        basePrice: 10_000,
+        currentPrice: 10_000,
+      },
+    });
+    assert.equal(missingIdem.status, 400);
+    assert.ok(
+      (missingIdem.body.fieldErrors as Record<string, string>)?.idempotencyKey
+    );
+
+    // Offline fallback missing userId returns standard fieldErrors
+    const offlineMissingUser = await handleOrdersPost({
+      auth: { authConfigured: false, sessionUser: null },
+      repo: spyRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        side: "HOLD",
+        playerId: "p-normal-star",
+        quantity: 1,
+        basePrice: 10_000,
+        currentPrice: 10_000,
+      },
+    });
+    assert.equal(offlineMissingUser.status, 400);
+    assert.ok(
+      (offlineMissingUser.body.fieldErrors as Record<string, string>)?.userId
+    );
+    assert.ok(
+      (offlineMissingUser.body.fieldErrors as Record<string, string>)?.idempotencyKey
+    );
+
+    // (2) Critical 2: playerName spoofing CANNOT bypass FT lock or fabricate phantom player
+    const sakaBase = computeAutoBasePrice("RW", "pl-2021", undefined, "af-p-1460-Bukayo Saka");
+    const ftNameSpoof = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: spyRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa5-ft-name-spoof",
+        side: "BUY",
+        playerId: "p-lee",
+        playerName: "Bukayo Saka",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: sakaBase,
+        currentPrice: sakaBase,
+        matchContext: {
+          matchId: "af-777001",
+          competition: "프리미어리그",
+          homeTeam: "ARS",
+          awayTeam: "CHE",
+          homeScore: 2,
+          awayScore: 0,
+          status: "LIVE",
+          kickoffTime: "21:00",
+          minute: 65,
+        },
+      },
+    });
+    assert.equal(ftNameSpoof.status, 422);
+    assert.equal(ftNameSpoof.body.code, "ORDER_GATE_REJECTED");
+
+    const ghostPlayerSpoof = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: spyRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa5-ghost-name-spoof",
+        side: "BUY",
+        playerId: "totally-fake-id-999",
+        playerName: "Bukayo Saka",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: sakaBase,
+        currentPrice: sakaBase,
+        matchContext: {
+          matchId: "af-777001",
+          competition: "프리미어리그",
+          homeTeam: "ARS",
+          awayTeam: "CHE",
+          homeScore: 2,
+          awayScore: 0,
+          status: "LIVE",
+          kickoffTime: "21:00",
+          minute: 65,
+        },
+      },
+    });
+    assert.equal(ghostPlayerSpoof.status, 422);
+    assert.equal(ghostPlayerSpoof.body.code, "PLAYER_NOT_FOUND");
+
+    // (3) Major 1: ±15% upper/lower limits & 30s circuit breaker blocked BEFORE repo.executeOrder!
+    const upperCapBuy = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: spyRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa5-upper-cap",
+        side: "BUY",
+        playerId: "p-cap-star",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: 10_000,
+        currentPrice: 11_500,
+      },
+    });
+    assert.equal(upperCapBuy.status, 422);
+    assert.equal(upperCapBuy.body.code, "ORDER_GATE_REJECTED");
+
+    const lowerFloorSell = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: spyRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa5-lower-floor",
+        side: "SELL",
+        playerId: "p-floor-star",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: 10_000,
+        currentPrice: 8_500,
+      },
+    });
+    assert.equal(lowerFloorSell.status, 422);
+    assert.equal(lowerFloorSell.body.code, "ORDER_GATE_REJECTED");
+    assert.equal(
+      executeOrderCalls,
+      0,
+      "FT, spoof, and ±15% rejections must short-circuit BEFORE repo.executeOrder / FOR UPDATE"
+    );
+
+    // (4) Critical 3: Same idempotencyKey executes once and replays cleanly; mismatched payload -> 409 CONFLICT
+    const normalQuote = derivePlayerMarketData({
+      playerId: "p-normal-star",
+      openPrice: 10_000,
+      basePrice: 10_000,
+      events: [],
+      currentMinute: 75,
+      matchStatus: "LIVE",
+    }).currentPrice;
+
+    const firstExec = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: spyRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "idem-same-key-001",
+        side: "BUY",
+        playerId: "p-normal-star",
+        quantity: 2,
+        matchStatus: "LIVE",
+        basePrice: 10_000,
+        currentPrice: normalQuote,
+      },
+    });
+    assert.equal(firstExec.status, 200);
+    assert.equal(executeOrderCalls, 1);
+    const firstEntryId = (firstExec.body.entry as { id: string }).id;
+    const cashAfterFirst = (
+      await ledgerRepo.getPortfolio(TEST_USER.id, { autoCreate: false })
+    )?.cashBalance;
+    assert.equal(cashAfterFirst, 100_000 - normalQuote * 2);
+
+    const replayExec = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: spyRepo,
+      priceVerifier,
+      nowMs: nowMs + 1_000,
+      body: {
+        idempotencyKey: "idem-same-key-001",
+        side: "BUY",
+        playerId: "p-normal-star",
+        quantity: 2,
+        matchStatus: "LIVE",
+        basePrice: 10_000,
+        currentPrice: normalQuote,
+      },
+    });
+    assert.equal(replayExec.status, 200);
+    assert.equal(replayExec.body.idempotentReplay, true);
+    assert.equal((replayExec.body.entry as { id: string }).id, firstEntryId);
+    assert.equal(executeOrderCalls, 1, "idempotent replay must not re-enter executeOrder");
+    const portfolioAfterReplay = await ledgerRepo.getPortfolio(TEST_USER.id, {
+      autoCreate: false,
+    });
+    assert.equal(portfolioAfterReplay?.cashBalance, cashAfterFirst);
+    assert.equal(portfolioAfterReplay?.entries.length, 1);
+
+    const mismatchIdem = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: spyRepo,
+      priceVerifier,
+      nowMs: nowMs + 2_000,
+      body: {
+        idempotencyKey: "idem-same-key-001",
+        side: "BUY",
+        playerId: "p-normal-star",
+        quantity: 3, // different quantity on same key!
+        matchStatus: "LIVE",
+        basePrice: 10_000,
+        currentPrice: normalQuote,
+      },
+    });
+    assert.equal(mismatchIdem.status, 409);
+    assert.equal(mismatchIdem.body.code, "CONFLICT");
+
+    // (5) Checklist ③: INSUFFICIENT_FUNDS & INSUFFICIENT_HOLDINGS via handleOrdersPost -> 422 & immutable balance/ledger
+    const insufficientFunds = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: spyRepo,
+      priceVerifier,
+      nowMs: nowMs + 3_000,
+      body: {
+        idempotencyKey: "qa5-insuff-funds",
+        side: "BUY",
+        playerId: "p-normal-star",
+        quantity: 50,
+        matchStatus: "LIVE",
+        basePrice: 10_000,
+        currentPrice: normalQuote,
+      },
+    });
+    assert.equal(insufficientFunds.status, 422);
+    assert.equal(insufficientFunds.body.code, "INSUFFICIENT_FUNDS");
+
+    const insufficientHoldings = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: spyRepo,
+      priceVerifier,
+      nowMs: nowMs + 4_000,
+      body: {
+        idempotencyKey: "qa5-insuff-holdings",
+        side: "SELL",
+        playerId: "p-normal-star",
+        quantity: 10,
+        matchStatus: "LIVE",
+        basePrice: 10_000,
+        currentPrice: normalQuote,
+      },
+    });
+    assert.equal(insufficientHoldings.status, 422);
+    assert.equal(insufficientHoldings.body.code, "INSUFFICIENT_HOLDINGS");
+
+    const finalPortfolio = await ledgerRepo.getPortfolio(TEST_USER.id, {
+      autoCreate: false,
+    });
+    assert.equal(finalPortfolio?.cashBalance, cashAfterFirst);
+    assert.equal(finalPortfolio?.holdings["p-normal-star"]?.quantity, 2);
+    assert.equal(finalPortfolio?.entries.length, 1);
   } finally {
     cleanup();
   }

@@ -32,6 +32,7 @@ export interface LedgerTradeEntry {
   quantity: number;
   unitPrice: number;
   totalAmount: number;
+  idempotencyKey?: string;
   createdAt: string;
   playerName?: string;
   teamShort?: string;
@@ -57,6 +58,7 @@ export interface ExecuteOrderInput {
   userId: string;
   nickname?: string;
   email?: string;
+  idempotencyKey?: string;
   side: TradeType;
   playerId: string;
   playerName?: string;
@@ -70,6 +72,15 @@ export interface ExecuteOrderInput {
   nowMs?: number;
 }
 
+export interface FindIdempotentOrderInput {
+  userId: string;
+  idempotencyKey: string;
+  playerId: string;
+  side: TradeType;
+  quantity: number;
+  playerName?: string;
+}
+
 export type OrderErrorCode =
   | "INVALID_INPUT"
   | "ORDER_GATE_REJECTED"
@@ -79,6 +90,7 @@ export type OrderErrorCode =
 
 export interface ExecuteOrderResult {
   success: boolean;
+  idempotentReplay?: boolean;
   code?: OrderErrorCode;
   message: string;
   executedPrice?: number;
@@ -100,6 +112,9 @@ export interface LedgerRepository {
       limit?: number;
     }
   ): Promise<PortfolioSnapshot | null>;
+  findOrderByIdempotencyKey?(
+    input: FindIdempotentOrderInput
+  ): Promise<ExecuteOrderResult | null>;
   executeOrder(input: ExecuteOrderInput): Promise<ExecuteOrderResult>;
   adjustCash(input: {
     userId: string;
@@ -259,7 +274,49 @@ function mapDbLedgerEntryRow(
     quantity: row.quantity,
     unitPrice: Number(row.unitPrice),
     totalAmount: Number(row.totalAmount),
+    ...(row.idempotencyKey ? { idempotencyKey: row.idempotencyKey } : {}),
     createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function buildIdempotentReplayResult(params: {
+  existing: LedgerTradeEntry;
+  requestedPlayerId: string;
+  requestedSide: TradeType;
+  requestedQuantity: number;
+  fallbackPlayerLabel: string;
+  portfolio: PortfolioSnapshot;
+}): ExecuteOrderResult {
+  const { existing } = params;
+  if (
+    existing.playerId !== params.requestedPlayerId ||
+    existing.side !== params.requestedSide ||
+    existing.quantity !== params.requestedQuantity
+  ) {
+    return {
+      success: false,
+      code: "CONFLICT",
+      message:
+        "동일한 idempotencyKey로 서로 다른 주문 요청을 보낼 수 없습니다.",
+    };
+  }
+
+  return {
+    success: true,
+    idempotentReplay: true,
+    message: formatSuccessMessage(
+      existing.side,
+      existing.playerName ?? params.fallbackPlayerLabel,
+      existing.quantity,
+      existing.totalAmount
+    ),
+    executedPrice: existing.unitPrice,
+    totalAmount: existing.totalAmount,
+    ...(existing.realizedPnL !== undefined
+      ? { realizedPnL: existing.realizedPnL }
+      : {}),
+    entry: structuredClone(existing),
+    portfolio: params.portfolio,
   };
 }
 
@@ -368,6 +425,43 @@ export class PostgresLedgerRepository implements LedgerRepository {
     };
   }
 
+  async findOrderByIdempotencyKey(
+    input: FindIdempotentOrderInput
+  ): Promise<ExecuteOrderResult | null> {
+    const cleanKey = input.idempotencyKey.trim();
+    if (!cleanKey) return null;
+    const normalizedUserId = normalizeLedgerUserId(input.userId);
+
+    const existingRows = await this.db
+      .select()
+      .from(ledgerEntries)
+      .where(
+        and(
+          eq(ledgerEntries.userId, normalizedUserId),
+          eq(ledgerEntries.idempotencyKey, cleanKey)
+        )
+      )
+      .limit(1);
+
+    const existingRow = existingRows[0];
+    if (!existingRow) return null;
+
+    const portfolio = await this.getPortfolio(normalizedUserId, {
+      autoCreate: false,
+      limit: DEFAULT_ENTRIES_LIMIT,
+    });
+    if (!portfolio) return null;
+
+    return buildIdempotentReplayResult({
+      existing: mapDbLedgerEntryRow(existingRow),
+      requestedPlayerId: input.playerId.trim(),
+      requestedSide: input.side,
+      requestedQuantity: input.quantity,
+      fallbackPlayerLabel: input.playerName?.trim() || input.playerId.trim(),
+      portfolio,
+    });
+  }
+
   async executeOrder(input: ExecuteOrderInput): Promise<ExecuteOrderResult> {
     const inputErr = validateRawOrderInput(input);
     if (inputErr) {
@@ -380,6 +474,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
 
     const normalizedUserId = normalizeLedgerUserId(input.userId);
     const playerId = input.playerId.trim();
+    const cleanIdempotencyKey = input.idempotencyKey?.trim() || undefined;
     const nickname = input.nickname?.trim() || input.userId.trim();
     const email =
       input.email?.trim().toLowerCase() || defaultEmailForUser(normalizedUserId);
@@ -400,7 +495,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
           })
           .onConflictDoNothing({ target: users.id });
 
-        // 2. Lock user row (`FOR UPDATE`) to prevent concurrent negative cash balance
+        // 2. Lock user row (`FOR UPDATE`) to prevent concurrent negative cash balance & serialize duplicate idempotency keys
         const lockedUsers = await tx
           .select()
           .from(users)
@@ -412,6 +507,55 @@ export class PostgresLedgerRepository implements LedgerRepository {
             "CONFLICT",
             "계정 정보를 잠그는 중 오류가 발생했습니다."
           );
+        }
+
+        // 2b. Atomic idempotency check inside the locked transaction
+        if (cleanIdempotencyKey) {
+          const existingIdemRows = await tx
+            .select()
+            .from(ledgerEntries)
+            .where(
+              and(
+                eq(ledgerEntries.userId, normalizedUserId),
+                eq(ledgerEntries.idempotencyKey, cleanIdempotencyKey)
+              )
+            )
+            .limit(1);
+
+          if (existingIdemRows[0]) {
+            const [allHoldings, recentEntries] = await Promise.all([
+              tx
+                .select()
+                .from(holdings)
+                .where(eq(holdings.userId, normalizedUserId)),
+              tx
+                .select()
+                .from(ledgerEntries)
+                .where(eq(ledgerEntries.userId, normalizedUserId))
+                .orderBy(desc(ledgerEntries.createdAt))
+                .limit(DEFAULT_ENTRIES_LIMIT),
+            ]);
+            const replay = buildIdempotentReplayResult({
+              existing: mapDbLedgerEntryRow(existingIdemRows[0]),
+              requestedPlayerId: playerId,
+              requestedSide: input.side,
+              requestedQuantity: input.quantity,
+              fallbackPlayerLabel: playerLabel,
+              portfolio: {
+                user: mapDbUserRow(lockedUser),
+                cashBalance: Number(lockedUser.cashBalance),
+                holdings: mapDbHoldingRows(allHoldings),
+                entries: recentEntries.map(mapDbLedgerEntryRow),
+              },
+            });
+            if (!replay.success) {
+              throw new OrderRollbackError(
+                replay.code ?? "CONFLICT",
+                replay.message
+              );
+            }
+            return replay;
+          }
         }
 
         // 3. Lock target holding row (`FOR UPDATE`) to prevent concurrent overselling
@@ -593,6 +737,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
           quantity: input.quantity,
           unitPrice: executedPrice,
           totalAmount,
+          idempotencyKey: cleanIdempotencyKey ?? null,
           createdAt: nowDate,
         });
 
@@ -620,6 +765,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
           quantity: input.quantity,
           unitPrice: executedPrice,
           totalAmount,
+          ...(cleanIdempotencyKey ? { idempotencyKey: cleanIdempotencyKey } : {}),
           createdAt: nowDate.toISOString(),
           ...(input.playerName ? { playerName: input.playerName } : {}),
           ...(input.teamShort ? { teamShort: input.teamShort } : {}),
@@ -947,6 +1093,41 @@ export class FileLedgerRepository implements LedgerRepository {
     });
   }
 
+  async findOrderByIdempotencyKey(
+    input: FindIdempotentOrderInput
+  ): Promise<ExecuteOrderResult | null> {
+    const cleanKey = input.idempotencyKey.trim();
+    if (!cleanKey) return null;
+    const normalizedUserId = normalizeLedgerUserId(input.userId);
+
+    return this.withUserLock(normalizedUserId, () => {
+      const store = this.readStore();
+      const account = store.tradeAccounts[normalizedUserId];
+      if (!account) return null;
+
+      const existing = account.entries.find(
+        (e: LedgerTradeEntry) => e.idempotencyKey === cleanKey
+      );
+      if (!existing) return null;
+
+      return buildIdempotentReplayResult({
+        existing,
+        requestedPlayerId: input.playerId.trim(),
+        requestedSide: input.side,
+        requestedQuantity: input.quantity,
+        fallbackPlayerLabel: input.playerName?.trim() || input.playerId.trim(),
+        portfolio: {
+          user: structuredClone(account.user),
+          cashBalance: account.user.cashBalance,
+          holdings: structuredClone(account.holdings),
+          entries: structuredClone(
+            account.entries.slice(0, DEFAULT_ENTRIES_LIMIT)
+          ),
+        },
+      });
+    });
+  }
+
   async executeOrder(input: ExecuteOrderInput): Promise<ExecuteOrderResult> {
     const inputErr = validateRawOrderInput(input);
     if (inputErr) {
@@ -959,6 +1140,7 @@ export class FileLedgerRepository implements LedgerRepository {
 
     const normalizedUserId = normalizeLedgerUserId(input.userId);
     const playerId = input.playerId.trim();
+    const cleanIdempotencyKey = input.idempotencyKey?.trim() || undefined;
     const nowMs = input.nowMs ?? Date.now();
     const playerLabel = input.playerName?.trim() || playerId;
 
@@ -969,6 +1151,30 @@ export class FileLedgerRepository implements LedgerRepository {
         nickname: input.nickname,
         email: input.email,
       });
+
+      // Atomic idempotency check inside the per-user lock
+      if (cleanIdempotencyKey) {
+        const existingEntry = account.entries.find(
+          (e) => e.idempotencyKey === cleanIdempotencyKey
+        );
+        if (existingEntry) {
+          return buildIdempotentReplayResult({
+            existing: existingEntry,
+            requestedPlayerId: playerId,
+            requestedSide: input.side,
+            requestedQuantity: input.quantity,
+            fallbackPlayerLabel: playerLabel,
+            portfolio: {
+              user: structuredClone(account.user),
+              cashBalance: account.user.cashBalance,
+              holdings: structuredClone(account.holdings),
+              entries: structuredClone(
+                account.entries.slice(0, DEFAULT_ENTRIES_LIMIT)
+              ),
+            },
+          });
+        }
+      }
 
       const currentCash = account.user.cashBalance;
       const existingHolding = account.holdings[playerId];
@@ -1068,6 +1274,7 @@ export class FileLedgerRepository implements LedgerRepository {
         quantity: input.quantity,
         unitPrice: executedPrice,
         totalAmount,
+        ...(cleanIdempotencyKey ? { idempotencyKey: cleanIdempotencyKey } : {}),
         createdAt: new Date(nowMs).toISOString(),
         ...(input.playerName ? { playerName: input.playerName } : {}),
         ...(input.teamShort ? { teamShort: input.teamShort } : {}),

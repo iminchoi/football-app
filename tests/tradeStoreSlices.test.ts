@@ -435,8 +435,14 @@ describe("P2 TradeStore domain slices", () => {
       value: { localStorage: { removeItem: () => {} } },
       configurable: true,
     });
-    globalThis.fetch = (async () =>
-      ({
+    const capturedOrderPayloads: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (typeof init?.body === "string") {
+        capturedOrderPayloads.push(
+          JSON.parse(init.body) as Record<string, unknown>
+        );
+      }
+      return {
         ok: false,
         status: 409,
         json: async () => ({
@@ -445,12 +451,16 @@ describe("P2 TradeStore domain slices", () => {
           message: "시세가 변동되었습니다.",
           executedPrice: 10_420,
         }),
-      }) as Response) as typeof fetch;
+      } as Response;
+    }) as typeof fetch;
 
     try {
       const mismatchRes = await store.getState().submitOrder("BUY", "p-son", 1);
       assert.equal(mismatchRes.success, false);
       assert.equal(mismatchRes.executedPrice, 10_420);
+      assert.equal(capturedOrderPayloads.length, 1);
+      assert.equal(typeof capturedOrderPayloads[0]?.idempotencyKey, "string");
+      assert.ok((capturedOrderPayloads[0]?.idempotencyKey as string).length >= 8);
       assert.equal(
         store.getState().players.find((p) => p.id === "p-son")?.currentPrice,
         10_420

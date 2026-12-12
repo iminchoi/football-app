@@ -185,6 +185,7 @@ test("2. Portfolio & Orders APIs enforce authenticated session user, initialize 
       repo: ledgerRepo,
       body: {
         userId: USER_A.id,
+        idempotencyKey: "auth-unauth-1",
         side: "BUY",
         playerId: "p-fw-1",
         quantity: 1,
@@ -219,6 +220,7 @@ test("2. Portfolio & Orders APIs enforce authenticated session user, initialize 
       repo: ledgerRepo,
       body: {
         userId: USER_B.id,
+        idempotencyKey: "auth-spoof-1",
         side: "BUY",
         playerId: "p-fw-1",
         quantity: 2,
@@ -240,6 +242,7 @@ test("2. Portfolio & Orders APIs enforce authenticated session user, initialize 
       repo: ledgerRepo,
       nowMs: 1_770_000_001_000,
       body: {
+        idempotencyKey: "auth-buy-a-1",
         side: "BUY",
         playerId: "p-fw-1",
         playerName: "Bukayo Saka",
@@ -318,6 +321,7 @@ test("3. Squad Feed & Comment APIs block unauthenticated writes, prevent author 
         repo: ledgerRepo,
         nowMs: 1_770_000_100_000 + i * 100,
         body: {
+          idempotencyKey: `auth-roster-${i}`,
           side: "BUY",
           playerId: p.playerId,
           playerName: p.playerName,
@@ -491,6 +495,7 @@ test("4. Unconfigured Supabase Auth safely preserves local/offline fallback comp
         nowMs: 1_770_000_300_000 + i * 100,
         body: {
           userId: "demo-alice",
+          idempotencyKey: `fallback-roster-${i}`,
           side: "BUY",
           playerId: p.playerId,
           playerName: p.playerName,

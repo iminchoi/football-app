@@ -104,11 +104,16 @@ export const ledgerEntries = pgTable(
     quantity: integer("quantity").notNull(),
     unitPrice: bigint("unit_price", { mode: "number" }).notNull(),
     totalAmount: bigint("total_amount", { mode: "number" }).notNull(),
+    idempotencyKey: text("idempotency_key"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
   },
   (table) => [
+    uniqueIndex("ledger_entries_user_idempotency_uidx").on(
+      table.userId,
+      table.idempotencyKey
+    ),
     index("ledger_entries_user_created_idx").on(table.userId, table.createdAt),
     index("ledger_entries_player_idx").on(table.playerId),
   ]
