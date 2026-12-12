@@ -26,6 +26,7 @@ import {
   toLocalDateStr,
 } from "../../lib/matchSync.ts";
 import { canonicalizeIncomingPlayerNames } from "../../lib/playerDisplayName.ts";
+import { resolveClubPrimaryColor } from "../../lib/teamColors.ts";
 import {
   clampMatchEventMinute,
   clampToPriceLimit,
@@ -212,17 +213,24 @@ export function computeMatchPlayerSync(
 
           if (!isAMatch) {
             const nextClubName = item.team?.trim() || team.name;
+            const canonicalClubColor = resolveClubPrimaryColor({
+              id: team.id || existing.teamId,
+              name: nextClubName,
+              shortName: team.shortName || existing.teamShort,
+              fallbackColor: team.color || existing.teamColor,
+            });
             if (
               nextClubName &&
-              existing.teamName !== nextClubName &&
-              !isNationalTeamInfo(team)
+              !isNationalTeamInfo(team) &&
+              (existing.teamName !== nextClubName ||
+                existing.teamColor !== canonicalClubColor)
             ) {
               updated = {
                 ...updated,
                 teamId: team.id || existing.teamId,
                 teamName: nextClubName,
                 teamShort: team.shortName || existing.teamShort,
-                teamColor: team.color || existing.teamColor,
+                teamColor: canonicalClubColor,
               };
             }
           } else if (
@@ -443,7 +451,12 @@ export function computeMatchPlayerSync(
           teamId: team.id,
           teamName: clubName,
           teamShort: team.shortName,
-          teamColor: team.color,
+          teamColor: resolveClubPrimaryColor({
+            id: team.id,
+            name: clubName,
+            shortName: team.shortName,
+            fallbackColor: team.color,
+          }),
           position,
           backNumber: item.shirtNumber ?? (idx % 25) + 1,
           tier: tierCfg.tier,

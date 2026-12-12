@@ -7,6 +7,7 @@ import {
   type Player,
   type TeamInfo,
 } from "../types/index.ts";
+import { resolveMatchTeamColors } from "./teamColors.ts";
 
 export const PINNED_TODAY_FIXTURE_IDS = ["m-new-ars"] as const;
 
@@ -832,6 +833,11 @@ function buildMatchSnapshotFromContext(
     };
   }
 
+  const resolvedColors = resolveMatchTeamColors(
+    { id: ctx.homeTeam.toLowerCase(), name: ctx.homeTeam, shortName: ctx.homeTeam },
+    { id: ctx.awayTeam.toLowerCase(), name: ctx.awayTeam, shortName: ctx.awayTeam }
+  );
+
   return {
     id: ctx.matchId,
     leagueId: "other",
@@ -845,14 +851,14 @@ function buildMatchSnapshotFromContext(
       id: ctx.homeTeam.toLowerCase(),
       name: ctx.homeTeam,
       shortName: ctx.homeTeam,
-      color: "#111827",
+      color: resolvedColors.homeColor,
       score: ctx.homeScore,
     },
     awayTeam: {
       id: ctx.awayTeam.toLowerCase(),
       name: ctx.awayTeam,
       shortName: ctx.awayTeam,
-      color: "#111827",
+      color: resolvedColors.awayColor,
       score: ctx.awayScore,
     },
   };

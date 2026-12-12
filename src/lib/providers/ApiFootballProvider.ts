@@ -26,6 +26,7 @@ import type {
   ScoreDerivedTeamEvent,
   ScoreSnapshot,
 } from "./types.ts";
+import { resolveMatchTeamColors } from "../teamColors.ts";
 
 export const API_FOOTBALL_BASE_URL = "https://v3.football.api-sports.io";
 export const API_FOOTBALL_TIMEOUT_MS = 8000;
@@ -241,29 +242,6 @@ const MAJOR_LEAGUE_ID_MAP: Record<
   94: { leagueId: "ppl", name: "프리메이라리가", country: "포르투갈", order: 8 },
   40: { leagueId: "elc", name: "챔피언십", country: "잉글랜드", order: 9 },
 };
-
-const TEAM_COLORS = [
-  "#132257",
-  "#EF0107",
-  "#6CABDD",
-  "#C8102E",
-  "#034694",
-  "#DA291C",
-  "#004170",
-  "#A50044",
-  "#DC052D",
-  "#010E80",
-];
-
-function colorForTeamId(id?: number | string): string {
-  const num =
-    typeof id === "number"
-      ? id
-      : String(id || "team")
-          .split("")
-          .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-  return TEAM_COLORS[Math.abs(num) % TEAM_COLORS.length];
-}
 
 function toShortTla(name?: string): string {
   const clean = String(name || "CLB").trim();
@@ -955,6 +933,11 @@ export function normalizeApiFootballFixture(
       ? "종료"
       : formatKstKickoff(item.fixture?.date);
 
+  const resolvedTeamColors = resolveMatchTeamColors(
+    { id: homeTeamIdNum ?? homeTla, name: homeTeamName, shortName: homeTla },
+    { id: awayTeamIdNum ?? awayTla, name: awayTeamName, shortName: awayTla }
+  );
+
   return {
     id: matchId,
     utcDate: item.fixture?.date,
@@ -979,7 +962,7 @@ export function normalizeApiFootballFixture(
       id: homeTla.toLowerCase(),
       name: homeTeamName,
       shortName: homeTla,
-      color: colorForTeamId(homeTeamIdNum ?? homeTla),
+      color: resolvedTeamColors.homeColor,
       crest: item.teams?.home?.logo || undefined,
       score: homeScore,
       formation: rawHomeLineup?.formation || "4-3-3",
@@ -991,7 +974,7 @@ export function normalizeApiFootballFixture(
       id: awayTla.toLowerCase(),
       name: awayTeamName,
       shortName: awayTla,
-      color: colorForTeamId(awayTeamIdNum ?? awayTla),
+      color: resolvedTeamColors.awayColor,
       crest: item.teams?.away?.logo || undefined,
       score: awayScore,
       formation: rawAwayLineup?.formation || "4-2-3-1",

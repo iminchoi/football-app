@@ -3,6 +3,7 @@
 import React from "react";
 import { Player } from "@/types";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
+import { isLightTeamColor } from "@/lib/teamColors";
 
 export interface PlayerAvatarProps {
   player: Pick<
@@ -14,27 +15,6 @@ export interface PlayerAvatarProps {
   className?: string;
 }
 
-/**
- * Determine whether a hex color is bright enough to require dark ink for contrast.
- */
-function isLightHex(hex: string): boolean {
-  const clean = hex.replace("#", "").trim();
-  const full =
-    clean.length === 3
-      ? clean
-          .split("")
-          .map((c) => c + c)
-          .join("")
-      : clean;
-  if (full.length !== 6) return false;
-  const r = parseInt(full.slice(0, 2), 16);
-  const g = parseInt(full.slice(2, 4), 16);
-  const b = parseInt(full.slice(4, 6), 16);
-  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
-  // Perceived luminance (ITU-R BT.601)
-  return (r * 299 + g * 587 + b * 114) / 1000 > 186;
-}
-
 const PlayerAvatar = React.memo(function PlayerAvatar({
   player,
   size = 36,
@@ -42,7 +22,7 @@ const PlayerAvatar = React.memo(function PlayerAvatar({
   className = "",
 }: PlayerAvatarProps) {
   const kitColor = teamColorOverride || player.teamColor || "#00985F";
-  const lightKit = isLightHex(kitColor);
+  const lightKit = isLightTeamColor(kitColor);
   const inkColor = lightKit ? "#111827" : "#FFFFFF";
   const trimColor = lightKit ? "#1E293B" : "#FFFFFF";
   const strokeColor = lightKit ? "rgba(15,23,42,0.22)" : "rgba(15,23,42,0.1)";

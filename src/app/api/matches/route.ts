@@ -18,6 +18,7 @@ import {
   getActiveMatchDataProvider,
 } from "@/lib/providers";
 import { parseMatchesGetQuery } from "@/lib/validation/apiSchemas";
+import { resolveMatchTeamColors } from "@/lib/teamColors";
 
 const FOOTBALL_DATA_BASE_URL = "https://api.football-data.org/v4/matches";
 
@@ -104,27 +105,6 @@ const LEAGUE_KO_MAP: Record<string, { name: string; country: string; order: numb
   ELC: { name: "챔피언십", country: "잉글랜드", order: 9 },
   "2016": { name: "챔피언십", country: "잉글랜드", order: 9 },
 };
-
-const TEAM_COLORS = [
-  "#132257",
-  "#EF0107",
-  "#6CABDD",
-  "#C8102E",
-  "#034694",
-  "#DA291C",
-  "#004170",
-  "#A50044",
-  "#DC052D",
-  "#010E80",
-];
-
-function getColorForId(id: number | string): string {
-  const num =
-    typeof id === "number"
-      ? id
-      : id.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-  return TEAM_COLORS[num % TEAM_COLORS.length];
-}
 
 function mapApiStatus(rawStatus: string): MatchStatus {
   const upper = rawStatus.trim().toUpperCase();
@@ -524,11 +504,13 @@ function enrichMatchMetadata(match: Match, defaultInternational = false): Match 
       match.leagueName.includes("A매치"));
 
   const preserveFormation = match.providerMode === "DEEP_DATA";
+  const resolvedColors = resolveMatchTeamColors(match.homeTeam, match.awayTeam);
   return {
     ...match,
     isInternational,
     homeTeam: {
       ...match.homeTeam,
+      color: resolvedColors.homeColor,
       formation: normalizeFormationCode(
         match.homeTeam.formation,
         "4-3-3",
@@ -547,6 +529,7 @@ function enrichMatchMetadata(match: Match, defaultInternational = false): Match 
     },
     awayTeam: {
       ...match.awayTeam,
+      color: resolvedColors.awayColor,
       formation: normalizeFormationCode(
         match.awayTeam.formation,
         "4-2-3-1",
@@ -937,7 +920,10 @@ export async function GET(request: NextRequest) {
             id: homeTla.toLowerCase(),
             name: homeTeamName,
             shortName: homeTla,
-            color: getColorForId(m.homeTeam?.id || homeTla),
+            color: resolveMatchTeamColors(
+              { id: m.homeTeam?.id || homeTla, name: homeTeamName, shortName: homeTla },
+              { id: m.awayTeam?.id || awayTla, name: awayTeamName, shortName: awayTla }
+            ).homeColor,
             crest: m.homeTeam?.crest || undefined,
             score: homeScore ?? undefined,
             formation: normalizeFormationCode(m.homeTeam?.formation, "4-3-3"),
@@ -953,7 +939,10 @@ export async function GET(request: NextRequest) {
             id: awayTla.toLowerCase(),
             name: awayTeamName,
             shortName: awayTla,
-            color: getColorForId(m.awayTeam?.id || awayTla),
+            color: resolveMatchTeamColors(
+              { id: m.homeTeam?.id || homeTla, name: homeTeamName, shortName: homeTla },
+              { id: m.awayTeam?.id || awayTla, name: awayTeamName, shortName: awayTla }
+            ).awayColor,
             crest: m.awayTeam?.crest || undefined,
             score: awayScore ?? undefined,
             formation: normalizeFormationCode(m.awayTeam?.formation, "4-2-3-1"),

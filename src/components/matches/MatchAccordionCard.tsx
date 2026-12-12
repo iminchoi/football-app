@@ -37,6 +37,10 @@ import {
 } from "@/lib/matchSync";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import { buildTeamLineupForMatch } from "@/lib/lineupBuilder";
+import {
+  getTeamBadgeStyle,
+  resolveMatchTeamColors,
+} from "@/lib/teamColors";
 import { FormationPitchContent } from "./FormationPitchModal";
 import PlayerAvatar from "@/components/PlayerAvatar";
 
@@ -91,6 +95,18 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
   const matchCtx = useMemo(
     () => buildActiveMatchContext(syncedMatch),
     [syncedMatch]
+  );
+  const resolvedTeamColors = useMemo(
+    () => resolveMatchTeamColors(syncedMatch.homeTeam, syncedMatch.awayTeam),
+    [syncedMatch.homeTeam, syncedMatch.awayTeam]
+  );
+  const homeBadgeStyle = useMemo(
+    () => getTeamBadgeStyle(resolvedTeamColors.homeColor),
+    [resolvedTeamColors.homeColor]
+  );
+  const awayBadgeStyle = useMemo(
+    () => getTeamBadgeStyle(resolvedTeamColors.awayColor),
+    [resolvedTeamColors.awayColor]
   );
 
   const isUpcoming = clock.isUpcoming;
@@ -279,8 +295,8 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
               />
             ) : (
               <div
-                style={{ backgroundColor: syncedMatch.homeTeam.color }}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-black text-white shadow-sm"
+                style={homeBadgeStyle}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-[11px] font-black shadow-sm"
               >
                 {syncedMatch.homeTeam.shortName}
               </div>
@@ -312,8 +328,13 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
               />
             ) : (
               <div
-                style={{ backgroundColor: syncedMatch.awayTeam.color }}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-black text-white shadow-sm"
+                style={awayBadgeStyle}
+                title={
+                  resolvedTeamColors.awayUsedAlternate
+                    ? "홈팀 대표색과 겹쳐 원정 유니폼 색상을 적용했습니다"
+                    : undefined
+                }
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-[11px] font-black shadow-sm"
               >
                 {syncedMatch.awayTeam.shortName}
               </div>

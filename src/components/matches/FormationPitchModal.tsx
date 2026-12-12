@@ -63,6 +63,11 @@ import {
   getPositionKoreanLabel,
   getPriceHeatmapStyles,
 } from "@/lib/positionLabel";
+import {
+  getTeamBadgeStyle,
+  isLightTeamColor,
+  resolveMatchTeamColors,
+} from "@/lib/teamColors";
 import PlayerAvatar from "@/components/PlayerAvatar";
 import MatchTimelineChart from "@/components/market/MatchTimelineChart";
 import FullScreenCandleChartModal from "@/components/market/FullScreenCandleChartModal";
@@ -238,8 +243,8 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
         <div className="flex h-[18px] w-full flex-nowrap items-center justify-between gap-1 overflow-hidden">
           <div className="flex flex-nowrap items-center gap-0.5 sm:gap-1 min-w-0">
             <span
-              style={{ backgroundColor: teamColor }}
-              className="inline-flex h-[17px] min-w-[18px] sm:h-[18px] sm:min-w-[20px] shrink-0 items-center justify-center rounded-md px-1 font-mono text-[10px] sm:text-[11px] font-black text-white tabular-nums leading-none"
+              style={getTeamBadgeStyle(teamColor)}
+              className="inline-flex h-[17px] min-w-[18px] sm:h-[18px] sm:min-w-[20px] shrink-0 items-center justify-center rounded-md border border-transparent px-1 font-mono text-[10px] sm:text-[11px] font-black tabular-nums leading-none"
             >
               {player.backNumber}
             </span>
@@ -1110,8 +1115,8 @@ function FormationDockPanel({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
                           <span
-                            style={{ backgroundColor: teamColor }}
-                            className="inline-flex h-5 min-w-[22px] shrink-0 items-center justify-center rounded-md px-1 font-mono text-[11px] font-black text-white tabular-nums"
+                            style={getTeamBadgeStyle(teamColor)}
+                            className="inline-flex h-5 min-w-[22px] shrink-0 items-center justify-center rounded-md border border-transparent px-1 font-mono text-[11px] font-black tabular-nums"
                           >
                             {player.backNumber}
                           </span>
@@ -1279,6 +1284,15 @@ export function FormationPitchContent({
     };
   }, []);
   const showInlineDock = isDesktopSplit && (!isGlobalDockOpen || is2xlSplit);
+
+  const resolvedTeamColors = useMemo(
+    () => resolveMatchTeamColors(syncedMatch.homeTeam, syncedMatch.awayTeam),
+    [syncedMatch.homeTeam, syncedMatch.awayTeam]
+  );
+  const activeTeamColor =
+    selectedSide === "HOME"
+      ? resolvedTeamColors.homeColor
+      : resolvedTeamColors.awayColor;
 
   const activeTeam =
     selectedSide === "HOME" ? syncedMatch.homeTeam : syncedMatch.awayTeam;
@@ -1471,7 +1485,12 @@ export function FormationPitchContent({
             }`}
           >
             <span
-              style={{ backgroundColor: syncedMatch.homeTeam.color }}
+              style={{
+                backgroundColor: resolvedTeamColors.homeColor,
+                ...(isLightTeamColor(resolvedTeamColors.homeColor)
+                  ? { boxShadow: "inset 0 0 0 1px rgba(15,23,42,0.3)" }
+                  : {}),
+              }}
               className="h-2.5 w-2.5 shrink-0 rounded-full"
             />
             <span className="truncate">{syncedMatch.homeTeam.name}</span>
@@ -1490,7 +1509,17 @@ export function FormationPitchContent({
             }`}
           >
             <span
-              style={{ backgroundColor: syncedMatch.awayTeam.color }}
+              style={{
+                backgroundColor: resolvedTeamColors.awayColor,
+                ...(isLightTeamColor(resolvedTeamColors.awayColor)
+                  ? { boxShadow: "inset 0 0 0 1px rgba(15,23,42,0.3)" }
+                  : {}),
+              }}
+              title={
+                resolvedTeamColors.awayUsedAlternate
+                  ? "홈팀 대표색과 겹쳐 원정 유니폼 색상을 적용했습니다"
+                  : undefined
+              }
               className="h-2.5 w-2.5 shrink-0 rounded-full"
             />
             <span className="truncate">{syncedMatch.awayTeam.name}</span>
@@ -1620,7 +1649,7 @@ export function FormationPitchContent({
                         <PitchPlayerNode
                           key={`${player.id}-${player.position}`}
                           player={player}
-                          teamColor={activeTeam.color}
+                          teamColor={activeTeamColor}
                           holdingQty={holdings[player.id]?.quantity ?? 0}
                           status={
                             teamStatusById[player.id] ??
@@ -1685,7 +1714,7 @@ export function FormationPitchContent({
                       <BenchPlayerRow
                         key={`${sub.id}-${sub.position}`}
                         sub={sub}
-                        teamColor={activeTeam.color}
+                        teamColor={activeTeamColor}
                         holdingQty={holdings[sub.id]?.quantity ?? 0}
                         status={
                           teamStatusById[sub.id] ??
@@ -1723,7 +1752,7 @@ export function FormationPitchContent({
                         side: "HOME",
                         teamName: syncedMatch.homeTeam.name,
                         shortName: syncedMatch.homeTeam.shortName,
-                        color: syncedMatch.homeTeam.color,
+                        color: resolvedTeamColors.homeColor,
                         managerName: homeManager ?? "감독 정보 미제공",
                         isMissing: !homeManager,
                       },
@@ -1731,7 +1760,7 @@ export function FormationPitchContent({
                         side: "AWAY",
                         teamName: syncedMatch.awayTeam.name,
                         shortName: syncedMatch.awayTeam.shortName,
-                        color: syncedMatch.awayTeam.color,
+                        color: resolvedTeamColors.awayColor,
                         managerName: awayManager ?? "감독 정보 미제공",
                         isMissing: !awayManager,
                       },
@@ -1802,7 +1831,7 @@ export function FormationPitchContent({
             startingPlayers={startingPlayers}
             holdings={holdings}
             teamStatusById={teamStatusById}
-            teamColor={activeTeam.color}
+            teamColor={activeTeamColor}
             matchStatus={clock.status}
             isUpcoming={isUpcoming}
             isFinished={clock.isFinished}
