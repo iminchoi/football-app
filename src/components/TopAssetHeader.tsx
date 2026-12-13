@@ -31,7 +31,7 @@ import {
   matchesPlayerSearchQuery,
 } from "@/lib/playerDisplayName";
 import {
-  getPositionKoreanLabel,
+  getPositionCode,
   getPriceHeatmapStyles,
 } from "@/lib/positionLabel";
 import { AdminDebugMenu } from "@/components/AdminPanel";
@@ -381,7 +381,7 @@ export default function TopAssetHeader({
                             <p className="truncate text-[13px] font-extrabold text-[#0F172A]">
                               {formatPlayerDisplayName(p, "full")}{" "}
                               <span className="ml-1 rounded bg-[#EFF4F2] px-1.5 py-0.5 text-[11px] font-bold text-[#475569]">
-                                {getPositionKoreanLabel(p.position)}
+                                {getPositionCode(p.position)}
                               </span>
                             </p>
                             <p className="mt-0.5 truncate text-[12px] font-medium text-[#475569]">

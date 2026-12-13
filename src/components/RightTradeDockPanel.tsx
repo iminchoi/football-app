@@ -25,7 +25,7 @@ import {
 } from "@/lib/matchSync";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import {
-  getPositionKoreanFullLabel,
+  getPositionFullLabel,
   getPriceHeatmapStyles,
 } from "@/lib/positionLabel";
 import { WEIGHTS } from "@/lib/weights";
@@ -214,7 +214,7 @@ function RightTradeDockPanelInner({
                   {formatPlayerDisplayName(player, "full")}
                 </span>
                 <span className="rounded-md bg-[#FFFFFF] border border-[#D5DDE5] px-1.5 py-0.5 text-[11px] font-extrabold text-[#475569]">
-                  {getPositionKoreanFullLabel(player.position)}
+                  {getPositionFullLabel(player.position)}
                 </span>
                 <span className="rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-1.5 py-0.5 font-mono text-[11px] font-black text-[#007A4D]">
                   {tierCfg.tier}티어
@@ -225,7 +225,8 @@ function RightTradeDockPanelInner({
                 />
               </span>
               <span className="block truncate text-[12px] font-semibold text-[#475569] tabular-nums">
-                #{player.backNumber} · {player.teamName} · 평점 {player.stats.rating.toFixed(1)}
+                #{player.backNumber} · {player.teamName}
+                {!quote?.isPreMatch && ` · 평점 ${player.stats.rating.toFixed(1)}`}
               </span>
             </span>
           </button>

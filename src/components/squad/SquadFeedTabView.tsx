@@ -38,7 +38,7 @@ import {
   formatPlayerDisplayName,
   resolvePlayerDisplayName,
 } from "@/lib/playerDisplayName";
-import { getPositionKoreanLabel } from "@/lib/positionLabel";
+import { getPositionCode, getPositionFullLabel } from "@/lib/positionLabel";
 import {
   MAX_SQUAD_COMMENT_LENGTH,
   MAX_SQUAD_DESCRIPTION_LENGTH,
@@ -616,7 +616,7 @@ export default function SquadFeedTabView({
                   type="button"
                   onClick={() => onSelectPlayerTrade(displayPlayer, "BUY")}
                   style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
-                  title={`${displayName.full} (${getPositionKoreanLabel(slot.label)}) · 발행 ${sale?.publishedQuantity ?? 1}주 / 현재 ${sale?.currentQuantity ?? 0}주`}
+                  title={`${displayName.full} (${getPositionFullLabel(slot.label)}) · 발행 ${sale?.publishedQuantity ?? 1}주 / 현재 ${sale?.currentQuantity ?? 0}주`}
                   className={`absolute z-10 flex w-[66px] sm:w-[82px] -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-xl border bg-[#FFFFFF] px-1 py-1.5 shadow-sm transition hover:-translate-y-[54%] hover:border-[#00985F] ${
                     isFullySold
                       ? "border-[#FDA4AF] opacity-90"
@@ -650,7 +650,7 @@ export default function SquadFeedTabView({
 
                   <div className="flex items-center gap-0.5 font-mono text-[10px] font-bold text-[#475569] tabular-nums">
                     <span className="truncate">
-                      {getPositionKoreanLabel(snapshot.slotLabel ?? slot.label)}
+                      {getPositionCode(snapshot.slotLabel ?? slot.label)}
                     </span>
                     <span>·</span>
                     <span
@@ -708,13 +708,13 @@ export default function SquadFeedTabView({
                             {fullName}
                           </span>
                           <span className="rounded border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-xs font-bold text-[#475569]">
-                            {getPositionKoreanLabel(snap.position)}
+                            {getPositionCode(snap.position)}
                           </span>
                           {snap.slotLabel &&
-                            getPositionKoreanLabel(snap.slotLabel) !==
-                              getPositionKoreanLabel(snap.position) && (
+                            getPositionCode(snap.slotLabel) !==
+                              getPositionCode(snap.position) && (
                               <span className="rounded border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 text-xs font-bold text-[#007A4D]">
-                                {getPositionKoreanLabel(snap.slotLabel)}
+                                {getPositionCode(snap.slotLabel)}
                               </span>
                             )}
                         </div>
@@ -1090,7 +1090,7 @@ export default function SquadFeedTabView({
                                   handleOpenSlotPicker(slot.slotIndex);
                                 }
                               }}
-                              title={`${getPositionKoreanLabel(slot.label)} · ${displayName.full} (${assigned.quantity}주) — 클릭하여 교체 또는 비우기`}
+                              title={`${getPositionFullLabel(slot.label)} · ${displayName.full} (${assigned.quantity}주) — 클릭하여 교체 또는 비우기`}
                               className={`group relative flex w-[70px] sm:w-[88px] cursor-pointer flex-col items-center rounded-xl border bg-[#FFFFFF] px-1.5 py-1.5 shadow-sm transition hover:-translate-y-0.5 hover:border-[#00985F] ${
                                 isSelectedSlot
                                   ? "border-[#00985F] ring-2 ring-[#00985F]/40"
@@ -1120,7 +1120,7 @@ export default function SquadFeedTabView({
                                     : "bg-[#ECFDF5] text-[#007A4D]"
                                 }`}
                               >
-                                {getPositionKoreanLabel(slot.label)}
+                                {getPositionCode(slot.label)}
                               </span>
 
                               <PlayerAvatar
@@ -1134,7 +1134,7 @@ export default function SquadFeedTabView({
 
                               <div className="flex items-center gap-0.5 text-[10px] font-bold text-[#475569] tabular-nums">
                                 <span className="truncate">
-                                  {getPositionKoreanLabel(assigned.player.position)}
+                                  {getPositionCode(assigned.player.position)}
                                 </span>
                                 <span>·</span>
                                 <span className="font-mono text-[#007A4D]">
@@ -1176,7 +1176,7 @@ export default function SquadFeedTabView({
                               isGkSlot ? "text-amber-800" : "text-[#0F172A]"
                             }`}
                           >
-                            {getPositionKoreanLabel(slot.label)}
+                            {getPositionCode(slot.label)}
                           </span>
                           {isGkSlot && (
                             <span className="text-[10px] font-bold text-amber-700">

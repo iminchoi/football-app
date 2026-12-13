@@ -15,8 +15,8 @@ import {
   matchesPlayerSearchQuery,
 } from "@/lib/playerDisplayName";
 import {
-  getPositionKoreanFullLabel,
-  getPositionKoreanLabel,
+  getPositionFullLabel,
+  getPositionCode,
 } from "@/lib/positionLabel";
 import { type SquadFormationSlot } from "@/lib/squadFeed";
 import PlayerAvatar from "@/components/PlayerAvatar";
@@ -96,8 +96,8 @@ export default function SquadPlayerPickerModal({
         return (
           matchesPlayerSearchQuery(item.player, q) ||
           item.player.position.toLowerCase().includes(q) ||
-          getPositionKoreanLabel(item.player.position).toLowerCase().includes(q) ||
-          getPositionKoreanFullLabel(item.player.position).toLowerCase().includes(q)
+          getPositionCode(item.player.position).toLowerCase().includes(q) ||
+          getPositionFullLabel(item.player.position).toLowerCase().includes(q)
         );
       })
       .sort((a, b) => {
@@ -167,7 +167,7 @@ export default function SquadPlayerPickerModal({
                     : "bg-[#00985F] text-white"
                 }`}
               >
-                {getPositionKoreanLabel(activeSlot.label)}
+                {getPositionCode(activeSlot.label)}
               </span>
               <h2 className="text-sm font-black tracking-tight text-[#0F172A]">
                 보유 선수 배치
@@ -208,7 +208,7 @@ export default function SquadPlayerPickerModal({
                   )}
                 </span>
                 <span className="text-xs font-semibold text-[#007A4D] tabular-nums">
-                  {getPositionKoreanLabel(currentAssignedCandidate.player.position)} · 보유{" "}
+                  {getPositionCode(currentAssignedCandidate.player.position)} · 보유{" "}
                   {currentAssignedCandidate.quantity}주
                 </span>
               </div>
@@ -331,7 +331,7 @@ export default function SquadPlayerPickerModal({
                                 : "border border-[#D5DDE5] bg-[#EFF4F2] text-[#475569]"
                             }`}
                           >
-                            {getPositionKoreanLabel(player.position)}
+                            {getPositionCode(player.position)}
                           </span>
                           {isNaturalFit && !isDuplicateBlocked && (
                             <span className="rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 text-xs font-extrabold text-[#007A4D]">
@@ -361,7 +361,7 @@ export default function SquadPlayerPickerModal({
                         </span>
                       ) : isDuplicateBlocked ? (
                         <span className="inline-flex items-center rounded-lg bg-[#EFF4F2] px-2 py-1 text-xs font-bold text-[#475569]">
-                          {otherSlotLabel ? getPositionKoreanLabel(otherSlotLabel) : ""} 배치 중
+                          {otherSlotLabel ? getPositionCode(otherSlotLabel) : ""} 배치 중
                         </span>
                       ) : (
                         <span className="inline-flex items-center rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] px-2.5 py-1 text-xs font-extrabold text-[#0F172A]">

@@ -1402,6 +1402,23 @@ const GENERATIONAL_SUFFIXES = new Set([
   "iv",
 ]);
 
+/**
+ * Common romanized Korean family names. Providers sometimes send Korean players
+ * family-name-first ("Jeong Woo-Yeong"); a hyphenated given name after one of
+ * these marks that order, so the family name is the pitch label.
+ */
+const KOREAN_FAMILY_NAMES = new Set([
+  "kim", "lee", "yi", "park", "pak", "choi", "choe", "jeong", "jung", "chung",
+  "kang", "cho", "jo", "yoon", "yun", "jang", "chang", "lim", "im", "han",
+  "oh", "seo", "suh", "shin", "kwon", "hwang", "ahn", "an", "song", "yoo",
+  "yu", "hong", "jeon", "jun", "ko", "go", "moon", "mun", "yang", "son",
+  "bae", "baek", "paik", "heo", "huh", "nam", "noh", "roh", "ha", "kwak",
+  "seol", "sul", "um", "eom", "won", "byun", "ryu", "na", "ji", "cha",
+]);
+
+/** A bare initial such as "E." in "E. Latte Lath". */
+const INITIAL_REGEX = /^\p{Lu}\.$/u;
+
 function deriveFallbackPitchLabel(fullName: string): string {
   const trimmed = fullName.trim().replace(/\s+/g, " ");
   if (!trimmed) return "";
@@ -1419,6 +1436,18 @@ function deriveFallbackPitchLabel(fullName: string): string {
       ? rawParts.slice(0, -1)
       : rawParts;
   if (parts.length <= 1) return parts[0] ?? trimmed;
+  if (
+    parts.length === 2 &&
+    parts[1].includes("-") &&
+    KOREAN_FAMILY_NAMES.has(parts[0].toLowerCase())
+  ) {
+    return parts[0];
+  }
+  // "E. Latte Lath": everything after a leading initial is the surname.
+  if (parts.length >= 3 && INITIAL_REGEX.test(parts[0])) {
+    const surname = parts.slice(1).join(" ");
+    if (surname.length <= 12) return surname;
+  }
   const last = parts[parts.length - 1];
   const prev = parts[parts.length - 2];
   if (prev && SURNAME_PARTICLES.has(prev.toLowerCase())) {

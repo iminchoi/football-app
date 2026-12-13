@@ -22,7 +22,7 @@ import {
 } from "@/store/useTradeStore";
 import { ActiveMatchContext, Player, TradeType } from "@/types";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
-import { getPositionKoreanLabel } from "@/lib/positionLabel";
+import { getPositionCode } from "@/lib/positionLabel";
 import {
   resolveHoldingMarketQuote,
   resolveHoldingPlayer,
@@ -411,7 +411,7 @@ export default function PortfolioTabView({
                               {formatPlayerDisplayName(player, "full")}
                             </h3>
                             <span className="rounded border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-xs font-bold text-[#475569]">
-                              {getPositionKoreanLabel(player.position)}
+                              {getPositionCode(player.position)}
                             </span>
                             <span className="rounded-full bg-[#ECFDF5] px-2 py-0.5 text-xs font-extrabold text-[#007A4D] border border-[#6EE7B7] tabular-nums">
                               {holding.quantity}주 보유

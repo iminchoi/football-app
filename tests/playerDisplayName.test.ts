@@ -246,3 +246,13 @@ test("findLineupEntryForPlayer resolves accented and cross-script lineup entries
   );
   assert.equal(hincapieEntry?.id, "p-ars-hincapie");
 });
+
+test("pitch labels keep the family name for family-name-first Korean names and initial-led compound surnames", () => {
+  const pitch = (name: string) => resolvePlayerDisplayName({ name }).pitch;
+  assert.equal(pitch("Jeong Woo-Yeong"), "Jeong");
+  assert.equal(pitch("Woo-Yeong Jeong"), "Jeong");
+  assert.equal(pitch("Son Heung-Min"), "Son");
+  assert.equal(pitch("E. Latte Lath"), "Latte Lath");
+  assert.equal(pitch("J. van Dijk"), "van Dijk");
+  assert.equal(pitch("Ki-Jana Hoever"), "Hoever");
+});

@@ -10,7 +10,7 @@ import {
 import { ActiveMatchContext, Player } from "@/types";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import {
-  getPositionKoreanLabel,
+  getPositionCode,
   getPriceHeatmapStyles,
 } from "@/lib/positionLabel";
 import {
@@ -178,7 +178,7 @@ export default function RightQuickRail({
             </p>
             <p className="truncate text-[12px] font-medium text-[#475569] tabular-nums">
               {subtitle ??
-                `${player.teamShort} · ${getPositionKoreanLabel(player.position)}`}
+                `${player.teamShort} · ${getPositionCode(player.position)}`}
             </p>
           </div>
         </div>

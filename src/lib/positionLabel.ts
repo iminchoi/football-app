@@ -1,54 +1,54 @@
-import { getPositionLine } from "../types/index.ts";
+import { getPositionLine, type PositionLine } from "../types/index.ts";
 
 interface PositionLabelPair {
-  /** Compact label for dense surfaces: pitch cards, list rows, chips. */
-  short: string;
-  /** Unabbreviated label for headers, detail views, and tooltips. */
+  /** Standard tactical code for dense surfaces: pitch cards, list rows, chips. */
+  code: string;
+  /** Natural Korean label for headers, detail views, and tooltips. */
   full: string;
 }
 
-const LINE_LABELS = {
-  GK: { short: "골키퍼", full: "골키퍼" },
-  DF: { short: "수비수", full: "수비수" },
-  MF: { short: "미드필더", full: "미드필더" },
-  FW: { short: "공격수", full: "공격수" },
-} as const satisfies Record<string, PositionLabelPair>;
+const LINE_LABELS: Record<PositionLine, PositionLabelPair> = {
+  GK: { code: "GK", full: "골키퍼" },
+  DF: { code: "DF", full: "수비수" },
+  MF: { code: "MF", full: "미드필더" },
+  FW: { code: "FW", full: "공격수" },
+};
 
 /**
- * Detailed position codes. Short labels follow one pattern — an optional side
- * prefix (`좌`/`우`) plus the conventional Korean role abbreviation — so every
- * code renders the same label on every screen. Codes outside this table fall
- * back to their position line (`LINE_LABELS`).
+ * Detailed position codes. Codes follow the broadcast/FM convention so they stay
+ * 2~3 characters wide on 5-player pitch rows; side variants of one central role
+ * collapse to that role's code (`LCB` -> `CB`, `LDM` -> `CDM`, `LS` -> `ST`).
+ * Codes outside this table fall back to their position line (`LINE_LABELS`).
  */
 const POSITION_LABELS: Record<string, PositionLabelPair> = {
   GK: LINE_LABELS.GK,
-  CB: { short: "센터백", full: "센터백" },
-  LCB: { short: "센터백", full: "센터백" },
-  RCB: { short: "센터백", full: "센터백" },
-  LB: { short: "좌풀백", full: "왼쪽 풀백" },
-  RB: { short: "우풀백", full: "오른쪽 풀백" },
-  WB: { short: "윙백", full: "윙백" },
-  LWB: { short: "좌윙백", full: "왼쪽 윙백" },
-  RWB: { short: "우윙백", full: "오른쪽 윙백" },
-  DM: { short: "수미", full: "수비형 미드필더" },
-  CDM: { short: "수미", full: "수비형 미드필더" },
-  LDM: { short: "수미", full: "수비형 미드필더" },
-  RDM: { short: "수미", full: "수비형 미드필더" },
-  CM: { short: "중미", full: "중앙 미드필더" },
-  LCM: { short: "중미", full: "중앙 미드필더" },
-  RCM: { short: "중미", full: "중앙 미드필더" },
-  LM: { short: "좌미", full: "왼쪽 미드필더" },
-  RM: { short: "우미", full: "오른쪽 미드필더" },
-  AM: { short: "공미", full: "공격형 미드필더" },
-  CAM: { short: "공미", full: "공격형 미드필더" },
-  LAM: { short: "좌공미", full: "왼쪽 공격형 미드필더" },
-  RAM: { short: "우공미", full: "오른쪽 공격형 미드필더" },
-  LW: { short: "좌윙", full: "왼쪽 윙어" },
-  RW: { short: "우윙", full: "오른쪽 윙어" },
-  ST: { short: "최전방", full: "스트라이커" },
-  LS: { short: "최전방", full: "스트라이커" },
-  RS: { short: "최전방", full: "스트라이커" },
-  CF: { short: "최전방", full: "센터포워드" },
+  CB: { code: "CB", full: "센터백" },
+  LCB: { code: "CB", full: "센터백" },
+  RCB: { code: "CB", full: "센터백" },
+  LB: { code: "LB", full: "왼쪽 풀백" },
+  RB: { code: "RB", full: "오른쪽 풀백" },
+  WB: { code: "WB", full: "윙백" },
+  LWB: { code: "LWB", full: "왼쪽 윙백" },
+  RWB: { code: "RWB", full: "오른쪽 윙백" },
+  DM: { code: "CDM", full: "수비형 미드필더" },
+  CDM: { code: "CDM", full: "수비형 미드필더" },
+  LDM: { code: "CDM", full: "수비형 미드필더" },
+  RDM: { code: "CDM", full: "수비형 미드필더" },
+  CM: { code: "CM", full: "중앙 미드필더" },
+  LCM: { code: "CM", full: "중앙 미드필더" },
+  RCM: { code: "CM", full: "중앙 미드필더" },
+  LM: { code: "LM", full: "왼쪽 미드필더" },
+  RM: { code: "RM", full: "오른쪽 미드필더" },
+  AM: { code: "CAM", full: "공격형 미드필더" },
+  CAM: { code: "CAM", full: "공격형 미드필더" },
+  LAM: { code: "LAM", full: "왼쪽 공격형 미드필더" },
+  RAM: { code: "RAM", full: "오른쪽 공격형 미드필더" },
+  LW: { code: "LW", full: "왼쪽 윙어" },
+  RW: { code: "RW", full: "오른쪽 윙어" },
+  ST: { code: "ST", full: "스트라이커" },
+  LS: { code: "ST", full: "스트라이커" },
+  RS: { code: "ST", full: "스트라이커" },
+  CF: { code: "CF", full: "센터포워드" },
   FW: LINE_LABELS.FW,
   MF: LINE_LABELS.MF,
   DF: LINE_LABELS.DF,
@@ -61,19 +61,34 @@ function resolvePositionLabels(pos?: string): PositionLabelPair {
 }
 
 /**
- * Compact Korean label for an English position code (e.g. "LAM" -> "좌공미").
+ * Standard tactical code for a position (e.g. "LDM" -> "CDM", "Goalkeeper" -> "GK").
  * Use on dense surfaces where width is limited.
  */
-export function getPositionKoreanLabel(pos?: string): string {
-  return resolvePositionLabels(pos).short;
+export function getPositionCode(pos?: string): string {
+  return resolvePositionLabels(pos).code;
 }
 
 /**
- * Unabbreviated Korean label for an English position code
- * (e.g. "LAM" -> "왼쪽 공격형 미드필더"). Use in headers, detail views, and tooltips.
+ * Natural Korean label for a position (e.g. "LAM" -> "왼쪽 공격형 미드필더").
+ * Use in headers, detail views, and tooltips.
  */
-export function getPositionKoreanFullLabel(pos?: string): string {
+export function getPositionFullLabel(pos?: string): string {
   return resolvePositionLabels(pos).full;
+}
+
+/**
+ * Soft badge classes per position line. Hues avoid the price-action green/red so
+ * the line color never reads as a price move: GK amber, DF sky, MF indigo, FW orange.
+ */
+const LINE_BADGE_CLASSES: Record<PositionLine, string> = {
+  GK: "border-amber-300 bg-amber-50 text-amber-800",
+  DF: "border-sky-300 bg-sky-50 text-sky-800",
+  MF: "border-indigo-300 bg-indigo-50 text-indigo-800",
+  FW: "border-orange-300 bg-orange-50 text-orange-800",
+};
+
+export function getPositionLineBadgeClass(pos?: string): string {
+  return LINE_BADGE_CLASSES[getPositionLine(pos)];
 }
 
 export type PriceHeatmapTone = "SURGE" | "UP" | "FLAT" | "DOWN" | "DROP";

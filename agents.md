@@ -116,5 +116,5 @@ The app uses a single light theme; `src/app/globals.css` defines the tokens as `
   - Fall: `#E11D48` (hover/text `#BE123C`); falling cards `#FFF1F2` background + `#FDA4AF` border + `#BE123C` text.
 - **Team Colors**: Resolve club colors only through `src/lib/teamColors.ts` (`resolveMatchTeamColors`, `getTeamBadgeStyle`); never hardcode them in components.
 - **No AI Clichés**: Never use cheesy grass stripe patterns, loud gradient banners, bubbly cartoon pins, or generic card boxes.
-- **Labels**: Show positions with Korean labels from `src/lib/positionLabel.ts`, not raw English codes.
+- **Position Labels**: Use `src/lib/positionLabel.ts` only: standard codes (`getPositionCode`, e.g. `ST`, `CAM`, `CB`) on pitch cards, list rows, and chips; natural Korean labels (`getPositionFullLabel`) in headers, detail views, and tooltips. Code badges take their position-line color from `getPositionLineBadgeClass` (GK amber, DF sky, MF indigo, FW orange), the only non-price accent hues besides team colors.
 - **Sports Typography**: Treat jersey numbers, match minutes (`71'`), and scores as bold editorial typography (large `tabular-nums`, tight tracking `-0.03em`) inspired by modern sports broadcast graphics.

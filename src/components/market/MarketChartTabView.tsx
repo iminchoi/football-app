@@ -28,7 +28,7 @@ import {
 } from "@/lib/matchSync";
 import { PlayerQuote, resolvePlayerQuote } from "@/lib/playerQuote";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
-import { getPositionKoreanLabel } from "@/lib/positionLabel";
+import { getPositionCode } from "@/lib/positionLabel";
 import {
   DEFAULT_MARKET_PAGE_SIZE,
   buildMarketRankingList,
@@ -318,7 +318,7 @@ export default function MarketChartTabView({
                       {formatPlayerDisplayName(p, "full")}
                     </p>
                     <p className="mt-0.5 whitespace-nowrap text-xs font-semibold text-[#475569]">
-                      {getPositionKoreanLabel(p.position)} · {p.teamShort}
+                      {getPositionCode(p.position)} · {p.teamShort}
                     </p>
                   </div>
 
@@ -627,7 +627,7 @@ export default function MarketChartTabView({
                           {formatPlayerDisplayName(p, "full")}
                         </span>
                         <span className="shrink-0 rounded border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-xs font-bold text-[#475569]">
-                          {getPositionKoreanLabel(p.position)}
+                          {getPositionCode(p.position)}
                         </span>
                         <span className="hidden sm:inline-block shrink-0 font-mono text-xs font-semibold text-[#475569] tabular-nums">
                           ★ {p.stats.rating.toFixed(1)}

@@ -601,37 +601,18 @@ export default function MatchTimelineChart({
           )}
         </div>
 
-        {matchStatus === "UPCOMING" && viewMode === "MATCH_TIMELINE" && (
-          <div className="inline-flex rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] p-0.5 text-[12px] font-extrabold">
-            <button
-              type="button"
-              onClick={() => {
-                setPreMatchMode("PRE");
-                setSelectedEventMinute(null);
-              }}
-              className={`rounded-md px-2 py-1 transition ${
-                preMatchMode === "PRE"
-                  ? "bg-[#FFFFFF] text-[#007A4D] shadow-sm"
-                  : "text-[#475569] hover:text-[#0F172A]"
-              }`}
-            >
-              오늘 경기 (PRE)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPreMatchMode("LAST_FT");
-                setSelectedEventMinute(null);
-              }}
-              className={`rounded-md px-2 py-1 transition ${
-                preMatchMode === "LAST_FT"
-                  ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
-                  : "text-[#475569] hover:text-[#0F172A]"
-              }`}
-            >
-              지난 경기 (FT)
-            </button>
-          </div>
+        {/* PRE: the last finished match opens from the kickoff placeholder; this returns to today */}
+        {isViewingLastMatch && viewMode === "MATCH_TIMELINE" && (
+          <button
+            type="button"
+            onClick={() => {
+              setPreMatchMode("PRE");
+              setSelectedEventMinute(null);
+            }}
+            className="shrink-0 rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] px-2 py-1 text-[12px] font-extrabold text-[#007A4D] transition hover:border-[#00985F]"
+          >
+            ← 오늘 경기로
+          </button>
         )}
       </div>
 
@@ -677,15 +658,17 @@ export default function MatchTimelineChart({
                   </strong>{" "}
                   · 장전 주문 가능
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setPreMatchMode("LAST_FT")}
-                  className={`relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] font-extrabold text-[#007A4D] transition hover:bg-[#00985F] hover:text-white active:scale-95 ${
-                    compact ? "mt-2 px-3 py-1 text-[11px]" : "mt-3 px-3.5 py-1.5 text-[12px]"
-                  }`}
-                >
-                  <span>📊 지난 경기 시세 차트 바로 보기 →</span>
-                </button>
+                {lastMatchReview && (
+                  <button
+                    type="button"
+                    onClick={() => setPreMatchMode("LAST_FT")}
+                    className={`relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] font-extrabold text-[#007A4D] transition hover:bg-[#00985F] hover:text-white active:scale-95 ${
+                      compact ? "mt-2 px-3 py-1 text-[11px]" : "mt-3 px-3.5 py-1.5 text-[12px]"
+                    }`}
+                  >
+                    <span>📊 지난 경기 시세 차트 바로 보기 →</span>
+                  </button>
+                )}
               </div>
             ) : (
               <div

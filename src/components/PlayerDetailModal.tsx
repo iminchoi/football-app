@@ -27,8 +27,8 @@ import { useTradeStore, doesPlayerBelongToMatch } from "@/store/useTradeStore";
 import { resolveMatchForPlayerView } from "@/lib/matchSync";
 import { resolvePlayerDisplayName } from "@/lib/playerDisplayName";
 import {
-  getPositionKoreanFullLabel,
-  getPositionKoreanLabel,
+  getPositionFullLabel,
+  getPositionCode,
 } from "@/lib/positionLabel";
 import {
   buildRealMatchStatRows,
@@ -542,7 +542,7 @@ function PlayerDetailModalContent({
                     className="border-2 border-white shadow-md"
                   />
                   <span className="absolute -bottom-1 -right-1 rounded-md bg-[#00985F] px-1.5 py-0.5 text-[10px] font-black text-white shadow-sm">
-                    {getPositionKoreanLabel(profile.primaryRoleLabel)}
+                    {getPositionCode(profile.primaryRoleLabel)}
                   </span>
                 </div>
 
@@ -584,7 +584,7 @@ function PlayerDetailModalContent({
                   {secondaryCoordsList.map((sec) => (
                     <span
                       key={sec.role}
-                      title={getPositionKoreanFullLabel(sec.role)}
+                      title={getPositionFullLabel(sec.role)}
                       style={{ left: `${sec.x}%`, top: `${sec.y}%` }}
                       className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-[#00985F] bg-[#FFFFFF]"
                     />
@@ -598,17 +598,17 @@ function PlayerDetailModalContent({
                     }}
                     className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md bg-[#00985F] border border-[#FFFFFF] px-1 py-0.5 text-[9px] font-black text-white shadow-sm"
                   >
-                    {getPositionKoreanLabel(profile.primaryRoleLabel)}
+                    {getPositionCode(profile.primaryRoleLabel)}
                   </div>
                 </div>
                 <span className="mt-1 text-[11px] font-bold text-[#475569]">
-                  주 포지션: {getPositionKoreanFullLabel(profile.primaryRoleLabel)}
+                  주 포지션: {getPositionFullLabel(profile.primaryRoleLabel)}
                 </span>
                 {secondaryCoordsList.length > 0 && (
                   <span className="mt-0.5 max-w-[140px] text-center text-[11px] font-semibold leading-tight text-[#475569]">
                     부 포지션:{" "}
                     {secondaryCoordsList
-                      .map((sec) => getPositionKoreanLabel(sec.role))
+                      .map((sec) => getPositionCode(sec.role))
                       .join(", ")}
                   </span>
                 )}
@@ -631,7 +631,7 @@ function PlayerDetailModalContent({
                   등번호
                 </span>
                 <strong className="mt-0.5 block font-mono text-[13px] font-black text-[#0F172A] tabular-nums">
-                  #{player.backNumber} ({getPositionKoreanLabel(player.position)})
+                  #{player.backNumber} ({getPositionCode(player.position)})
                 </strong>
               </div>
 

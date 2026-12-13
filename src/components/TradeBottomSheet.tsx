@@ -37,8 +37,8 @@ import {
 } from "@/lib/matchSync";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import {
-  getPositionKoreanFullLabel,
-  getPositionKoreanLabel,
+  getPositionFullLabel,
+  getPositionCode,
 } from "@/lib/positionLabel";
 import { getTierConfig, getAvailableShares } from "@/utils/tier";
 import { getCircuitBreakerRemainingSec } from "@/lib/orderGate";
@@ -676,7 +676,7 @@ function TradeBottomSheetInner({
               <span className="block min-w-0">
                 <span className="flex items-center gap-1.5 flex-wrap">
                   <span className="rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-2 py-0.5 text-[11px] font-extrabold text-[#475569]">
-                    {getPositionKoreanFullLabel(player.position)}
+                    {getPositionFullLabel(player.position)}
                   </span>
                   <span
                     className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-black ${
@@ -830,7 +830,7 @@ function TradeBottomSheetInner({
               <div className="flex items-center gap-1.5">
                 <BarChart3 className="h-4 w-4 text-[#00985F]" />
                 <span className="text-[13px] font-extrabold text-[#0F172A]">
-                  오늘 경기 핵심 스탯 ({getPositionKoreanLabel(player.position)})
+                  오늘 경기 핵심 스탯 ({getPositionCode(player.position)})
                 </span>
               </div>
               <span className="text-[11px] font-semibold text-[#475569]">

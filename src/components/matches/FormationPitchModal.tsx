@@ -61,8 +61,9 @@ import { getCircuitBreakerRemainingSec } from "@/lib/orderGate";
 import { WEIGHTS } from "@/lib/weights";
 import { getTierConfig } from "@/utils/tier";
 import {
-  getPositionKoreanFullLabel,
-  getPositionKoreanLabel,
+  getPositionCode,
+  getPositionFullLabel,
+  getPositionLineBadgeClass,
   getPriceHeatmapStyles,
 } from "@/lib/positionLabel";
 import {
@@ -202,7 +203,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
   const isUp = quote.diff > 0;
   const isDown = quote.diff < 0;
   const displayName = resolvePlayerDisplayName(player);
-  const koPosition = getPositionKoreanLabel(player.position);
+  const positionCode = getPositionCode(player.position);
   const heat = getPriceHeatmapStyles(pctNum);
   const tier = isPreMatch ? getTierConfig(quote.basePrice).tier : null;
 
@@ -265,7 +266,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
       type="button"
       data-grid={player.grid}
       data-selected={isSelected ? "true" : "false"}
-      title={`${displayName.full} (${getPositionKoreanFullLabel(player.position)})${
+      title={`${displayName.full} (${getPositionFullLabel(player.position)})${
         status.isCaptain ? " · 주장" : ""
       }${holdingQty > 0 ? ` · 보유 ${holdingQty}주` : ""}`}
       onClick={() => onSelect(player)}
@@ -288,7 +289,9 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
           <span className="truncate">기준가</span>
           {tier && (
             <span
-              className="hidden shrink-0 font-mono font-black tabular-nums sm:inline"
+              className={`hidden shrink-0 font-mono font-black tabular-nums sm:inline ${
+                tier === "S" || tier === "A" ? "text-amber-700" : ""
+              }`}
             >
               {tier}티어
             </span>
@@ -376,8 +379,10 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
 
         {/* Bottom Row: position (>= sm) and price; event icons ride next to the price on < sm */}
         <div className="mt-auto flex w-full items-center justify-between gap-0.5 pt-0.5 sm:flex-col sm:items-start xl:flex-row xl:items-baseline xl:justify-between xl:gap-1">
-          <span className="hidden max-w-full truncate text-[11px] xl:text-[12px] font-bold text-[#475569] leading-tight sm:inline">
-            {koPosition}
+          <span
+            className={`hidden shrink-0 rounded border px-1 py-0.5 font-mono text-[10px] xl:text-[11px] font-black leading-none sm:inline-flex ${getPositionLineBadgeClass(player.position)}`}
+          >
+            {positionCode}
           </span>
           <span
             className={`shrink-0 whitespace-nowrap font-mono font-black text-[#0F172A] tabular-nums leading-tight ${
@@ -386,7 +391,8 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
                 : "text-[10.5px] sm:text-[12px] xl:text-[13px]"
             }`}
           >
-            {displayPrice.toLocaleString()}P
+            {displayPrice.toLocaleString()}
+            <span className="ml-px font-bold text-[#475569]">P</span>
           </span>
           {hasEventBadges && (
             <span className="flex shrink-0 flex-nowrap items-center gap-0.5 sm:hidden">
@@ -432,7 +438,7 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
     status.yellowCards > 0 ||
     status.redCards > 0;
   const displayName = formatPlayerDisplayName(sub, "full");
-  const koPosition = getPositionKoreanLabel(sub.position);
+  const positionCode = getPositionCode(sub.position);
   const displayPrice = isUpcoming
     ? base
     : hasPlayed
@@ -469,8 +475,10 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
             <span className="text-[13px] font-extrabold text-[#0F172A] truncate">
               {displayName}
             </span>
-            <span className="rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-[11px] font-bold text-[#475569] leading-none">
-              {koPosition}
+            <span
+              className={`rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-black leading-none ${getPositionLineBadgeClass(sub.position)}`}
+            >
+              {positionCode}
             </span>
             {!isUpcoming && (
               <span className="rounded-md bg-[#F6F8F7] border border-[#D5DDE5] px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-[#0F172A] tabular-nums leading-none">
@@ -542,7 +550,11 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
             e.stopPropagation();
             onSelect(sub, "BUY");
           }}
-          className="rounded-lg bg-[#00985F] px-3 py-1.5 text-[12px] font-extrabold text-white transition hover:bg-[#007A4D]"
+          className={`shrink-0 rounded-lg border px-3 py-1.5 text-[12px] font-extrabold transition ${
+            isSelected
+              ? "border-[#00985F] bg-[#00985F] text-white hover:bg-[#007A4D]"
+              : "border-[#6EE7B7] bg-[#FFFFFF] text-[#007A4D] hover:border-[#00985F] hover:bg-[#ECFDF5]"
+          }`}
         >
           주문
         </button>
@@ -861,7 +873,7 @@ function FormationDockPanel({
                             {formatPlayerDisplayName(liveSelectedPlayer, "full")}
                           </span>
                           <span className="shrink-0 rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-[10px] font-extrabold text-[#475569]">
-                            {getPositionKoreanFullLabel(liveSelectedPlayer.position)}
+                            {getPositionFullLabel(liveSelectedPlayer.position)}
                           </span>
                           {selectedTier && (
                             <span className="shrink-0 rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 font-mono text-[10px] font-black text-[#007A4D]">
@@ -1216,7 +1228,7 @@ function FormationDockPanel({
                     liveSelectedPlayer?.id === player.id;
                   const heat = getPriceHeatmapStyles(quote.changePct);
                   const isUp = quote.changePct > 0;
-                  const koPosition = getPositionKoreanLabel(player.position);
+                  const positionCode = getPositionCode(player.position);
                   const qty = user ? holdings[player.id]?.quantity ?? 0 : 0;
 
                   return (
@@ -1259,7 +1271,11 @@ function FormationDockPanel({
                           )}
                         </div>
                         <div className="mt-0.5 flex items-center gap-1.5 text-[12px] font-bold text-[#475569]">
-                          <span>{koPosition}</span>
+                          <span
+                            className={`rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-black leading-none ${getPositionLineBadgeClass(player.position)}`}
+                          >
+                            {positionCode}
+                          </span>
                           {!quote.isPreMatch && (
                             <>
                               <span>·</span>
@@ -1300,7 +1316,11 @@ function FormationDockPanel({
                             e.stopPropagation();
                             onSelectFromList(player, true);
                           }}
-                          className="rounded-lg bg-[#00985F] px-2.5 py-1.5 text-[12px] font-extrabold text-white transition hover:bg-[#007A4D] active:scale-95"
+                          className={`rounded-lg border px-2.5 py-1.5 text-[12px] font-extrabold transition active:scale-95 ${
+                            isRowSelected
+                              ? "border-[#00985F] bg-[#00985F] text-white hover:bg-[#007A4D]"
+                              : "border-[#6EE7B7] bg-[#FFFFFF] text-[#007A4D] hover:border-[#00985F] hover:bg-[#ECFDF5]"
+                          }`}
                         >
                           주문
                         </button>
@@ -1657,7 +1677,12 @@ export function FormationPitchContent({
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="hidden md:flex items-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-1.5 text-[11px] font-extrabold text-[#475569]">
+          {/* Price-change legend; hidden before kickoff because every card is neutral then */}
+          <div
+            className={`hidden items-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-1.5 text-[11px] font-extrabold text-[#475569] ${
+              isUpcoming ? "" : "md:flex"
+            }`}
+          >
             <span className="inline-flex items-center gap-1">
               <span className="h-2.5 w-2.5 rounded-sm bg-[#00985F]" />
               급등 +5%↑
@@ -1688,12 +1713,6 @@ export function FormationPitchContent({
         </div>
       </div>
 
-      {isUpcoming && (
-        <div className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1 text-[12px] font-extrabold text-amber-950">
-          예상 선발 · 킥오프 45분 전 공식 라인업 확정
-        </div>
-      )}
-
       {/* Balanced 2-Column Responsive Split: Left = Pitch + Bench/Managers, Right = Sticky Viewport-Capped Dock */}
       <div
         data-testid="formation-split-grid"
@@ -1707,8 +1726,17 @@ export function FormationPitchContent({
         <div className="space-y-3 min-w-0">
           <div className="space-y-2 min-w-0">
             <div className="flex items-center justify-between gap-2 px-1 text-[12px] sm:text-[13px] text-[#475569]">
-              <span className="flex items-center gap-1.5 font-bold truncate">
-                <Sparkles className="h-4 w-4 shrink-0 text-[#00985F]" />
+              <span className="flex min-w-0 items-center gap-1.5 font-bold">
+                {isUpcoming ? (
+                  <span
+                    title="킥오프 45분 전 공식 라인업이 확정됩니다"
+                    className="shrink-0 whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[12px] font-extrabold text-amber-950"
+                  >
+                    예상 선발
+                  </span>
+                ) : (
+                  <Sparkles className="h-4 w-4 shrink-0 text-[#00985F]" />
+                )}
                 <span className="hidden lg:inline truncate">
                   선수를 클릭하면 우측 도킹 패널에서 바로 차트·주문이 갱신됩니다
                 </span>

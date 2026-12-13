@@ -27,7 +27,8 @@ import { resolvePlayerMatchStatus } from "@/lib/lineupStatus";
 import { formatMinuteLabel } from "@/lib/priceEngine";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import {
-  getPositionKoreanLabel,
+  getPositionCode,
+  getPositionLineBadgeClass,
   getPriceHeatmapStyles,
 } from "@/lib/positionLabel";
 import {
@@ -470,8 +471,10 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                           </p>
 
                           <div className="mt-0.5 flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
-                            <span className="shrink-0 rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-[12px] font-bold leading-none text-[#475569]">
-                              {getPositionKoreanLabel(player.position)}
+                            <span
+                              className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-black leading-none ${getPositionLineBadgeClass(player.position)}`}
+                            >
+                              {getPositionCode(player.position)}
                             </span>
 
                             {playerStatus.goals > 0 && (
