@@ -369,6 +369,10 @@ export interface Match {
   status: MatchStatus;
   rawStatus?: string; // Original API status e.g. 'TIMED', 'SCHEDULED', 'IN_PLAY', 'FINISHED'
   minute?: number;
+  /** Live minute as last reported by the provider (API-backed matches only). */
+  providerMinute?: number;
+  /** Client time (ms) when `providerMinute` was received; `minute` advances from it. */
+  clockSyncedAtMs?: number;
   kickoffTime: string;
   homeTeam: TeamInfo;
   awayTeam: TeamInfo;

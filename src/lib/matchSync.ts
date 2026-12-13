@@ -1161,6 +1161,74 @@ export function resolveMatchClock(
   };
 }
 
+const MINUTE_MS = 60_000;
+
+function getProviderHalfEnd(match: Match, minute: number): number {
+  const raw = (match.rawStatus ?? "").toUpperCase();
+  if (raw === "1H") return 45;
+  if (raw === "2H") return 90;
+  return minute <= 45 ? 45 : 90;
+}
+
+/**
+ * Display minute of a live API-backed match: the provider's last reported minute
+ * plus whole minutes of wall-clock time since it was received, held at the end of
+ * the current half (or at the reported minute once it is already past that, as in
+ * stoppage or extra time) until the next provider refresh. Every view reads the
+ * same stored match, so the today list and the date tab always agree.
+ */
+export function extrapolateProviderMinute(
+  match: Match,
+  nowMs: number
+): number | undefined {
+  const base = match.providerMinute;
+  if (base === undefined || match.clockSyncedAtMs === undefined) {
+    return match.minute;
+  }
+  const clock = resolveMatchClock({ ...match, minute: base });
+  if (!clock.isLive || clock.isHalfTime) return base;
+  const elapsed = Math.max(
+    0,
+    Math.floor((nowMs - match.clockSyncedAtMs) / MINUTE_MS)
+  );
+  const halfEnd = Math.max(getProviderHalfEnd(match, base), base);
+  return Math.min(halfEnd, base + elapsed);
+}
+
+/**
+ * Record an incoming provider snapshot's live minute. Cached snapshots can be older
+ * than the clock already shown, so the stored clock wins while the incoming status
+ * is unchanged and its minute is not ahead of the stored display minute.
+ */
+export function stampProviderClock(
+  incoming: Match,
+  previous: Match | undefined,
+  nowMs: number
+): Match {
+  if (incoming.minute === undefined || !resolveMatchClock(incoming).isLive) {
+    return incoming;
+  }
+  if (
+    previous?.clockSyncedAtMs !== undefined &&
+    previous.rawStatus === incoming.rawStatus
+  ) {
+    const shown = extrapolateProviderMinute(previous, nowMs) ?? 0;
+    if (incoming.minute <= shown) {
+      return {
+        ...incoming,
+        minute: shown,
+        providerMinute: previous.providerMinute,
+        clockSyncedAtMs: previous.clockSyncedAtMs,
+      };
+    }
+  }
+  return {
+    ...incoming,
+    providerMinute: incoming.minute,
+    clockSyncedAtMs: nowMs,
+  };
+}
+
 /**
  * Single source of truth for scoreboard (`homeScore : awayScore` or `vs`).
  */

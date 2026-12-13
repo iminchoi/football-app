@@ -15,6 +15,8 @@ import {
 } from "../../lib/marketTick.ts";
 import {
   deduplicateMatches,
+  extrapolateProviderMinute,
+  isApiBackedMatch,
   resolveFetchedMatchesForDate,
   resolveMatchClock,
   resolveMatchForPlayerView,
@@ -412,9 +414,15 @@ export function createMarketSlice(
         } = get();
 
         const wrappedMatchIds = new Set<string>();
+        const nowMs = Date.now();
         const updatedMatches = matches.map((m) => {
           const clock = resolveMatchClock(m);
           if (!clock.isLive || clock.isHalfTime) return m;
+          // Real fixtures follow the provider clock, not the simulated tick.
+          if (isApiBackedMatch(m)) {
+            const minute = extrapolateProviderMinute(m, nowMs);
+            return minute === m.minute ? m : { ...m, minute };
+          }
           const prevMin = m.minute ?? 45;
           const maxEventMin =
             Array.isArray(m.events) && m.events.length > 0

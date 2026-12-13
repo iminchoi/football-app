@@ -19,6 +19,7 @@ import {
   enrichMatchFromFixture,
   getCanonicalTeamPairKey,
   isApiBackedMatch,
+  stampProviderClock,
   isSameMatchFixture,
   resolveMatchClock,
   resolveSyncedMatch,
@@ -56,6 +57,8 @@ export interface MatchPlayerSyncInput {
   todayMatches: Match[];
   activeMatchContext: ActiveMatchContext | null;
   todayStr?: string;
+  /** Current time; defaults to `Date.now()`. */
+  nowMs?: number;
 }
 
 export interface MatchPlayerSyncPatch {
@@ -861,8 +864,12 @@ export function computeMatchPlayerSync(
   }
   const replacedIdMap = new Map<string, string>();
   let matchesChanged = false;
-  for (const inc of incomingMatches) {
-    const prev = existingMatchMap.get(inc.id);
+  const nowMs = input.nowMs ?? Date.now();
+  for (const rawInc of incomingMatches) {
+    const prev = existingMatchMap.get(rawInc.id);
+    const inc = isApiBackedMatch(rawInc)
+      ? stampProviderClock(rawInc, prev, nowMs)
+      : rawInc;
     if (!prev) {
       const pairKey = getCanonicalTeamPairKey(inc);
       const candidateIds = existingIdsByPairKey.get(pairKey);
@@ -946,6 +953,7 @@ export function computeMatchPlayerSync(
         prev.status !== inc.status ||
         prev.rawStatus !== inc.rawStatus ||
         prev.minute !== nextMinute ||
+        prev.clockSyncedAtMs !== inc.clockSyncedAtMs ||
         prev.homeTeam.score !== nextHomeScore ||
         prev.awayTeam.score !== nextAwayScore ||
         (inc.events?.length ?? 0) !== (prev.events?.length ?? 0) ||

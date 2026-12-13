@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   canonicalizeTeamKey,
   deduplicateMatches,
+  extrapolateProviderMinute,
   finalizePastMatches,
   isSameMatchFixture,
   mergePinnedFixturesForToday,
@@ -14,6 +15,7 @@ import {
   resolveSyncedMatchFromContext,
   selectOvernightCarryoverMatches,
   shouldIncludePreviousDayCarryover,
+  stampProviderClock,
   syncActiveMatchContext,
 } from "../src/lib/matchSync.ts";
 import { buildActiveMatchContext, type Match, type Player } from "../src/types/index.ts";
@@ -724,4 +726,35 @@ test("selectOvernightCarryoverMatches keeps live and recent kickoffs from the pr
     AFTER_MIDNIGHT_KST_MS
   );
   assert.deepEqual(selected.map((m) => m.id), ["af-live", "af-recent-ft"]);
+});
+
+test("extrapolateProviderMinute advances a live provider minute by wall-clock time and holds at the half's end", () => {
+  const synced = Date.parse("2026-12-13T15:41:00Z");
+  const secondHalf = makeMatch({ id: "af-1", rawStatus: "2H", minute: 57, providerMinute: 57, clockSyncedAtMs: synced });
+  assert.equal(extrapolateProviderMinute(secondHalf, synced + 30_000), 57);
+  assert.equal(extrapolateProviderMinute(secondHalf, synced + 10 * 60_000), 67);
+  assert.equal(extrapolateProviderMinute(secondHalf, synced + 60 * 60_000), 90);
+
+  const firstHalf = makeMatch({ id: "af-2", rawStatus: "1H", minute: 40, providerMinute: 40, clockSyncedAtMs: synced });
+  assert.equal(extrapolateProviderMinute(firstHalf, synced + 20 * 60_000), 45);
+
+  const stoppage = makeMatch({ id: "af-3", rawStatus: "2H", minute: 93, providerMinute: 93, clockSyncedAtMs: synced });
+  assert.equal(extrapolateProviderMinute(stoppage, synced + 5 * 60_000), 93);
+});
+
+test("stampProviderClock never moves a shown clock back for an older cached snapshot", () => {
+  const t0 = Date.parse("2026-12-13T15:41:00Z");
+  const first = stampProviderClock(makeMatch({ id: "af-1", rawStatus: "2H", minute: 80 }), undefined, t0);
+  assert.equal(first.providerMinute, 80);
+  assert.equal(first.clockSyncedAtMs, t0);
+
+  // Five minutes later a cached snapshot still says 82'; the shown clock (85') wins.
+  const stale = stampProviderClock(makeMatch({ id: "af-1", rawStatus: "2H", minute: 82 }), first, t0 + 5 * 60_000);
+  assert.equal(stale.minute, 85);
+  assert.equal(stale.clockSyncedAtMs, t0);
+
+  // A fresher snapshot ahead of the shown clock resets the base.
+  const fresh = stampProviderClock(makeMatch({ id: "af-1", rawStatus: "2H", minute: 87 }), first, t0 + 5 * 60_000);
+  assert.equal(fresh.providerMinute, 87);
+  assert.equal(fresh.clockSyncedAtMs, t0 + 5 * 60_000);
 });
