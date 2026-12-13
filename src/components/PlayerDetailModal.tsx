@@ -500,20 +500,20 @@ function PlayerDetailModalContent({
       {/* Fullscreen Bottom Sheet Container */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative z-10 flex h-[93vh] max-h-[95vh] w-full max-w-[480px] flex-col overflow-hidden rounded-t-3xl bg-[#f8f9fa] shadow-2xl"
+        className="relative z-10 flex h-[93vh] max-h-[95vh] w-full max-w-[480px] flex-col overflow-hidden rounded-t-3xl bg-[#F6F8F7] shadow-2xl"
       >
         {/* Top Grab Handle */}
         <div className="flex shrink-0 justify-center bg-white pt-2.5 pb-1">
-          <div className="h-1.5 w-11 rounded-full bg-gray-300" />
+          <div className="h-1.5 w-11 rounded-full bg-[#D5DDE5]" />
         </div>
 
         {/* Sticky Top Navigation Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-gray-200/80 bg-white px-5 pb-3 pt-1">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#D5DDE5] bg-white px-5 pb-3 pt-1">
           <div className="flex items-center gap-2">
-            <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-extrabold text-[#00985f]">
-              FotMob 선수 리포트
+            <span className="shrink-0 whitespace-nowrap rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-2 py-0.5 text-[10px] font-extrabold text-[#007A4D]">
+              선수 리포트
             </span>
-            <h2 className="text-sm font-extrabold text-gray-900">
+            <h2 className="text-sm font-extrabold text-[#0F172A]">
               {displayName.full} 상세 프로필 & 시즌 통계
             </h2>
           </div>
@@ -521,7 +521,7 @@ function PlayerDetailModalContent({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full bg-gray-100 p-2 text-gray-500 transition hover:bg-gray-200 hover:text-gray-900 active:scale-95"
+            className="rounded-full bg-[#EFF4F2] p-2 text-[#475569] transition hover:bg-[#D5DDE5] hover:text-[#0F172A] active:scale-95"
             aria-label="선수 상세 모달 닫기"
           >
             <X className="h-4 w-4" />
@@ -531,7 +531,7 @@ function PlayerDetailModalContent({
         {/* Scrollable Content Body */}
         <div className="flex-1 overflow-y-auto px-4 py-4 pb-[calc(2rem+env(safe-area-inset-bottom))] space-y-4">
           {/* 1) 상단 바이오 카드 (Hero Card) */}
-          <div className="overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-br from-[#f0f7ff] via-white to-[#f0fdf4] p-4 shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
+          <div className="overflow-hidden rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] p-4 shadow-[0_2px_8px_rgba(15,23,42,0.05)]">
             <div className="flex items-start justify-between gap-3">
               {/* Left: Player Avatar + Name + Team Badge */}
               <div className="flex items-center gap-3 min-w-0">
@@ -552,15 +552,15 @@ function PlayerDetailModalContent({
                       style={{ backgroundColor: player.teamColor }}
                       className="h-2.5 w-2.5 shrink-0 rounded-full"
                     />
-                    <span className="truncate text-xs font-bold text-gray-600">
+                    <span className="truncate text-xs font-bold text-[#475569]">
                       {player.teamName}
                     </span>
                   </div>
-                  <h3 className="mt-0.5 truncate text-xl font-black tracking-tight text-gray-900">
+                  <h3 className="mt-0.5 truncate text-xl font-black tracking-tight text-[#0F172A]">
                     {displayName.full}
                   </h3>
                   {displayName.hasDistinctEnglish && (
-                    <p className="truncate text-xs font-medium text-gray-400">
+                    <p className="truncate text-xs font-medium text-[#475569]">
                       {displayName.english}
                     </p>
                   )}
@@ -570,29 +570,24 @@ function PlayerDetailModalContent({
               {/* Right: Mini Pitch Graphic with Primary & Secondary Position Markers */}
               <div className="shrink-0 flex flex-col items-center">
                 <div
-                  className="relative h-24 w-16 overflow-hidden rounded-xl border border-emerald-700/30 shadow-inner"
-                  style={{
-                    background:
-                      "repeating-linear-gradient(to bottom, #1e824c 0px, #1e824c 12px, #259659 12px, #259659 24px)",
-                  }}
+                  className="relative h-24 w-16 overflow-hidden rounded-xl border border-[#9BD8BA] bg-gradient-to-b from-[#E3F5EC] to-[#EDF9F3]"
                 >
                   {/* Mini Pitch Lines */}
-                  <div className="pointer-events-none absolute inset-1 rounded border border-white/40">
-                    <div className="mx-auto h-3 w-7 border-x border-b border-white/40" />
-                    <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 border-t border-white/40" />
-                    <div className="absolute left-1/2 top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/40" />
-                    <div className="absolute bottom-0 left-1/2 h-3 w-7 -translate-x-1/2 border-x border-t border-white/40" />
+                  <div className="pointer-events-none absolute inset-1 rounded border border-[#9BD8BA]">
+                    <div className="mx-auto h-3 w-7 border-x border-b border-[#9BD8BA]" />
+                    <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 border-t border-[#9BD8BA]" />
+                    <div className="absolute left-1/2 top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#9BD8BA]" />
+                    <div className="absolute bottom-0 left-1/2 h-3 w-7 -translate-x-1/2 border-x border-t border-[#9BD8BA]" />
                   </div>
 
-                  {/* Secondary Role Dots */}
+                  {/* Secondary roles: dots only (text labels collide at this size); named below the pitch */}
                   {secondaryCoordsList.map((sec) => (
-                    <div
+                    <span
                       key={sec.role}
+                      title={getPositionKoreanFullLabel(sec.role)}
                       style={{ left: `${sec.x}%`, top: `${sec.y}%` }}
-                      className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/90 px-1 py-0.5 font-mono text-[8px] font-bold text-[#0F172A] shadow-sm"
-                    >
-                      {getPositionKoreanLabel(sec.role)}
-                    </div>
+                      className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-[#00985F] bg-[#FFFFFF]"
+                    />
                   ))}
 
                   {/* Primary Position Marker Badge */}
@@ -601,7 +596,7 @@ function PlayerDetailModalContent({
                       left: `${primaryCoords.x}%`,
                       top: `${primaryCoords.y}%`,
                     }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 rounded-md bg-[#00985F] border border-white px-1.5 py-0.5 text-[9px] font-black text-white shadow-md"
+                    className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md bg-[#00985F] border border-[#FFFFFF] px-1 py-0.5 text-[9px] font-black text-white shadow-sm"
                   >
                     {getPositionKoreanLabel(profile.primaryRoleLabel)}
                   </div>
@@ -609,22 +604,30 @@ function PlayerDetailModalContent({
                 <span className="mt-1 text-[11px] font-bold text-[#475569]">
                   주 포지션: {getPositionKoreanFullLabel(profile.primaryRoleLabel)}
                 </span>
+                {secondaryCoordsList.length > 0 && (
+                  <span className="mt-0.5 max-w-[140px] text-center text-[11px] font-semibold leading-tight text-[#475569]">
+                    부 포지션:{" "}
+                    {secondaryCoordsList
+                      .map((sec) => getPositionKoreanLabel(sec.role))
+                      .join(", ")}
+                  </span>
+                )}
               </div>
             </div>
 
             {/* Bio 6-Item Key Profile Grid */}
-            <div className="mt-4 grid grid-cols-3 gap-2 border-t border-blue-100/80 pt-3">
-              <div className="rounded-xl bg-white/90 border border-gray-100 px-2.5 py-2">
-                <span className="block text-[10px] font-semibold text-gray-400">
+            <div className="mt-4 grid grid-cols-3 gap-2 border-t border-[#EFF4F2] pt-3">
+              <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] px-2.5 py-2">
+                <span className="block text-[10px] font-semibold text-[#475569]">
                   신장 (키)
                 </span>
-                <strong className="mt-0.5 block font-mono text-xs font-extrabold text-gray-900">
+                <strong className="mt-0.5 block font-mono text-xs font-extrabold text-[#0F172A]">
                   {profile.height}
                 </strong>
               </div>
 
-              <div className="rounded-xl bg-white/90 border border-gray-100 px-2.5 py-2">
-                <span className="block text-[10px] font-semibold text-gray-400">
+              <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] px-2.5 py-2">
+                <span className="block text-[10px] font-semibold text-[#475569]">
                   등번호
                 </span>
                 <strong className="mt-0.5 block font-mono text-[13px] font-black text-[#0F172A] tabular-nums">
@@ -632,38 +635,38 @@ function PlayerDetailModalContent({
                 </strong>
               </div>
 
-              <div className="rounded-xl bg-white/90 border border-gray-100 px-2.5 py-2">
-                <span className="block text-[10px] font-semibold text-gray-400">
+              <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] px-2.5 py-2">
+                <span className="block text-[10px] font-semibold text-[#475569]">
                   주발
                 </span>
-                <strong className="mt-0.5 block text-xs font-extrabold text-gray-900">
+                <strong className="mt-0.5 block text-xs font-extrabold text-[#0F172A]">
                   🦶 {profile.preferredFoot}
                 </strong>
               </div>
 
-              <div className="rounded-xl bg-white/90 border border-gray-100 px-2.5 py-2">
-                <span className="block text-[10px] font-semibold text-gray-400">
+              <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] px-2.5 py-2">
+                <span className="block text-[10px] font-semibold text-[#475569]">
                   나이 / 생년월일
                 </span>
-                <strong className="mt-0.5 block truncate font-mono text-[11px] font-extrabold text-gray-900">
+                <strong className="mt-0.5 block truncate font-mono text-[11px] font-extrabold text-[#0F172A]">
                   {profile.ageText}
                 </strong>
               </div>
 
-              <div className="rounded-xl bg-white/90 border border-gray-100 px-2.5 py-2">
-                <span className="block text-[10px] font-semibold text-gray-400">
+              <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] px-2.5 py-2">
+                <span className="block text-[10px] font-semibold text-[#475569]">
                   국적
                 </span>
-                <strong className="mt-0.5 block truncate text-xs font-extrabold text-gray-900">
+                <strong className="mt-0.5 block truncate text-xs font-extrabold text-[#0F172A]">
                   {profile.nationality}
                 </strong>
               </div>
 
-              <div className="rounded-xl bg-white/90 border border-gray-100 px-2.5 py-2">
-                <span className="block text-[10px] font-semibold text-gray-400">
+              <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] px-2.5 py-2">
+                <span className="block text-[10px] font-semibold text-[#475569]">
                   계약 만료
                 </span>
-                <strong className="mt-0.5 block font-mono text-xs font-extrabold text-gray-900">
+                <strong className="mt-0.5 block font-mono text-xs font-extrabold text-[#0F172A]">
                   {profile.contractUntil}
                 </strong>
               </div>
@@ -671,15 +674,15 @@ function PlayerDetailModalContent({
           </div>
 
           {/* 2) 선수 특성 육각형 레이더 차트 (Radar / Hexagon Chart) */}
-          <div className="rounded-2xl border border-gray-200/90 bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+          <div className="rounded-2xl border border-[#D5DDE5] bg-white p-4 shadow-[0_2px_8px_rgba(15,23,42,0.05)]">
             <div className="flex items-center justify-between mb-1">
               <div className="flex items-center gap-1.5">
-                <Sparkles className="h-4 w-4 text-[#00985f]" />
-                <h3 className="text-xs font-extrabold text-gray-900">
+                <Sparkles className="h-4 w-4 text-[#007A4D]" />
+                <h3 className="text-xs font-extrabold text-[#0F172A]">
                   선수 특성 육각형 레이더 (동일 포지션 백분위)
                 </h3>
               </div>
-              <span className="text-[10px] font-medium text-gray-400">
+              <span className="text-[10px] font-medium text-[#475569]">
                 유럽 5대 리그 기준 (0~100%)
               </span>
             </div>
@@ -693,11 +696,11 @@ function PlayerDetailModalContent({
                   outerRadius="74%"
                   data={radarData}
                 >
-                  <PolarGrid stroke="#e2e8f0" strokeDasharray="3 3" />
+                  <PolarGrid stroke="#D5DDE5" strokeDasharray="3 3" />
                   <PolarAngleAxis
                     dataKey="subject"
                     tick={{
-                      fill: "#334155",
+                      fill: "#0F172A",
                       fontSize: 11,
                       fontWeight: 700,
                     }}
@@ -705,22 +708,22 @@ function PlayerDetailModalContent({
                   <PolarRadiusAxis
                     angle={30}
                     domain={[0, 100]}
-                    tick={{ fill: "#94a3b8", fontSize: 9 }}
+                    tick={{ fill: "#475569", fontSize: 9 }}
                     tickCount={5}
                   />
                   <Radar
                     name="백분위(%)"
                     dataKey="value"
-                    stroke="#00985f"
+                    stroke="#00985F"
                     strokeWidth={2.2}
-                    fill="#10b981"
-                    fillOpacity={0.4}
+                    fill="#00985F"
+                    fillOpacity={0.25}
                   />
                   <Tooltip
                     formatter={(val: unknown) => [`상위 ${100 - Number(val)}% (${val}점)`, "백분위"]}
                     contentStyle={{
                       borderRadius: "12px",
-                      border: "1px solid #e2e8f0",
+                      border: "1px solid #D5DDE5",
                       fontSize: "11px",
                       fontWeight: 700,
                     }}
@@ -731,22 +734,22 @@ function PlayerDetailModalContent({
             </div>
 
             {/* 6 Radar Metric Badges */}
-            <div className="mt-1 grid grid-cols-3 gap-1.5 border-t border-gray-100 pt-2.5">
+            <div className="mt-1 grid grid-cols-3 gap-1.5 border-t border-[#D5DDE5] pt-2.5">
               {radarData.map((item) => (
                 <div
                   key={item.subject}
-                  className="flex items-center justify-between rounded-lg bg-[#f8f9fa] px-2.5 py-1.5 text-[11px]"
+                  className="flex items-center justify-between rounded-lg bg-[#F6F8F7] px-2.5 py-1.5 text-[11px]"
                 >
-                  <span className="font-medium text-gray-600">
+                  <span className="font-medium text-[#475569]">
                     {item.subject}
                   </span>
                   <span
                     className={`font-mono font-extrabold ${
                       item.value >= 75
-                        ? "text-[#00985f]"
+                        ? "text-[#007A4D]"
                         : item.value >= 50
                         ? "text-amber-600"
-                        : "text-gray-500"
+                        : "text-[#475569]"
                     }`}
                   >
                     {item.value}%
@@ -758,15 +761,15 @@ function PlayerDetailModalContent({
 
           {/* 2.5) 당일 경기 실측 스탯 (API-Football 패스/슈팅/수비 데이터 존재 시 표시) */}
           {realMatchStatRows.length > 0 && (
-            <div className="rounded-2xl border border-emerald-200/80 bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+            <div className="rounded-2xl border border-[#6EE7B7] bg-white p-4 shadow-[0_2px_8px_rgba(15,23,42,0.05)]">
               <div className="mb-3 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
-                  <Sparkles className="h-4 w-4 text-[#00985f]" />
-                  <h3 className="text-xs font-extrabold text-gray-900">
+                  <Sparkles className="h-4 w-4 text-[#007A4D]" />
+                  <h3 className="text-xs font-extrabold text-[#0F172A]">
                     당일 경기 실측 스탯 (패스·슈팅·수비)
                   </h3>
                 </div>
-                <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#00985f]">
+                <span className="rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#007A4D]">
                   평점 {player.stats.rating.toFixed(1)}
                 </span>
               </div>
@@ -774,12 +777,12 @@ function PlayerDetailModalContent({
                 {realMatchStatRows.map((row) => (
                   <div
                     key={row.label}
-                    className="rounded-xl border border-gray-100 bg-[#f8f9fa] px-3 py-2"
+                    className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2"
                   >
-                    <span className="block text-[10px] font-semibold text-gray-500 truncate">
+                    <span className="block text-[10px] font-semibold text-[#475569] truncate">
                       {row.label}
                     </span>
-                    <strong className="mt-0.5 block font-mono text-xs font-extrabold text-gray-900 tabular-nums">
+                    <strong className="mt-0.5 block font-mono text-xs font-extrabold text-[#0F172A] tabular-nums">
                       {row.valueText}
                     </strong>
                   </div>
@@ -789,88 +792,88 @@ function PlayerDetailModalContent({
           )}
 
           {/* 3) 현재 시즌 리그 성적 요약 그리드 (Season Stats - 8-Grid) */}
-          <div className="rounded-2xl border border-gray-200/90 bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+          <div className="rounded-2xl border border-[#D5DDE5] bg-white p-4 shadow-[0_2px_8px_rgba(15,23,42,0.05)]">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-1.5">
-                <Award className="h-4 w-4 text-[#00985f]" />
-                <h3 className="text-xs font-extrabold text-gray-900">
+                <Award className="h-4 w-4 text-[#007A4D]" />
+                <h3 className="text-xs font-extrabold text-[#0F172A]">
                   2026/2027 정규 시즌 성적 요약
                 </h3>
               </div>
-              <span className="rounded-md bg-gray-100 px-2 py-0.5 text-[10px] font-bold text-gray-600">
+              <span className="rounded-md bg-[#EFF4F2] px-2 py-0.5 text-[10px] font-bold text-[#475569]">
                 {player.teamName}
               </span>
             </div>
 
             {isScoreOnlyRealMode ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-xs font-bold text-slate-600">
+              <div className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-4 py-3 text-center text-xs font-bold text-[#475569]">
                 데이터 없음 (실제 스코어 전용 모드)
               </div>
             ) : (
               <div className="grid grid-cols-4 gap-2 text-center">
                 {/* 1. 득점 */}
-                <div className="rounded-xl bg-[#f8f9fa] border border-gray-100 p-2.5">
-                  <span className="block text-[10px] font-semibold text-gray-400">
+                <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] p-2.5">
+                  <span className="block text-[10px] font-semibold text-[#475569]">
                     득점
                   </span>
-                  <strong className="mt-1 block font-mono text-base font-black text-gray-900">
+                  <strong className="mt-1 block font-mono text-base font-black text-[#0F172A]">
                     {profile.seasonSummary.goals}
                   </strong>
                 </div>
 
                 {/* 2. 어시스트 */}
-                <div className="rounded-xl bg-[#f8f9fa] border border-gray-100 p-2.5">
-                  <span className="block text-[10px] font-semibold text-gray-400">
+                <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] p-2.5">
+                  <span className="block text-[10px] font-semibold text-[#475569]">
                     어시스트
                   </span>
-                  <strong className="mt-1 block font-mono text-base font-black text-gray-900">
+                  <strong className="mt-1 block font-mono text-base font-black text-[#0F172A]">
                     {profile.seasonSummary.assists}
                   </strong>
                 </div>
 
                 {/* 3. 선발 */}
-                <div className="rounded-xl bg-[#f8f9fa] border border-gray-100 p-2.5">
-                  <span className="block text-[10px] font-semibold text-gray-400">
+                <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] p-2.5">
+                  <span className="block text-[10px] font-semibold text-[#475569]">
                     선발 출전
                   </span>
-                  <strong className="mt-1 block font-mono text-base font-black text-gray-900">
+                  <strong className="mt-1 block font-mono text-base font-black text-[#0F172A]">
                     {profile.seasonSummary.starts}
                   </strong>
                 </div>
 
                 {/* 4. 경기 수 */}
-                <div className="rounded-xl bg-[#f8f9fa] border border-gray-100 p-2.5">
-                  <span className="block text-[10px] font-semibold text-gray-400">
+                <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] p-2.5">
+                  <span className="block text-[10px] font-semibold text-[#475569]">
                     총 경기 수
                   </span>
-                  <strong className="mt-1 block font-mono text-base font-black text-gray-900">
+                  <strong className="mt-1 block font-mono text-base font-black text-[#0F172A]">
                     {profile.seasonSummary.appearances}
                   </strong>
                 </div>
 
                 {/* 5. 출전 시간 */}
-                <div className="rounded-xl bg-[#f8f9fa] border border-gray-100 p-2.5">
-                  <span className="block text-[10px] font-semibold text-gray-400">
+                <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] p-2.5">
+                  <span className="block text-[10px] font-semibold text-[#475569]">
                     출전 시간
                   </span>
-                  <strong className="mt-1 block font-mono text-xs font-black text-gray-900">
+                  <strong className="mt-1 block font-mono text-xs font-black text-[#0F172A]">
                     {profile.seasonSummary.minutesPlayed.toLocaleString()}&apos;
                   </strong>
                 </div>
 
-                {/* 6. 시즌 평균 평점 (FotMob Green Badge) */}
-                <div className="rounded-xl bg-[#f8f9fa] border border-gray-100 p-2.5 flex flex-col items-center justify-center">
-                  <span className="block text-[10px] font-semibold text-gray-400">
+                {/* 6. 시즌 평균 평점 */}
+                <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] p-2.5 flex flex-col items-center justify-center">
+                  <span className="block text-[10px] font-semibold text-[#475569]">
                     시즌 평점
                   </span>
-                  <span className="mt-1 inline-flex items-center gap-0.5 rounded bg-emerald-500 px-2 py-0.5 font-mono text-xs font-bold text-white shadow-sm">
+                  <span className="mt-1 inline-flex items-center gap-0.5 rounded bg-[#00985F] px-2 py-0.5 font-mono text-xs font-bold text-white shadow-sm">
                     ★ {profile.seasonSummary.avgRating.toFixed(2)}
                   </span>
                 </div>
 
                 {/* 7. 경고 */}
-                <div className="rounded-xl bg-[#f8f9fa] border border-gray-100 p-2.5">
-                  <span className="block text-[10px] font-semibold text-gray-400">
+                <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] p-2.5">
+                  <span className="block text-[10px] font-semibold text-[#475569]">
                     경고 (옐로)
                   </span>
                   <strong className="mt-1 inline-flex items-center justify-center gap-1 font-mono text-sm font-black text-amber-600">
@@ -880,12 +883,12 @@ function PlayerDetailModalContent({
                 </div>
 
                 {/* 8. 퇴장 */}
-                <div className="rounded-xl bg-[#f8f9fa] border border-gray-100 p-2.5">
-                  <span className="block text-[10px] font-semibold text-gray-400">
+                <div className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] p-2.5">
+                  <span className="block text-[10px] font-semibold text-[#475569]">
                     퇴장 (레드)
                   </span>
-                  <strong className="mt-1 inline-flex items-center justify-center gap-1 font-mono text-sm font-black text-rose-600">
-                    <span className="inline-block h-3 w-2 rounded-[2px] bg-rose-500" />
+                  <strong className="mt-1 inline-flex items-center justify-center gap-1 font-mono text-sm font-black text-[#BE123C]">
+                    <span className="inline-block h-3 w-2 rounded-[2px] bg-[#E11D48]" />
                     {profile.seasonSummary.redCards}
                   </strong>
                 </div>
@@ -894,22 +897,22 @@ function PlayerDetailModalContent({
           </div>
 
           {/* 4) 통산/시즌별 경력 테이블 (Career Table) */}
-          <div className="rounded-2xl border border-gray-200/90 bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+          <div className="rounded-2xl border border-[#D5DDE5] bg-white p-4 shadow-[0_2px_8px_rgba(15,23,42,0.05)]">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-1.5">
-                <Calendar className="h-4 w-4 text-[#00985f]" />
-                <h3 className="text-xs font-extrabold text-gray-900">
+                <Calendar className="h-4 w-4 text-[#007A4D]" />
+                <h3 className="text-xs font-extrabold text-[#0F172A]">
                   통산 / 시즌별 커리어 기록
                 </h3>
               </div>
-              <span className="text-[10px] font-medium text-gray-400">
+              <span className="text-[10px] font-medium text-[#475569]">
                 최근 5시즌 정규 리그
               </span>
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-gray-100">
+            <div className="overflow-hidden rounded-xl border border-[#D5DDE5]">
               {/* Table Header */}
-              <div className="grid grid-cols-[1.15fr_1.6fr_0.7fr_0.7fr_0.7fr_0.9fr] items-center bg-[#f8f9fa] px-3 py-2 text-[10px] font-extrabold text-gray-500 border-b border-gray-100">
+              <div className="grid grid-cols-[1.15fr_1.6fr_0.7fr_0.7fr_0.7fr_0.9fr] items-center bg-[#F6F8F7] px-3 py-2 text-[10px] font-extrabold text-[#475569] border-b border-[#D5DDE5]">
                 <span>시즌</span>
                 <span>소속 클럽</span>
                 <span className="text-center">경기</span>
@@ -919,15 +922,15 @@ function PlayerDetailModalContent({
               </div>
 
               {/* Table Rows */}
-              <div className="divide-y divide-gray-100 text-xs">
+              <div className="divide-y divide-[#EFF4F2] text-xs">
                 {profile.careerHistory.map((row) => {
                   const isHighRating = row.rating >= 7.0;
                   return (
                     <div
                       key={row.season}
-                      className="grid grid-cols-[1.15fr_1.6fr_0.7fr_0.7fr_0.7fr_0.9fr] items-center px-3 py-2.5 hover:bg-gray-50/80 transition"
+                      className="grid grid-cols-[1.15fr_1.6fr_0.7fr_0.7fr_0.7fr_0.9fr] items-center px-3 py-2.5 hover:bg-[#F6F8F7] transition"
                     >
-                      <span className="font-mono text-[11px] font-bold text-gray-700">
+                      <span className="font-mono text-[11px] font-bold text-[#475569]">
                         {row.season}
                       </span>
 
@@ -938,20 +941,20 @@ function PlayerDetailModalContent({
                         >
                           {row.clubShort}
                         </span>
-                        <span className="truncate text-xs font-bold text-gray-900">
+                        <span className="truncate text-xs font-bold text-[#0F172A]">
                           {row.clubName}
                         </span>
                       </div>
 
-                      <span className="text-center font-mono text-xs font-semibold text-gray-600">
+                      <span className="text-center font-mono text-xs font-semibold text-[#475569]">
                         {row.matches}
                       </span>
 
-                      <span className="text-center font-mono text-xs font-extrabold text-gray-900">
+                      <span className="text-center font-mono text-xs font-extrabold text-[#0F172A]">
                         {row.goals}
                       </span>
 
-                      <span className="text-center font-mono text-xs font-bold text-gray-700">
+                      <span className="text-center font-mono text-xs font-bold text-[#475569]">
                         {row.assists}
                       </span>
 
@@ -959,7 +962,7 @@ function PlayerDetailModalContent({
                         <span
                           className={
                             isHighRating
-                              ? "bg-emerald-500 text-white px-2 py-0.5 rounded font-bold text-xs font-mono"
+                              ? "bg-[#00985F] text-white px-2 py-0.5 rounded font-bold text-xs font-mono"
                               : "bg-amber-500 text-white px-2 py-0.5 rounded font-bold text-xs font-mono"
                           }
                         >
@@ -971,23 +974,23 @@ function PlayerDetailModalContent({
                 })}
 
                 {/* Career Totals Summary Row */}
-                <div className="grid grid-cols-[1.15fr_1.6fr_0.7fr_0.7fr_0.7fr_0.9fr] items-center bg-emerald-50/50 px-3 py-2.5 text-xs font-extrabold text-gray-900">
-                  <span className="text-[11px] text-[#00985f]">통산 합계</span>
-                  <span className="text-[11px] text-gray-500 flex items-center gap-1">
-                    <Shield className="h-3 w-3 text-[#00985f]" />
+                <div className="grid grid-cols-[1.15fr_1.6fr_0.7fr_0.7fr_0.7fr_0.9fr] items-center bg-[#ECFDF5] px-3 py-2.5 text-xs font-extrabold text-[#0F172A]">
+                  <span className="text-[11px] text-[#007A4D]">통산 합계</span>
+                  <span className="text-[11px] text-[#475569] flex items-center gap-1">
+                    <Shield className="h-3 w-3 text-[#007A4D]" />
                     최근 5시즌
                   </span>
                   <span className="text-center font-mono">
                     {careerTotals.matches}
                   </span>
-                  <span className="text-center font-mono text-[#00985f]">
+                  <span className="text-center font-mono text-[#007A4D]">
                     {careerTotals.goals}
                   </span>
-                  <span className="text-center font-mono text-[#00985f]">
+                  <span className="text-center font-mono text-[#007A4D]">
                     {careerTotals.assists}
                   </span>
                   <div className="flex justify-end">
-                    <span className="bg-emerald-500 text-white px-2 py-0.5 rounded font-bold text-xs font-mono">
+                    <span className="bg-[#00985F] text-white px-2 py-0.5 rounded font-bold text-xs font-mono">
                       {profile.seasonSummary.avgRating.toFixed(2)}
                     </span>
                   </div>

@@ -836,7 +836,7 @@ function TradeBottomSheetInner({
               <span className="text-[11px] font-semibold text-[#475569]">
                 {hasRealMatchStats
                   ? "API-Football 실측 경기 스탯"
-                  : "FotMob 퍼포먼스 지표 (7개 항목)"}
+                  : "데모 퍼포먼스 지표 (7개 항목)"}
               </span>
             </div>
 
