@@ -1859,6 +1859,14 @@ export class ApiFootballProvider implements MatchDataProvider {
       };
     } catch (err) {
       if (cached) {
+        // Out of quota: keep serving the last snapshot without retrying upstream
+        // on every request (live-score polling would otherwise retry each time).
+        if (err instanceof ApiFootballError && err.code === "RATE_LIMIT") {
+          ApiFootballProvider.fixturesByDateCache.set(targetDate, {
+            value: cached.value,
+            expiresAt: now + CACHE_TTL_MS.STATIC_FIXTURES,
+          });
+        }
         return {
           matches: cached.value,
           fromCache: true,
@@ -1867,6 +1875,12 @@ export class ApiFootballProvider implements MatchDataProvider {
       }
       const staleDb = await this.cacheRepo.getStaleMatchesByDate(targetDate);
       if (staleDb) {
+        if (err instanceof ApiFootballError && err.code === "RATE_LIMIT") {
+          ApiFootballProvider.fixturesByDateCache.set(targetDate, {
+            value: staleDb.matches,
+            expiresAt: now + CACHE_TTL_MS.STATIC_FIXTURES,
+          });
+        }
         return {
           matches: staleDb.matches,
           fromCache: true,

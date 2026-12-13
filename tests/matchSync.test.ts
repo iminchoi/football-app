@@ -5,6 +5,7 @@ import {
   deduplicateMatches,
   extrapolateProviderMinute,
   finalizePastMatches,
+  hasLiveApiMatch,
   isSameMatchFixture,
   mergePinnedFixturesForToday,
   resolveFetchedMatchesForDate,
@@ -757,4 +758,45 @@ test("stampProviderClock never moves a shown clock back for an older cached snap
   const fresh = stampProviderClock(makeMatch({ id: "af-1", rawStatus: "2H", minute: 87 }), first, t0 + 5 * 60_000);
   assert.equal(fresh.providerMinute, 87);
   assert.equal(fresh.clockSyncedAtMs, t0 + 5 * 60_000);
+});
+
+test("hasLiveApiMatch polls only for real matches that are live or past kickoff", () => {
+  const now = Date.parse("2026-12-13T15:41:00Z");
+  assert.equal(hasLiveApiMatch([makeMatch({ id: "m-demo-live" })], now), false);
+  assert.equal(hasLiveApiMatch([makeMatch({ id: "af-1" })], now), true);
+  assert.equal(hasLiveApiMatch([makeMatch({ id: "af-2", status: "FT" })], now), false);
+  const kickedOff = makeMatch({ id: "af-3", status: "UPCOMING", minute: undefined, utcDate: "2026-12-13T15:30:00Z" });
+  const later = makeMatch({ id: "af-4", status: "UPCOMING", minute: undefined, utcDate: "2026-12-13T18:00:00Z" });
+  assert.equal(hasLiveApiMatch([kickedOff], now), true);
+  assert.equal(hasLiveApiMatch([later], now), false);
+});
+
+test("a refreshed provider snapshot updates the stored score and today's card", async () => {
+  const { computeMatchPlayerSync } = await import("../src/store/slices/syncMatchPlayers.ts");
+  const t0 = Date.parse("2026-12-13T15:41:00Z");
+  const stored = stampProviderClock(
+    makeMatch({ id: "af-77", rawStatus: "2H", minute: 80, utcDate: LATE_KICKOFF_UTC }),
+    undefined,
+    t0
+  );
+  const refreshed = makeMatch({
+    id: "af-77",
+    rawStatus: "2H",
+    minute: 82,
+    utcDate: LATE_KICKOFF_UTC,
+    homeTeam: { ...stored.homeTeam, score: 2 },
+  });
+  const patch = computeMatchPlayerSync({
+    incomingMatches: [refreshed],
+    players: [],
+    playerPrices: {},
+    matches: [stored],
+    todayMatches: [stored],
+    activeMatchContext: null,
+    todayStr: "2026-12-14",
+    nowMs: t0 + 2 * 60_000 + 30_000,
+  });
+  assert.equal(patch?.matches?.[0].homeTeam.score, 2);
+  assert.equal(patch?.todayMatches?.[0].homeTeam.score, 2);
+  assert.equal(patch?.matches?.[0].minute, 82);
 });

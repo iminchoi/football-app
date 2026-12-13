@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useTradeStore } from "@/store/useTradeStore";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { hasLiveApiMatch } from "@/lib/matchSync";
 import { ActiveMatchContext, Player, TradeType } from "@/types";
 import TopAssetHeader from "@/components/TopAssetHeader";
 import BottomTabBar from "@/components/BottomTabBar";
@@ -14,6 +15,9 @@ import TradeBottomSheet from "@/components/TradeBottomSheet";
 import RightTradeDockPanel from "@/components/RightTradeDockPanel";
 import RightQuickRail from "@/components/RightQuickRail";
 import AuthModal from "@/components/AuthModal";
+
+/** How often the client re-requests today's matches while a real match is live. */
+const LIVE_SCORE_REFRESH_MS = 60_000;
 
 export default function HomePage() {
   const activeTab = useTradeStore((state) => state.activeTab);
@@ -39,6 +43,19 @@ export default function HomePage() {
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [modalTradeType, setModalTradeType] = useState<TradeType>("BUY");
   const [recentPlayerIds, setRecentPlayerIds] = useState<string[]>([]);
+
+  // Refresh scores and clocks while a real match is live. The server caches each
+  // date's fixtures (see `CACHE_TTL_MS` in ApiFootballProvider), so polling clients
+  // share upstream calls; hidden tabs and days without live matches do not poll.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      const { todayMatches, matches } = useTradeStore.getState();
+      if (!hasLiveApiMatch([...todayMatches, ...matches], Date.now())) return;
+      void fetchTodayMatches();
+    }, LIVE_SCORE_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [fetchTodayMatches]);
 
   useEffect(() => {
     setMounted(true);

@@ -617,6 +617,19 @@ export function selectOvernightCarryoverMatches(
 }
 
 /**
+ * Whether any real (API-backed) match may be changing right now: LIVE, or listed
+ * as UPCOMING although its kickoff has passed within the in-play window. Drives the
+ * live-score refresh so idle days and demo fixtures cause no extra requests.
+ */
+export function hasLiveApiMatch(matches: Match[], nowMs: number): boolean {
+  return matches.some((m) => {
+    if (!isApiBackedMatch(m)) return false;
+    if (m.status === "LIVE") return true;
+    return m.status === "UPCOMING" && isWithinInPlayWindow(m, nowMs);
+  });
+}
+
+/**
  * Force every match dated before today to FT. Demo/A-Match fallbacks reuse the same
  * LIVE fixtures for any requested date, so their date is the requested date; real API
  * matches use their own kickoff date (`utcDate`) and keep their provider status while

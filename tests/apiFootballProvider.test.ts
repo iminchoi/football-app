@@ -248,6 +248,12 @@ test("2. ApiFootballProvider caches date queries by TTL and falls back to last c
   assert.equal(third.matches[0].id, "af-5001");
   assert.equal(callCount, 2);
 
+  // 4) Right after a quota error, repeated requests (live-score polling) do not retry upstream
+  currentTimeMs += CACHE_TTL_MS.LIVE_FIXTURES + 5_000;
+  const fourth = await provider.fetchMatchesForDate("2026-11-23");
+  assert.equal(fourth.matches[0].id, "af-5001");
+  assert.equal(callCount, 2);
+
   ApiFootballProvider.clearCachesForTesting();
 });
 
