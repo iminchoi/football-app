@@ -557,21 +557,83 @@ export function mergePinnedFixturesForToday(
 }
 
 /**
+ * How long after kickoff a match may still be in play: 90 minutes plus half-time,
+ * stoppage time, extra time, penalties, and delays. Late kickoffs (e.g. 23:00 KST)
+ * cross midnight inside this window, so they still belong to the next day's list
+ * and must not be forced to FT just because their kickoff date is in the past.
+ */
+export const MATCH_IN_PLAY_WINDOW_MS = 4 * 60 * 60 * 1000;
+
+/** Previous-day matches can still be in play only during the early hours (KST). */
+const OVERNIGHT_CARRYOVER_LAST_KST_HOUR = 6;
+
+const KST_HOUR_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Seoul",
+  hour: "numeric",
+  hourCycle: "h23",
+});
+
+/** True when `utcDate` (ISO kickoff) is no more than `MATCH_IN_PLAY_WINDOW_MS` before `nowMs`. */
+export function isKickoffWithinInPlayWindow(
+  utcDate: string | undefined,
+  nowMs: number
+): boolean {
+  if (!utcDate) return false;
+  const kickoffMs = Date.parse(utcDate);
+  if (Number.isNaN(kickoffMs)) return false;
+  return kickoffMs <= nowMs && nowMs - kickoffMs < MATCH_IN_PLAY_WINDOW_MS;
+}
+
+function isWithinInPlayWindow(match: Match, nowMs: number): boolean {
+  return isKickoffWithinInPlayWindow(match.utcDate, nowMs);
+}
+
+/**
+ * Whether today's list should also pull the previous day's fixtures, so a match that
+ * kicked off late yesterday and is still running stays visible after midnight.
+ */
+export function shouldIncludePreviousDayCarryover(
+  requestedDateStr: string,
+  todayStr: string,
+  nowMs: number
+): boolean {
+  if (requestedDateStr !== todayStr) return false;
+  const kstHour = Number(KST_HOUR_FORMATTER.format(new Date(nowMs)));
+  return kstHour < OVERNIGHT_CARRYOVER_LAST_KST_HOUR;
+}
+
+/**
+ * Previous-day matches to show on today's list: ones still LIVE, plus ones that
+ * kicked off within the in-play window (so a just-finished late game keeps its FT
+ * card for a while instead of vanishing at the final whistle).
+ */
+export function selectOvernightCarryoverMatches(
+  previousDayMatches: Match[],
+  nowMs: number
+): Match[] {
+  return previousDayMatches.filter(
+    (m) => m.status === "LIVE" || isWithinInPlayWindow(m, nowMs)
+  );
+}
+
+/**
  * Force every match dated before today to FT. Demo/A-Match fallbacks reuse the same
  * LIVE fixtures for any requested date, so their date is the requested date; real API
- * matches use their own kickoff date (`utcDate`).
+ * matches use their own kickoff date (`utcDate`) and keep their provider status while
+ * still inside the in-play window after kickoff.
  */
 export function finalizePastMatches(
   list: Match[],
   requestedDateStr: string,
   todayStr: string,
-  useKickoffDate: boolean
+  useKickoffDate: boolean,
+  nowMs: number = Date.now()
 ): Match[] {
   return list.map((m) => {
     const candidates = useKickoffDate ? getMatchDateCandidates(m) : [];
     const isStrictlyPast =
       candidates.length > 0
-        ? candidates.every((d) => d < todayStr)
+        ? candidates.every((d) => d < todayStr) && !isWithinInPlayWindow(m, nowMs)
         : requestedDateStr < todayStr;
     if (!isStrictlyPast || m.status === "FT") return m;
     return {
@@ -656,6 +718,8 @@ export function resolveFetchedMatchesForDate(params: {
   fixturePool: Match[];
   requestedDateStr: string;
   todayStr: string;
+  /** Current time; defaults to `Date.now()`. */
+  nowMs?: number;
 }): Match[] {
   const {
     source,
@@ -664,6 +728,7 @@ export function resolveFetchedMatchesForDate(params: {
     fixturePool,
     requestedDateStr,
     todayStr,
+    nowMs = Date.now(),
   } = params;
   const isToday = requestedDateStr === todayStr;
 
@@ -673,7 +738,8 @@ export function resolveFetchedMatchesForDate(params: {
         Array.isArray(matches) ? matches : [],
         requestedDateStr,
         todayStr,
-        true
+        true,
+        nowMs
       ),
       requestedDateStr,
       todayStr,

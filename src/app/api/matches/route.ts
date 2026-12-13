@@ -11,7 +11,12 @@ import {
   INITIAL_MATCHES,
   NATIONAL_TEAM_DUMMY_MATCHES,
 } from "@/data/dummyData";
-import { deduplicateMatches } from "@/lib/matchSync";
+import {
+  deduplicateMatches,
+  isKickoffWithinInPlayWindow,
+  selectOvernightCarryoverMatches,
+  shouldIncludePreviousDayCarryover,
+} from "@/lib/matchSync";
 import {
   ApiFootballError,
   ApiFootballProvider,
@@ -645,6 +650,12 @@ export async function GET(request: NextRequest) {
   const targetDate = isValidDateStr(rawDateParam)
     ? rawDateParam
     : getKstTodayStr();
+  const nowMs = Date.now();
+  const includePreviousDayCarryover = shouldIncludePreviousDayCarryover(
+    targetDate,
+    getKstTodayStr(),
+    nowMs
+  );
 
   let afErrorMessage: string | null = null;
 
@@ -653,13 +664,30 @@ export async function GET(request: NextRequest) {
     try {
       const afProvider = new ApiFootballProvider();
       const afResult = await afProvider.fetchMatchesForDate(targetDate);
+      // Late kickoffs from the previous KST day are still running after midnight.
+      let carryover: Match[] = [];
+      if (includePreviousDayCarryover) {
+        try {
+          const previousDay = await afProvider.fetchMatchesForDate(
+            shiftDateString(targetDate, -1)
+          );
+          const todayIds = new Set(afResult.matches.map((m) => m.id));
+          carryover = selectOvernightCarryoverMatches(
+            previousDay.matches,
+            nowMs
+          ).filter((m) => !todayIds.has(m.id));
+        } catch {
+          // The previous day is optional; today's list must still load.
+        }
+      }
+      const combined = [...carryover, ...afResult.matches];
       return NextResponse.json({
         source: "API_FOOTBALL",
         date: targetDate,
-        count: afResult.matches.length,
+        count: combined.length,
         fromCache: afResult.fromCache,
         staleFallback: afResult.staleFallback,
-        matches: afResult.matches.map((m) =>
+        matches: combined.map((m) =>
           enrichMatchMetadata(m, Boolean(m.isInternational))
         ),
       });
@@ -760,11 +788,19 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // 1) Filter by date (either UTC date === targetDate OR KST date === targetDate)
+    // 1) Filter by date (either UTC date === targetDate OR KST date === targetDate),
+    //    plus previous-day late kickoffs still in play after midnight KST
     const dateMatched = rawMatches.filter((m) => {
       if (!m.utcDate) return true;
       const utcDay = String(m.utcDate).slice(0, 10);
       if (utcDay === targetDate) return true;
+      if (
+        includePreviousDayCarryover &&
+        (isKickoffWithinInPlayWindow(String(m.utcDate), nowMs) ||
+          ["IN_PLAY", "PAUSED"].includes(String(m.status ?? "").toUpperCase()))
+      ) {
+        return true;
+      }
       try {
         return KST_DATE_FORMATTER.format(new Date(m.utcDate)) === targetDate;
       } catch {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   canonicalizeTeamKey,
   deduplicateMatches,
+  finalizePastMatches,
   isSameMatchFixture,
   mergePinnedFixturesForToday,
   resolveFetchedMatchesForDate,
@@ -11,6 +12,8 @@ import {
   resolveMatchScore,
   resolveSyncedMatch,
   resolveSyncedMatchFromContext,
+  selectOvernightCarryoverMatches,
+  shouldIncludePreviousDayCarryover,
   syncActiveMatchContext,
 } from "../src/lib/matchSync.ts";
 import { buildActiveMatchContext, type Match, type Player } from "../src/types/index.ts";
@@ -663,4 +666,62 @@ test("edge-case rawStatuses (POSTPONED, HALF_TIME, AWARDED, 0:0 UPCOMING) and st
   });
   assert.equal(resolvedForArsPlayer?.id, "m-new-ars");
   assert.equal(resolveMatchClock(resolvedForArsPlayer).phase, "2H");
+});
+
+// 2026-12-14 00:41 KST; a 23:00 KST kickoff on 12-13 is 14:00 UTC.
+const AFTER_MIDNIGHT_KST_MS = Date.parse("2026-12-13T15:41:00Z");
+const LATE_KICKOFF_UTC = "2026-12-13T14:00:00Z";
+
+test("finalizePastMatches keeps a late kickoff running past midnight LIVE but still finalizes stale past matches", () => {
+  const lateLive = makeMatch({ id: "af-late", utcDate: LATE_KICKOFF_UTC });
+  const staleLive = makeMatch({ id: "af-stale", utcDate: "2026-12-12T14:00:00Z" });
+  const [late, stale] = finalizePastMatches(
+    [lateLive, staleLive],
+    "2026-12-13",
+    "2026-12-14",
+    true,
+    AFTER_MIDNIGHT_KST_MS
+  );
+  assert.equal(late.status, "LIVE");
+  assert.equal(late.minute, 62);
+  assert.equal(stale.status, "FT");
+
+  const fourHoursLater = AFTER_MIDNIGHT_KST_MS + 4 * 60 * 60 * 1000;
+  const [expired] = finalizePastMatches([lateLive], "2026-12-13", "2026-12-14", true, fourHoursLater);
+  assert.equal(expired.status, "FT");
+});
+
+test("resolveFetchedMatchesForDate keeps a previous-day carryover match LIVE on today's list", () => {
+  const carryover = makeMatch({ id: "af-late", utcDate: LATE_KICKOFF_UTC });
+  const resolved = resolveFetchedMatchesForDate({
+    source: "API_FOOTBALL",
+    matches: [carryover],
+    fallbackMatches: [],
+    fixturePool: [],
+    requestedDateStr: "2026-12-14",
+    todayStr: "2026-12-14",
+    nowMs: AFTER_MIDNIGHT_KST_MS,
+  });
+  const late = resolved.find((m) => m.id === "af-late");
+  assert.equal(late?.status, "LIVE");
+  assert.equal(late?.minute, 62);
+});
+
+test("previous-day carryover is pulled only for today's list during the early KST hours", () => {
+  assert.equal(shouldIncludePreviousDayCarryover("2026-12-14", "2026-12-14", AFTER_MIDNIGHT_KST_MS), true);
+  assert.equal(shouldIncludePreviousDayCarryover("2026-12-13", "2026-12-14", AFTER_MIDNIGHT_KST_MS), false);
+  const noonKst = Date.parse("2026-12-14T03:00:00Z");
+  assert.equal(shouldIncludePreviousDayCarryover("2026-12-14", "2026-12-14", noonKst), false);
+});
+
+test("selectOvernightCarryoverMatches keeps live and recent kickoffs from the previous day", () => {
+  const selected = selectOvernightCarryoverMatches(
+    [
+      makeMatch({ id: "af-live", utcDate: "2026-12-13T09:00:00Z" }),
+      makeMatch({ id: "af-recent-ft", status: "FT", utcDate: LATE_KICKOFF_UTC }),
+      makeMatch({ id: "af-early-ft", status: "FT", utcDate: "2026-12-13T06:00:00Z" }),
+    ],
+    AFTER_MIDNIGHT_KST_MS
+  );
+  assert.deepEqual(selected.map((m) => m.id), ["af-live", "af-recent-ft"]);
 });
