@@ -34,6 +34,7 @@ import {
 import {
   useTradeStore,
   roundToTen,
+  doesPlayerBelongToMatch,
   doesPlayerBelongToTeam,
   isNationalTeamMatch,
   calculateChangePercentFromOpen,
@@ -41,6 +42,7 @@ import {
 import { formatMinuteLabel, type PlayerEvent } from "@/lib/priceEngine";
 import {
   findLineupEntryForPlayer,
+  findStorePlayerIndex,
   reconcileTeamGoalMarkers,
   resolveMatchManagers,
   resolvePlayerMatchStatus,
@@ -50,7 +52,12 @@ import {
   formatPlayerDisplayName,
   resolvePlayerDisplayName,
 } from "@/lib/playerDisplayName";
-import { resolveMatchClock, resolveSyncedMatch } from "@/lib/matchSync";
+import {
+  resolveMatchClock,
+  resolveMatchForPlayerView,
+  resolveSyncedMatch,
+  resolveSyncedMatchFromContext,
+} from "@/lib/matchSync";
 import {
   buildFormationRows,
   buildTeamLineupForMatch,
@@ -162,12 +169,22 @@ function SubTimeBadge({
   );
 }
 
+/**
+ * Quote source for a player whose stored price follows another fixture than the
+ * one shown (club and national team): the stored player and that fixture's status.
+ */
+interface OtherFixturePriceSource {
+  player: Player;
+  status: MatchStatus;
+}
+
 interface PitchPlayerNodeProps {
   player: Player;
   teamColor: string;
   holdingQty: number;
   status: PlayerMatchLineupStatus;
   matchStatus: MatchStatus;
+  priceSource?: OtherFixturePriceSource;
   isSelected?: boolean;
   isDenseFiveCol?: boolean;
   onSelect: (player: Player) => void;
@@ -192,11 +209,14 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
   holdingQty,
   status,
   matchStatus,
+  priceSource,
   isSelected = false,
   isDenseFiveCol = false,
   onSelect,
 }: PitchPlayerNodeProps) {
-  const quote = resolvePlayerQuote(player, matchStatus);
+  const quote = priceSource
+    ? resolvePlayerQuote(priceSource.player, priceSource.status)
+    : resolvePlayerQuote(player, matchStatus);
   const isPreMatch = quote.isPreMatch;
   const displayPrice = quote.currentPrice;
   const pctNum = quote.changePct;
@@ -411,6 +431,7 @@ interface BenchPlayerRowProps {
   holdingQty: number;
   status: PlayerMatchLineupStatus;
   isUpcoming?: boolean;
+  priceSource?: OtherFixturePriceSource;
   isSelected?: boolean;
   onSelect: (player: Player, type: TradeType) => void;
 }
@@ -420,10 +441,15 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
   teamColor,
   holdingQty,
   status,
-  isUpcoming = false,
+  isUpcoming: isViewedMatchUpcoming = false,
+  priceSource,
   isSelected = false,
   onSelect,
 }: BenchPlayerRowProps) {
+  const otherQuote = priceSource
+    ? resolvePlayerQuote(priceSource.player, priceSource.status)
+    : null;
+  const isUpcoming = otherQuote ? otherQuote.isPreMatch : isViewedMatchUpcoming;
   const base = roundToTen(
     sub.basePrice ?? sub.openPrice ?? sub.initialPrice ?? sub.currentPrice
   );
@@ -439,17 +465,20 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
     status.redCards > 0;
   const displayName = formatPlayerDisplayName(sub, "full");
   const positionCode = getPositionCode(sub.position);
-  const displayPrice = isUpcoming
+  const benchPrice = isUpcoming
     ? base
     : hasPlayed
     ? roundToTen(sub.currentPrice)
     : open;
-  const diff = isUpcoming ? 0 : displayPrice - open;
-  const pctNum = isUpcoming
+  const benchDiff = isUpcoming ? 0 : benchPrice - open;
+  const benchPct = isUpcoming
     ? 0
     : hasPlayed
-    ? calculateChangePercentFromOpen(displayPrice, open)
+    ? calculateChangePercentFromOpen(benchPrice, open)
     : 0;
+  const displayPrice = otherQuote ? otherQuote.currentPrice : benchPrice;
+  const diff = otherQuote ? otherQuote.diff : benchDiff;
+  const pctNum = otherQuote ? otherQuote.changePct : benchPct;
   const isUp = diff > 0;
   const heat = getPriceHeatmapStyles(pctNum);
 
@@ -574,8 +603,8 @@ interface FormationDockPanelProps {
   teamStatusById: Record<string, PlayerMatchLineupStatus>;
   teamColor: string;
   matchStatus: MatchStatus;
+  otherFixturePriceById: Map<string, OtherFixturePriceSource>;
   isUpcoming: boolean;
-  isFinished: boolean;
   activeTab: FormationDockTab;
   onChangeTab: (tab: FormationDockTab) => void;
   onSelectFromList: (player: Player, openOrderTab: boolean) => void;
@@ -596,8 +625,8 @@ function FormationDockPanel({
   teamStatusById,
   teamColor,
   matchStatus,
+  otherFixturePriceById,
   isUpcoming,
-  isFinished,
   activeTab,
   onChangeTab,
   onSelectFromList,
@@ -673,7 +702,10 @@ function FormationDockPanel({
     return startingPlayers
       .map((p) => {
         const live = storeById.get(p.id) ?? p;
-        const quote = resolvePlayerQuote(live, matchStatus);
+        const other = otherFixturePriceById.get(p.id);
+        const quote = other
+          ? resolvePlayerQuote(other.player, other.status)
+          : resolvePlayerQuote(live, matchStatus);
         return {
           player: live,
           quote,
@@ -690,14 +722,41 @@ function FormationDockPanel({
         }
         return b.player.stats.rating - a.player.stats.rating;
       });
-  }, [startingPlayers, storePlayers, matchStatus, teamStatusById, isUpcoming]);
+  }, [startingPlayers, storePlayers, matchStatus, otherFixturePriceById, teamStatusById, isUpcoming]);
+
+  // Price, chart, and order execution all follow the player's own fixture
+  // (`resolveMatchForPlayerView`). For a player listed in two fixtures (club and
+  // national team) that can be a different, already live match than the one shown.
+  const storeMatches = useTradeStore((s) => s.matches);
+  const priceMatch = useMemo(
+    () =>
+      liveSelectedPlayer
+        ? resolveMatchForPlayerView({
+            player: liveSelectedPlayer,
+            storeMatches,
+            activeMatchContext: matchCtx,
+            belongsToMatch: doesPlayerBelongToMatch,
+          })
+        : undefined,
+    [liveSelectedPlayer, storeMatches, matchCtx]
+  );
+  const priceStatus: MatchStatus = priceMatch
+    ? resolveMatchClock(priceMatch).status
+    : matchStatus;
+  const viewedMatchId =
+    resolveSyncedMatchFromContext(matchCtx, storeMatches)?.id ?? matchCtx.matchId;
+  const otherPriceMatch =
+    priceMatch && priceMatch.id !== viewedMatchId && priceMatch.id !== matchCtx.matchId
+      ? priceMatch
+      : null;
+  const isPriceMatchFinished = priceStatus === "FT";
 
   const selectedQuote = useMemo(
     () =>
       liveSelectedPlayer
-        ? resolvePlayerQuote(liveSelectedPlayer, matchStatus)
+        ? resolvePlayerQuote(liveSelectedPlayer, priceStatus)
         : null,
-    [liveSelectedPlayer, matchStatus]
+    [liveSelectedPlayer, priceStatus]
   );
 
   const selectedStatus = selectedPlayer
@@ -743,7 +802,7 @@ function FormationDockPanel({
       setFeedback({ type: "error", text: "1주 이상 입력해주세요." });
       return;
     }
-    if (isFinished) {
+    if (isPriceMatchFinished) {
       setFeedback({
         type: "error",
         text: "경기 종료 · 거래 마감된 종목은 주문할 수 없습니다.",
@@ -948,6 +1007,15 @@ function FormationDockPanel({
                       </span>
                     )}
                   </div>
+                  {otherPriceMatch && (
+                    <p
+                      data-testid="dock-other-fixture-note"
+                      className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[12px] font-bold leading-snug text-amber-950"
+                    >
+                      {otherPriceMatch.homeTeam.name} vs {otherPriceMatch.awayTeam.name}{" "}
+                      {resolveMatchClock(otherPriceMatch).cardLabel} 기준 시세 · 주문도 이 가격으로 체결됩니다
+                    </p>
+                  )}
                 </div>
 
                 {/* Scrollable Body (Fits above-the-fold on 13.3" M1; smooth contained scroll when alerts/events expand) */}
@@ -979,13 +1047,13 @@ function FormationDockPanel({
                       </button>
                     </div>
 
-                    {isFinished && (
+                    {isPriceMatchFinished && (
                       <div className="rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 py-1.5 text-[12px] font-bold text-[#475569]">
                         경기 종료 · 거래 마감 (주문 불가)
                       </div>
                     )}
 
-                    {!isFinished && isCircuitLocked && (
+                    {!isPriceMatchFinished && isCircuitLocked && (
                       <div className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-[12px] font-bold text-amber-900 tabular-nums">
                         <AlertTriangle className="h-4 w-4 shrink-0" />
                         <span>
@@ -994,7 +1062,7 @@ function FormationDockPanel({
                       </div>
                     )}
 
-                    {!isFinished &&
+                    {!isPriceMatchFinished &&
                       ((tradeType === "BUY" && isAtUpperLimit) ||
                         (tradeType === "SELL" && isAtLowerLimit)) && (
                         <div className="flex items-center gap-1.5 rounded-xl border border-[#FDA4AF] bg-[#FFF1F2] px-3 py-1.5 text-[12px] font-bold text-[#BE123C] tabular-nums">
@@ -1112,7 +1180,7 @@ function FormationDockPanel({
                         type="button"
                         disabled={
                           isSubmittingOrder ||
-                          isFinished ||
+                          isPriceMatchFinished ||
                           isCircuitLocked ||
                           (tradeType === "BUY" && isAtUpperLimit) ||
                           (tradeType === "SELL" &&
@@ -1125,7 +1193,7 @@ function FormationDockPanel({
                             : "bg-[#E11D48] hover:bg-[#BE123C]"
                         }`}
                       >
-                        {isFinished
+                        {isPriceMatchFinished
                           ? "경기 종료 · 거래 마감"
                           : tradeType === "BUY"
                           ? isAtUpperLimit
@@ -1481,6 +1549,33 @@ export function FormationPitchContent({
     [currentTeamLineup]
   );
 
+  // Players listed in two fixtures trade on one stored price that follows the
+  // stored player's own fixture; show that quote instead of this fixture's state.
+  const storePlayersForPrice = useTradeStore((s) => s.players);
+  const otherFixturePriceById = useMemo(() => {
+    const result = new Map<string, OtherFixturePriceSource>();
+    for (const p of [...startingPlayers, ...benchPlayers]) {
+      const idx = findStorePlayerIndex(storePlayersForPrice, p);
+      if (idx === -1) continue;
+      const stored = storePlayersForPrice[idx];
+      if (!stored.matchId || stored.matchId === syncedMatch.id || stored.matchId === match.id) {
+        continue;
+      }
+      const priceMatch = resolveMatchForPlayerView({
+        player: stored,
+        storeMatches,
+        activeMatchContext: matchCtx,
+        belongsToMatch: doesPlayerBelongToMatch,
+      });
+      if (!priceMatch || priceMatch.id === syncedMatch.id) continue;
+      result.set(p.id, {
+        player: stored,
+        status: resolveMatchClock(priceMatch).status,
+      });
+    }
+    return result;
+  }, [startingPlayers, benchPlayers, storePlayersForPrice, storeMatches, matchCtx, syncedMatch.id, match.id]);
+
   const allTeamPlayers = useMemo(
     () => [...startingPlayers, ...benchPlayers],
     [startingPlayers, benchPlayers]
@@ -1817,6 +1912,7 @@ export function FormationPitchContent({
                             })
                           }
                           matchStatus={clock.status}
+                          priceSource={otherFixturePriceById.get(player.id)}
                           isSelected={selectedDockPlayer?.id === player.id}
                           isDenseFiveCol={isDenseFiveCol}
                           onSelect={handleSelectPitchPlayer}
@@ -1881,6 +1977,7 @@ export function FormationPitchContent({
                           })
                         }
                         isUpcoming={isUpcoming}
+                        priceSource={otherFixturePriceById.get(sub.id)}
                         isSelected={selectedDockPlayer?.id === sub.id}
                         onSelect={handleSelectBenchPlayer}
                       />
@@ -1988,8 +2085,8 @@ export function FormationPitchContent({
             teamStatusById={teamStatusById}
             teamColor={activeTeamColor}
             matchStatus={clock.status}
+            otherFixturePriceById={otherFixturePriceById}
             isUpcoming={isUpcoming}
-            isFinished={clock.isFinished}
             activeTab={dockTab}
             onChangeTab={setDockTab}
             onSelectFromList={handleSelectFromLineupList}

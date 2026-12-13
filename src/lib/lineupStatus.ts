@@ -6,6 +6,7 @@ import type {
 } from "../types/index.ts";
 import { canonicalizeTeamKey, resolveMatchClock } from "./matchSync.ts";
 import {
+  canonicalizeIncomingPlayerNames,
   doesPlayerNameMatch,
   findKnownPlayerNameEntry,
 } from "./playerDisplayName.ts";
@@ -618,3 +619,29 @@ export function applyLineupEntryMeta(
 
 export { mergePinnedFixturesForToday } from "./matchSync.ts";
 
+
+/**
+ * Index of the stored (tradable) player that `candidate` refers to: same id, or for
+ * non-placeholder (`pitch-*`) players the same identity by name. A player listed in
+ * two fixtures maps to one stored player whose `matchId` may be the other fixture.
+ */
+export function findStorePlayerIndex(
+  players: Player[],
+  candidate: Pick<Player, "id" | "name"> & Partial<Pick<Player, "englishName">>
+): number {
+  const canonicalNames = canonicalizeIncomingPlayerNames({
+    id: candidate.id,
+    name: candidate.name,
+    englishName: candidate.englishName,
+  });
+  return players.findIndex(
+    (p) =>
+      p.id === candidate.id ||
+      (!candidate.id.startsWith("pitch-") &&
+        !p.id.startsWith("pitch-") &&
+        !hasConflictingAuthoritativeIds(p.id, candidate.id) &&
+        (p.name.trim() === candidate.name.trim() ||
+          p.name.trim() === canonicalNames.name ||
+          doesIdentityMatchPlayer(p, candidate.id, candidate.name)))
+  );
+}

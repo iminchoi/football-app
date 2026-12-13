@@ -800,3 +800,15 @@ test("a refreshed provider snapshot updates the stored score and today's card", 
   assert.equal(patch?.todayMatches?.[0].homeTeam.score, 2);
   assert.equal(patch?.matches?.[0].minute, 82);
 });
+
+test("findStorePlayerIndex maps a pitch player listed in a second fixture to the one stored player", async () => {
+  const { findStorePlayerIndex } = await import("../src/lib/lineupStatus.ts");
+  const stored = [
+    makePlayer({ id: "p-che-neto", name: "Pedro Neto", matchId: "m-por-nor" }),
+    makePlayer({ id: "p-che-palmer", name: "Cole Palmer", matchId: "m-che-mun" }),
+  ];
+  assert.equal(findStorePlayerIndex(stored, { id: "p-che-neto", name: "Pedro Neto" }), 0);
+  assert.equal(findStorePlayerIndex(stored, { id: "af-p-777", name: "Pedro Neto" }), 0);
+  assert.equal(findStorePlayerIndex(stored, { id: "pitch-che-11", name: "Pedro Neto" }), -1);
+  assert.equal(findStorePlayerIndex(stored, { id: "p-x", name: "Nobody Here" }), -1);
+});

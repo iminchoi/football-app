@@ -5,10 +5,7 @@ import {
   type PersistedPlayerPrice,
   type Player,
 } from "../../types/index.ts";
-import {
-  doesIdentityMatchPlayer,
-  hasConflictingAuthoritativeIds,
-} from "../../lib/lineupStatus.ts";
+import { findStorePlayerIndex } from "../../lib/lineupStatus.ts";
 import {
   evaluateSimulatedTickEvent,
   mergeSimulatedTickEvents,
@@ -132,16 +129,7 @@ export function createMarketSlice(
           name: newPlayer.name,
           englishName: newPlayer.englishName,
         });
-        const existingIdx = players.findIndex(
-          (p) =>
-            p.id === newPlayer.id ||
-            (!newPlayer.id.startsWith("pitch-") &&
-              !p.id.startsWith("pitch-") &&
-              !hasConflictingAuthoritativeIds(p.id, newPlayer.id) &&
-              (p.name.trim() === newPlayer.name.trim() ||
-                p.name.trim() === canonicalNames.name ||
-                doesIdentityMatchPlayer(p, newPlayer.id, newPlayer.name)))
-        );
+        const existingIdx = findStorePlayerIndex(players, newPlayer);
 
         if (existingIdx !== -1) {
           // Existing player: never fabricate events or overwrite another match's state on click
