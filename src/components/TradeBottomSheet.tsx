@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   AlertCircle,
   BarChart3,
+  ChevronRight,
   Star,
 } from "lucide-react";
 import {
@@ -35,7 +36,10 @@ import {
   resolveMatchForPlayerView,
 } from "@/lib/matchSync";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
-import { getPositionKoreanLabel } from "@/lib/positionLabel";
+import {
+  getPositionKoreanFullLabel,
+  getPositionKoreanLabel,
+} from "@/lib/positionLabel";
 import { getTierConfig, getAvailableShares } from "@/utils/tier";
 import { getCircuitBreakerRemainingSec } from "@/lib/orderGate";
 import { WEIGHTS } from "@/lib/weights";
@@ -662,12 +666,17 @@ function TradeBottomSheetInner({
         {/* Sticky Top Header: Player Profile + Watchlist Star + Live Price + Buy/Sell Mode Switch */}
         <div className="shrink-0 border-b border-[#D5DDE5] px-5 pb-2.5 pt-1">
           <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsDetailModalOpen(true)}
+              aria-label={`${playerDisplayName} 선수 상세 정보 보기`}
+              className="group -m-1 flex min-w-0 items-center gap-3 rounded-xl p-1 text-left transition active:bg-[#F6F8F7] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00985F]/40"
+            >
               <PlayerAvatar player={player} size={44} />
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="block min-w-0">
+                <span className="flex items-center gap-1.5 flex-wrap">
                   <span className="rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-2 py-0.5 text-[11px] font-extrabold text-[#475569]">
-                    {getPositionKoreanLabel(player.position)}
+                    {getPositionKoreanFullLabel(player.position)}
                   </span>
                   <span
                     className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-black ${
@@ -683,15 +692,23 @@ function TradeBottomSheetInner({
                   <span className="text-[12px] font-bold text-[#475569]">
                     {player.teamName}
                   </span>
-                  <span className="rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-[#007A4D] tabular-nums">
-                    ★ {(player.stats?.rating ?? 7.0).toFixed(1)}
+                  {!quote.isPreMatch && (
+                    <span className="rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-[#007A4D] tabular-nums">
+                      ★ {(player.stats?.rating ?? 7.0).toFixed(1)}
+                    </span>
+                  )}
+                </span>
+                <span className="mt-0.5 flex min-w-0 items-center gap-0.5">
+                  <span className="truncate text-lg font-black tracking-tight text-[#0F172A]">
+                    {playerDisplayName}
                   </span>
-                </div>
-                <h3 className="mt-0.5 truncate text-lg font-black tracking-tight text-[#0F172A]">
-                  {playerDisplayName}
-                </h3>
-              </div>
-            </div>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="h-4 w-4 shrink-0 text-[#475569] transition group-hover:text-[#00985F]"
+                  />
+                </span>
+              </span>
+            </button>
 
             <div className="flex items-center gap-1.5">
               {/* One-Touch Watchlist Star Toggle */}
@@ -728,23 +745,29 @@ function TradeBottomSheetInner({
                 <span className="whitespace-nowrap font-mono text-2xl font-black tracking-tight text-[#0F172A] tabular-nums">
                   {currentPrice.toLocaleString()} P
                 </span>
-                <span
-                  className={`inline-flex items-center gap-0.5 rounded-md border px-2 py-0.5 font-mono text-[12px] font-black tabular-nums ${
-                    diffFromBase > 0
-                      ? "bg-[#ECFDF5] border-[#6EE7B7] text-[#007A4D]"
-                      : diffFromBase < 0
-                      ? "bg-[#FFF1F2] border-[#FDA4AF] text-[#BE123C]"
-                      : "bg-[#EFF4F2] border-[#CBD5E1] text-[#475569]"
-                  }`}
-                >
-                  {diffFromBase > 0 ? (
-                    <TrendingUp className="h-3 w-3" />
-                  ) : diffFromBase < 0 ? (
-                    <TrendingDown className="h-3 w-3" />
-                  ) : null}
-                  {diffFromBase > 0 ? "+" : ""}
-                  {pctFromBase.toFixed(2)}%
-                </span>
+                {quote.isPreMatch ? (
+                  <span className="inline-flex items-center rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-2 py-0.5 text-[12px] font-extrabold text-[#475569]">
+                    킥오프 전 기준가
+                  </span>
+                ) : (
+                  <span
+                    className={`inline-flex items-center gap-0.5 rounded-md border px-2 py-0.5 font-mono text-[12px] font-black tabular-nums ${
+                      diffFromBase > 0
+                        ? "bg-[#ECFDF5] border-[#6EE7B7] text-[#007A4D]"
+                        : diffFromBase < 0
+                        ? "bg-[#FFF1F2] border-[#FDA4AF] text-[#BE123C]"
+                        : "bg-[#EFF4F2] border-[#CBD5E1] text-[#475569]"
+                    }`}
+                  >
+                    {diffFromBase > 0 ? (
+                      <TrendingUp className="h-3 w-3" />
+                    ) : diffFromBase < 0 ? (
+                      <TrendingDown className="h-3 w-3" />
+                    ) : null}
+                    {diffFromBase > 0 ? "+" : ""}
+                    {pctFromBase.toFixed(2)}%
+                  </span>
+                )}
               </div>
               <p className="mt-0.5 font-mono text-[12px] font-semibold text-[#475569] tabular-nums">
                 시가 {openPrice.toLocaleString()}P · 고가{" "}

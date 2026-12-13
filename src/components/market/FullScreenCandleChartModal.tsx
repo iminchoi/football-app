@@ -47,7 +47,7 @@ import {
   resolveMatchScore,
 } from "@/lib/matchSync";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
-import { getPositionKoreanLabel } from "@/lib/positionLabel";
+import { getPositionKoreanFullLabel } from "@/lib/positionLabel";
 import {
   CandleData,
   CandleTimeframe,
@@ -894,7 +894,7 @@ export default function FullScreenCandleChartModal({
                 {formatPlayerDisplayName(player, "full")}
               </h2>
               <span className="shrink-0 rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-xs font-semibold text-[#475569]">
-                {getPositionKoreanLabel(player.position)}
+                {getPositionKoreanFullLabel(player.position)}
               </span>
               <span className="shrink-0 font-sans tabular-nums text-xs font-semibold text-[#0F172A]">
                 ★{player.stats.rating.toFixed(1)}

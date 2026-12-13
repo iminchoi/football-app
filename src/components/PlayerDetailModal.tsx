@@ -26,7 +26,10 @@ import {
 import { useTradeStore, doesPlayerBelongToMatch } from "@/store/useTradeStore";
 import { resolveMatchForPlayerView } from "@/lib/matchSync";
 import { resolvePlayerDisplayName } from "@/lib/playerDisplayName";
-import { getPositionKoreanLabel } from "@/lib/positionLabel";
+import {
+  getPositionKoreanFullLabel,
+  getPositionKoreanLabel,
+} from "@/lib/positionLabel";
 import {
   buildRealMatchStatRows,
   hasRealPlayerMatchStats,
@@ -604,7 +607,7 @@ function PlayerDetailModalContent({
                   </div>
                 </div>
                 <span className="mt-1 text-[11px] font-bold text-[#475569]">
-                  주 포지션: {getPositionKoreanLabel(profile.primaryRoleLabel)}
+                  주 포지션: {getPositionKoreanFullLabel(profile.primaryRoleLabel)}
                 </span>
               </div>
             </div>

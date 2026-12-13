@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   X,
+  ChevronRight,
   Star,
   AlertTriangle,
   Lock,
@@ -24,7 +25,7 @@ import {
 } from "@/lib/matchSync";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import {
-  getPositionKoreanLabel,
+  getPositionKoreanFullLabel,
   getPriceHeatmapStyles,
 } from "@/lib/positionLabel";
 import { WEIGHTS } from "@/lib/weights";
@@ -199,25 +200,35 @@ function RightTradeDockPanelInner({
       <aside className="hidden lg:flex w-[388px] shrink-0 sticky top-[64px] max-h-[calc(100vh-64px)] flex-col border-l border-[#D5DDE5] bg-[#FFFFFF]">
         {/* Docked Panel Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-[#D5DDE5] bg-[#EFF4F2] px-4 py-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setIsDetailModalOpen(true)}
+            aria-label={`${formatPlayerDisplayName(player, "full")} 선수 상세 정보 보기`}
+            title="선수 상세 정보 보기"
+            className="group -m-1 flex min-w-0 items-center gap-2.5 rounded-xl p-1 text-left transition hover:bg-[#FFFFFF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00985F]/40"
+          >
             <PlayerAvatar player={player} size={42} />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h3 className="truncate text-[15px] font-black text-[#0F172A]">
+            <span className="block min-w-0">
+              <span className="flex items-center gap-1.5">
+                <span className="truncate text-[15px] font-black text-[#0F172A] group-hover:underline group-hover:decoration-[#00985F] group-hover:underline-offset-2">
                   {formatPlayerDisplayName(player, "full")}
-                </h3>
+                </span>
                 <span className="rounded-md bg-[#FFFFFF] border border-[#D5DDE5] px-1.5 py-0.5 text-[11px] font-extrabold text-[#475569]">
-                  {getPositionKoreanLabel(player.position)}
+                  {getPositionKoreanFullLabel(player.position)}
                 </span>
                 <span className="rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-1.5 py-0.5 font-mono text-[11px] font-black text-[#007A4D]">
                   {tierCfg.tier}티어
                 </span>
-              </div>
-              <p className="truncate text-[12px] font-semibold text-[#475569] tabular-nums">
+                <ChevronRight
+                  aria-hidden="true"
+                  className="h-4 w-4 shrink-0 text-[#475569] transition group-hover:translate-x-0.5 group-hover:text-[#00985F]"
+                />
+              </span>
+              <span className="block truncate text-[12px] font-semibold text-[#475569] tabular-nums">
                 #{player.backNumber} · {player.teamName} · 평점 {player.stats.rating.toFixed(1)}
-              </p>
-            </div>
-          </div>
+              </span>
+            </span>
+          </button>
 
           <div className="flex items-center gap-1 shrink-0">
             <button

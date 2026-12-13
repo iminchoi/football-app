@@ -14,7 +14,10 @@ import {
   formatPlayerDisplayName,
   matchesPlayerSearchQuery,
 } from "@/lib/playerDisplayName";
-import { getPositionKoreanLabel } from "@/lib/positionLabel";
+import {
+  getPositionKoreanFullLabel,
+  getPositionKoreanLabel,
+} from "@/lib/positionLabel";
 import { type SquadFormationSlot } from "@/lib/squadFeed";
 import PlayerAvatar from "@/components/PlayerAvatar";
 
@@ -93,7 +96,8 @@ export default function SquadPlayerPickerModal({
         return (
           matchesPlayerSearchQuery(item.player, q) ||
           item.player.position.toLowerCase().includes(q) ||
-          getPositionKoreanLabel(item.player.position).toLowerCase().includes(q)
+          getPositionKoreanLabel(item.player.position).toLowerCase().includes(q) ||
+          getPositionKoreanFullLabel(item.player.position).toLowerCase().includes(q)
         );
       })
       .sort((a, b) => {

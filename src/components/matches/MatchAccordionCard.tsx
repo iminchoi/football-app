@@ -442,8 +442,8 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                       onClick={() => onSelectPlayerTrade(player, "BUY", matchCtx)}
                       className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3.5 py-2.5 transition hover:border-[#00985F] active:scale-[0.99]"
                     >
-                      {/* Left */}
-                      <div className="flex items-center gap-2 min-w-0">
+                      {/* Left: name on line 1, position + status badges on line 2 so badges never overlap the price */}
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -464,77 +464,81 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
 
                         <PlayerAvatar player={player} size={32} />
 
-                        <span className="truncate text-[14px] font-extrabold text-[#0F172A]">
-                          {formatPlayerDisplayName(player, "full")}
-                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[14px] font-extrabold text-[#0F172A]">
+                            {formatPlayerDisplayName(player, "full")}
+                          </p>
 
-                        <span className="shrink-0 rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-2 py-0.5 text-[12px] font-bold text-[#475569]">
-                          {getPositionKoreanLabel(player.position)}
-                        </span>
+                          <div className="mt-0.5 flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
+                            <span className="shrink-0 rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-[12px] font-bold leading-none text-[#475569]">
+                              {getPositionKoreanLabel(player.position)}
+                            </span>
 
-                        {playerStatus.goals > 0 && (
-                          <span className="shrink-0 text-[12px] font-bold">
-                            ⚽{playerStatus.goals > 1 ? playerStatus.goals : ""}
-                          </span>
-                        )}
-                        {playerStatus.assists > 0 && (
-                          <span className="shrink-0 text-[12px] font-bold text-sky-700">
-                            🅰️{playerStatus.assists > 1 ? playerStatus.assists : ""}
-                          </span>
-                        )}
-                        {playerStatus.yellowCards > 0 &&
-                          Array.from({
-                            length: Math.min(2, playerStatus.yellowCards),
-                          }).map((_, idx) => (
-                            <span
-                              key={`yc-${idx}`}
-                              title="옐로카드"
-                              className="inline-block h-[11px] w-[8px] shrink-0 rounded-[1.5px] border border-amber-500/60 bg-[#FACC15]"
-                            />
-                          ))}
-                        {playerStatus.redCards > 0 && (
-                          <span
-                            title="레드카드"
-                            className="inline-block h-[11px] w-[8px] shrink-0 rounded-[1.5px] border border-rose-700/60 bg-[#EF4444]"
-                          />
-                        )}
-                        {playerStatus.subInMinute !== undefined && (
-                          <span
-                            title={`${formatMinuteLabel(playerStatus.subInMinute)} 교체 투입`}
-                            className="shrink-0 font-mono text-[11px] font-extrabold text-[#007A4D] tabular-nums"
-                          >
-                            {formatMinuteLabel(playerStatus.subInMinute)}→
-                          </span>
-                        )}
-                        {playerStatus.subOutMinute !== undefined && (
-                          <span
-                            title={`${formatMinuteLabel(playerStatus.subOutMinute)} 교체 아웃`}
-                            className="shrink-0 font-mono text-[11px] font-extrabold text-[#BE123C] tabular-nums"
-                          >
-                            {formatMinuteLabel(playerStatus.subOutMinute)}←
-                          </span>
-                        )}
+                            {playerStatus.goals > 0 && (
+                              <span className="shrink-0 text-[12px] font-bold">
+                                ⚽{playerStatus.goals > 1 ? playerStatus.goals : ""}
+                              </span>
+                            )}
+                            {playerStatus.assists > 0 && (
+                              <span className="shrink-0 text-[12px] font-bold text-sky-700">
+                                🅰️{playerStatus.assists > 1 ? playerStatus.assists : ""}
+                              </span>
+                            )}
+                            {playerStatus.yellowCards > 0 &&
+                              Array.from({
+                                length: Math.min(2, playerStatus.yellowCards),
+                              }).map((_, idx) => (
+                                <span
+                                  key={`yc-${idx}`}
+                                  title="옐로카드"
+                                  className="inline-block h-[11px] w-[8px] shrink-0 rounded-[1.5px] border border-amber-500/60 bg-[#FACC15]"
+                                />
+                              ))}
+                            {playerStatus.redCards > 0 && (
+                              <span
+                                title="레드카드"
+                                className="inline-block h-[11px] w-[8px] shrink-0 rounded-[1.5px] border border-rose-700/60 bg-[#EF4444]"
+                              />
+                            )}
+                            {playerStatus.subInMinute !== undefined && (
+                              <span
+                                title={`${formatMinuteLabel(playerStatus.subInMinute)} 교체 투입`}
+                                className="shrink-0 font-mono text-[11px] font-extrabold text-[#007A4D] tabular-nums"
+                              >
+                                {formatMinuteLabel(playerStatus.subInMinute)}→
+                              </span>
+                            )}
+                            {playerStatus.subOutMinute !== undefined && (
+                              <span
+                                title={`${formatMinuteLabel(playerStatus.subOutMinute)} 교체 아웃`}
+                                className="shrink-0 font-mono text-[11px] font-extrabold text-[#BE123C] tabular-nums"
+                              >
+                                {formatMinuteLabel(playerStatus.subOutMinute)}←
+                              </span>
+                            )}
 
-                        {isSoldOut ? (
-                          <span className="shrink-0 rounded bg-[#FFF1F2] border border-[#FDA4AF] px-1.5 py-0.5 text-[11px] font-black text-[#BE123C]">
-                            품절
-                          </span>
-                        ) : availableShares <= 50 ? (
-                          <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-800 border border-amber-200 tabular-nums">
-                            잔여 {availableShares}주
-                          </span>
-                        ) : null}
+                            {isSoldOut ? (
+                              <span className="shrink-0 rounded bg-[#FFF1F2] border border-[#FDA4AF] px-1.5 py-0.5 text-[11px] font-black text-[#BE123C]">
+                                품절
+                              </span>
+                            ) : availableShares <= 50 ? (
+                              <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-800 border border-amber-200 tabular-nums">
+                                잔여 {availableShares}주
+                              </span>
+                            ) : null}
 
-                        {holding && holding.quantity > 0 && (
-                          <span className="shrink-0 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-extrabold text-[#007A4D] border border-[#6EE7B7] tabular-nums">
-                            {holding.quantity}주
-                          </span>
-                        )}
+                            {holding && holding.quantity > 0 && (
+                              <span className="shrink-0 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-extrabold text-[#007A4D] border border-[#6EE7B7] tabular-nums">
+                                {holding.quantity}주
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
 
                       {/* Right: Current Price + Change % + Buy Button */}
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <div className="flex items-baseline gap-1.5 font-mono tabular-nums">
+                      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+                        <div className="flex flex-col items-end gap-0.5 font-mono tabular-nums sm:flex-row sm:items-baseline sm:gap-1.5">
                           <span className="text-[15px] font-black text-[#0F172A]">
                             {quote.currentPrice.toLocaleString()}P
                           </span>
