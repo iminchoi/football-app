@@ -1,13 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import {
-  ChevronDown,
-  ChevronUp,
-  Users,
-  ArrowRight,
-  Star,
-} from "lucide-react";
+import { ArrowRight, Star } from "lucide-react";
 import {
   ActiveMatchContext,
   Match,
@@ -38,11 +32,13 @@ import {
 } from "@/lib/matchSync";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import { buildTeamLineupForMatch } from "@/lib/lineupBuilder";
-import {
-  getTeamBadgeStyle,
-  resolveMatchTeamColors,
-} from "@/lib/teamColors";
 import { FormationPitchContent } from "./FormationPitchModal";
+import {
+  MATCH_CARD_EXPANDED_BODY_CLASS,
+  MATCH_CARD_SUMMARY_CLASS,
+  MatchCardHeader,
+  matchCardFrameClass,
+} from "./MatchListParts";
 import PlayerAvatar from "@/components/PlayerAvatar";
 
 interface MatchAccordionCardProps {
@@ -97,19 +93,6 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
     () => buildActiveMatchContext(syncedMatch),
     [syncedMatch]
   );
-  const resolvedTeamColors = useMemo(
-    () => resolveMatchTeamColors(syncedMatch.homeTeam, syncedMatch.awayTeam),
-    [syncedMatch.homeTeam, syncedMatch.awayTeam]
-  );
-  const homeBadgeStyle = useMemo(
-    () => getTeamBadgeStyle(resolvedTeamColors.homeColor),
-    [resolvedTeamColors.homeColor]
-  );
-  const awayBadgeStyle = useMemo(
-    () => getTeamBadgeStyle(resolvedTeamColors.awayColor),
-    [resolvedTeamColors.awayColor]
-  );
-
   const isUpcoming = clock.isUpcoming;
 
   const handleOpenPitch = () => {
@@ -222,139 +205,20 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
   };
 
   return (
-    <div
-      className={`overflow-clip rounded-2xl border bg-[#FFFFFF] transition-all ${
-        isExpanded
-          ? "border-[#00985F]/60 shadow-sm"
-          : "border-[#D5DDE5] shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-[#9BD8BA]"
-      }`}
-    >
+    <div className={matchCardFrameClass(isExpanded)}>
       {/* Clickable Match Summary Row */}
-      <div
-        onClick={handleSummaryClick}
-        className="cursor-pointer px-4 py-3.5 transition-colors hover:bg-[#F6F8F7]/80 active:bg-[#EFF4F2]"
-      >
-        {/* Top Row: Single Clean Status Pill + Lineup Toggle */}
-        <div className="mb-3 flex items-center justify-between">
-          <div>
-            {clock.isLive ? (
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-[12px] font-black border tabular-nums ${
-                  clock.isHalfTime
-                    ? "bg-amber-50 text-amber-800 border-amber-300"
-                    : "bg-[#ECFDF5] text-[#007A4D] border-[#6EE7B7]"
-                }`}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    clock.isHalfTime
-                      ? "bg-amber-500"
-                      : "bg-[#00985F] animate-ping"
-                  }`}
-                />
-                {clock.cardLabel}
-              </span>
-            ) : clock.isFinished ? (
-              <span className="inline-flex items-center rounded-full border border-[#D5DDE5] bg-[#EFF4F2] px-3 py-0.5 text-[12px] font-extrabold text-[#475569]">
-                {clock.cardLabel}
-              </span>
-            ) : (
-              <span className="inline-flex items-center rounded-full border border-[#D5DDE5] bg-[#EFF4F2] px-3 py-0.5 text-[12px] font-extrabold text-[#0F172A] font-mono tabular-nums">
-                {clock.kickoffTime}
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1 text-[13px] font-extrabold text-[#007A4D]">
-            <Users className="h-4 w-4 text-[#00985F]" />
-            <span>라인업/시세</span>
-            {isExpanded ? (
-              <ChevronUp className="h-4 w-4 text-[#475569]" />
-            ) : (
-              <ChevronDown className="h-4 w-4 text-[#475569]" />
-            )}
-          </div>
-        </div>
-
-        {/* Center Scoreboard Grid (Home vs Score/Time vs Away) */}
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 py-1">
-          {/* Home Team */}
-          <div className="flex items-center justify-end gap-2.5 text-right min-w-0">
-            <div className="min-w-0">
-              <p className="text-[15px] font-black text-[#0F172A] leading-tight truncate">
-                {syncedMatch.homeTeam.name}
-              </p>
-              <span className="text-[12px] font-bold text-[#475569]">
-                {syncedMatch.homeTeam.shortName}
-              </span>
-            </div>
-            {syncedMatch.homeTeam.crest ? (
-              <img
-                src={syncedMatch.homeTeam.crest}
-                alt={syncedMatch.homeTeam.name}
-                className="h-9 w-9 shrink-0 object-contain"
-              />
-            ) : (
-              <div
-                style={homeBadgeStyle}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-[11px] font-black shadow-sm"
-              >
-                {syncedMatch.homeTeam.shortName}
-              </div>
-            )}
-          </div>
-
-          {/* Center Score or Kickoff */}
-          <div className="min-w-[78px] text-center">
-            {clock.isUpcoming ? (
-              <div className="rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3.5 py-1.5 font-mono text-[14px] font-black text-[#0F172A] tabular-nums">
-                {clock.kickoffTime}
-              </div>
-            ) : (
-              <div className="flex items-center justify-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3.5 py-1.5 font-mono text-[18px] font-black text-[#0F172A] tabular-nums">
-                <span>{score.homeScore}</span>
-                <span className="text-[#475569]">:</span>
-                <span>{score.awayScore}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Away Team */}
-          <div className="flex items-center justify-start gap-2.5 text-left min-w-0">
-            {syncedMatch.awayTeam.crest ? (
-              <img
-                src={syncedMatch.awayTeam.crest}
-                alt={syncedMatch.awayTeam.name}
-                className="h-9 w-9 shrink-0 object-contain"
-              />
-            ) : (
-              <div
-                style={awayBadgeStyle}
-                title={
-                  resolvedTeamColors.awayUsedAlternate
-                    ? "홈팀 대표색과 겹쳐 원정 유니폼 색상을 적용했습니다"
-                    : undefined
-                }
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-[11px] font-black shadow-sm"
-              >
-                {syncedMatch.awayTeam.shortName}
-              </div>
-            )}
-            <div className="min-w-0">
-              <p className="text-[15px] font-black text-[#0F172A] leading-tight truncate">
-                {syncedMatch.awayTeam.name}
-              </p>
-              <span className="text-[12px] font-bold text-[#475569]">
-                {syncedMatch.awayTeam.shortName}
-              </span>
-            </div>
-          </div>
-        </div>
+      <div onClick={handleSummaryClick} className={MATCH_CARD_SUMMARY_CLASS}>
+        <MatchCardHeader
+          match={syncedMatch}
+          clock={clock}
+          score={score}
+          isExpanded={isExpanded}
+        />
       </div>
 
       {/* Stage 1 Expanded View: Unified Inline Pitch & Key Players Summary */}
       {isExpanded && (
-        <div className="border-t border-[#D5DDE5] bg-[#F6F8F7] px-3 sm:px-4 py-4">
+        <div className={MATCH_CARD_EXPANDED_BODY_CLASS}>
           {isInlinePitchOpen || isUpcoming ? (
             <FormationPitchContent
               match={syncedMatch}

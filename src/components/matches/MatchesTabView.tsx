@@ -2,10 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Trophy,
-  Sparkles,
-  RefreshCw,
-  Info,
   ChevronLeft,
   ChevronRight,
   Calendar as CalendarIcon,
@@ -28,7 +24,18 @@ import {
   Player,
   TradeType,
 } from "@/types";
+import type { TodayMatchesFetchResult } from "@/store/slices/types";
 import MatchAccordionCard from "./MatchAccordionCard";
+import {
+  LeagueGroupHeader,
+  MatchDateNavBar,
+  MatchesGuideBanner,
+  MatchesStatusMessage,
+  WEEKDAYS_KO,
+  formatKoreanDateLabel,
+  groupMatchesByLeague,
+  parseDateStr,
+} from "./MatchListParts";
 
 interface MatchesTabViewProps {
   onSelectPlayerTrade: (
@@ -42,7 +49,6 @@ interface MatchesTabViewProps {
   onOpenAuthModal?: () => void;
 }
 
-const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
 const EMPTY_HOLDINGS: Record<string, Holding> = {};
 /**
  * Opening the tab or returning to today reuses a today list committed this
@@ -53,9 +59,12 @@ const TODAY_RESULT_REUSE_MS = 60_000;
 const NETWORK_FALLBACK_MESSAGE =
   "네트워크 연결 상태를 확인해주세요. 데모 경기를 표시합니다.";
 
-function parseDateStr(dateStr: string): Date {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  return new Date(y, (m || 1) - 1, d || 1);
+function todayStatusMessage(result: TodayMatchesFetchResult): string | null {
+  if (result.source === "CLIENT_FALLBACK") return NETWORK_FALLBACK_MESSAGE;
+  if (result.source === "FOOTBALL_DATA_API" || result.source === "API_FOOTBALL") {
+    return null;
+  }
+  return result.message;
 }
 
 function shiftDateStr(dateStr: string, deltaDays: number): string {
@@ -70,34 +79,6 @@ function getNearestSaturdayStr(dateStr: string): string {
   const diffToSat = day === 6 ? 7 : (6 - day + 7) % 7;
   d.setDate(d.getDate() + diffToSat);
   return toLocalDateStr(d);
-}
-
-function formatKoreanDateLabel(dateStr: string, todayStr: string): {
-  badge?: string;
-  mainText: string;
-} {
-  const d = parseDateStr(dateStr);
-  const t = parseDateStr(todayStr);
-
-  const diffDays = Math.round(
-    (d.getTime() - t.getTime()) / (1000 * 60 * 60 * 24)
-  );
-
-  let badge: string | undefined;
-  if (diffDays === 0) badge = "오늘";
-  else if (diffDays === -1) badge = "어제";
-  else if (diffDays === 1) badge = "내일";
-
-  const mm = d.getMonth() + 1;
-  const dd = d.getDate();
-  const dayName = WEEKDAYS_KO[d.getDay()];
-
-  return {
-    badge,
-    mainText: `${d.getFullYear()}. ${String(mm).padStart(2, "0")}. ${String(
-      dd
-    ).padStart(2, "0")} (${dayName})`,
-  };
 }
 
 export default function MatchesTabView({
@@ -130,10 +111,21 @@ export default function MatchesTabView({
   const calendarRef = useRef<HTMLDivElement | null>(null);
   const fetchControllerRef = useRef<AbortController | null>(null);
 
-  const [apiMatches, setApiMatches] = useState<Match[]>([]);
-  const [dataSource, setDataSource] = useState<string>("LOADING");
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  // Start from a reusable today list (the server seed on first load) so the
+  // first render shows the list the server preview drew, not a skeleton.
+  const [initialToday] = useState(() =>
+    useTradeStore.getState().peekTodayMatches(TODAY_RESULT_REUSE_MS)
+  );
+  const [apiMatches, setApiMatches] = useState<Match[]>(
+    () => initialToday?.matches ?? []
+  );
+  const [dataSource, setDataSource] = useState<string>(
+    () => initialToday?.source ?? "LOADING"
+  );
+  const [statusMessage, setStatusMessage] = useState<string | null>(() =>
+    initialToday ? todayStatusMessage(initialToday) : null
+  );
+  const [isLoading, setIsLoading] = useState<boolean>(!initialToday);
   const [loadingDetailIds, setLoadingDetailIds] = useState<string[]>([]);
   const requestedDetailIdsRef = useRef<Set<string>>(new Set());
 
@@ -173,14 +165,7 @@ export default function MatchesTabView({
         if (controller.signal.aborted) return;
         setDataSource(result.source);
         setApiMatches(result.matches);
-        setStatusMessage(
-          result.source === "CLIENT_FALLBACK"
-            ? NETWORK_FALLBACK_MESSAGE
-            : result.source === "FOOTBALL_DATA_API" ||
-                result.source === "API_FOOTBALL"
-              ? null
-              : result.message
-        );
+        setStatusMessage(todayStatusMessage(result));
         setIsLoading(false);
         return;
       }
@@ -234,8 +219,14 @@ export default function MatchesTabView({
     [fetchTodayMatches, syncPlayersFromMatches, todayStr]
   );
 
+  const skipInitialFetchRef = useRef(initialToday !== null);
   useEffect(() => {
-    fetchMatchesByDate(selectedDateStr);
+    if (skipInitialFetchRef.current) {
+      // The list is already in state from `initialToday`.
+      skipInitialFetchRef.current = false;
+    } else {
+      fetchMatchesByDate(selectedDateStr);
+    }
     // Sync calendar view month with selected date
     setCalendarViewMonth(parseDateStr(selectedDateStr));
   }, [fetchMatchesByDate, selectedDateStr]);
@@ -309,33 +300,8 @@ export default function MatchesTabView({
     [apiMatches, storeMockMatches, todayStr]
   );
 
-  // Group fetched matches by leagueId
   const leagueGroups = useMemo(
-    () =>
-      resolvedMatches.reduce<
-        Record<
-          string,
-          {
-            leagueId: string;
-            leagueName: string;
-            leagueCountry: string;
-            leagueEmblem?: string;
-            items: Match[];
-          }
-        >
-      >((acc, match) => {
-        if (!acc[match.leagueId]) {
-          acc[match.leagueId] = {
-            leagueId: match.leagueId,
-            leagueName: match.leagueName,
-            leagueCountry: match.leagueCountry,
-            leagueEmblem: match.leagueEmblem,
-            items: [],
-          };
-        }
-        acc[match.leagueId].items.push(match);
-        return acc;
-      }, {}),
+    () => groupMatchesByLeague(resolvedMatches),
     [resolvedMatches]
   );
 
@@ -489,111 +455,28 @@ export default function MatchesTabView({
 
   return (
     <div className="pb-6">
-      {/* FotMob-Style Date Navigation Bar: Left Arrow (<) | Center Date + Calendar Popover | Right Arrow (>) */}
-      <div
-        ref={calendarRef}
-        className="sticky top-[64px] z-20 border-b border-[#D5DDE5] bg-[#FFFFFF]/95 px-4 py-2.5 backdrop-blur-sm"
+      <MatchDateNavBar
+        containerRef={calendarRef}
+        badge={badge}
+        mainText={mainText}
+        isLoading={isLoading}
+        onPrev={() => setSelectedDateStr((prev) => shiftDateStr(prev, -1))}
+        onToggleCalendar={() => setIsCalendarOpen((open) => !open)}
+        onNext={() => setSelectedDateStr((prev) => shiftDateStr(prev, 1))}
+        onRefresh={() => fetchMatchesByDate(selectedDateStr, true)}
       >
-        <div className="relative flex items-center justify-between gap-2">
-          {/* Left: Previous Day Arrow Button */}
-          <button
-            type="button"
-            onClick={() => setSelectedDateStr((prev) => shiftDateStr(prev, -1))}
-            title="이전 날짜 (어제)"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-95"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-
-          {/* Center: Clickable Date Display that toggles the Mini Calendar */}
-          <button
-            type="button"
-            onClick={() => setIsCalendarOpen((open) => !open)}
-            className="flex min-w-0 flex-1 items-center justify-center gap-1.5 sm:gap-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-2.5 sm:px-4 py-2 text-[12px] sm:text-[14px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF] active:scale-[0.99]"
-          >
-            <CalendarIcon className="h-4 w-4 shrink-0 text-[#00985F]" />
-            {badge && (
-              <span className="shrink-0 whitespace-nowrap rounded-md bg-[#00985F] px-2 py-0.5 text-[12px] font-black text-white">
-                {badge}
-              </span>
-            )}
-            <span className="shrink-0 whitespace-nowrap font-mono text-[12px] sm:text-[14px] font-black tracking-tight text-[#0F172A] tabular-nums">
-              {mainText}
-            </span>
-          </button>
-
-          {/* Right: Next Day Arrow Button + Refresh Button */}
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() =>
-                setSelectedDateStr((prev) => shiftDateStr(prev, 1))
-              }
-              title="다음 날짜 (내일)"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-95"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => fetchMatchesByDate(selectedDateStr, true)}
-              title="경기 일정 새로고침"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-95"
-            >
-              <RefreshCw
-                className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`}
-              />
-            </button>
-          </div>
-
-          {/* Popover Mini Calendar */}
-          {isCalendarOpen && renderMiniCalendar()}
-        </div>
-      </div>
+        {isCalendarOpen && renderMiniCalendar()}
+      </MatchDateNavBar>
 
       {/* API Data Source / Guide Banner */}
       <div className="mx-4 mt-3.5 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#ECFDF5] border border-[#6EE7B7] px-4 py-2.5 text-[13px] font-semibold text-[#0F172A]">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[#00985F] shrink-0" />
-            <span>
-              {allFinished ? (
-                <>
-                  <strong className="font-black text-[#007A4D]">경기 종료 · 거래 마감</strong>{" "}
-                  (최종 종가 및 경기 이벤트 확인 가능)
-                </>
-              ) : allUpcoming ? (
-                <>
-                  경기 예정! <strong className="font-black text-[#007A4D]">기준 시가</strong>로 킥오프 전 선수를 미리 선점해보세요.
-                </>
-              ) : (
-                <>
-                  경기를 눌러 출전 선수의 <strong className="font-black text-[#007A4D]">실시간 시세</strong>를 확인하고 거래해보세요!
-                </>
-              )}
-            </span>
-          </div>
-          <span className="shrink-0 rounded-lg bg-[#FFFFFF] px-2.5 py-1 font-mono text-[12px] font-black text-[#007A4D] border border-[#6EE7B7]">
-            {allFinished
-              ? "경기 종료 · 거래 마감"
-              : allUpcoming
-              ? "장전 프리마켓 (PRE)"
-              : dataSource === "FOOTBALL_DATA_API" ||
-                dataSource === "API_FOOTBALL"
-              ? "LIVE API"
-              : dataSource === "AMATCH_FALLBACK"
-              ? "A-MATCH MODE"
-              : "DEMO MODE"}
-          </span>
-        </div>
+        <MatchesGuideBanner
+          allFinished={allFinished}
+          allUpcoming={allUpcoming}
+          dataSource={dataSource}
+        />
 
-        {statusMessage && (
-          <div className="flex items-start gap-2 rounded-xl bg-[#EFF4F2] border border-[#D5DDE5] px-3.5 py-2.5 text-[12px] font-semibold text-[#475569]">
-            <Info className="h-4 w-4 text-[#475569] shrink-0 mt-0.5" />
-            <span>{statusMessage}</span>
-          </div>
-        )}
+        {statusMessage && <MatchesStatusMessage message={statusMessage} />}
       </div>
 
       {/* Loading Skeleton or Empty State or League Grouped Match Cards */}
@@ -657,35 +540,9 @@ export default function MatchesTabView({
         </div>
       ) : (
         <div className="mt-4 space-y-6 px-4">
-          {Object.values(leagueGroups).map((group) => (
+          {leagueGroups.map((group) => (
             <section key={group.leagueId} className="space-y-3">
-              {/* League Header */}
-              <div className="flex items-center justify-between px-1">
-                <div className="flex items-center gap-2.5">
-                  {group.leagueEmblem ? (
-                    <img
-                      src={group.leagueEmblem}
-                      alt={group.leagueName}
-                      className="h-7 w-7 rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] p-0.5 object-contain shadow-sm"
-                    />
-                  ) : (
-                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] shadow-sm text-[#00985F]">
-                      <Trophy className="h-4 w-4" />
-                    </div>
-                  )}
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-[12px] font-bold text-[#475569]">
-                      {group.leagueCountry}
-                    </span>
-                    <h2 className="text-[15px] font-black text-[#0F172A]">
-                      {group.leagueName}
-                    </h2>
-                  </div>
-                </div>
-                <span className="rounded-lg bg-[#EFF4F2] border border-[#D5DDE5] px-2.5 py-0.5 text-[12px] font-extrabold text-[#475569] tabular-nums">
-                  {group.items.length}경기
-                </span>
-              </div>
+              <LeagueGroupHeader group={group} />
 
               {/* Widescreen 2-Column Match Grid; Expanded cards span full 2 columns for A+E+G Formation Workspace */}
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">

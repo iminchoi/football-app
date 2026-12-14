@@ -393,18 +393,23 @@ export function createMarketSlice(
         return true;
       },
 
-      fetchTodayMatches: async (options) => {
-        const reuseWithinMs = options?.reuseWithinMs ?? 0;
-        const todayStr = toLocalDateStr(new Date());
+      peekTodayMatches: (reuseWithinMs) => {
         if (
           lastTodayMatches &&
           // `resetAll` clears todayMatches; a result from before it is not reused.
           get().hasFetchedTodayMatches &&
-          lastTodayMatches.dateStr === todayStr &&
+          lastTodayMatches.dateStr === toLocalDateStr(new Date()) &&
           Date.now() - lastTodayMatches.atMs < reuseWithinMs
         ) {
           return lastTodayMatches.result;
         }
+        return null;
+      },
+
+      fetchTodayMatches: async (options) => {
+        const reusable = get().peekTodayMatches(options?.reuseWithinMs ?? 0);
+        if (reusable) return reusable;
+        const todayStr = toLocalDateStr(new Date());
         if (inFlightTodayMatchesPromise) {
           return inFlightTodayMatchesPromise;
         }

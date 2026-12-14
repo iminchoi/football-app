@@ -1,0 +1,413 @@
+import type { ReactNode, Ref } from "react";
+import {
+  Calendar as CalendarIcon,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Info,
+  RefreshCw,
+  Sparkles,
+  Trophy,
+  Users,
+} from "lucide-react";
+import type { Match } from "@/types";
+import type { resolveMatchClock, resolveMatchScore } from "@/lib/matchSync";
+import { getTeamBadgeStyle, resolveMatchTeamColors } from "@/lib/teamColors";
+
+/**
+ * Presentational pieces of the match list. They hold no hooks or store reads, so
+ * the server-rendered home preview (`HomePreview`) and the interactive list
+ * (`MatchesTabView`, `MatchAccordionCard`) draw identical markup and the swap
+ * from preview to app does not move anything.
+ */
+
+export const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
+
+export function parseDateStr(dateStr: string): Date {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+export function formatKoreanDateLabel(
+  dateStr: string,
+  todayStr: string
+): { badge?: string; mainText: string } {
+  const d = parseDateStr(dateStr);
+  const t = parseDateStr(todayStr);
+
+  const diffDays = Math.round(
+    (d.getTime() - t.getTime()) / (1000 * 60 * 60 * 24)
+  );
+
+  let badge: string | undefined;
+  if (diffDays === 0) badge = "오늘";
+  else if (diffDays === -1) badge = "어제";
+  else if (diffDays === 1) badge = "내일";
+
+  const mm = d.getMonth() + 1;
+  const dd = d.getDate();
+  const dayName = WEEKDAYS_KO[d.getDay()];
+
+  return {
+    badge,
+    mainText: `${d.getFullYear()}. ${String(mm).padStart(2, "0")}. ${String(
+      dd
+    ).padStart(2, "0")} (${dayName})`,
+  };
+}
+
+const DATE_NAV_SQUARE_BUTTON_CLASS =
+  "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-95";
+
+interface MatchDateNavBarProps {
+  badge?: string;
+  mainText: string;
+  isLoading: boolean;
+  /** Handlers are omitted in the server preview, which only draws the bar. */
+  onPrev?: () => void;
+  onToggleCalendar?: () => void;
+  onNext?: () => void;
+  onRefresh?: () => void;
+  containerRef?: Ref<HTMLDivElement>;
+  /** Calendar popover, positioned against the bar. */
+  children?: ReactNode;
+}
+
+/** Sticky date bar: previous day, date (opens the calendar), next day, refresh. */
+export function MatchDateNavBar({
+  badge,
+  mainText,
+  isLoading,
+  onPrev,
+  onToggleCalendar,
+  onNext,
+  onRefresh,
+  containerRef,
+  children,
+}: MatchDateNavBarProps) {
+  return (
+    <div
+      ref={containerRef}
+      className="sticky top-[64px] z-20 border-b border-[#D5DDE5] bg-[#FFFFFF]/95 px-4 py-2.5 backdrop-blur-sm"
+    >
+      <div className="relative flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onPrev}
+          title="이전 날짜 (어제)"
+          className={DATE_NAV_SQUARE_BUTTON_CLASS}
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleCalendar}
+          className="flex min-w-0 flex-1 items-center justify-center gap-1.5 sm:gap-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-2.5 sm:px-4 py-2 text-[12px] sm:text-[14px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF] active:scale-[0.99]"
+        >
+          <CalendarIcon className="h-4 w-4 shrink-0 text-[#00985F]" />
+          {badge && (
+            <span className="shrink-0 whitespace-nowrap rounded-md bg-[#00985F] px-2 py-0.5 text-[12px] font-black text-white">
+              {badge}
+            </span>
+          )}
+          <span className="shrink-0 whitespace-nowrap font-mono text-[12px] sm:text-[14px] font-black tracking-tight text-[#0F172A] tabular-nums">
+            {mainText}
+          </span>
+        </button>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onNext}
+            title="다음 날짜 (내일)"
+            className={DATE_NAV_SQUARE_BUTTON_CLASS}
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onRefresh}
+            title="경기 일정 새로고침"
+            className={DATE_NAV_SQUARE_BUTTON_CLASS}
+          >
+            <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
+          </button>
+        </div>
+
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function MatchesStatusMessage({ message }: { message: string }) {
+  return (
+    <div className="flex items-start gap-2 rounded-xl bg-[#EFF4F2] border border-[#D5DDE5] px-3.5 py-2.5 text-[12px] font-semibold text-[#475569]">
+      <Info className="h-4 w-4 text-[#475569] shrink-0 mt-0.5" />
+      <span>{message}</span>
+    </div>
+  );
+}
+
+export interface LeagueGroup {
+  leagueId: string;
+  leagueName: string;
+  leagueCountry: string;
+  leagueEmblem?: string;
+  items: Match[];
+}
+
+/** Group matches by league, keeping first-seen league order. */
+export function groupMatchesByLeague(matches: Match[]): LeagueGroup[] {
+  const groups = new Map<string, LeagueGroup>();
+  for (const match of matches) {
+    let group = groups.get(match.leagueId);
+    if (!group) {
+      group = {
+        leagueId: match.leagueId,
+        leagueName: match.leagueName,
+        leagueCountry: match.leagueCountry,
+        leagueEmblem: match.leagueEmblem,
+        items: [],
+      };
+      groups.set(match.leagueId, group);
+    }
+    group.items.push(match);
+  }
+  return [...groups.values()];
+}
+
+export function LeagueGroupHeader({ group }: { group: LeagueGroup }) {
+  return (
+    <div className="flex items-center justify-between px-1">
+      <div className="flex items-center gap-2.5">
+        {group.leagueEmblem ? (
+          <img
+            src={group.leagueEmblem}
+            alt={group.leagueName}
+            className="h-7 w-7 rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] p-0.5 object-contain shadow-sm"
+          />
+        ) : (
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] shadow-sm text-[#00985F]">
+            <Trophy className="h-4 w-4" />
+          </div>
+        )}
+        <div className="flex items-baseline gap-2">
+          <span className="text-[12px] font-bold text-[#475569]">
+            {group.leagueCountry}
+          </span>
+          <h2 className="text-[15px] font-black text-[#0F172A]">
+            {group.leagueName}
+          </h2>
+        </div>
+      </div>
+      <span className="rounded-lg bg-[#EFF4F2] border border-[#D5DDE5] px-2.5 py-0.5 text-[12px] font-extrabold text-[#475569] tabular-nums">
+        {group.items.length}경기
+      </span>
+    </div>
+  );
+}
+
+interface MatchesGuideBannerProps {
+  allFinished: boolean;
+  allUpcoming: boolean;
+  dataSource: string;
+}
+
+export function MatchesGuideBanner({
+  allFinished,
+  allUpcoming,
+  dataSource,
+}: MatchesGuideBannerProps) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#ECFDF5] border border-[#6EE7B7] px-4 py-2.5 text-[13px] font-semibold text-[#0F172A]">
+      <div className="flex items-center gap-2">
+        <Sparkles className="h-4 w-4 text-[#00985F] shrink-0" />
+        <span>
+          {allFinished ? (
+            <>
+              <strong className="font-black text-[#007A4D]">경기 종료 · 거래 마감</strong>{" "}
+              (최종 종가 및 경기 이벤트 확인 가능)
+            </>
+          ) : allUpcoming ? (
+            <>
+              경기 예정! <strong className="font-black text-[#007A4D]">기준 시가</strong>로 킥오프 전 선수를 미리 선점해보세요.
+            </>
+          ) : (
+            <>
+              경기를 눌러 출전 선수의 <strong className="font-black text-[#007A4D]">실시간 시세</strong>를 확인하고 거래해보세요!
+            </>
+          )}
+        </span>
+      </div>
+      <span className="shrink-0 rounded-lg bg-[#FFFFFF] px-2.5 py-1 font-mono text-[12px] font-black text-[#007A4D] border border-[#6EE7B7]">
+        {allFinished
+          ? "경기 종료 · 거래 마감"
+          : allUpcoming
+          ? "장전 프리마켓 (PRE)"
+          : dataSource === "FOOTBALL_DATA_API" || dataSource === "API_FOOTBALL"
+          ? "LIVE API"
+          : dataSource === "AMATCH_FALLBACK"
+          ? "A-MATCH MODE"
+          : "DEMO MODE"}
+      </span>
+    </div>
+  );
+}
+
+interface MatchCardHeaderProps {
+  /** Match already resolved through `resolveSyncedMatch`. */
+  match: Match;
+  clock: ReturnType<typeof resolveMatchClock>;
+  score: ReturnType<typeof resolveMatchScore>;
+  isExpanded: boolean;
+}
+
+/** Status pill row and scoreboard of a match card (the always-visible part). */
+export function MatchCardHeader({
+  match,
+  clock,
+  score,
+  isExpanded,
+}: MatchCardHeaderProps) {
+  const teamColors = resolveMatchTeamColors(match.homeTeam, match.awayTeam);
+  const homeBadgeStyle = getTeamBadgeStyle(teamColors.homeColor);
+  const awayBadgeStyle = getTeamBadgeStyle(teamColors.awayColor);
+
+  return (
+    <>
+      {/* Top Row: Single Clean Status Pill + Lineup Toggle */}
+      <div className="mb-3 flex items-center justify-between">
+        <div>
+          {clock.isLive ? (
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-[12px] font-black border tabular-nums ${
+                clock.isHalfTime
+                  ? "bg-amber-50 text-amber-800 border-amber-300"
+                  : "bg-[#ECFDF5] text-[#007A4D] border-[#6EE7B7]"
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  clock.isHalfTime ? "bg-amber-500" : "bg-[#00985F] animate-ping"
+                }`}
+              />
+              {clock.cardLabel}
+            </span>
+          ) : clock.isFinished ? (
+            <span className="inline-flex items-center rounded-full border border-[#D5DDE5] bg-[#EFF4F2] px-3 py-0.5 text-[12px] font-extrabold text-[#475569]">
+              {clock.cardLabel}
+            </span>
+          ) : (
+            <span className="inline-flex items-center rounded-full border border-[#D5DDE5] bg-[#EFF4F2] px-3 py-0.5 text-[12px] font-extrabold text-[#0F172A] font-mono tabular-nums">
+              {clock.kickoffTime}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 text-[13px] font-extrabold text-[#007A4D]">
+          <Users className="h-4 w-4 text-[#00985F]" />
+          <span>라인업/시세</span>
+          {isExpanded ? (
+            <ChevronUp className="h-4 w-4 text-[#475569]" />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-[#475569]" />
+          )}
+        </div>
+      </div>
+
+      {/* Center Scoreboard Grid (Home vs Score/Time vs Away) */}
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 py-1">
+        {/* Home Team */}
+        <div className="flex items-center justify-end gap-2.5 text-right min-w-0">
+          <div className="min-w-0">
+            <p className="text-[15px] font-black text-[#0F172A] leading-tight truncate">
+              {match.homeTeam.name}
+            </p>
+            <span className="text-[12px] font-bold text-[#475569]">
+              {match.homeTeam.shortName}
+            </span>
+          </div>
+          {match.homeTeam.crest ? (
+            <img
+              src={match.homeTeam.crest}
+              alt={match.homeTeam.name}
+              className="h-9 w-9 shrink-0 object-contain"
+            />
+          ) : (
+            <div
+              style={homeBadgeStyle}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-[11px] font-black shadow-sm"
+            >
+              {match.homeTeam.shortName}
+            </div>
+          )}
+        </div>
+
+        {/* Center Score or Kickoff */}
+        <div className="min-w-[78px] text-center">
+          {clock.isUpcoming ? (
+            <div className="rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3.5 py-1.5 font-mono text-[14px] font-black text-[#0F172A] tabular-nums">
+              {clock.kickoffTime}
+            </div>
+          ) : (
+            <div className="flex items-center justify-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3.5 py-1.5 font-mono text-[18px] font-black text-[#0F172A] tabular-nums">
+              <span>{score.homeScore}</span>
+              <span className="text-[#475569]">:</span>
+              <span>{score.awayScore}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Away Team */}
+        <div className="flex items-center justify-start gap-2.5 text-left min-w-0">
+          {match.awayTeam.crest ? (
+            <img
+              src={match.awayTeam.crest}
+              alt={match.awayTeam.name}
+              className="h-9 w-9 shrink-0 object-contain"
+            />
+          ) : (
+            <div
+              style={awayBadgeStyle}
+              title={
+                teamColors.awayUsedAlternate
+                  ? "홈팀 대표색과 겹쳐 원정 유니폼 색상을 적용했습니다"
+                  : undefined
+              }
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-[11px] font-black shadow-sm"
+            >
+              {match.awayTeam.shortName}
+            </div>
+          )}
+          <div className="min-w-0">
+            <p className="text-[15px] font-black text-[#0F172A] leading-tight truncate">
+              {match.awayTeam.name}
+            </p>
+            <span className="text-[12px] font-bold text-[#475569]">
+              {match.awayTeam.shortName}
+            </span>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Outer frame of a match card; the expanded border marks the open card. */
+export function matchCardFrameClass(isExpanded: boolean): string {
+  return `overflow-clip rounded-2xl border bg-[#FFFFFF] transition-all ${
+    isExpanded
+      ? "border-[#00985F]/60 shadow-sm"
+      : "border-[#D5DDE5] shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-[#9BD8BA]"
+  }`;
+}
+
+export const MATCH_CARD_SUMMARY_CLASS =
+  "cursor-pointer px-4 py-3.5 transition-colors hover:bg-[#F6F8F7]/80 active:bg-[#EFF4F2]";
+
+export const MATCH_CARD_EXPANDED_BODY_CLASS =
+  "border-t border-[#D5DDE5] bg-[#F6F8F7] px-3 sm:px-4 py-4";

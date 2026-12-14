@@ -1,12 +1,11 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTradeStore } from "@/store/useTradeStore";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { hasLiveApiMatch } from "@/lib/matchSync";
 import { ActiveMatchContext, Player, TradeType } from "@/types";
 import type { TodayMatchesSeed } from "@/store/slices/types";
-import HomeLoadingScreen from "@/components/HomeLoadingScreen";
 import TopAssetHeader from "@/components/TopAssetHeader";
 import BottomTabBar from "@/components/BottomTabBar";
 import MatchesTabView from "@/components/matches/MatchesTabView";
@@ -24,9 +23,14 @@ const LIVE_SCORE_REFRESH_MS = 60_000;
 interface HomeClientProps {
   /** Today's list loaded on the server; null when the server load failed. */
   todayMatchesSeed: TodayMatchesSeed | null;
+  /** Server-drawn first screen, shown until the app mounts in the browser. */
+  preview: ReactNode;
 }
 
-export default function HomeClient({ todayMatchesSeed }: HomeClientProps) {
+export default function HomeClient({
+  todayMatchesSeed,
+  preview,
+}: HomeClientProps) {
   const activeTab = useTradeStore((state) => state.activeTab);
   const user = useTradeStore((state) => state.user);
   const selectPlayer = useTradeStore((state) => state.selectPlayer);
@@ -159,7 +163,7 @@ export default function HomeClient({ todayMatchesSeed }: HomeClientProps) {
   );
 
   if (!mounted) {
-    return <HomeLoadingScreen />;
+    return preview;
   }
 
   return (

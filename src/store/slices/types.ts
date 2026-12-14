@@ -110,6 +110,8 @@ export interface MarketSlice {
   fetchTodayMatches: (options?: {
     reuseWithinMs?: number;
   }) => Promise<TodayMatchesFetchResult>;
+  /** The today result `fetchTodayMatches` would reuse within `reuseWithinMs`, or null. */
+  peekTodayMatches: (reuseWithinMs: number) => TodayMatchesFetchResult | null;
   tickMarket: () => void;
   triggerForceGoalEvent: (targetPlayerId?: string) => ForceGoalResult | null;
   triggerMatchEvent: (

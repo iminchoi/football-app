@@ -1,4 +1,4 @@
-/** Full-screen loading state shown until the home screen mounts in the browser. */
+/** Full-screen loading state: streamed while today's list loads, and shown instead of the preview when that load fails. */
 export default function HomeLoadingScreen() {
   return (
     <div className="flex min-h-screen w-full items-center justify-center bg-[#F6F8F7]">

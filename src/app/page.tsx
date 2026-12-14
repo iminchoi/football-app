@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import HomeClient from "@/components/HomeClient";
 import HomeLoadingScreen from "@/components/HomeLoadingScreen";
+import HomePreview from "@/components/HomePreview";
 import {
   getKstTodayStr,
   loadMatchesForDate,
@@ -9,8 +10,9 @@ import {
 import type { TodayMatchesSeed } from "@/store/slices/types";
 
 /**
- * Home page. Today's match list (KST) is loaded on the server and handed to the
- * client store, so the first screen needs no `/api/matches` round trip. The
+ * Home page. Today's match list (KST) is loaded on the server, drawn as a
+ * read-only preview, and handed to the client store, so the list shows as soon
+ * as the HTML arrives and the app needs no `/api/matches` round trip. The
  * loading screen streams first; the list follows once the provider answers.
  */
 export default function HomePage() {
@@ -24,7 +26,13 @@ export default function HomePage() {
 async function HomeWithTodayMatches() {
   // Render per request: the list is live data, never a build-time snapshot.
   await connection();
-  return <HomeClient todayMatchesSeed={await loadTodayMatchesSeed()} />;
+  const seed = await loadTodayMatchesSeed();
+  return (
+    <HomeClient
+      todayMatchesSeed={seed}
+      preview={seed ? <HomePreview seed={seed} /> : <HomeLoadingScreen />}
+    />
+  );
 }
 
 async function loadTodayMatchesSeed(): Promise<TodayMatchesSeed | null> {

@@ -1016,6 +1016,12 @@ describe("P2 TradeStore domain slices", () => {
       assert.equal(fetchCalls, 0);
       assert.equal(store.getState().hasFetchedTodayMatches, true);
       assert.equal(store.getState().todayMatches.length, 1);
+      assert.equal(
+        store.getState().peekTodayMatches(60_000)?.source,
+        "API_FOOTBALL",
+        "a fresh seed must be readable synchronously"
+      );
+      assert.equal(store.getState().peekTodayMatches(0), null);
 
       const reused = await store
         .getState()
@@ -1029,6 +1035,7 @@ describe("P2 TradeStore domain slices", () => {
       assert.equal(fetched.source, "MOCK_DEMO");
 
       store.getState().resetAll();
+      assert.equal(store.getState().peekTodayMatches(60_000), null);
       await store.getState().fetchTodayMatches({ reuseWithinMs: 60_000 });
       assert.equal(fetchCalls, 2, "results from before resetAll must not be reused");
     } finally {
