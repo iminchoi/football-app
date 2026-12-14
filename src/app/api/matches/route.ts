@@ -9,6 +9,7 @@ import {
   isValidDateStr,
   loadMatchesForDate,
 } from "@/lib/matches/loadMatchesForDate";
+import { applyPlayerListings } from "@/lib/repositories/playerListingRepository";
 import { parseMatchesGetQuery } from "@/lib/validation/apiSchemas";
 
 export async function GET(request: NextRequest) {
@@ -47,12 +48,15 @@ export async function GET(request: NextRequest) {
     try {
       const afProvider = new ApiFootballProvider();
       const detail = await afProvider.fetchFixtureDetail(numericFixtureId);
+      const [listedMatch] = detail.match
+        ? await applyPlayerListings([
+            enrichMatchMetadata(detail.match, Boolean(detail.match.isInternational)),
+          ])
+        : [null];
       return NextResponse.json({
         source: "API_FOOTBALL",
         fromCache: detail.fromCache,
-        match: detail.match
-          ? enrichMatchMetadata(detail.match, Boolean(detail.match.isInternational))
-          : null,
+        match: listedMatch ?? null,
       });
     } catch (err: unknown) {
       const message =

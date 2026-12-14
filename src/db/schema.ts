@@ -1,5 +1,6 @@
 import {
   bigint,
+  boolean,
   index,
   integer,
   jsonb,
@@ -201,6 +202,28 @@ export const squadComments = pgTable(
   ]
 );
 
+/**
+ * 8. Base price of each live-API player (`player_listings`)
+ * - Written once when a fixture first lists the player (`INSERT ... ON CONFLICT DO NOTHING`);
+ *   transfers, national-team matches, and birthdays never change it.
+ * - `is_provisional` rows (club league or age unknown) may be recomputed when a later
+ *   fixture supplies the missing fact; the first filled order sets it to `false` for good.
+ * - Rules: `src/lib/playerListing.ts`.
+ */
+export const playerListings = pgTable("player_listings", {
+  playerId: text("player_id").primaryKey(),
+  basePrice: bigint("base_price", { mode: "number" }).notNull(),
+  listedLeagueId: text("listed_league_id"),
+  listedAge: integer("listed_age"),
+  isProvisional: boolean("is_provisional").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
 export type FixtureCacheRow = typeof fixturesCache.$inferSelect;
 export type NewFixtureCacheRow = typeof fixturesCache.$inferInsert;
 export type DbUser = typeof users.$inferSelect;
@@ -209,3 +232,4 @@ export type DbLedgerEntry = typeof ledgerEntries.$inferSelect;
 export type DbSquadPost = typeof squadPosts.$inferSelect;
 export type DbSquadSlot = typeof squadSlots.$inferSelect;
 export type DbSquadComment = typeof squadComments.$inferSelect;
+export type DbPlayerListing = typeof playerListings.$inferSelect;

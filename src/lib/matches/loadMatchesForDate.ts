@@ -29,6 +29,7 @@ import {
   ApiFootballProvider,
   getActiveMatchDataProvider,
 } from "../providers/index.ts";
+import { applyPlayerListings } from "../repositories/playerListingRepository.ts";
 import { resolveMatchTeamColors } from "../teamColors.ts";
 
 /** Body of `GET /api/matches?date=` and the home page's server-loaded list. */
@@ -630,8 +631,19 @@ export interface LoadMatchesForDateOptions {
   waitUntil?: (task: Promise<unknown>) => void;
 }
 
-/** Load the match list for `targetDate` (`YYYY-MM-DD`, KST). Never throws: falls back to demo fixtures. */
+/**
+ * Load the match list for `targetDate` (`YYYY-MM-DD`, KST). Never throws: falls back to demo fixtures.
+ * Live-API lineup players are listed (`player_listings`) and carry their stored `basePrice`.
+ */
 export async function loadMatchesForDate(
+  targetDate: string,
+  options?: LoadMatchesForDateOptions
+): Promise<MatchesForDatePayload> {
+  const payload = await loadUnlistedMatchesForDate(targetDate, options);
+  return { ...payload, matches: await applyPlayerListings(payload.matches) };
+}
+
+async function loadUnlistedMatchesForDate(
   targetDate: string,
   options?: LoadMatchesForDateOptions
 ): Promise<MatchesForDatePayload> {

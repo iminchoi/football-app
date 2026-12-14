@@ -27,6 +27,10 @@ import {
   toLocalDateStr,
 } from "../../lib/matchSync.ts";
 import { canonicalizeIncomingPlayerNames } from "../../lib/playerDisplayName.ts";
+import {
+  buildCanonicalLineupPlayerId,
+  isListablePlayerId,
+} from "../../lib/playerListing.ts";
 import { resolveClubPrimaryColor } from "../../lib/teamColors.ts";
 import {
   clampMatchEventMinute,
@@ -129,6 +133,12 @@ export function computeMatchPlayerSync(
         });
 
         const incomingId = itemIdStr || extIdStr || undefined;
+        const listedBasePrice =
+          typeof item.basePrice === "number" &&
+          Number.isFinite(item.basePrice) &&
+          item.basePrice > 0
+            ? roundToTen(item.basePrice)
+            : undefined;
         const oppositeTeam =
           team === match.homeTeam ? match.awayTeam : match.homeTeam;
         const isEligibleMatch = (p: Player): boolean => {
@@ -185,6 +195,44 @@ export function computeMatchPlayerSync(
           // Existing store player: preserve currentPrice, priceHistory, marketSupply; update names & team/nationalTeam if changed
           const existing = nextPlayers[existingIdx];
           let updated = existing;
+
+          // The server's stored listing price (`player_listings`) is authoritative;
+          // it differs from the store only after a provisional listing was recomputed.
+          if (
+            listedBasePrice !== undefined &&
+            isListablePlayerId(existing.id) &&
+            existing.basePrice !== listedBasePrice
+          ) {
+            const tierCfg = getTierConfig(listedBasePrice);
+            const derived = derivePlayerMarketData({
+              playerId: existing.id,
+              openPrice: listedBasePrice,
+              basePrice: listedBasePrice,
+              events: existing.events ?? [],
+              currentMinute: matchClock.isUpcoming
+                ? 0
+                : Math.min(90, Math.max(0, matchClock.minute)),
+              matchStatus: matchClock.status,
+            });
+            updated = {
+              ...updated,
+              basePrice: listedBasePrice,
+              initialPrice: listedBasePrice,
+              tier: tierCfg.tier,
+              totalShares: tierCfg.totalShares,
+              marketSupply: tierCfg.marketSupply,
+              openPrice: derived.openPrice,
+              closePrice: derived.closePrice,
+              currentPrice: derived.currentPrice,
+              previousPrice: derived.previousPrice,
+              highPrice: derived.highPrice,
+              lowPrice: derived.lowPrice,
+              volume: derived.volume,
+              events: derived.events,
+              priceHistory: derived.priceHistory,
+            };
+            nextPlayerPrices[existing.id] = toPersistedPlayerPrice(derived);
+          }
 
           const shouldRebindToMatch =
             (!isAMatch && isRealApiFixture && existing.matchId !== match.id) ||
@@ -454,25 +502,16 @@ export function computeMatchPlayerSync(
         const position = normalizeRole(
           typeof item.position === "string" ? item.position : "MF"
         );
-        const newId =
-          itemIdStr && !itemIdStr.startsWith("pitch-")
-            ? itemIdStr.startsWith("p-") ||
-              itemIdStr.startsWith("api-p-") ||
-              itemIdStr.startsWith("af-p-")
-              ? itemIdStr
-              : `api-p-${itemIdStr}`
-            : extIdStr
-            ? `api-p-${extIdStr}`
-            : `api-p-${team.id}-${idx}-${rawName
-                .toLowerCase()
-                .replace(/[^a-z0-9가-힣]+/g, "-")}`;
+        const newId = buildCanonicalLineupPlayerId(item, team.id, idx);
 
-        const basePrice = computeAutoBasePrice(
-          position,
-          match.leagueId,
-          item.age,
-          `${newId}-${rawName}`
-        );
+        const basePrice =
+          listedBasePrice ??
+          computeAutoBasePrice(
+            position,
+            match.leagueId,
+            item.age,
+            `${newId}-${rawName}`
+          );
         const tierCfg = getTierConfig(basePrice);
         const savedPrice = nextPlayerPrices[newId];
         const openPrice = clampToPriceLimit(

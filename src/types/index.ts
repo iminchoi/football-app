@@ -302,6 +302,8 @@ export interface ApiLineupPlayer {
   team?: string;
   nationalTeam?: string;
   age?: number;
+  /** Stored listing price (`player_listings`), attached by the server for live-API players. */
+  basePrice?: number;
   isCaptain?: boolean;
   subInMinute?: number;
   subOutMinute?: number;

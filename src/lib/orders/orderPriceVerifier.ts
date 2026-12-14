@@ -31,7 +31,15 @@ import {
   normalizeMatchEvents,
   roundToTen,
 } from "../priceEngine.ts";
+import {
+  buildCanonicalLineupPlayerId,
+  buildListingCandidate,
+  computeListingBasePrice,
+  isListableMatch,
+  isListablePlayerId,
+} from "../playerListing.ts";
 import type { FixtureCacheRepository } from "../repositories/fixtureCacheRepository.ts";
+import type { PlayerListingRepository } from "../repositories/playerListingRepository.ts";
 import { WEIGHTS } from "../weights.ts";
 
 /** Maximum allowed quote slippage vs server-computed price. */
@@ -93,6 +101,8 @@ export interface OrderPriceVerifier {
 
 export interface OrderPriceVerifierDeps {
   fixtureCache?: FixtureCacheRepository;
+  /** Stored base prices of live-API players; without it the listing formula is used. */
+  playerListings?: PlayerListingRepository;
   staticPlayers: readonly Player[];
   staticMatches: readonly Match[];
   resolveKstTodayStr?: () => string;
@@ -180,33 +190,6 @@ function doesStaticPlayerBelongToMatch(player: Player, match: Match): boolean {
     doesStaticPlayerBelongToTeam(player, match.homeTeam, isAMatch) ||
     doesStaticPlayerBelongToTeam(player, match.awayTeam, isAMatch)
   );
-}
-
-function buildCanonicalLineupPlayerId(
-  item: ApiLineupPlayer,
-  teamId: string,
-  idx: number
-): string {
-  const itemIdStr = item.id !== undefined ? String(item.id) : "";
-  const extIdStr = item.externalId !== undefined ? String(item.externalId) : "";
-  const rawName = (item.name || "").trim();
-
-  if (itemIdStr && !itemIdStr.startsWith("pitch-")) {
-    if (
-      itemIdStr.startsWith("p-") ||
-      itemIdStr.startsWith("api-p-") ||
-      itemIdStr.startsWith("af-p-")
-    ) {
-      return itemIdStr;
-    }
-    return `api-p-${itemIdStr}`;
-  }
-  if (extIdStr) {
-    return `api-p-${extIdStr}`;
-  }
-  return `api-p-${teamId}-${idx}-${rawName
-    .toLowerCase()
-    .replace(/[^a-z0-9가-힣]+/g, "-")}`;
 }
 
 interface MatchedLineupEntry {
@@ -463,6 +446,30 @@ export function createOrderPriceVerifier(
   }
 
   const getKstToday = deps.resolveKstTodayStr ?? defaultKstTodayStr;
+
+  // Live-API roster players trade at their stored listing price; listing here
+  // too covers a fixture the order reaches before any match-list request did.
+  async function resolveListedBasePrice(
+    match: Match,
+    roster: MatchedLineupEntry
+  ): Promise<number> {
+    const candidate = buildListingCandidate({
+      match,
+      entry: roster.entry,
+      playerId: roster.canonicalId,
+      position: roster.position,
+    });
+    if (
+      deps.playerListings &&
+      isListableMatch(match) &&
+      isListablePlayerId(roster.canonicalId)
+    ) {
+      const stored = await deps.playerListings.ensureListings([candidate]);
+      const record = stored.get(roster.canonicalId);
+      if (record) return record.basePrice;
+    }
+    return computeListingBasePrice(candidate.facts);
+  }
 
   async function findMatchInFixtureCache(
     matchId: string | undefined,
@@ -732,12 +739,7 @@ export function createOrderPriceVerifier(
               resolvedPlayerForBase.initialPrice ??
               resolvedPlayerForBase.currentPrice
           )
-        : computeAutoBasePrice(
-            rosterMatch!.position,
-            serverMatch!.leagueId,
-            rosterMatch!.entry.age,
-            `${rosterMatch!.canonicalId}-${(rosterMatch!.entry.name || "").trim()}`
-          );
+        : await resolveListedBasePrice(serverMatch!, rosterMatch!);
 
       // 3. Resolve authoritative match status (server overrides client spoofing)
       const isRealModeUnmatchedStatic =

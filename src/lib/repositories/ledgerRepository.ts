@@ -9,12 +9,25 @@ import type {
   TradeType,
 } from "../../types/index.ts";
 import { getDb, type PitchTradeDb } from "../../db/index.ts";
-import { holdings, ledgerEntries, users } from "../../db/schema.ts";
+import {
+  holdings,
+  ledgerEntries,
+  playerListings,
+  users,
+} from "../../db/schema.ts";
 import { validateTradeOrder } from "../orderGate.ts";
+import {
+  checkListingForFill,
+  getGlobalMemoryPlayerListingRepository,
+  mapDbPlayerListingRow,
+  type MemoryPlayerListingRepository,
+} from "./playerListingRepository.ts";
 
 /** Initial virtual seed balance (matches `INITIAL_CASH` and `users.cash_balance` default). */
 export const INITIAL_SEED_CASH = 100_000;
 const DEFAULT_ENTRIES_LIMIT = 40;
+const LISTING_PRICE_CHANGED_MESSAGE =
+  "선수 기준가가 방금 확정되어 바뀌었습니다. 시세를 새로고침 후 다시 시도해주세요.";
 
 export interface LedgerUserProfile {
   id: string;
@@ -573,6 +586,25 @@ export class PostgresLedgerRepository implements LedgerRepository {
         const currentCash = Number(lockedUser.cashBalance);
         const currentQty = existingHolding?.quantity ?? 0;
 
+        // 3b. Lock the player's listing: a provisional recompute after price
+        // verification must not fill at the old base price.
+        const lockedListings = await tx
+          .select()
+          .from(playerListings)
+          .where(eq(playerListings.playerId, playerId))
+          .for("update");
+        const listingCheck = checkListingForFill(
+          lockedListings[0] ? mapDbPlayerListingRow(lockedListings[0]) : null,
+          input.basePrice
+        );
+        if (listingCheck.status === "mismatch") {
+          throw new OrderRollbackError(
+            "CONFLICT",
+            LISTING_PRICE_CHANGED_MESSAGE,
+            listingCheck.record.basePrice
+          );
+        }
+
         // 4. Enforce v2.5 orderGate rules + authoritative locked balance/holdings
         const gate = validateTradeOrder({
           side: input.side,
@@ -726,6 +758,14 @@ export class PostgresLedgerRepository implements LedgerRepository {
             updatedUsers.length > 0
               ? Number(updatedUsers[0].cashBalance)
               : roundTen(currentCash + totalAmount);
+        }
+
+        // 4b. The first filled order freezes a provisional listing for good.
+        if (listingCheck.status === "ok" && listingCheck.record.isProvisional) {
+          await tx
+            .update(playerListings)
+            .set({ isProvisional: false, updatedAt: nowDate })
+            .where(eq(playerListings.playerId, playerId));
         }
 
         // 5. Append immutable trade ledger entry
@@ -931,11 +971,18 @@ export class FileLedgerRepository implements LedgerRepository {
   private static readonly userLocks = new Map<string, Promise<void>>();
 
   private readonly ledgerFilePath: string;
+  private readonly playerListings: MemoryPlayerListingRepository;
 
-  constructor(options?: { ledgerFilePath?: string }) {
+  constructor(options?: {
+    ledgerFilePath?: string;
+    /** Listings checked and frozen on fill; defaults to the shared memory repository. */
+    playerListings?: MemoryPlayerListingRepository;
+  }) {
     this.ledgerFilePath =
       options?.ledgerFilePath ??
       path.join(process.cwd(), ".cache", "trade-ledger.json");
+    this.playerListings =
+      options?.playerListings ?? getGlobalMemoryPlayerListingRepository();
   }
 
   getFilePath(): string {
@@ -1180,6 +1227,19 @@ export class FileLedgerRepository implements LedgerRepository {
       const existingHolding = account.holdings[playerId];
       const currentQty = existingHolding?.quantity ?? 0;
 
+      const listingCheck = checkListingForFill(
+        this.playerListings.getListingSync(playerId),
+        input.basePrice
+      );
+      if (listingCheck.status === "mismatch") {
+        return {
+          success: false,
+          code: "CONFLICT",
+          message: LISTING_PRICE_CHANGED_MESSAGE,
+          executedPrice: listingCheck.record.basePrice,
+        };
+      }
+
       // Enforce v2.5 orderGate rules + balance/holdings checks BEFORE mutating state
       const gate = validateTradeOrder({
         side: input.side,
@@ -1285,6 +1345,7 @@ export class FileLedgerRepository implements LedgerRepository {
       // Append-only ledger history (newest first for UI/API query convenience)
       account.entries = [entry, ...account.entries];
       this.writeStore(store);
+      this.playerListings.freezeListingSync(playerId);
 
       return {
         success: true,

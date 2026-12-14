@@ -786,7 +786,7 @@ test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and
   assert.equal(txCount, 1);
   assert.equal(commitCount, 1);
   assert.equal(rollbackCount, 0);
-  assert.equal(forUpdateLockCount, 2); // locked users + holdings
+  assert.equal(forUpdateLockCount, 3); // locked users + holdings + player_listings
   assert.equal(committedState.users.get("pg-trader")?.cashBalance, 70_000);
   assert.equal(committedState.holdings.get("pg-trader:af-p-1002")?.quantity, 3);
   assert.equal(committedState.entries.length, 1);

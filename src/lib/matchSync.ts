@@ -360,6 +360,7 @@ function stripLineupMatchEvents(
       ? { nationalTeam: entry.nationalTeam }
       : {}),
     ...(entry.age !== undefined ? { age: entry.age } : {}),
+    ...(entry.basePrice !== undefined ? { basePrice: entry.basePrice } : {}),
     ...(entry.isCaptain !== undefined ? { isCaptain: entry.isCaptain } : {}),
     ...(entry.rating !== undefined ? { rating: entry.rating } : {}),
   }));

@@ -94,8 +94,23 @@ export const MATCH_EVENT_PRICING_SPEC: Record<
 };
 
 /**
+ * League ids that earn the +1200 prestige bonus: Premier League and Champions
+ * League, compared by exact id. `pl-2021` / `cl` come from the live providers,
+ * `epl` / `ucl` from the demo fixtures. Every other league, and every
+ * national-team competition, gets the neutral +400 so a player's base price
+ * does not depend on whether a club or an international match listed him.
+ */
+export const PRESTIGE_LEAGUE_IDS: ReadonlySet<string> = new Set([
+  "pl-2021",
+  "cl",
+  "epl",
+  "ucl",
+]);
+
+/**
  * Deterministic auto base-price formula for dynamically listed API-Football
  * players. Shared 1:1 between client listing and server order price verification.
+ * Live API players get this value once, at listing time (see `playerListing.ts`).
  */
 export function computeAutoBasePrice(
   pos: Position,
@@ -119,15 +134,9 @@ export function computeAutoBasePrice(
   const roleBase =
     line === "FW" ? 11600 : line === "MF" ? 10400 : line === "DF" ? 9000 : 8400;
 
-  const lid = leagueId.toLowerCase();
-  const prestigeBonus =
-    lid.includes("cl") ||
-    lid.includes("pl") ||
-    lid === "epl" ||
-    lid === "wc" ||
-    lid === "ec"
-      ? 1200
-      : 400;
+  const prestigeBonus = PRESTIGE_LEAGUE_IDS.has(leagueId.trim().toLowerCase())
+    ? 1200
+    : 400;
 
   const variance = ((absHash % 9) - 3) * 200;
   return roundToTen(Math.max(5200, roleBase + prestigeBonus + variance));

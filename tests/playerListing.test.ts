@@ -1,0 +1,256 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { ActiveMatchContext, Match } from "../src/types/index.ts";
+import { computeAutoBasePrice } from "../src/lib/marketPricingSpec.ts";
+import {
+  buildInitialListing,
+  collectListingCandidates,
+  computeListingBasePrice,
+  resolveProvisionalListingUpdate,
+  type PlayerListingCandidate,
+} from "../src/lib/playerListing.ts";
+import {
+  MemoryPlayerListingRepository,
+  applyPlayerListings,
+} from "../src/lib/repositories/playerListingRepository.ts";
+import { FileLedgerRepository } from "../src/lib/repositories/ledgerRepository.ts";
+import { MemoryFixtureCacheRepository } from "../src/lib/repositories/fixtureCacheRepository.ts";
+import { createOrderPriceVerifier } from "../src/lib/orders/orderPriceVerifier.ts";
+import { computeMatchPlayerSync } from "../src/store/slices/syncMatchPlayers.ts";
+
+const PLAYER_ID = "af-p-4242";
+const SEED = `${PLAYER_ID}-Test Winger`;
+
+function candidate(
+  clubLeagueId: string | null,
+  age: number | null
+): PlayerListingCandidate {
+  return {
+    playerId: PLAYER_ID,
+    facts: { position: "RW", clubLeagueId, age, seed: SEED },
+  };
+}
+
+function makeLiveApiMatch(overrides: Partial<Match> = {}): Match {
+  return {
+    id: "af-900001",
+    leagueId: "pl-2021",
+    leagueName: "프리미어리그",
+    leagueCountry: "잉글랜드",
+    status: "UPCOMING",
+    minute: 0,
+    kickoffTime: "23:00",
+    isInternational: false,
+    homeTeam: {
+      id: "ars",
+      name: "Arsenal",
+      shortName: "ARS",
+      color: "#EF0107",
+      lineup: [{ id: PLAYER_ID, name: "Test Winger", position: "RW", shirtNumber: 11 }],
+    },
+    awayTeam: { id: "che", name: "Chelsea", shortName: "CHE", color: "#034694" },
+    highlightText: "킥오프 23:00 (KST)",
+    ...overrides,
+  };
+}
+
+test("base price formula: prestige bonus only for exact PL / CL ids, never for national-team competitions", () => {
+  const at = (leagueId: string) => computeAutoBasePrice("RW", leagueId, undefined, SEED);
+  const neutral = at("neutral");
+  assert.equal(at("pl-2021"), neutral + 800);
+  assert.equal(at("cl"), neutral + 800);
+  assert.equal(at("ppl"), neutral, "Primeira Liga must not match the PL bonus by substring");
+  assert.equal(at("wc"), neutral);
+  assert.equal(at("ec"), neutral);
+  assert.equal(at("elc"), neutral);
+});
+
+test("listing is provisional while club league or age is missing", () => {
+  assert.equal(buildInitialListing(candidate(null, 25)).isProvisional, true);
+  assert.equal(buildInitialListing(candidate("pl-2021", null)).isProvisional, true);
+  const final = buildInitialListing(candidate("pl-2021", 25));
+  assert.equal(final.isProvisional, false);
+  assert.equal(final.basePrice, computeAutoBasePrice("RW", "pl-2021", 25, SEED));
+});
+
+test("provisional listing is recomputed only by a new fact, and keeps facts recorded first", () => {
+  const fromAMatch = buildInitialListing(candidate(null, 20));
+  assert.equal(fromAMatch.basePrice, computeListingBasePrice(candidate(null, 20).facts));
+
+  const clubSeen = resolveProvisionalListingUpdate(fromAMatch, candidate("pl-2021", null));
+  assert.ok(clubSeen);
+  assert.equal(clubSeen.listedLeagueId, "pl-2021");
+  assert.equal(clubSeen.listedAge, 20, "age from the first listing is kept");
+  assert.equal(clubSeen.isProvisional, false);
+
+  assert.equal(
+    resolveProvisionalListingUpdate(fromAMatch, candidate(null, 31)),
+    null,
+    "a later age never replaces the recorded one"
+  );
+  assert.equal(
+    resolveProvisionalListingUpdate(clubSeen, candidate("cl", 22)),
+    null,
+    "a final listing never changes (transfer / birthday)"
+  );
+});
+
+test("memory repository: first write wins, a filled order freezes a provisional listing", async () => {
+  const repo = new MemoryPlayerListingRepository();
+  const first = (await repo.ensureListings([candidate(null, null)])).get(PLAYER_ID);
+  assert.ok(first?.isProvisional);
+
+  repo.freezeListingSync(PLAYER_ID);
+  const afterClub = (await repo.ensureListings([candidate("pl-2021", 24)])).get(PLAYER_ID);
+  assert.equal(afterClub?.basePrice, first.basePrice);
+  assert.equal(afterClub?.isProvisional, false);
+});
+
+test("match lists carry the stored listing price; demo fixtures are not listed", async () => {
+  const repo = new MemoryPlayerListingRepository();
+  const demo = makeLiveApiMatch({ id: "m-demo" });
+  const [listed, demoOut] = await applyPlayerListings([makeLiveApiMatch(), demo], repo);
+  const stored = await repo.getListing(PLAYER_ID);
+  assert.ok(stored);
+  assert.equal(listed.homeTeam.lineup?.[0].basePrice, stored.basePrice);
+  assert.equal(demoOut.homeTeam.lineup?.[0].basePrice, undefined);
+  assert.equal(collectListingCandidates([demo]).length, 0);
+});
+
+test("order verifier uses the stored (frozen) listing price instead of the formula", async () => {
+  const nowMs = Date.parse("2026-12-14T10:00:00Z");
+  const fixtureCache = new MemoryFixtureCacheRepository();
+  await fixtureCache.setFixtureDetail({
+    fixtureId: 900001,
+    match: makeLiveApiMatch(),
+    status: "PRE",
+    fetchedAtMs: nowMs,
+    ttlMs: 300_000,
+  });
+  const listings = new MemoryPlayerListingRepository();
+  // Listed first by a national-team match, then frozen by a fill.
+  const frozen = (await listings.ensureListings([candidate(null, null)])).get(PLAYER_ID)!;
+  listings.freezeListingSync(PLAYER_ID);
+
+  const verifier = createOrderPriceVerifier({
+    fixtureCache,
+    playerListings: listings,
+    staticPlayers: [],
+    staticMatches: [],
+    resolveKstTodayStr: () => "2026-12-14",
+  });
+  const matchContext: ActiveMatchContext = {
+    matchId: "af-900001",
+    competition: "프리미어리그",
+    homeTeam: "ARS",
+    awayTeam: "CHE",
+    homeScore: 0,
+    awayScore: 0,
+    status: "PRE",
+    kickoffTime: "23:00",
+    minute: 0,
+  };
+
+  const ok = await verifier.verify({
+    playerId: PLAYER_ID,
+    matchStatus: "UPCOMING",
+    basePrice: frozen.basePrice,
+    currentPrice: frozen.basePrice,
+    matchContext,
+    nowMs,
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.ok && ok.basePrice, frozen.basePrice);
+
+  const plFormula = computeAutoBasePrice("RW", "pl-2021", undefined, SEED);
+  assert.notEqual(plFormula, frozen.basePrice);
+  const stale = await verifier.verify({
+    playerId: PLAYER_ID,
+    matchStatus: "UPCOMING",
+    basePrice: plFormula,
+    currentPrice: plFormula,
+    matchContext,
+    nowMs,
+  });
+  assert.equal(stale.ok, false);
+  assert.equal(!stale.ok && stale.code, "PRICE_MISMATCH");
+});
+
+test("file ledger rejects a fill at a superseded base price and freezes the listing on the first fill", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pt-listing-"));
+  const listings = new MemoryPlayerListingRepository();
+  const ledger = new FileLedgerRepository({
+    ledgerFilePath: path.join(dir, "ledger.json"),
+    playerListings: listings,
+  });
+  const listing = (await listings.ensureListings([candidate(null, null)])).get(PLAYER_ID)!;
+  const order = {
+    userId: "listing-trader",
+    side: "BUY" as const,
+    playerId: PLAYER_ID,
+    quantity: 1,
+    matchStatus: "UPCOMING" as const,
+  };
+
+  const stale = await ledger.executeOrder({
+    ...order,
+    idempotencyKey: "listing-stale",
+    basePrice: listing.basePrice + 500,
+    currentPrice: listing.basePrice + 500,
+  });
+  assert.equal(stale.success, false);
+  assert.equal(stale.code, "CONFLICT");
+  assert.equal(listings.getListingSync(PLAYER_ID)?.isProvisional, true);
+
+  const filled = await ledger.executeOrder({
+    ...order,
+    idempotencyKey: "listing-ok",
+    basePrice: listing.basePrice,
+    currentPrice: listing.basePrice,
+  });
+  assert.equal(filled.success, true);
+  assert.equal(listings.getListingSync(PLAYER_ID)?.isProvisional, false);
+  FileLedgerRepository.clearMemoryForTesting(path.join(dir, "ledger.json"));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("client store lists new players at the server price and rebases them when it changes", () => {
+  const withPrice = (basePrice: number): Match => {
+    const m = makeLiveApiMatch();
+    return {
+      ...m,
+      homeTeam: {
+        ...m.homeTeam,
+        lineup: [{ ...m.homeTeam.lineup![0], basePrice }],
+      },
+    };
+  };
+  const baseInput = {
+    playerPrices: {},
+    matches: [],
+    todayMatches: [],
+    activeMatchContext: null,
+    todayStr: "2026-12-14",
+  };
+
+  const first = computeMatchPlayerSync({
+    ...baseInput,
+    incomingMatches: [withPrice(7_774)],
+    players: [],
+  });
+  const listed = first?.players?.find((p) => p.id === PLAYER_ID);
+  assert.equal(listed?.basePrice, 7_770);
+  assert.equal(listed?.currentPrice, 7_770);
+
+  const second = computeMatchPlayerSync({
+    ...baseInput,
+    incomingMatches: [withPrice(9_000)],
+    players: first!.players!,
+  });
+  const rebased = second?.players?.find((p) => p.id === PLAYER_ID);
+  assert.equal(rebased?.basePrice, 9_000);
+  assert.equal(rebased?.currentPrice, 9_000);
+});
