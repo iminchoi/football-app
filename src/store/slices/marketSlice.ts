@@ -45,6 +45,13 @@ import type {
   TradeStoreState,
 } from "./types.ts";
 
+/** Parsed `/api/matches?date=` body (or server seed) before validation. */
+interface TodayMatchesResponseBody {
+  source?: unknown;
+  message?: unknown;
+  matches?: unknown;
+}
+
 export const DEFAULT_EXPANDED_MATCH_IDS: readonly string[] = [
   "m-new-ars",
   "m-tot-ars",
@@ -66,6 +73,62 @@ export function createMarketSlice(
   return (set, get) => {
     let inFlightTodayMatchesPromise: Promise<TodayMatchesFetchResult> | null =
       null;
+    let lastTodayMatches: {
+      dateStr: string;
+      atMs: number;
+      result: TodayMatchesFetchResult;
+    } | null = null;
+
+    /**
+     * Resolve one today response (or a failed request) against the demo fixture
+     * pool, sync store players and `todayMatches`, and remember the result for reuse.
+     */
+    const commitTodayMatches = (
+      body: TodayMatchesResponseBody | null,
+      todayStr: string,
+      fallbackMatches: Match[],
+      options?: { clientFallback?: boolean }
+    ): TodayMatchesFetchResult => {
+      const clientFallback = options?.clientFallback === true;
+      const resolved = resolveFetchedMatchesForDate({
+        source: clientFallback
+          ? "CLIENT_FALLBACK"
+          : typeof body?.source === "string"
+          ? body.source
+          : undefined,
+        matches:
+          !clientFallback && Array.isArray(body?.matches)
+            ? (body.matches as Match[])
+            : null,
+        fallbackMatches,
+        fixturePool: initialMatches,
+        requestedDateStr: todayStr,
+        todayStr,
+      });
+      get().syncPlayersFromMatches(resolved);
+      const syncedToday = resolved.map((m) =>
+        resolveSyncedMatch(m, get().matches, todayStr)
+      );
+      set({
+        todayMatches: syncedToday,
+        isLoadingTodayMatches: false,
+        hasFetchedTodayMatches: true,
+      });
+      const result: TodayMatchesFetchResult = {
+        source: clientFallback
+          ? "CLIENT_FALLBACK"
+          : typeof body?.source === "string" && body.source
+          ? body.source
+          : "UNKNOWN",
+        message:
+          !clientFallback && typeof body?.message === "string"
+            ? body.message
+            : null,
+        matches: resolved,
+      };
+      lastTodayMatches = { dateStr: todayStr, atMs: Date.now(), result };
+      return result;
+    };
 
     return {
       matches: initialMatches,
@@ -318,13 +381,35 @@ export function createMarketSlice(
         });
       },
 
-      fetchTodayMatches: async () => {
+      seedTodayMatches: (seed) => {
+        const todayStr = toLocalDateStr(new Date());
+        // A device whose local date differs from the server's KST date loads its own list.
+        if (seed.date !== todayStr) return false;
+        commitTodayMatches(
+          { source: seed.source, message: seed.message, matches: seed.matches },
+          todayStr,
+          get().matches
+        );
+        return true;
+      },
+
+      fetchTodayMatches: async (options) => {
+        const reuseWithinMs = options?.reuseWithinMs ?? 0;
+        const todayStr = toLocalDateStr(new Date());
+        if (
+          lastTodayMatches &&
+          // `resetAll` clears todayMatches; a result from before it is not reused.
+          get().hasFetchedTodayMatches &&
+          lastTodayMatches.dateStr === todayStr &&
+          Date.now() - lastTodayMatches.atMs < reuseWithinMs
+        ) {
+          return lastTodayMatches.result;
+        }
         if (inFlightTodayMatchesPromise) {
           return inFlightTodayMatchesPromise;
         }
         set({ isLoadingTodayMatches: true });
 
-        const todayStr = toLocalDateStr(new Date());
         const fallbackMatches = get().matches;
 
         const task = fetch(
@@ -332,59 +417,14 @@ export function createMarketSlice(
           { cache: "no-store" }
         )
           .then((res) => (res.ok ? res.json() : null))
-          .then((data): TodayMatchesFetchResult => {
-            const resolved = resolveFetchedMatchesForDate({
-              source: data?.source,
-              matches: Array.isArray(data?.matches)
-                ? (data.matches as Match[])
-                : null,
-              fallbackMatches,
-              fixturePool: initialMatches,
-              requestedDateStr: todayStr,
-              todayStr,
-            });
-            get().syncPlayersFromMatches(resolved);
-            const syncedToday = resolved.map((m) =>
-              resolveSyncedMatch(m, get().matches, todayStr)
-            );
-            set({
-              todayMatches: syncedToday,
-              isLoadingTodayMatches: false,
-              hasFetchedTodayMatches: true,
-            });
-            return {
-              source:
-                typeof data?.source === "string" && data.source
-                  ? data.source
-                  : "UNKNOWN",
-              message: typeof data?.message === "string" ? data.message : null,
-              matches: resolved,
-            };
-          })
-          .catch((): TodayMatchesFetchResult => {
-            const fallbackToday = resolveFetchedMatchesForDate({
-              source: "CLIENT_FALLBACK",
-              matches: null,
-              fallbackMatches,
-              fixturePool: initialMatches,
-              requestedDateStr: todayStr,
-              todayStr,
-            });
-            get().syncPlayersFromMatches(fallbackToday);
-            const syncedFallback = fallbackToday.map((m) =>
-              resolveSyncedMatch(m, get().matches, todayStr)
-            );
-            set({
-              todayMatches: syncedFallback,
-              isLoadingTodayMatches: false,
-              hasFetchedTodayMatches: true,
-            });
-            return {
-              source: "CLIENT_FALLBACK",
-              message: null,
-              matches: fallbackToday,
-            };
-          })
+          .then((data: TodayMatchesResponseBody | null) =>
+            commitTodayMatches(data, todayStr, fallbackMatches)
+          )
+          .catch(() =>
+            commitTodayMatches(null, todayStr, fallbackMatches, {
+              clientFallback: true,
+            })
+          )
           .finally(() => {
             if (inFlightTodayMatchesPromise === task) {
               inFlightTodayMatchesPromise = null;

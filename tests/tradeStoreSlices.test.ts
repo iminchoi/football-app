@@ -21,6 +21,7 @@ import {
   MATCH_EVENT_PRICING_SPEC,
 } from "../src/lib/marketPricingSpec.ts";
 import { computeAutoBasePrice as verifierComputeAutoBasePrice } from "../src/lib/orders/orderPriceVerifier.ts";
+import { toLocalDateStr } from "../src/lib/matchSync.ts";
 
 const INITIAL_CASH = 100_000;
 
@@ -956,6 +957,80 @@ describe("P2 TradeStore domain slices", () => {
       const [s1, s2] = await Promise.all([shared1, shared2]);
       assert.equal(s1, s2);
       assert.equal(s1.message, "데모 데이터");
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it("seedTodayMatches applies the server list without a request and fetchTodayMatches reuses it only when asked", async () => {
+    const store = createStore(
+      createTradeStoreCreator({
+        initialCash: INITIAL_CASH,
+        initialMatches: [makeMatch()],
+        initialPlayers: [makePlayer()],
+      })
+    );
+    const todayStr = toLocalDateStr(new Date());
+
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: { removeItem: () => {} } },
+      configurable: true,
+    });
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ source: "MOCK_DEMO", matches: [makeMatch()] }),
+      } as Response;
+    }) as typeof fetch;
+
+    try {
+      assert.equal(
+        store.getState().seedTodayMatches({
+          date: "1999-01-01",
+          source: "API_FOOTBALL",
+          matches: [makeMatch()],
+        }),
+        false,
+        "a seed for another date must be ignored"
+      );
+      assert.equal(store.getState().hasFetchedTodayMatches, false);
+
+      assert.equal(
+        store.getState().seedTodayMatches({
+          date: todayStr,
+          source: "API_FOOTBALL",
+          message: "서버 목록",
+          matches: [makeMatch()],
+        }),
+        true
+      );
+      assert.equal(fetchCalls, 0);
+      assert.equal(store.getState().hasFetchedTodayMatches, true);
+      assert.equal(store.getState().todayMatches.length, 1);
+
+      const reused = await store
+        .getState()
+        .fetchTodayMatches({ reuseWithinMs: 60_000 });
+      assert.equal(fetchCalls, 0, "a fresh seed must be reused");
+      assert.equal(reused.source, "API_FOOTBALL");
+      assert.equal(reused.message, "서버 목록");
+
+      const fetched = await store.getState().fetchTodayMatches();
+      assert.equal(fetchCalls, 1, "a plain call must request a new list");
+      assert.equal(fetched.source, "MOCK_DEMO");
+
+      store.getState().resetAll();
+      await store.getState().fetchTodayMatches({ reuseWithinMs: 60_000 });
+      assert.equal(fetchCalls, 2, "results from before resetAll must not be reused");
     } finally {
       Object.defineProperty(globalThis, "window", {
         value: prevWindow,

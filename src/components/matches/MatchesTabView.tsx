@@ -44,6 +44,12 @@ interface MatchesTabViewProps {
 
 const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
 const EMPTY_HOLDINGS: Record<string, Holding> = {};
+/**
+ * Opening the tab or returning to today reuses a today list committed this
+ * recently (server seed, the page's live refresh, or an earlier visit); the
+ * refresh button always requests a new one.
+ */
+const TODAY_RESULT_REUSE_MS = 60_000;
 const NETWORK_FALLBACK_MESSAGE =
   "네트워크 연결 상태를 확인해주세요. 데모 경기를 표시합니다.";
 
@@ -147,7 +153,7 @@ export default function MatchesTabView({
   }, [isCalendarOpen]);
 
   const fetchMatchesByDate = useCallback(
-    async (dateStr: string) => {
+    async (dateStr: string, forceRefresh = false) => {
       // Cancel the previous request so a stale response cannot overwrite newer state.
       fetchControllerRef.current?.abort();
       const controller = new AbortController();
@@ -158,10 +164,12 @@ export default function MatchesTabView({
       requestedDetailIdsRef.current.clear();
       setLoadingDetailIds([]);
 
-      // Today's list shares the store request that page.tsx starts on mount, so the
-      // first load sends one `/api/matches` request and syncs players once.
+      // Today's list comes from the store, which the page seeds with the
+      // server-loaded list, so the first load sends no `/api/matches` request.
       if (dateStr === todayStr) {
-        const result = await fetchTodayMatches();
+        const result = await fetchTodayMatches({
+          reuseWithinMs: forceRefresh ? 0 : TODAY_RESULT_REUSE_MS,
+        });
         if (controller.signal.aborted) return;
         setDataSource(result.source);
         setApiMatches(result.matches);
@@ -529,7 +537,7 @@ export default function MatchesTabView({
 
             <button
               type="button"
-              onClick={() => fetchMatchesByDate(selectedDateStr)}
+              onClick={() => fetchMatchesByDate(selectedDateStr, true)}
               title="경기 일정 새로고침"
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-95"
             >

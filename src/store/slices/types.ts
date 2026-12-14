@@ -70,6 +70,15 @@ export interface TodayMatchesFetchResult {
   matches: Match[];
 }
 
+/** Today's list loaded on the server (`loadMatchesForDate`) and passed to the client. */
+export interface TodayMatchesSeed {
+  /** KST date the server loaded, `YYYY-MM-DD`. */
+  date: string;
+  source: string;
+  message?: string;
+  matches: Match[];
+}
+
 export interface MarketSlice {
   matches: Match[];
   todayMatches: Match[];
@@ -89,7 +98,18 @@ export interface MarketSlice {
   ) => string;
   syncPlayersFromMatches: (matches: Match[]) => void;
   setTodayMatches: (matches: Match[]) => void;
-  fetchTodayMatches: () => Promise<TodayMatchesFetchResult>;
+  /**
+   * Apply a server-loaded today list without a request. Returns false (and changes
+   * nothing) when the device's local date differs from `seed.date`.
+   */
+  seedTodayMatches: (seed: TodayMatchesSeed) => boolean;
+  /**
+   * Request today's list; concurrent calls share one request. With `reuseWithinMs`,
+   * a result committed (fetched or seeded) within that many ms is returned instead.
+   */
+  fetchTodayMatches: (options?: {
+    reuseWithinMs?: number;
+  }) => Promise<TodayMatchesFetchResult>;
   tickMarket: () => void;
   triggerForceGoalEvent: (targetPlayerId?: string) => ForceGoalResult | null;
   triggerMatchEvent: (
