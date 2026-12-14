@@ -44,6 +44,8 @@ interface MatchesTabViewProps {
 
 const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
 const EMPTY_HOLDINGS: Record<string, Holding> = {};
+const NETWORK_FALLBACK_MESSAGE =
+  "네트워크 연결 상태를 확인해주세요. 데모 경기를 표시합니다.";
 
 function parseDateStr(dateStr: string): Date {
   const [y, m, d] = dateStr.split("-").map(Number);
@@ -107,6 +109,7 @@ export default function MatchesTabView({
   const toggleExpandMatch = useTradeStore((s) => s.toggleExpandMatch);
   const syncPlayersFromMatches = useTradeStore((s) => s.syncPlayersFromMatches);
   const setTodayMatches = useTradeStore((s) => s.setTodayMatches);
+  const fetchTodayMatches = useTradeStore((s) => s.fetchTodayMatches);
 
   const visibleHoldings = user ? holdings : EMPTY_HOLDINGS;
 
@@ -154,6 +157,26 @@ export default function MatchesTabView({
       setStatusMessage(null);
       requestedDetailIdsRef.current.clear();
       setLoadingDetailIds([]);
+
+      // Today's list shares the store request that page.tsx starts on mount, so the
+      // first load sends one `/api/matches` request and syncs players once.
+      if (dateStr === todayStr) {
+        const result = await fetchTodayMatches();
+        if (controller.signal.aborted) return;
+        setDataSource(result.source);
+        setApiMatches(result.matches);
+        setStatusMessage(
+          result.source === "CLIENT_FALLBACK"
+            ? NETWORK_FALLBACK_MESSAGE
+            : result.source === "FOOTBALL_DATA_API" ||
+                result.source === "API_FOOTBALL"
+              ? null
+              : result.message
+        );
+        setIsLoading(false);
+        return;
+      }
+
       const fallbackMatches = useTradeStore.getState().matches;
 
       try {
@@ -165,7 +188,6 @@ export default function MatchesTabView({
 
         setDataSource(data.source || "UNKNOWN");
 
-        const isTodaySelected = dateStr === todayStr;
         const mergedList = resolveFetchedMatchesForDate({
           source: data.source,
           matches: Array.isArray(data.matches) ? (data.matches as Match[]) : null,
@@ -177,14 +199,6 @@ export default function MatchesTabView({
 
         setApiMatches(mergedList);
         syncPlayersFromMatches(mergedList);
-        if (isTodaySelected) {
-          const latestStoreMatches = useTradeStore.getState().matches;
-          setTodayMatches(
-            mergedList.map((m) =>
-              resolveSyncedMatch(m, latestStoreMatches, todayStr)
-            )
-          );
-        }
         setStatusMessage(
           data.source === "FOOTBALL_DATA_API" || data.source === "API_FOOTBALL"
             ? null
@@ -204,22 +218,12 @@ export default function MatchesTabView({
         });
         setApiMatches(fallbackList);
         syncPlayersFromMatches(fallbackList);
-        if (dateStr === todayStr) {
-          const latestStoreMatches = useTradeStore.getState().matches;
-          setTodayMatches(
-            fallbackList.map((m) =>
-              resolveSyncedMatch(m, latestStoreMatches, todayStr)
-            )
-          );
-        }
-        setStatusMessage(
-          "네트워크 연결 상태를 확인해주세요. 데모 경기를 표시합니다."
-        );
+        setStatusMessage(NETWORK_FALLBACK_MESSAGE);
       } finally {
         if (!controller.signal.aborted) setIsLoading(false);
       }
     },
-    [setTodayMatches, syncPlayersFromMatches, todayStr]
+    [fetchTodayMatches, syncPlayersFromMatches, todayStr]
   );
 
   useEffect(() => {

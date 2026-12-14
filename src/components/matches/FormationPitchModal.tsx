@@ -79,9 +79,11 @@ import {
   resolveMatchTeamColors,
 } from "@/lib/teamColors";
 import PlayerAvatar from "@/components/PlayerAvatar";
-import MatchTimelineChart from "@/components/market/MatchTimelineChart";
-import FullScreenCandleChartModal from "@/components/market/FullScreenCandleChartModal";
-import PlayerDetailModal from "@/components/PlayerDetailModal";
+import {
+  LazyMatchTimelineChart,
+  LazyFullScreenCandleChartModal,
+  LazyPlayerDetailModal,
+} from "@/components/market/LazyCharts";
 
 interface MatchCardBadgesProps {
   yellowCards: number;
@@ -1217,7 +1219,7 @@ function FormationDockPanel({
                   </div>
 
                   {/* 2. Compact Inline Mini Price Chart */}
-                  <MatchTimelineChart
+                  <LazyMatchTimelineChart
                     player={liveSelectedPlayer}
                     compact
                     onOpenFullScreenCandle={() => setIsCandleModalOpen(true)}
@@ -1404,7 +1406,7 @@ function FormationDockPanel({
 
       {liveSelectedPlayer && (
         <>
-          <FullScreenCandleChartModal
+          <LazyFullScreenCandleChartModal
             player={liveSelectedPlayer}
             isOpen={isCandleModalOpen}
             onClose={() => setIsCandleModalOpen(false)}
@@ -1413,7 +1415,7 @@ function FormationDockPanel({
               setIsCandleModalOpen(false);
             }}
           />
-          <PlayerDetailModal
+          <LazyPlayerDetailModal
             player={liveSelectedPlayer}
             isOpen={isDetailModalOpen}
             onClose={() => setIsDetailModalOpen(false)}

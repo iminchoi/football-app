@@ -936,7 +936,26 @@ describe("P2 TradeStore domain slices", () => {
           json: async () => ({ source: "MOCK_DEMO", matches: [makeMatch()] }),
         } as Response);
       }
-      await Promise.all([p1, p2]);
+      const [r1] = await Promise.all([p1, p2]);
+      assert.equal(r1.source, "MOCK_DEMO");
+      assert.ok(r1.matches.length > 0);
+
+      // Concurrent callers on one store (page mount + matches tab) share one request.
+      const shared1 = store1.getState().fetchTodayMatches();
+      const shared2 = store1.getState().fetchTodayMatches();
+      assert.equal(fetchCalls, 3, "a store must reuse its in-flight today request");
+      pendingResolvers[2]({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          source: "MOCK_DEMO",
+          message: "데모 데이터",
+          matches: [makeMatch()],
+        }),
+      } as Response);
+      const [s1, s2] = await Promise.all([shared1, shared2]);
+      assert.equal(s1, s2);
+      assert.equal(s1.message, "데모 데이터");
     } finally {
       Object.defineProperty(globalThis, "window", {
         value: prevWindow,

@@ -60,6 +60,16 @@ export interface AuthSlice {
   signOutAll: () => Promise<void>;
 }
 
+/** Outcome of one `/api/matches?date=<today>` request, shared by every concurrent `fetchTodayMatches` caller. */
+export interface TodayMatchesFetchResult {
+  /** `source` from the response; `UNKNOWN` when it is missing, `CLIENT_FALLBACK` when the request failed. */
+  source: string;
+  /** User-facing `message` from the response, if any. */
+  message: string | null;
+  /** Today's matches as resolved from the response, before store clock syncing. */
+  matches: Match[];
+}
+
 export interface MarketSlice {
   matches: Match[];
   todayMatches: Match[];
@@ -79,7 +89,7 @@ export interface MarketSlice {
   ) => string;
   syncPlayersFromMatches: (matches: Match[]) => void;
   setTodayMatches: (matches: Match[]) => void;
-  fetchTodayMatches: () => Promise<void>;
+  fetchTodayMatches: () => Promise<TodayMatchesFetchResult>;
   tickMarket: () => void;
   triggerForceGoalEvent: (targetPlayerId?: string) => ForceGoalResult | null;
   triggerMatchEvent: (

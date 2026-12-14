@@ -31,9 +31,11 @@ import {
 import { WEIGHTS } from "@/lib/weights";
 import { TradeType } from "@/types";
 import { getTierConfig } from "@/utils/tier";
-import MatchTimelineChart from "@/components/market/MatchTimelineChart";
-import FullScreenCandleChartModal from "@/components/market/FullScreenCandleChartModal";
-import PlayerDetailModal from "@/components/PlayerDetailModal";
+import {
+  LazyMatchTimelineChart,
+  LazyFullScreenCandleChartModal,
+  LazyPlayerDetailModal,
+} from "@/components/market/LazyCharts";
 import PlayerAvatar from "@/components/PlayerAvatar";
 
 interface RightTradeDockPanelProps {
@@ -275,7 +277,7 @@ function RightTradeDockPanelInner({
           </div>
 
           {/* Match Timeline & Candle Summary */}
-          <MatchTimelineChart
+          <LazyMatchTimelineChart
             player={player}
             onOpenFullScreenCandle={() => setIsCandleModalOpen(true)}
           />
@@ -489,7 +491,7 @@ function RightTradeDockPanelInner({
         </div>
       </aside>
 
-      <FullScreenCandleChartModal
+      <LazyFullScreenCandleChartModal
         player={player}
         isOpen={isCandleModalOpen}
         onClose={() => setIsCandleModalOpen(false)}
@@ -499,7 +501,7 @@ function RightTradeDockPanelInner({
         }}
       />
 
-      <PlayerDetailModal
+      <LazyPlayerDetailModal
         player={player}
         isOpen={isDetailModalOpen}
         onClose={() => setIsDetailModalOpen(false)}

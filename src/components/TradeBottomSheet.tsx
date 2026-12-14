@@ -44,10 +44,12 @@ import { getTierConfig, getAvailableShares } from "@/utils/tier";
 import { getCircuitBreakerRemainingSec } from "@/lib/orderGate";
 import { WEIGHTS } from "@/lib/weights";
 import { Player, TradeType, getPositionLine } from "@/types";
-import PlayerDetailModal from "@/components/PlayerDetailModal";
-import MatchTimelineChart from "@/components/market/MatchTimelineChart";
+import {
+  LazyMatchTimelineChart,
+  LazyFullScreenCandleChartModal,
+  LazyPlayerDetailModal,
+} from "@/components/market/LazyCharts";
 import PlayerAvatar from "@/components/PlayerAvatar";
-import FullScreenCandleChartModal from "@/components/market/FullScreenCandleChartModal";
 
 interface TradeBottomSheetProps {
   playerId: string | null;
@@ -819,7 +821,7 @@ function TradeBottomSheetInner({
         {/* Scrollable Middle Area: 0~90m Match Timeline Chart + 7-Row FotMob Gauge Stats */}
         <div className="flex-1 overflow-y-auto px-5 py-2.5 space-y-2.5">
           {/* A. 0~90 Minute Match Timeline Chart & Event Chips */}
-          <MatchTimelineChart
+          <LazyMatchTimelineChart
             player={player}
             onOpenFullScreenCandle={() => setIsCandleModalOpen(true)}
           />
@@ -1153,14 +1155,14 @@ function TradeBottomSheetInner({
       </div>
 
       {/* Fullscreen Player Detail & Season Statistics Modal */}
-      <PlayerDetailModal
+      <LazyPlayerDetailModal
         player={player}
         isOpen={isDetailModalOpen}
         onClose={() => setIsDetailModalOpen(false)}
       />
 
       {/* Fullscreen Candlestick Chart Modal (Zoom & Pan Supported) */}
-      <FullScreenCandleChartModal
+      <LazyFullScreenCandleChartModal
         player={player}
         isOpen={isCandleModalOpen}
         onClose={() => setIsCandleModalOpen(false)}

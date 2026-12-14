@@ -39,7 +39,11 @@ import {
   toPersistedPlayerPrice,
 } from "./marketHelpers.ts";
 import { computeMatchPlayerSync } from "./syncMatchPlayers.ts";
-import type { MarketSlice, TradeStoreState } from "./types.ts";
+import type {
+  MarketSlice,
+  TodayMatchesFetchResult,
+  TradeStoreState,
+} from "./types.ts";
 
 export const DEFAULT_EXPANDED_MATCH_IDS: readonly string[] = [
   "m-new-ars",
@@ -60,7 +64,8 @@ export function createMarketSlice(
   const { initialMatches, initialPlayers, initialExpandedMatchIds } = deps;
 
   return (set, get) => {
-    let inFlightTodayMatchesPromise: Promise<void> | null = null;
+    let inFlightTodayMatchesPromise: Promise<TodayMatchesFetchResult> | null =
+      null;
 
     return {
       matches: initialMatches,
@@ -327,7 +332,7 @@ export function createMarketSlice(
           { cache: "no-store" }
         )
           .then((res) => (res.ok ? res.json() : null))
-          .then((data) => {
+          .then((data): TodayMatchesFetchResult => {
             const resolved = resolveFetchedMatchesForDate({
               source: data?.source,
               matches: Array.isArray(data?.matches)
@@ -347,8 +352,16 @@ export function createMarketSlice(
               isLoadingTodayMatches: false,
               hasFetchedTodayMatches: true,
             });
+            return {
+              source:
+                typeof data?.source === "string" && data.source
+                  ? data.source
+                  : "UNKNOWN",
+              message: typeof data?.message === "string" ? data.message : null,
+              matches: resolved,
+            };
           })
-          .catch(() => {
+          .catch((): TodayMatchesFetchResult => {
             const fallbackToday = resolveFetchedMatchesForDate({
               source: "CLIENT_FALLBACK",
               matches: null,
@@ -366,6 +379,11 @@ export function createMarketSlice(
               isLoadingTodayMatches: false,
               hasFetchedTodayMatches: true,
             });
+            return {
+              source: "CLIENT_FALLBACK",
+              message: null,
+              matches: fallbackToday,
+            };
           })
           .finally(() => {
             if (inFlightTodayMatchesPromise === task) {
