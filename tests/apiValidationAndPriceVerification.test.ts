@@ -1791,14 +1791,16 @@ test("6. OrderPriceVerifier in real-API mode checks today cache & pinned fixture
       `Expected p-son bypass to be blocked, got ${bypassRealSon.status}`
     );
 
-    // 6-b) Pinned m-new-ars player (p-ars-havertz) omitting matchContext + claiming UPCOMING MUST enforce m-new-ars LIVE price
-    const bypassPinnedHavertz = await handleOrdersPost({
+    // 6-b) In real API-Football mode, fake demo fixture m-new-ars is NOT injected on today's feed:
+    // p-ars-havertz trades at authoritative UPCOMING basePrice when Arsenal has no real match today,
+    // and spoofing matchContext: m-new-ars at inflated demo LIVE price is rejected (409).
+    const validRealModeHavertz = await handleOrdersPost({
       auth: { authConfigured: true, sessionUser: TEST_USER },
       repo: ledgerRepo,
       priceVerifier,
       nowMs,
       body: {
-        idempotencyKey: "qa6-havertz-pinned-bypass",
+        idempotencyKey: "qa6-havertz-real-unmatched",
         side: "BUY",
         playerId: "p-ars-havertz",
         quantity: 1,
@@ -1807,8 +1809,37 @@ test("6. OrderPriceVerifier in real-API mode checks today cache & pinned fixture
         currentPrice: 16_000,
       },
     });
-    assert.equal(bypassPinnedHavertz.status, 409);
-    assert.equal(bypassPinnedHavertz.body.code, "PRICE_MISMATCH");
+    assert.equal(validRealModeHavertz.status, 200);
+    assert.equal(validRealModeHavertz.body.executedPrice, 16_000);
+
+    const spoofPinnedDemoHavertz = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa6-havertz-demo-spoof-sell",
+        side: "SELL",
+        playerId: "p-ars-havertz",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: 16_000,
+        currentPrice: 17_200,
+        matchContext: {
+          matchId: "m-new-ars",
+          competition: "프리미어리그",
+          homeTeam: "NEW",
+          awayTeam: "ARS",
+          homeScore: 1,
+          awayScore: 2,
+          status: "LIVE",
+          kickoffTime: "02:30",
+          minute: 71,
+        },
+      },
+    });
+    assert.equal(spoofPinnedDemoHavertz.status, 409);
+    assert.equal(spoofPinnedDemoHavertz.body.code, "PRICE_MISMATCH");
 
     // 6-c) PSG has NO match in today's real API feed -> p-lee (stale demo FT m-psg-bar) executes cleanly at authoritative basePrice 12,000P
     const validRealModeLee = await handleOrdersPost({

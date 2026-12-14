@@ -17,7 +17,6 @@ import {
   MATCH_EVENT_PRICING_SPEC,
 } from "../marketPricingSpec.ts";
 import {
-  PINNED_TODAY_FIXTURE_IDS,
   canonicalizeTeamKey,
   isApiBackedMatch,
   isPlayerExcludedByConfirmedLineup,
@@ -525,8 +524,6 @@ export function createOrderPriceVerifier(
     return null;
   }
 
-  const pinnedFixtureIdSet = new Set<string>(PINNED_TODAY_FIXTURE_IDS);
-
   async function findActiveRealMatchForStaticPlayer(
     staticPlayer: Player,
     nowMs: number
@@ -594,31 +591,6 @@ export function createOrderPriceVerifier(
     return { match: null, rosterMatch: null, hasTodayRealFeed };
   }
 
-  function findPinnedMatchForStaticPlayer(
-    staticPlayer: Player
-  ): { match: Match; rosterMatch: MatchedLineupEntry | null } | null {
-    for (const pinnedId of PINNED_TODAY_FIXTURE_IDS) {
-      const pinnedMatch = staticMatchById.get(pinnedId);
-      if (!pinnedMatch) continue;
-      const roster = findPlayerInMatchRoster(
-        pinnedMatch,
-        staticPlayer.id,
-        staticPlayer
-      );
-      if (roster) {
-        return { match: pinnedMatch, rosterMatch: roster };
-      }
-      if (
-        staticPlayer.matchId === pinnedMatch.id ||
-        (doesStaticPlayerBelongToMatch(staticPlayer, pinnedMatch) &&
-          !isPlayerExcludedByConfirmedLineup(staticPlayer, pinnedMatch))
-      ) {
-        return { match: pinnedMatch, rosterMatch: null };
-      }
-    }
-    return null;
-  }
-
   return {
     async verify(
       req: VerifyOrderPriceRequest
@@ -642,14 +614,11 @@ export function createOrderPriceVerifier(
       let syntheticPitchPlayer: Player | null = null;
 
       if (requestedMatchId) {
-        // When today's real API feed is live on the server, unpinned static demo
-        // fixtures are inactive and must not be accepted as a spoofed matchContext.
+        // When today's real API-Football feed is live on the server, all static demo
+        // fixtures (including m-new-ars) are inactive and must not be accepted.
         const staticCandidate = staticMatchById.get(requestedMatchId) ?? null;
         let candidateMatch: Match | null =
-          staticCandidate &&
-          (!hasTodayRealFeed || pinnedFixtureIdSet.has(requestedMatchId))
-            ? staticCandidate
-            : null;
+          staticCandidate && !hasTodayRealFeed ? staticCandidate : null;
         let candidateFromCache = false;
 
         if (!candidateMatch) {
@@ -694,8 +663,8 @@ export function createOrderPriceVerifier(
       }
 
       // Authoritative match lookup for static players (independent of client req.matchStatus):
-      // - In real-API mode (today's real feed cached), prefer today's/overnight real fixture,
-      //   then pinned today fixtures (m-new-ars); if in neither, leave unmatched (authoritative UPCOMING).
+      // - In real-API mode (today's real feed cached), use today's/overnight real fixture;
+      //   if none matches, leave unmatched (authoritative UPCOMING at basePrice).
       // - In demo mode (no real today feed), enforce the player's own static fixture.
       if (!serverMatch && staticPlayer) {
         if (hasTodayRealFeed) {
@@ -703,12 +672,6 @@ export function createOrderPriceVerifier(
             serverMatch = activeRealForStatic.match;
             matchFromCache = true;
             rosterMatch = activeRealForStatic.rosterMatch;
-          } else {
-            const pinned = findPinnedMatchForStaticPlayer(staticPlayer);
-            if (pinned) {
-              serverMatch = pinned.match;
-              rosterMatch = pinned.rosterMatch;
-            }
           }
         } else if (staticPlayer.matchId) {
           const ownStaticMatch =

@@ -1211,7 +1211,10 @@ describe("P2 TradeStore domain slices", () => {
 
     const matchIds = store.getState().matches.map((m) => m.id);
     assert.ok(matchIds.includes("af-9901"), "real API fixture must remain");
-    assert.ok(matchIds.includes("m-new-ars"), "pinned fixture must remain");
+    assert.ok(
+      !matchIds.includes("m-new-ars"),
+      "fake demo m-new-ars must NOT be injected in real API_FOOTBALL mode (prevents Declan Rice et al. showing as LIVE)"
+    );
     assert.ok(
       !matchIds.includes("m-tot-ars"),
       "unpinned demo LIVE fixture must be pruned in real API mode"
@@ -1240,5 +1243,110 @@ describe("P2 TradeStore domain slices", () => {
     });
     assert.equal(holdingQuote.quote.isPreMatch, true);
     assert.equal(holdingQuote.quote.currentPrice, 18_000);
+  });
+
+  it("real API-Football matches strip stale dummy seed events (e.g. Nico Williams m-eng-esp goal) and never fabricate simulated tick events", () => {
+    const todayStr = toLocalDateStr(new Date());
+    const demoEngEsp = makeMatch({
+      id: "m-eng-esp",
+      status: "LIVE",
+      minute: 55,
+      homeTeam: { id: "eng", name: "잉글랜드", shortName: "ENG", color: "#FFFFFF", score: 1 },
+      awayTeam: { id: "esp", name: "스페인", shortName: "ESP", color: "#AA151B", score: 1 },
+    });
+    const realAthleticLive = makeMatch({
+      id: "af-55001",
+      leagueId: "pd",
+      leagueName: "라리가",
+      status: "LIVE",
+      minute: 60,
+      providerMode: "DEEP_DATA",
+      homeTeam: {
+        id: "ath",
+        name: "Athletic Club",
+        shortName: "ATH",
+        color: "#EE2523",
+        score: 0,
+        lineup: [
+          { id: "184226", name: "Nico Williams", position: "LW", shirtNumber: 10 },
+        ],
+      },
+      awayTeam: {
+        id: "val",
+        name: "Valencia",
+        shortName: "VAL",
+        color: "#FFFFFF",
+        score: 0,
+        lineup: [],
+      },
+      events: [],
+    });
+
+    const store = createTestStore({
+      matches: [demoEngEsp],
+      players: [
+        makePlayer({
+          id: "p-nico-williams",
+          name: "니코 윌리엄스",
+          englishName: "Nico Williams",
+          nationalTeam: "스페인",
+          matchId: "m-eng-esp",
+          teamId: "ath",
+          teamName: "아틀레틱 빌바오",
+          teamShort: "ATH",
+          position: "LW",
+          basePrice: 4_850,
+          openPrice: 4_850,
+          initialPrice: 4_850,
+          currentPrice: 5_210,
+          events: [
+            {
+              id: "ev-demo-nico-goal",
+              playerId: "p-nico-williams",
+              minute: 35,
+              type: "GOAL",
+              description: "원더키드 특유의 폭발적인 측면 돌파 후 득점!",
+              priceImpactPercent: 7.4,
+              source: "REAL",
+            },
+          ],
+          stats: { rating: 8.3, goals: 1, assists: 0, shotsOnTarget: 2, keyPasses: 0 },
+        }),
+      ],
+    });
+
+    store.getState().seedTodayMatches({
+      date: todayStr,
+      source: "API_FOOTBALL",
+      matches: [realAthleticLive],
+    });
+
+    const syncedNico = store
+      .getState()
+      .players.find((p) => p.id === "p-nico-williams");
+    assert.ok(syncedNico);
+    assert.equal(syncedNico.matchId, "af-55001");
+    assert.deepEqual(
+      syncedNico.events,
+      [],
+      "dummy m-eng-esp GOAL event must be wiped when bound to real API fixture with no Nico Williams events"
+    );
+    assert.equal(syncedNico.currentPrice, 4_850);
+    assert.equal(syncedNico.stats.goals, 0);
+
+    // Even if a live real API match has events === undefined (before detail load), tickMarket must never inject simulated events
+    const realAthleticUnloaded = { ...realAthleticLive, events: undefined, usesDummyLineup: true };
+    store.setState({ matches: [realAthleticUnloaded], todayMatches: [realAthleticUnloaded] });
+    for (let i = 0; i < 40; i++) {
+      store.getState().tickMarket();
+    }
+    const afterTicks = store
+      .getState()
+      .players.find((p) => p.id === "p-nico-williams");
+    assert.deepEqual(
+      afterTicks?.events ?? [],
+      [],
+      "tickMarket must never fabricate SIMULATED events on real API-Football fixtures"
+    );
   });
 });

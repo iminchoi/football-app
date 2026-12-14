@@ -746,7 +746,24 @@ export function resolveFetchedMatchesForDate(params: {
   } = params;
   const isToday = requestedDateStr === todayStr;
 
-  if (source === "FOOTBALL_DATA_API" || source === "API_FOOTBALL") {
+  if (source === "API_FOOTBALL") {
+    const finalized = normalizeFutureMatches(
+      finalizePastMatches(
+        Array.isArray(matches) ? matches : [],
+        requestedDateStr,
+        todayStr,
+        true,
+        nowMs
+      ),
+      requestedDateStr,
+      todayStr,
+      true
+    );
+    // Real API-Football mode must never inject fake demo LIVE fixtures (e.g. m-new-ars).
+    return deduplicateMatches(finalized, isToday ? requestedDateStr : false);
+  }
+
+  if (source === "FOOTBALL_DATA_API") {
     const finalized = normalizeFutureMatches(
       finalizePastMatches(
         Array.isArray(matches) ? matches : [],

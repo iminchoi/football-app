@@ -23,8 +23,8 @@ import {
   calculateDiffFromOpen,
   derivePlayerMarketData,
   extractInitialMatchEvents,
-  resolveLastMatchReview,
   seededNoise,
+  type LastMatchReviewData,
 } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
@@ -411,10 +411,8 @@ export default function MatchTimelineChart({
     matchClock.minute,
   ]);
 
-  const lastMatchReview = useMemo(() => {
-    if (matchStatus !== "UPCOMING") return null;
-    return resolveLastMatchReview(player, matches);
-  }, [matchStatus, player, matches]);
+  // Do not synthesize fabricated past-match events on the chart.
+  const lastMatchReview = useMemo<LastMatchReviewData | null>(() => null, []);
 
   const isViewingLastMatch = matchStatus === "UPCOMING" && preMatchMode === "LAST_FT" && Boolean(lastMatchReview);
 

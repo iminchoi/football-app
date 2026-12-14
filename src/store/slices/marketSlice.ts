@@ -112,15 +112,90 @@ export function createMarketSlice(
           body?.source === "FOOTBALL_DATA_API");
       if (isRealApiSource) {
         const resolvedIds = new Set(resolved.map((m) => m.id));
-        const currentMatches = get().matches;
-        const pruned = currentMatches.filter((m) => resolvedIds.has(m.id));
-        if (pruned.length !== currentMatches.length) {
-          const prunedIds = new Set(pruned.map((m) => m.id));
-          const curCtx = get().activeMatchContext;
+        const curState = get();
+        const pruned = curState.matches.filter((m) => resolvedIds.has(m.id));
+        const prunedIds = new Set(pruned.map((m) => m.id));
+        const curCtx = curState.activeMatchContext;
+
+        // Wipe stale demo/previous-match events, prices, and stats for any player
+        // whose stored matchId is not in today's real API fixtures BEFORE syncing
+        // real lineups/events so demo seed events never leak onto real match charts.
+        let preResetChanged = false;
+        const preNextPlayerPrices: Record<string, PersistedPlayerPrice> = {
+          ...curState.playerPrices,
+        };
+        const preNextPlayers = curState.players.map((p) => {
+          if (resolvedIds.has(p.matchId)) return p;
+          const base = roundToTen(
+            p.basePrice ?? p.initialPrice ?? p.currentPrice
+          );
+          const needsReset =
+            p.currentPrice !== base ||
+            p.openPrice !== base ||
+            p.closePrice !== undefined ||
+            (p.volume ?? 0) !== 0 ||
+            (p.events?.length ?? 0) > 0 ||
+            (p.stats?.goals ?? 0) !== 0 ||
+            (p.stats?.assists ?? 0) !== 0 ||
+            (p.stats?.shotsOnTarget ?? 0) !== 0 ||
+            (p.stats?.keyPasses ?? 0) !== 0;
+          if (!needsReset) return p;
+          preResetChanged = true;
+          const resetPlayer: Player = {
+            ...p,
+            openPrice: base,
+            currentPrice: base,
+            previousPrice: base,
+            highPrice: base,
+            lowPrice: base,
+            closePrice: undefined,
+            volume: 0,
+            events: [],
+            priceHistory: [
+              {
+                minute: 0,
+                timeLabel: "0'",
+                price: base,
+                changePercentFromOpen: 0,
+              },
+            ],
+            lastEvent: {
+              text: "경기 일정 없음 · 기준가",
+              sentiment: "neutral",
+              minute: 0,
+            },
+            subInMinute: undefined,
+            subOutMinute: undefined,
+            yellowCards: 0,
+            redCards: 0,
+            stats: {
+              ...p.stats,
+              rating: 7.0,
+              goals: 0,
+              assists: 0,
+              shotsOnTarget: 0,
+              keyPasses: 0,
+            },
+          };
+          preNextPlayerPrices[p.id] = toPersistedPlayerPrice(resetPlayer);
+          return resetPlayer;
+        });
+
+        if (
+          pruned.length !== curState.matches.length ||
+          preResetChanged ||
+          (curCtx && !prunedIds.has(curCtx.matchId))
+        ) {
           set({
             matches: pruned,
             ...(curCtx && !prunedIds.has(curCtx.matchId)
               ? { activeMatchContext: null }
+              : {}),
+            ...(preResetChanged
+              ? {
+                  players: preNextPlayers,
+                  playerPrices: preNextPlayerPrices,
+                }
               : {}),
           });
         }
@@ -705,6 +780,8 @@ export function createMarketSlice(
 
           const allowRandomEvents =
             !player.id.startsWith("pitch-") &&
+            Boolean(match) &&
+            !isApiBackedMatch(match!) &&
             match?.providerMode !== "SCORE_ONLY" &&
             !Array.isArray(match?.events);
 

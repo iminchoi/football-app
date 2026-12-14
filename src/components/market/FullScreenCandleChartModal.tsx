@@ -38,7 +38,7 @@ import {
   derivePlayerMarketData,
   extractInitialMatchEvents,
   formatMinuteLabel,
-  resolveLastMatchReview,
+  type LastMatchReviewData,
 } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
@@ -358,10 +358,8 @@ export default function FullScreenCandleChartModal({
     });
   }, [isOpen, player, matchStatus, currentMinute]);
 
-  const lastMatchReview = useMemo(() => {
-    if (!isOpen || !player || matchStatus !== "UPCOMING") return null;
-    return resolveLastMatchReview(player, matches);
-  }, [isOpen, player, matchStatus, matches]);
+  // Do not synthesize fabricated past-match events on the candle chart.
+  const lastMatchReview = useMemo<LastMatchReviewData | null>(() => null, []);
 
   const isViewingLastMatch =
     matchStatus === "UPCOMING" &&

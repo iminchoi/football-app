@@ -101,6 +101,7 @@ export function computeMatchPlayerSync(
 
   for (const match of incomingMatches) {
     const isAMatch = isNationalTeamMatch(match);
+    const isRealApiFixture = isApiBackedMatch(match);
     const matchClock = resolveMatchClock(match);
     const allowLineupEvents =
       !matchClock.isUpcoming &&
@@ -185,13 +186,78 @@ export function computeMatchPlayerSync(
           const existing = nextPlayers[existingIdx];
           let updated = existing;
 
-          if (
-            !isAMatch &&
-            matchClock.isLive &&
-            Array.isArray(match.events) &&
-            existing.matchId !== match.id
-          ) {
+          const shouldRebindToMatch =
+            (!isAMatch && isRealApiFixture && existing.matchId !== match.id) ||
+            (!isAMatch &&
+              matchClock.isLive &&
+              Array.isArray(match.events) &&
+              existing.matchId !== match.id);
+          if (shouldRebindToMatch) {
             updated = { ...updated, matchId: match.id };
+          }
+
+          // For real API fixtures, discard dummy seed events or stale events from another
+          // fixture before applying this fixture's authoritative real stats and events.
+          const hasStaleEventsOnReal =
+            isRealApiFixture &&
+            updated.matchId === match.id &&
+            (existing.matchId !== match.id ||
+              matchClock.isUpcoming ||
+              (Array.isArray(match.events) &&
+                (updated.events ?? []).some((e) => {
+                  if (e.source === "SIMULATED") return true;
+                  return !match.events!.some(
+                    (me) =>
+                      typeof me.minute === "number" &&
+                      clampMatchEventMinute(me.minute) === e.minute &&
+                      (me.type === e.type ||
+                        normalizeMatchEventType(
+                          me.type,
+                          0,
+                          updated.position
+                        ) === e.type)
+                  );
+                })));
+          if (hasStaleEventsOnReal) {
+            const resetBase = roundToTen(
+              updated.basePrice ?? updated.initialPrice ?? updated.currentPrice
+            );
+            updated = {
+              ...updated,
+              openPrice: resetBase,
+              currentPrice: resetBase,
+              previousPrice: resetBase,
+              highPrice: resetBase,
+              lowPrice: resetBase,
+              closePrice: undefined,
+              volume: 0,
+              events: [],
+              priceHistory: [
+                {
+                  minute: 0,
+                  timeLabel: "0'",
+                  price: resetBase,
+                  changePercentFromOpen: 0,
+                },
+              ],
+              lastEvent: {
+                text: "📋 실시간 라인업 연동",
+                sentiment: "neutral",
+                minute: matchClock.minute,
+              },
+              subInMinute: undefined,
+              subOutMinute: undefined,
+              yellowCards: 0,
+              redCards: 0,
+              stats: {
+                rating: item.rating ?? 7.0,
+                goals: 0,
+                assists: 0,
+                shotsOnTarget: 0,
+                keyPasses: 0,
+              },
+            };
+            nextPlayerPrices[updated.id] = toPersistedPlayerPrice(updated);
           }
 
           const existingCanonicalNames = canonicalizeIncomingPlayerNames({
@@ -418,8 +484,11 @@ export function computeMatchPlayerSync(
         const curMin = matchClock.isUpcoming
           ? 0
           : Math.min(90, Math.max(0, matchClock.minute));
+        const allowSavedEvents =
+          !isRealApiFixture ||
+          (!matchClock.isUpcoming && !Array.isArray(match.events));
         const initialEvents =
-          savedPrice?.events && savedPrice.events.length > 0
+          allowSavedEvents && savedPrice?.events && savedPrice.events.length > 0
             ? sanitizeSimulatedTickEvents(
                 sanitizePersistedEvents(
                   normalizeMatchEvents(savedPrice.events, newId, position),
