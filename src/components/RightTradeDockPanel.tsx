@@ -270,9 +270,9 @@ function RightTradeDockPanelInner({
             <span
               className={`rounded-lg px-2.5 py-1 font-mono text-[13px] font-black tabular-nums ${heat.pillClass}`}
             >
-              {isUp ? "+" : ""}
-              {diff.toLocaleString()}P ({isUp ? "+" : ""}
-              {pct.toFixed(2)}%)
+              {quote.isPreMatch
+                ? "기준가"
+                : `${isUp ? "+" : ""}${diff.toLocaleString()}P (${isUp ? "+" : ""}${pct.toFixed(2)}%)`}
             </span>
           </div>
 

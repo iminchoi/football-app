@@ -669,6 +669,14 @@ test("edge-case rawStatuses (POSTPONED, HALF_TIME, AWARDED, 0:0 UPCOMING) and st
   });
   assert.equal(resolvedForArsPlayer?.id, "m-new-ars");
   assert.equal(resolveMatchClock(resolvedForArsPlayer).phase, "2H");
+
+  // Unmatched player (no match and no fallbackContext) must never fabricate LIVE
+  const emptyClock = resolveMatchClock(undefined, null);
+  assert.equal(emptyClock.status, "UPCOMING");
+  assert.equal(emptyClock.phase, "PRE");
+  assert.equal(emptyClock.isLive, false);
+  assert.equal(emptyClock.isUpcoming, true);
+  assert.equal(emptyClock.chartLabel, "경기 예정 없음");
 });
 
 // 2026-12-14 00:41 KST; a 23:00 KST kickoff on 12-13 is 14:00 UTC.

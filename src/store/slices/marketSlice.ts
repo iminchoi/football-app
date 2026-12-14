@@ -105,6 +105,27 @@ export function createMarketSlice(
         requestedDateStr: todayStr,
         todayStr,
       });
+      const isRealApiSource =
+        !clientFallback &&
+        (body?.source === "API_FOOTBALL" ||
+          body?.source === "FOOTBALL_DATA_API");
+      if (isRealApiSource) {
+        const resolvedIds = new Set(resolved.map((m) => m.id));
+        const currentMatches = get().matches;
+        const pruned = currentMatches.filter(
+          (m) => isApiBackedMatch(m) || resolvedIds.has(m.id)
+        );
+        if (pruned.length !== currentMatches.length) {
+          const prunedIds = new Set(pruned.map((m) => m.id));
+          const curCtx = get().activeMatchContext;
+          set({
+            matches: pruned,
+            ...(curCtx && !prunedIds.has(curCtx.matchId)
+              ? { activeMatchContext: null }
+              : {}),
+          });
+        }
+      }
       get().syncPlayersFromMatches(resolved);
       const syncedToday = resolved.map((m) =>
         resolveSyncedMatch(m, get().matches, todayStr)

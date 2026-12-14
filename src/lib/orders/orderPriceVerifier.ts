@@ -582,16 +582,42 @@ export function createOrderPriceVerifier(
         }
       }
 
+      // Prefer an active real fixture in cache over static demo matches when no matchContext was supplied
+      if (!serverMatch && staticPlayer && !requestedMatchId) {
+        const cached = await findMatchInFixtureCache(undefined, playerId, nowMs);
+        if (cached) {
+          const cachedRoster = findPlayerInMatchRoster(
+            cached.match,
+            playerId,
+            staticPlayer
+          );
+          if (cachedRoster) {
+            serverMatch = cached.match;
+            matchFromCache = true;
+            rosterMatch = cachedRoster;
+          }
+        }
+      }
+
       // If requestedMatchId was missing or belonged to an unrelated match, fall back to player's own authoritative match
       if (!serverMatch && staticPlayer?.matchId) {
         const ownStaticMatch = staticMatchById.get(staticPlayer.matchId) ?? null;
         if (ownStaticMatch) {
-          serverMatch = ownStaticMatch;
-          rosterMatch = findPlayerInMatchRoster(
-            ownStaticMatch,
-            playerId,
-            staticPlayer
-          );
+          const ownClock = resolveMatchClock(ownStaticMatch);
+          // Unpinned static demo LIVE fixtures are pruned on the client in real-API mode;
+          // allow an unmatched UPCOMING order at authoritative basePrice unless FT-locked.
+          const isUnmatchedPreOrderOnStaticLive =
+            !requestedMatchId &&
+            req.matchStatus === "UPCOMING" &&
+            !ownClock.isFinished;
+          if (!isUnmatchedPreOrderOnStaticLive) {
+            serverMatch = ownStaticMatch;
+            rosterMatch = findPlayerInMatchRoster(
+              ownStaticMatch,
+              playerId,
+              staticPlayer
+            );
+          }
         }
       }
 

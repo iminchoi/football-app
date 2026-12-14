@@ -168,14 +168,14 @@ export default function MarketChartTabView({
         storeMatches: matches,
         belongsToMatch: doesPlayerBelongToMatch,
       });
-      const status = matchedGame ? resolveMatchClock(matchedGame).status : "LIVE";
+      const status = resolveMatchClock(matchedGame).status;
       map.set(p.id, resolvePlayerQuote(p, status));
     }
     return map;
   }, [players, matches]);
 
   const getCachedMarketQuote = (p: Player): PlayerQuote =>
-    quoteByPlayerId.get(p.id) ?? resolvePlayerQuote(p, "LIVE");
+    quoteByPlayerId.get(p.id) ?? resolvePlayerQuote(p, "UPCOMING");
 
   const spotlightItems = useMemo(
     () =>
@@ -336,8 +336,9 @@ export default function MarketChartTabView({
                           : "border-[#CBD5E1] bg-[#EFF4F2] text-[#475569]"
                       }`}
                     >
-                      {isUp ? "+" : ""}
-                      {pct.toFixed(2)}%
+                      {quote.isPreMatch
+                        ? "기준가"
+                        : `${isUp ? "+" : ""}${pct.toFixed(2)}%`}
                     </span>
                   </div>
                 </button>
@@ -629,9 +630,11 @@ export default function MarketChartTabView({
                         <span className="shrink-0 rounded border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-xs font-bold text-[#475569]">
                           {getPositionCode(p.position)}
                         </span>
-                        <span className="hidden sm:inline-block shrink-0 font-mono text-xs font-semibold text-[#475569] tabular-nums">
-                          ★ {p.stats.rating.toFixed(1)}
-                        </span>
+                        {!quote.isPreMatch && (
+                          <span className="hidden sm:inline-block shrink-0 font-mono text-xs font-semibold text-[#475569] tabular-nums">
+                            ★ {p.stats.rating.toFixed(1)}
+                          </span>
+                        )}
                       </div>
                       <p className="truncate text-xs text-[#475569]">
                         {p.teamName}
@@ -676,8 +679,9 @@ export default function MarketChartTabView({
                             : "text-[#475569]"
                         }`}
                       >
-                        {isUp ? "+" : ""}
-                        {pct.toFixed(2)}%
+                        {quote.isPreMatch
+                          ? "기준가"
+                          : `${isUp ? "+" : ""}${pct.toFixed(2)}%`}
                       </p>
                     </div>
 

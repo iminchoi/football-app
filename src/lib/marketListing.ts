@@ -292,7 +292,9 @@ export function buildMarketRankingList(params: {
       continue;
     }
 
-    const quote = params.quoteByPlayerId.get(p.id) ?? resolvePlayerQuote(p, "LIVE");
+    const quote =
+      params.quoteByPlayerId.get(p.id) ??
+      resolvePlayerQuote(p, resolveMatchClock(linked).status);
     if (params.onlySurge5 && quote.changePct < 5) {
       continue;
     }
@@ -324,8 +326,10 @@ export function buildMarketRankingList(params: {
       if (majDiff !== 0) return majDiff;
     }
 
-    const quoteA = params.quoteByPlayerId.get(a.id) ?? resolvePlayerQuote(a, "LIVE");
-    const quoteB = params.quoteByPlayerId.get(b.id) ?? resolvePlayerQuote(b, "LIVE");
+    const quoteA =
+      params.quoteByPlayerId.get(a.id) ?? resolvePlayerQuote(a, "UPCOMING");
+    const quoteB =
+      params.quoteByPlayerId.get(b.id) ?? resolvePlayerQuote(b, "UPCOMING");
 
     if (params.sortMode === "GAINERS") {
       const diff = quoteB.changePct - quoteA.changePct;
@@ -426,13 +430,22 @@ export function selectHotSpotlightPlayers(params: {
   const pool = majorPool.length >= targetCount ? majorPool : [...params.players];
 
   const enriched = pool.map((player) => {
+    const linked = resolveLinkedMatch(
+      player,
+      params.matches,
+      params.belongsToMatch,
+      matchById
+    );
     const quote =
-      params.quoteByPlayerId.get(player.id) ?? resolvePlayerQuote(player, "LIVE");
-    const volume = Math.max(0, quote.volume ?? player.volume ?? 0);
-    const goals = player.stats?.goals ?? 0;
-    const assists = player.stats?.assists ?? 0;
+      params.quoteByPlayerId.get(player.id) ??
+      resolvePlayerQuote(player, resolveMatchClock(linked).status);
+    const volume = quote.isPreMatch
+      ? 0
+      : Math.max(0, quote.volume ?? player.volume ?? 0);
+    const goals = quote.isPreMatch ? 0 : player.stats?.goals ?? 0;
+    const assists = quote.isPreMatch ? 0 : player.stats?.assists ?? 0;
     const attackScore = goals * 2 + assists;
-    const rating = player.stats?.rating ?? 0;
+    const rating = quote.isPreMatch ? 0 : player.stats?.rating ?? 0;
     const marketCap = quote.currentPrice * Math.max(1, player.totalShares ?? 1000);
     return { player, quote, volume, goals, assists, attackScore, rating, marketCap };
   });

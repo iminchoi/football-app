@@ -1144,4 +1144,54 @@ describe("P2 TradeStore domain slices", () => {
       .matches.find((m) => m.id === "m-new-ars");
     assert.equal(tickedMatch?.minute, 70);
   });
+
+  it("seedTodayMatches prunes unpinned demo LIVE matches in real API mode and clears stale activeMatchContext", () => {
+    const todayStr = toLocalDateStr(new Date());
+    const pinnedDemo = makeMatch({ id: "m-new-ars", status: "LIVE", minute: 71 });
+    const unpinnedDemo = makeMatch({
+      id: "m-tot-ars",
+      status: "LIVE",
+      minute: 58,
+      homeTeam: { id: "tot", name: "Tottenham", shortName: "TOT", color: "#132257", score: 1 },
+      awayTeam: { id: "ars", name: "Arsenal", shortName: "ARS", color: "#EF0107", score: 1 },
+    });
+    const realUpcoming = makeMatch({
+      id: "af-9901",
+      leagueId: "pl-2021",
+      status: "UPCOMING",
+      rawStatus: "SCHEDULED",
+      minute: undefined,
+      kickoffTime: "23:30",
+      homeTeam: { id: "che", name: "Chelsea", shortName: "CHE", color: "#034694" },
+      awayTeam: { id: "liv", name: "Liverpool", shortName: "LIV", color: "#C8102E" },
+    });
+
+    const store = createTestStore({
+      matches: [pinnedDemo, unpinnedDemo],
+      players: [
+        makePlayer({ id: "p-son", matchId: "m-tot-ars", teamId: "tot", teamShort: "TOT" }),
+      ],
+    });
+    store.getState().selectPlayer(store.getState().players[0]);
+    assert.equal(store.getState().activeMatchContext?.matchId, "m-tot-ars");
+
+    store.getState().seedTodayMatches({
+      date: todayStr,
+      source: "API_FOOTBALL",
+      matches: [realUpcoming],
+    });
+
+    const matchIds = store.getState().matches.map((m) => m.id);
+    assert.ok(matchIds.includes("af-9901"), "real API fixture must remain");
+    assert.ok(matchIds.includes("m-new-ars"), "pinned fixture must remain");
+    assert.ok(
+      !matchIds.includes("m-tot-ars"),
+      "unpinned demo LIVE fixture must be pruned in real API mode"
+    );
+    assert.equal(
+      store.getState().activeMatchContext,
+      null,
+      "stale activeMatchContext pointing to pruned demo fixture must be cleared"
+    );
+  });
 });

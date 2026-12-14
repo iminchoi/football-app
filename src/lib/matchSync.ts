@@ -1071,6 +1071,22 @@ export function resolveMatchClock(
   match?: Match | null,
   fallbackContext?: ActiveMatchContext | null
 ): ResolvedMatchClock {
+  if (!match && !fallbackContext) {
+    return {
+      status: "UPCOMING",
+      phase: "PRE",
+      minute: 0,
+      kickoffTime: "일정 없음",
+      isLive: false,
+      isHalfTime: false,
+      isFinished: false,
+      isUpcoming: true,
+      shortLabel: "PRE",
+      cardLabel: "경기 없음",
+      chartLabel: "경기 예정 없음",
+    };
+  }
+
   const rawStatus = (
     match ? match.rawStatus ?? "" : fallbackContext?.rawStatus ?? ""
   )

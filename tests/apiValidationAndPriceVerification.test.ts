@@ -850,6 +850,44 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
     assert.equal(validSonAMatchOrder.status, 200);
     assert.equal(validSonAMatchOrder.body.executedPrice, expectedSonKorJpnPrice);
 
+    // 3-e2) Unmatched UPCOMING order on static player (real-API day with no club match) executes at basePrice,
+    // while FT-locked static player (p-lee) is still blocked even when omitting matchContext.
+    const unmatchedPreSonOrder = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa3-unmatched-pre-son",
+        side: "BUY",
+        playerId: "p-son",
+        quantity: 1,
+        matchStatus: "UPCOMING",
+        basePrice: 15_000,
+        currentPrice: 15_000,
+      },
+    });
+    assert.equal(unmatchedPreSonOrder.status, 200);
+    assert.equal(unmatchedPreSonOrder.body.executedPrice, 15_000);
+
+    const ftOmitContextBypass = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa3-ft-omit-context",
+        side: "BUY",
+        playerId: "p-lee",
+        quantity: 1,
+        matchStatus: "UPCOMING",
+        basePrice: 12_000,
+        currentPrice: 12_000,
+      },
+    });
+    assert.equal(ftOmitContextBypass.status, 422);
+    assert.equal(ftOmitContextBypass.body.code, "ORDER_GATE_REJECTED");
+
     // 3-f) Dynamic af-p-* player cached 7 days ago still resolves via listRecentCachedMatches even without matchContext
     const expectedSalibaBase = computeAutoBasePrice(
       "CB",
