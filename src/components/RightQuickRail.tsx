@@ -13,6 +13,7 @@ import {
   getPositionCode,
   getPriceHeatmapStyles,
 } from "@/lib/positionLabel";
+import { resolveActiveTodayMatches } from "@/lib/matchSync";
 import {
   resolveHoldingMarketQuote,
   resolveHoldingPlayer,
@@ -39,6 +40,13 @@ export default function RightQuickRail({
   const cash = useTradeStore((s) => s.cash);
   const players = useTradeStore((s) => s.players);
   const matches = useTradeStore((s) => s.matches);
+  const todayMatches = useTradeStore((s) => s.todayMatches);
+  const hasFetchedTodayMatches = useTradeStore((s) => s.hasFetchedTodayMatches);
+  const activeTodayMatches = useMemo(
+    () =>
+      resolveActiveTodayMatches(matches, todayMatches, hasFetchedTodayMatches),
+    [matches, todayMatches, hasFetchedTodayMatches]
+  );
   const playerPrices = useTradeStore((s) => s.playerPrices);
   const holdings = useTradeStore((s) => s.holdings);
   const transactions = useTradeStore((s) => s.transactions);
@@ -155,7 +163,7 @@ export default function RightQuickRail({
       matchContext ?? holdings[player.id]?.matchContext ?? null;
     const { quote } = resolveHoldingMarketQuote({
       player,
-      matches,
+      matches: activeTodayMatches,
       matchContext: effectiveCtx,
       belongsToMatch: doesPlayerBelongToMatch,
     });
@@ -187,9 +195,14 @@ export default function RightQuickRail({
           <p className="text-[14px] font-black text-[#0F172A]">
             {quote.currentPrice.toLocaleString()}P
           </p>
-          <p className={`text-[12px] font-extrabold ${heat.textClass}`}>
-            {isUp ? "+" : ""}
-            {pct.toFixed(2)}%
+          <p
+            className={`text-[12px] font-extrabold ${
+              quote.isPreMatch ? "text-[#475569]" : heat.textClass
+            }`}
+          >
+            {quote.isPreMatch
+              ? "기준가"
+              : `${isUp ? "+" : ""}${pct.toFixed(2)}%`}
           </p>
         </div>
       </button>

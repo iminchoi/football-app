@@ -20,6 +20,7 @@ import {
 import { getCircuitBreakerRemainingSec } from "@/lib/orderGate";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
+  resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchForPlayerView,
 } from "@/lib/matchSync";
@@ -64,6 +65,13 @@ function RightTradeDockPanelInner({
     (s) => s.players.find((p) => p.id === playerId) ?? null
   );
   const matches = useTradeStore((s) => s.matches);
+  const todayMatches = useTradeStore((s) => s.todayMatches);
+  const hasFetchedTodayMatches = useTradeStore((s) => s.hasFetchedTodayMatches);
+  const activeTodayMatches = useMemo(
+    () =>
+      resolveActiveTodayMatches(matches, todayMatches, hasFetchedTodayMatches),
+    [matches, todayMatches, hasFetchedTodayMatches]
+  );
   const activeMatchContext = useTradeStore((s) => s.activeMatchContext);
   const holdingQty = useTradeStore((s) =>
     s.user ? s.holdings[playerId]?.quantity ?? 0 : 0
@@ -111,12 +119,12 @@ function RightTradeDockPanelInner({
       player
         ? resolveMatchForPlayerView({
             player,
-            storeMatches: matches,
+            storeMatches: activeTodayMatches,
             activeMatchContext,
             belongsToMatch: doesPlayerBelongToMatch,
           })
         : undefined,
-    [player, matches, activeMatchContext]
+    [player, activeTodayMatches, activeMatchContext]
   );
   const matchClock = useMemo(
     () => resolveMatchClock(playerMatch, activeMatchContext),

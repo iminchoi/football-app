@@ -28,6 +28,7 @@ import {
 } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
+  resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchForPlayerView,
   resolveMatchScore,
@@ -313,6 +314,13 @@ export default function MatchTimelineChart({
   compact = false,
 }: MatchTimelineChartProps) {
   const matches = useTradeStore((s) => s.matches);
+  const todayMatches = useTradeStore((s) => s.todayMatches);
+  const hasFetchedTodayMatches = useTradeStore((s) => s.hasFetchedTodayMatches);
+  const activeTodayMatches = useMemo(
+    () =>
+      resolveActiveTodayMatches(matches, todayMatches, hasFetchedTodayMatches),
+    [matches, todayMatches, hasFetchedTodayMatches]
+  );
   const activeMatchContext = useTradeStore((s) => s.activeMatchContext);
 
   const [viewMode, setViewMode] = useState<ChartViewMode>("MATCH_TIMELINE");
@@ -334,16 +342,16 @@ export default function MatchTimelineChart({
     setSelectedEventMinute(null);
   }, [player.id]);
 
-  // Resolve canonical live match from storeMatches + activeMatchContext (single source of truth)
+  // Resolve canonical live match from active today pool + activeMatchContext (single source of truth)
   const playerMatch: Match | undefined = useMemo(
     () =>
       resolveMatchForPlayerView({
         player,
-        storeMatches: matches,
+        storeMatches: activeTodayMatches,
         activeMatchContext,
         belongsToMatch: doesPlayerBelongToMatch,
       }),
-    [activeMatchContext, matches, player]
+    [activeMatchContext, activeTodayMatches, player]
   );
 
   const matchClock = useMemo(
@@ -411,13 +419,21 @@ export default function MatchTimelineChart({
   const isViewingLastMatch = matchStatus === "UPCOMING" && preMatchMode === "LAST_FT" && Boolean(lastMatchReview);
 
   const hasSimulatedEvents = useMemo(() => {
+    if (matchStatus === "UPCOMING" && !isViewingLastMatch) return false;
     if (playerMatch?.providerMode === "SIMULATED_EVENTS") return true;
     if ((player.events ?? []).some((e) => e.source === "SIMULATED")) return true;
     if ((playerMatch?.events ?? []).some((e) => e.source === "SIMULATED")) {
       return true;
     }
     return ssotData.events.some((e) => e.source === "SIMULATED");
-  }, [player.events, playerMatch?.events, playerMatch?.providerMode, ssotData.events]);
+  }, [
+    isViewingLastMatch,
+    matchStatus,
+    player.events,
+    playerMatch?.events,
+    playerMatch?.providerMode,
+    ssotData.events,
+  ]);
 
   const quote = resolvePlayerQuote(player, matchStatus);
   const openPrice = isViewingLastMatch && lastMatchReview
@@ -506,6 +522,7 @@ export default function MatchTimelineChart({
   const overallGradientId = `overallAreaGrad-${player.id}`;
 
   const isPreWaiting = matchStatus === "UPCOMING" && !isViewingLastMatch;
+  const hasScheduledMatch = Boolean(playerMatch || activeMatchContext);
 
   return (
     <div
@@ -649,14 +666,18 @@ export default function MatchTimelineChart({
                     compact ? "px-3 py-1 text-[11px]" : "px-3.5 py-2 text-[12px]"
                   }`}
                 >
-                  <span>⏱ KICK-OFF 대기 · 시작 후 실시간 시세 반영</span>
+                  <span>
+                    {hasScheduledMatch
+                      ? "⏱ KICK-OFF 대기 · 시작 후 실시간 시세 반영"
+                      : "경기 일정 없음 · 기준가 거래 가능"}
+                  </span>
                 </div>
                 <p className="relative z-10 mt-1.5 font-sans tabular-nums text-[12px] font-semibold text-[#475569]">
                   기준 시가{" "}
                   <strong className="font-black text-[#0F172A]">
                     {openPrice.toLocaleString()}P
                   </strong>{" "}
-                  · 장전 주문 가능
+                  · {hasScheduledMatch ? "장전 주문 가능" : "기준가 주문 가능"}
                 </p>
                 {lastMatchReview && (
                   <button

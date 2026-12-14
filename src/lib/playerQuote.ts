@@ -198,6 +198,6 @@ export function resolveHoldingMarketQuote(params: {
     belongsToMatch: params.belongsToMatch,
   });
   const clock = match || ctx ? resolveMatchClock(match, ctx) : null;
-  const quote = resolvePlayerQuote(params.player, clock?.status ?? "LIVE");
+  const quote = resolvePlayerQuote(params.player, clock?.status ?? "UPCOMING");
   return { match, clock, quote };
 }

@@ -1729,7 +1729,7 @@ export function resolvePlayerMatchContext(
 ): { status: MatchStatus; minute: number; match?: Match } {
   const direct = matches.find((m) => m.id === player.matchId);
   const status: MatchStatus = !direct
-    ? "LIVE"
+    ? "UPCOMING"
     : direct.status === "LIVE" || direct.rawStatus === "IN_PLAY"
     ? "LIVE"
     : direct.status === "FT" || direct.rawStatus === "FINISHED"

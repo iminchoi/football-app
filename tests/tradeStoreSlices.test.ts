@@ -22,6 +22,7 @@ import {
 } from "../src/lib/marketPricingSpec.ts";
 import { computeAutoBasePrice as verifierComputeAutoBasePrice } from "../src/lib/orders/orderPriceVerifier.ts";
 import { toLocalDateStr } from "../src/lib/matchSync.ts";
+import { resolveHoldingMarketQuote } from "../src/lib/playerQuote.ts";
 
 const INITIAL_CASH = 100_000;
 
@@ -1145,15 +1146,30 @@ describe("P2 TradeStore domain slices", () => {
     assert.equal(tickedMatch?.minute, 70);
   });
 
-  it("seedTodayMatches prunes unpinned demo LIVE matches in real API mode and clears stale activeMatchContext", () => {
+  it("seedTodayMatches prunes unpinned demo & past-date matches in real API mode, clears stale activeMatchContext, and resets unmatched players to basePrice immediately", () => {
     const todayStr = toLocalDateStr(new Date());
-    const pinnedDemo = makeMatch({ id: "m-new-ars", status: "LIVE", minute: 71 });
+    const pinnedDemo = makeMatch({
+      id: "m-new-ars",
+      status: "LIVE",
+      minute: 71,
+      homeTeam: { id: "new", name: "Newcastle", shortName: "NEW", color: "#241F20", score: 1 },
+      awayTeam: { id: "ars", name: "Arsenal", shortName: "ARS", color: "#EF0107", score: 2 },
+    });
     const unpinnedDemo = makeMatch({
       id: "m-tot-ars",
       status: "LIVE",
       minute: 58,
       homeTeam: { id: "tot", name: "Tottenham", shortName: "TOT", color: "#132257", score: 1 },
       awayTeam: { id: "ars", name: "Arsenal", shortName: "ARS", color: "#EF0107", score: 1 },
+    });
+    const staleYesterdayAf = makeMatch({
+      id: "af-yesterday-ft",
+      leagueId: "pl-2021",
+      status: "FT",
+      rawStatus: "FINISHED",
+      minute: 90,
+      homeTeam: { id: "tot", name: "Tottenham", shortName: "TOT", color: "#132257", score: 2 },
+      awayTeam: { id: "bou", name: "Bournemouth", shortName: "BOU", color: "#DA291C", score: 0 },
     });
     const realUpcoming = makeMatch({
       id: "af-9901",
@@ -1167,9 +1183,21 @@ describe("P2 TradeStore domain slices", () => {
     });
 
     const store = createTestStore({
-      matches: [pinnedDemo, unpinnedDemo],
+      matches: [pinnedDemo, unpinnedDemo, staleYesterdayAf],
       players: [
-        makePlayer({ id: "p-son", matchId: "m-tot-ars", teamId: "tot", teamShort: "TOT" }),
+        makePlayer({
+          id: "p-son",
+          matchId: "m-tot-ars",
+          teamId: "tot",
+          teamName: "토트넘",
+          teamShort: "TOT",
+          basePrice: 18_000,
+          openPrice: 18_000,
+          initialPrice: 18_000,
+          currentPrice: 19_400,
+          volume: 320,
+          stats: { rating: 8.5, goals: 1, assists: 1, shotsOnTarget: 3, keyPasses: 2 },
+        }),
       ],
     });
     store.getState().selectPlayer(store.getState().players[0]);
@@ -1188,10 +1216,29 @@ describe("P2 TradeStore domain slices", () => {
       !matchIds.includes("m-tot-ars"),
       "unpinned demo LIVE fixture must be pruned in real API mode"
     );
+    assert.ok(
+      !matchIds.includes("af-yesterday-ft"),
+      "stale past-date af-* FT fixture must not remain in today's active match pool"
+    );
     assert.equal(
       store.getState().activeMatchContext,
       null,
       "stale activeMatchContext pointing to pruned demo fixture must be cleared"
     );
+
+    const resetSon = store.getState().players.find((p) => p.id === "p-son");
+    assert.ok(resetSon);
+    assert.equal(resetSon.currentPrice, 18_000, "unmatched static player must reset to basePrice immediately");
+    assert.equal(resetSon.volume, 0);
+    assert.equal(resetSon.stats.goals, 0);
+    assert.equal(resetSon.stats.assists, 0);
+
+    const holdingQuote = resolveHoldingMarketQuote({
+      player: resetSon,
+      matches: store.getState().todayMatches,
+      belongsToMatch: doesPlayerBelongToMatch,
+    });
+    assert.equal(holdingQuote.quote.isPreMatch, true);
+    assert.equal(holdingQuote.quote.currentPrice, 18_000);
   });
 });

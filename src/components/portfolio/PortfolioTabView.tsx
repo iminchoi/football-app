@@ -23,6 +23,7 @@ import {
 import { ActiveMatchContext, Player, TradeType } from "@/types";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import { getPositionCode } from "@/lib/positionLabel";
+import { resolveActiveTodayMatches } from "@/lib/matchSync";
 import {
   resolveHoldingMarketQuote,
   resolveHoldingPlayer,
@@ -47,6 +48,13 @@ export default function PortfolioTabView({
   const realizedPnL = useTradeStore((s) => s.realizedPnL);
   const players = useTradeStore((s) => s.players);
   const matches = useTradeStore((s) => s.matches);
+  const todayMatches = useTradeStore((s) => s.todayMatches);
+  const hasFetchedTodayMatches = useTradeStore((s) => s.hasFetchedTodayMatches);
+  const activeTodayMatches = useMemo(
+    () =>
+      resolveActiveTodayMatches(matches, todayMatches, hasFetchedTodayMatches),
+    [matches, todayMatches, hasFetchedTodayMatches]
+  );
   const playerPrices = useTradeStore((s) => s.playerPrices);
   const holdings = useTradeStore((s) => s.holdings);
   const transactions = useTradeStore((s) => s.transactions);
@@ -96,7 +104,7 @@ export default function PortfolioTabView({
       const avgPrice = roundToTen(h.avgBuyPrice);
       const { quote } = resolveHoldingMarketQuote({
         player,
-        matches,
+        matches: activeTodayMatches,
         matchContext: h.matchContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });
@@ -126,7 +134,7 @@ export default function PortfolioTabView({
       totalInvested: investedSum,
       totalValuation: valuationSum,
     };
-  }, [user, holdings, players, matches, transactions, playerPrices]);
+  }, [user, holdings, players, activeTodayMatches, transactions, playerPrices]);
 
   const totalAssets = roundToTen(cash + totalValuation);
 

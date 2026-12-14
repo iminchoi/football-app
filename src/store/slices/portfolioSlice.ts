@@ -6,6 +6,7 @@ import {
   type PointTransaction,
 } from "../../types/index.ts";
 import {
+  resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchForPlayerView,
 } from "../../lib/matchSync.ts";
@@ -166,6 +167,8 @@ export function createPortfolioSlice(
         cash,
         players,
         matches,
+        todayMatches,
+        hasFetchedTodayMatches,
         holdings,
         transactions,
         activeMatchContext,
@@ -182,9 +185,14 @@ export function createPortfolioSlice(
         return { success: false, message: "선수 정보를 찾을 수 없습니다." };
       }
 
+      const activeTodayPool = resolveActiveTodayMatches(
+        matches,
+        todayMatches,
+        hasFetchedTodayMatches
+      );
       const playerMatch = resolveMatchForPlayerView({
         player,
-        storeMatches: matches,
+        storeMatches: activeTodayPool,
         activeMatchContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });
@@ -291,6 +299,8 @@ export function createPortfolioSlice(
         realizedPnL,
         players,
         matches,
+        todayMatches,
+        hasFetchedTodayMatches,
         holdings,
         transactions,
         activeMatchContext,
@@ -309,9 +319,14 @@ export function createPortfolioSlice(
 
       const prev = holdings[playerId];
       const effectiveContext = activeMatchContext ?? prev?.matchContext ?? null;
+      const activeTodayPool = resolveActiveTodayMatches(
+        matches,
+        todayMatches,
+        hasFetchedTodayMatches
+      );
       const playerMatch = resolveMatchForPlayerView({
         player,
-        storeMatches: matches,
+        storeMatches: activeTodayPool,
         activeMatchContext: effectiveContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });
@@ -483,6 +498,8 @@ export function createPortfolioSlice(
         cash,
         players,
         matches,
+        todayMatches,
+        hasFetchedTodayMatches,
         holdings,
         activeMatchContext,
       } = get();
@@ -509,9 +526,14 @@ export function createPortfolioSlice(
       const prevHolding = holdings[playerId];
       const effectiveContext =
         activeMatchContext ?? prevHolding?.matchContext ?? null;
+      const activeTodayPool = resolveActiveTodayMatches(
+        matches,
+        todayMatches,
+        hasFetchedTodayMatches
+      );
       const playerMatch = resolveMatchForPlayerView({
         player,
-        storeMatches: matches,
+        storeMatches: activeTodayPool,
         activeMatchContext: effectiveContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });

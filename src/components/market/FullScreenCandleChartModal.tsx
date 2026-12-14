@@ -42,6 +42,7 @@ import {
 } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
+  resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchForPlayerView,
   resolveMatchScore,
@@ -233,6 +234,13 @@ export default function FullScreenCandleChartModal({
 }: FullScreenCandleChartModalProps) {
   const players = useTradeStore((s) => s.players);
   const matches = useTradeStore((s) => s.matches);
+  const todayMatches = useTradeStore((s) => s.todayMatches);
+  const hasFetchedTodayMatches = useTradeStore((s) => s.hasFetchedTodayMatches);
+  const activeTodayMatches = useMemo(
+    () =>
+      resolveActiveTodayMatches(matches, todayMatches, hasFetchedTodayMatches),
+    [matches, todayMatches, hasFetchedTodayMatches]
+  );
   const activeMatchContext = useTradeStore((s) => s.activeMatchContext);
   const watchlist = useTradeStore((s) => s.watchlist);
   const toggleWatchlist = useTradeStore((s) => s.toggleWatchlist);
@@ -303,11 +311,11 @@ export default function FullScreenCandleChartModal({
     if (!isOpen || !player) return undefined;
     return resolveMatchForPlayerView({
       player,
-      storeMatches: matches,
+      storeMatches: activeTodayMatches,
       activeMatchContext,
       belongsToMatch: doesPlayerBelongToMatch,
     });
-  }, [isOpen, activeMatchContext, matches, player]);
+  }, [isOpen, activeMatchContext, activeTodayMatches, player]);
 
   const matchClock = useMemo(
     () => resolveMatchClock(playerMatch, activeMatchContext),

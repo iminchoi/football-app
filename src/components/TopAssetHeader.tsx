@@ -16,6 +16,7 @@ import {
   doesPlayerBelongToMatch,
 } from "@/store/useTradeStore";
 import {
+  resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchForPlayerView,
   resolveMatchScore,
@@ -101,6 +102,8 @@ export default function TopAssetHeader({
   const cash = useTradeStore((s) => s.cash);
   const players = useTradeStore((s) => s.players);
   const matches = useTradeStore((s) => s.matches);
+  const todayMatches = useTradeStore((s) => s.todayMatches);
+  const hasFetchedTodayMatches = useTradeStore((s) => s.hasFetchedTodayMatches);
   const playerPrices = useTradeStore((s) => s.playerPrices);
   const activeMatchContext = useTradeStore((s) => s.activeMatchContext);
   const holdings = useTradeStore((s) => s.holdings);
@@ -109,9 +112,15 @@ export default function TopAssetHeader({
   const setActiveTab = useTradeStore((s) => s.setActiveTab);
   const signOutAll = useTradeStore((s) => s.signOutAll);
 
+  const activeTodayMatches = useMemo(
+    () =>
+      resolveActiveTodayMatches(matches, todayMatches, hasFetchedTodayMatches),
+    [matches, todayMatches, hasFetchedTodayMatches]
+  );
+
   const syncedHeaderMatch = useMemo(
-    () => resolveSyncedMatchFromContext(activeMatchContext, matches),
-    [activeMatchContext, matches]
+    () => resolveSyncedMatchFromContext(activeMatchContext, activeTodayMatches),
+    [activeMatchContext, activeTodayMatches]
   );
   const headerClock = useMemo(
     () =>
@@ -210,14 +219,14 @@ export default function TopAssetHeader({
       );
       const { quote } = resolveHoldingMarketQuote({
         player: p,
-        matches,
+        matches: activeTodayMatches,
         matchContext: h.matchContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });
       total += quote.currentPrice * h.quantity;
     }
     return total;
-  }, [user, holdings, players, matches, transactions, playerPrices]);
+  }, [user, holdings, players, activeTodayMatches, transactions, playerPrices]);
   const totalAssets = roundToTen(cash + holdingsValue);
 
   const searchResults = useMemo(() => {
@@ -351,7 +360,7 @@ export default function TopAssetHeader({
                     {searchResults.map((p) => {
                       const matchedGame = resolveMatchForPlayerView({
                         player: p,
-                        storeMatches: matches,
+                        storeMatches: activeTodayMatches,
                         belongsToMatch: doesPlayerBelongToMatch,
                       });
                       const gameClock = matchedGame
@@ -362,7 +371,7 @@ export default function TopAssetHeader({
                         : null;
                       const quote = resolvePlayerQuote(
                         p,
-                        gameClock?.status ?? "LIVE"
+                        gameClock?.status ?? "UPCOMING"
                       );
                       const pct = quote.changePct;
                       const isUp = pct > 0;
@@ -400,9 +409,14 @@ export default function TopAssetHeader({
                             <p className="text-[14px] font-black text-[#0F172A]">
                               {quote.currentPrice.toLocaleString()}P
                             </p>
-                            <p className={`text-[12px] font-extrabold ${heat.textClass}`}>
-                              {isUp ? "+" : ""}
-                              {pct.toFixed(2)}%
+                            <p
+                              className={`text-[12px] font-extrabold ${
+                                quote.isPreMatch ? "text-[#475569]" : heat.textClass
+                              }`}
+                            >
+                              {quote.isPreMatch
+                                ? "기준가"
+                                : `${isUp ? "+" : ""}${pct.toFixed(2)}%`}
                             </p>
                           </div>
                         </button>

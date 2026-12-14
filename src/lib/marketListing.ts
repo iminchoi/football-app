@@ -346,8 +346,12 @@ export function buildMarketRankingList(params: {
     if (params.sortMode === "PRICE") {
       return quoteB.currentPrice - quoteA.currentPrice;
     }
-    const ratingDiff = b.stats.rating - a.stats.rating;
+    const ratingA = quoteA.isPreMatch ? 0 : a.stats.rating;
+    const ratingB = quoteB.isPreMatch ? 0 : b.stats.rating;
+    const ratingDiff = ratingB - ratingA;
     if (ratingDiff !== 0) return ratingDiff;
+    const liveDiff = (liveFlags.get(b.id) ? 1 : 0) - (liveFlags.get(a.id) ? 1 : 0);
+    if (liveDiff !== 0) return liveDiff;
     return quoteB.changePct - quoteA.changePct;
   });
 
@@ -568,18 +572,26 @@ export function selectHotSpotlightPlayers(params: {
       ) ||
       pickBest(
         enriched,
-        (a, b) => b.volume - a.volume || b.rating - a.rating,
+        (a, b) =>
+          b.volume - a.volume ||
+          b.rating - a.rating ||
+          b.quote.currentPrice - a.quote.currentPrice,
         () => true,
-        (c) => ({
-          player: c.player,
-          quote: c.quote,
-          category: "MOMENTUM",
-          reasonLabel:
-            c.volume > 0
-              ? `거래 상위 · ${c.volume.toLocaleString()}`
-              : `평점 ★${c.rating.toFixed(1)}`,
-          tone: "sky",
-        })
+        (c) => {
+          const isIdlePre = c.volume <= 0 && (c.quote.isPreMatch || c.rating <= 0);
+          return {
+            player: c.player,
+            quote: c.quote,
+            category: "MOMENTUM",
+            reasonLabel:
+              c.volume > 0
+                ? `거래 상위 · ${c.volume.toLocaleString()}`
+                : isIdlePre
+                ? "기준가 · 장전 대기"
+                : `평점 ★${c.rating.toFixed(1)}`,
+            tone: isIdlePre ? "slate" : "sky",
+          };
+        }
       );
     if (!added) break;
   }

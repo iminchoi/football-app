@@ -17,8 +17,11 @@ import {
   MATCH_EVENT_PRICING_SPEC,
 } from "../marketPricingSpec.ts";
 import {
+  PINNED_TODAY_FIXTURE_IDS,
   canonicalizeTeamKey,
   isApiBackedMatch,
+  isPlayerExcludedByConfirmedLineup,
+  isWithinInPlayWindow,
   resolveMatchClock,
 } from "../matchSync.ts";
 import { resolvePlayerQuote } from "../playerQuote.ts";
@@ -522,6 +525,100 @@ export function createOrderPriceVerifier(
     return null;
   }
 
+  const pinnedFixtureIdSet = new Set<string>(PINNED_TODAY_FIXTURE_IDS);
+
+  async function findActiveRealMatchForStaticPlayer(
+    staticPlayer: Player,
+    nowMs: number
+  ): Promise<{
+    match: Match | null;
+    rosterMatch: MatchedLineupEntry | null;
+    hasTodayRealFeed: boolean;
+  }> {
+    const cache = deps.fixtureCache;
+    if (!cache) {
+      return { match: null, rosterMatch: null, hasTodayRealFeed: false };
+    }
+
+    const today = getKstToday();
+    const todayRec = await cache.getStaleMatchesByDate(today);
+    const yesterdayRec = await cache.getStaleMatchesByDate(
+      shiftDateString(today, -1)
+    );
+    const overnightLive = (yesterdayRec?.matches ?? []).filter(
+      (m) => resolveMatchClock(m).isLive && isWithinInPlayWindow(m, nowMs)
+    );
+    const activeMatches = [...(todayRec?.matches ?? []), ...overnightLive];
+    const hasTodayRealFeed = Boolean(todayRec || overnightLive.length > 0);
+    if (activeMatches.length === 0) {
+      return { match: null, rosterMatch: null, hasTodayRealFeed };
+    }
+
+    const hydrateMatch = async (m: Match): Promise<Match> => {
+      const numericId = extractNumericFixtureId(m.id);
+      if (numericId === null) return m;
+      const fresh = await cache.getFixtureDetail(numericId, nowMs);
+      if (fresh) return fresh.match;
+      const stale = await cache.getStaleFixtureDetail(numericId);
+      if (stale) return stale.match;
+      return m;
+    };
+
+    const statusPriority = (m: Match): number => {
+      const st = resolveMatchClock(m).status;
+      return st === "LIVE" ? 0 : st === "FT" ? 1 : 2;
+    };
+    const ordered = [...activeMatches].sort(
+      (a, b) => statusPriority(a) - statusPriority(b)
+    );
+
+    const hydrated: Match[] = [];
+    for (const rawMatch of ordered) {
+      const m = await hydrateMatch(rawMatch);
+      hydrated.push(m);
+      const roster = findPlayerInMatchRoster(m, staticPlayer.id, staticPlayer);
+      if (roster) {
+        return { match: m, rosterMatch: roster, hasTodayRealFeed };
+      }
+    }
+
+    for (const m of hydrated) {
+      if (
+        doesStaticPlayerBelongToMatch(staticPlayer, m) &&
+        !isPlayerExcludedByConfirmedLineup(staticPlayer, m)
+      ) {
+        return { match: m, rosterMatch: null, hasTodayRealFeed };
+      }
+    }
+
+    return { match: null, rosterMatch: null, hasTodayRealFeed };
+  }
+
+  function findPinnedMatchForStaticPlayer(
+    staticPlayer: Player
+  ): { match: Match; rosterMatch: MatchedLineupEntry | null } | null {
+    for (const pinnedId of PINNED_TODAY_FIXTURE_IDS) {
+      const pinnedMatch = staticMatchById.get(pinnedId);
+      if (!pinnedMatch) continue;
+      const roster = findPlayerInMatchRoster(
+        pinnedMatch,
+        staticPlayer.id,
+        staticPlayer
+      );
+      if (roster) {
+        return { match: pinnedMatch, rosterMatch: roster };
+      }
+      if (
+        staticPlayer.matchId === pinnedMatch.id ||
+        (doesStaticPlayerBelongToMatch(staticPlayer, pinnedMatch) &&
+          !isPlayerExcludedByConfirmedLineup(staticPlayer, pinnedMatch))
+      ) {
+        return { match: pinnedMatch, rosterMatch: null };
+      }
+    }
+    return null;
+  }
+
   return {
     async verify(
       req: VerifyOrderPriceRequest
@@ -533,6 +630,10 @@ export function createOrderPriceVerifier(
       const requestedMatchId = req.matchContext?.matchId?.trim();
 
       const staticPlayer = staticPlayerById.get(playerId);
+      const activeRealForStatic = staticPlayer
+        ? await findActiveRealMatchForStaticPlayer(staticPlayer, nowMs)
+        : null;
+      const hasTodayRealFeed = Boolean(activeRealForStatic?.hasTodayRealFeed);
 
       // 1. Resolve candidate match from requestedMatchId, verifying player ownership!
       let serverMatch: Match | null = null;
@@ -541,8 +642,14 @@ export function createOrderPriceVerifier(
       let syntheticPitchPlayer: Player | null = null;
 
       if (requestedMatchId) {
+        // When today's real API feed is live on the server, unpinned static demo
+        // fixtures are inactive and must not be accepted as a spoofed matchContext.
+        const staticCandidate = staticMatchById.get(requestedMatchId) ?? null;
         let candidateMatch: Match | null =
-          staticMatchById.get(requestedMatchId) ?? null;
+          staticCandidate &&
+          (!hasTodayRealFeed || pinnedFixtureIdSet.has(requestedMatchId))
+            ? staticCandidate
+            : null;
         let candidateFromCache = false;
 
         if (!candidateMatch) {
@@ -571,7 +678,11 @@ export function createOrderPriceVerifier(
             candidateRoster !== null ||
             candidatePitch !== null ||
             (Boolean(staticPlayer) &&
-              doesStaticPlayerBelongToMatch(staticPlayer!, candidateMatch));
+              doesStaticPlayerBelongToMatch(staticPlayer!, candidateMatch) &&
+              !isPlayerExcludedByConfirmedLineup(
+                staticPlayer!,
+                candidateMatch
+              ));
 
           if (belongsToCandidate) {
             serverMatch = candidateMatch;
@@ -582,35 +693,27 @@ export function createOrderPriceVerifier(
         }
       }
 
-      // Prefer an active real fixture in cache over static demo matches when no matchContext was supplied
-      if (!serverMatch && staticPlayer && !requestedMatchId) {
-        const cached = await findMatchInFixtureCache(undefined, playerId, nowMs);
-        if (cached) {
-          const cachedRoster = findPlayerInMatchRoster(
-            cached.match,
-            playerId,
-            staticPlayer
-          );
-          if (cachedRoster) {
-            serverMatch = cached.match;
+      // Authoritative match lookup for static players (independent of client req.matchStatus):
+      // - In real-API mode (today's real feed cached), prefer today's/overnight real fixture,
+      //   then pinned today fixtures (m-new-ars); if in neither, leave unmatched (authoritative UPCOMING).
+      // - In demo mode (no real today feed), enforce the player's own static fixture.
+      if (!serverMatch && staticPlayer) {
+        if (hasTodayRealFeed) {
+          if (activeRealForStatic?.match) {
+            serverMatch = activeRealForStatic.match;
             matchFromCache = true;
-            rosterMatch = cachedRoster;
+            rosterMatch = activeRealForStatic.rosterMatch;
+          } else {
+            const pinned = findPinnedMatchForStaticPlayer(staticPlayer);
+            if (pinned) {
+              serverMatch = pinned.match;
+              rosterMatch = pinned.rosterMatch;
+            }
           }
-        }
-      }
-
-      // If requestedMatchId was missing or belonged to an unrelated match, fall back to player's own authoritative match
-      if (!serverMatch && staticPlayer?.matchId) {
-        const ownStaticMatch = staticMatchById.get(staticPlayer.matchId) ?? null;
-        if (ownStaticMatch) {
-          const ownClock = resolveMatchClock(ownStaticMatch);
-          // Unpinned static demo LIVE fixtures are pruned on the client in real-API mode;
-          // allow an unmatched UPCOMING order at authoritative basePrice unless FT-locked.
-          const isUnmatchedPreOrderOnStaticLive =
-            !requestedMatchId &&
-            req.matchStatus === "UPCOMING" &&
-            !ownClock.isFinished;
-          if (!isUnmatchedPreOrderOnStaticLive) {
+        } else if (staticPlayer.matchId) {
+          const ownStaticMatch =
+            staticMatchById.get(staticPlayer.matchId) ?? null;
+          if (ownStaticMatch) {
             serverMatch = ownStaticMatch;
             rosterMatch = findPlayerInMatchRoster(
               ownStaticMatch,
@@ -674,8 +777,12 @@ export function createOrderPriceVerifier(
           );
 
       // 3. Resolve authoritative match status (server overrides client spoofing)
+      const isRealModeUnmatchedStatic =
+        Boolean(staticPlayer) && !serverMatch && hasTodayRealFeed;
       const authoritativeMatchStatus: MatchStatus = serverMatch
         ? resolveMatchClock(serverMatch).status
+        : isRealModeUnmatchedStatic
+        ? "UPCOMING"
         : req.matchContext?.status === "FT"
         ? "FT"
         : req.matchContext?.status === "PRE"

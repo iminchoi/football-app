@@ -293,4 +293,72 @@ describe("Market Listing Pagination, Major-League Filtering & Dynamic Hot Spotli
     assert.equal(spotlight[5].player.id, "af-p-momentum");
     assert.match(spotlight[5].reasonLabel, /급등 상위 \+9\.0%|급등 상위 \+8\.9%/);
   });
+
+  it("masks PRE/unmatched dummy stats in RATING sort and never emits '평점 ★0.0' in Spotlight", () => {
+    const liveMatch = makeMatch({ id: "af-live-1", status: "LIVE", minute: 52 });
+    const prePlayers = Array.from({ length: 6 }, (_, i) =>
+      makePlayer({
+        id: `p-pre-${i}`,
+        name: `Pre Star ${i}`,
+        englishName: `Pre Star ${i}`,
+        matchId: "m-pruned-demo",
+        basePrice: 12_000 + i * 500,
+        currentPrice: 12_000 + i * 500,
+        volume: 0,
+        stats: { rating: 8.9 - i * 0.1, goals: 2, assists: 1, shotsOnTarget: 3, keyPasses: 2 },
+      })
+    );
+    const livePlayer = makePlayer({
+      id: "af-p-live-1",
+      name: "Live Starter",
+      englishName: "Live Starter",
+      matchId: "af-live-1",
+      basePrice: 10_000,
+      currentPrice: 10_300,
+      volume: 200,
+      stats: { rating: 7.1, goals: 0, assists: 0, shotsOnTarget: 1, keyPasses: 1 },
+    });
+
+    const preOnlyQuotes = new Map<string, PlayerQuote>(
+      prePlayers.map((p) => [p.id, resolvePlayerQuote(p, "UPCOMING")])
+    );
+    const spotlightPre = selectHotSpotlightPlayers({
+      players: prePlayers,
+      matches: [],
+      quoteByPlayerId: preOnlyQuotes,
+      count: 6,
+    });
+    assert.equal(spotlightPre.length, 6);
+    for (const item of spotlightPre) {
+      assert.doesNotMatch(item.reasonLabel, /★0\.0/);
+    }
+    assert.ok(
+      spotlightPre.some((item) => item.reasonLabel === "기준가 · 장전 대기"),
+      "idle PRE fallback spotlight cards must display neutral pre-match label"
+    );
+
+    const mixedPlayers = [...prePlayers, livePlayer];
+    const mixedQuotes = new Map<string, PlayerQuote>([
+      ...preOnlyQuotes.entries(),
+      [livePlayer.id, resolvePlayerQuote(livePlayer, "LIVE")],
+    ]);
+    const byRating = buildMarketRankingList({
+      players: mixedPlayers,
+      matches: [liveMatch],
+      quoteByPlayerId: mixedQuotes,
+      searchQuery: "",
+      posFilter: "ALL",
+      leagueFilter: "ALL",
+      sortMode: "RATING",
+      onlySurge5: false,
+      onlyWonderkid: false,
+      onlyWatchlist: false,
+      watchlist: [],
+    });
+    assert.equal(
+      byRating.items[0].id,
+      "af-p-live-1",
+      "LIVE player with real rating 7.1 must rank above PRE player with stale dummy rating 8.9"
+    );
+  });
 });

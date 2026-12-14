@@ -21,6 +21,7 @@ import {
 } from "@/types";
 import { WEIGHTS } from "@/lib/weights";
 import {
+  resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchForPlayerView,
   resolveMatchScore,
@@ -160,19 +161,25 @@ export default function MarketChartTabView({
     setVisibleCount(DEFAULT_MARKET_PAGE_SIZE);
   };
 
+  const activeTodayMatches = useMemo(
+    () =>
+      resolveActiveTodayMatches(matches, todayMatches, hasFetchedTodayMatches),
+    [matches, todayMatches, hasFetchedTodayMatches]
+  );
+
   const quoteByPlayerId = useMemo<Map<string, PlayerQuote>>(() => {
     const map = new Map<string, PlayerQuote>();
     for (const p of players) {
       const matchedGame = resolveMatchForPlayerView({
         player: p,
-        storeMatches: matches,
+        storeMatches: activeTodayMatches,
         belongsToMatch: doesPlayerBelongToMatch,
       });
       const status = resolveMatchClock(matchedGame).status;
       map.set(p.id, resolvePlayerQuote(p, status));
     }
     return map;
-  }, [players, matches]);
+  }, [players, activeTodayMatches]);
 
   const getCachedMarketQuote = (p: Player): PlayerQuote =>
     quoteByPlayerId.get(p.id) ?? resolvePlayerQuote(p, "UPCOMING");
@@ -181,19 +188,19 @@ export default function MarketChartTabView({
     () =>
       selectHotSpotlightPlayers({
         players,
-        matches,
+        matches: activeTodayMatches,
         quoteByPlayerId,
         count: 6,
         belongsToMatch: doesPlayerBelongToMatch,
       }),
-    [players, matches, quoteByPlayerId]
+    [players, activeTodayMatches, quoteByPlayerId]
   );
 
   const rankingResult = useMemo(
     () =>
       buildMarketRankingList({
         players,
-        matches,
+        matches: activeTodayMatches,
         quoteByPlayerId,
         searchQuery,
         posFilter,
@@ -210,7 +217,7 @@ export default function MarketChartTabView({
       }),
     [
       players,
-      matches,
+      activeTodayMatches,
       quoteByPlayerId,
       searchQuery,
       posFilter,

@@ -6,8 +6,10 @@ import {
   extrapolateProviderMinute,
   finalizePastMatches,
   hasLiveApiMatch,
+  isPlayerExcludedByConfirmedLineup,
   isSameMatchFixture,
   mergePinnedFixturesForToday,
+  resolveActiveTodayMatches,
   resolveFetchedMatchesForDate,
   resolveMatchClock,
   resolveMatchForPlayerView,
@@ -677,6 +679,62 @@ test("edge-case rawStatuses (POSTPONED, HALF_TIME, AWARDED, 0:0 UPCOMING) and st
   assert.equal(emptyClock.isLive, false);
   assert.equal(emptyClock.isUpcoming, true);
   assert.equal(emptyClock.chartLabel, "경기 예정 없음");
+
+  // Confirmed non-dummy lineup excludes static teammate not in squad (e.g. p-saka vs m-new-ars)
+  const confirmedNewArs = makeMatch({
+    id: "m-new-ars",
+    status: "LIVE",
+    minute: 72,
+    homeTeam: {
+      id: "new",
+      name: "Newcastle",
+      shortName: "NEW",
+      color: "#241F20",
+      score: 1,
+      lineup: [{ id: "p-new-osula", name: "Osula", position: "ST", shirtNumber: 18 }],
+    },
+    awayTeam: {
+      id: "ars",
+      name: "Arsenal",
+      shortName: "ARS",
+      color: "#EF0107",
+      score: 2,
+      lineup: [{ id: "p-ars-odegaard", name: "Ødegaard", position: "CAM", shirtNumber: 8 }],
+      bench: [{ id: "p-ars-saliba", name: "William Saliba", position: "CB", shirtNumber: 2 }],
+    },
+  });
+  const sakaUnmatched = makePlayer({
+    id: "p-saka",
+    name: "부카요 사카",
+    englishName: "Bukayo Saka",
+    matchId: "m-tot-ars",
+    teamId: "ars",
+    teamName: "Arsenal",
+    teamShort: "ARS",
+  });
+  const odegaardInLineup = makePlayer({
+    id: "p-odegaard",
+    name: "마르틴 외데고르",
+    englishName: "Martin Odegaard",
+    matchId: "m-tot-ars",
+    teamId: "ars",
+    teamName: "Arsenal",
+    teamShort: "ARS",
+  });
+  assert.equal(isPlayerExcludedByConfirmedLineup(sakaUnmatched, confirmedNewArs), true);
+  assert.equal(isPlayerExcludedByConfirmedLineup(odegaardInLineup, confirmedNewArs), false);
+  assert.equal(
+    resolveMatchForPlayerView({ player: sakaUnmatched, storeMatches: [confirmedNewArs] }),
+    undefined
+  );
+  assert.equal(
+    resolveMatchForPlayerView({ player: odegaardInLineup, storeMatches: [confirmedNewArs] })?.id,
+    "m-new-ars"
+  );
+
+  // resolveActiveTodayMatches isolates todayMatches once hydrated
+  assert.deepEqual(resolveActiveTodayMatches([psgBarFt], [confirmedNewArs], true), [confirmedNewArs]);
+  assert.deepEqual(resolveActiveTodayMatches([psgBarFt], [], false), [psgBarFt]);
 });
 
 // 2026-12-14 00:41 KST; a 23:00 KST kickoff on 12-13 is 14:00 UTC.

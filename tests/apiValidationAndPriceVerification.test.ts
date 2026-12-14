@@ -850,15 +850,15 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
     assert.equal(validSonAMatchOrder.status, 200);
     assert.equal(validSonAMatchOrder.body.executedPrice, expectedSonKorJpnPrice);
 
-    // 3-e2) Unmatched UPCOMING order on static player (real-API day with no club match) executes at basePrice,
-    // while FT-locked static player (p-lee) is still blocked even when omitting matchContext.
-    const unmatchedPreSonOrder = await handleOrdersPost({
+    // 3-e2) In demo mode (no real today API cache), omitting matchContext + claiming matchStatus: "UPCOMING"
+    // must NOT bypass LIVE price/gate on static LIVE match (p-son) or FT lock on static FT match (p-lee).
+    const demoPreBypassSon = await handleOrdersPost({
       auth: { authConfigured: true, sessionUser: TEST_USER },
       repo: ledgerRepo,
       priceVerifier,
       nowMs,
       body: {
-        idempotencyKey: "qa3-unmatched-pre-son",
+        idempotencyKey: "qa3-demo-pre-bypass-son",
         side: "BUY",
         playerId: "p-son",
         quantity: 1,
@@ -867,8 +867,8 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
         currentPrice: 15_000,
       },
     });
-    assert.equal(unmatchedPreSonOrder.status, 200);
-    assert.equal(unmatchedPreSonOrder.body.executedPrice, 15_000);
+    assert.equal(demoPreBypassSon.status, 409);
+    assert.equal(demoPreBypassSon.body.code, "PRICE_MISMATCH");
 
     const ftOmitContextBypass = await handleOrdersPost({
       auth: { authConfigured: true, sessionUser: TEST_USER },
@@ -1608,6 +1608,275 @@ test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, p
     assert.equal(finalPortfolio?.cashBalance, cashAfterFirst);
     assert.equal(finalPortfolio?.holdings["p-normal-star"]?.quantity, 2);
     assert.equal(finalPortfolio?.entries.length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test("6. OrderPriceVerifier in real-API mode checks today cache & pinned fixtures authoritatively and blocks UPCOMING/demo arbitrage", async () => {
+  cleanup();
+  try {
+    const ledgerRepo = new FileLedgerRepository({
+      ledgerFilePath: TEST_LEDGER_PATH,
+    });
+    const fixtureCache = new MemoryFixtureCacheRepository();
+    const nowMs = Date.parse("2026-12-12T12:00:00Z");
+    const pSon = makeStaticPlayer({
+      id: "p-son",
+      name: "손흥민",
+      englishName: "Heung-Min Son",
+      nationalTeam: "대한민국",
+      matchId: "m-tot-ars",
+      teamId: "tot",
+      teamName: "토트넘",
+      teamShort: "TOT",
+      position: "LW",
+      basePrice: 18_000,
+      currentPrice: 19_400,
+    });
+    const pLee = makeStaticPlayer({
+      id: "p-lee",
+      name: "이강인",
+      englishName: "Kang-In Lee",
+      nationalTeam: "대한민국",
+      matchId: "m-psg-bar",
+      teamId: "psg",
+      teamName: "파리 생제르맹",
+      teamShort: "PSG",
+      position: "RAM",
+      basePrice: 12_000,
+      currentPrice: 12_000,
+    });
+    const pHavertz = makeStaticPlayer({
+      id: "p-ars-havertz",
+      name: "카이 하베르츠",
+      englishName: "Kai Havertz",
+      nationalTeam: "독일",
+      matchId: "m-new-ars",
+      teamId: "ars",
+      teamName: "Arsenal",
+      teamShort: "ARS",
+      position: "ST",
+      basePrice: 16_000,
+      currentPrice: 17_200,
+    });
+    const pSaka = makeStaticPlayer({
+      id: "p-saka",
+      name: "부카요 사카",
+      englishName: "Bukayo Saka",
+      nationalTeam: "잉글랜드",
+      matchId: "m-tot-ars",
+      teamId: "ars",
+      teamName: "Arsenal",
+      teamShort: "ARS",
+      position: "RW",
+      basePrice: 17_000,
+      currentPrice: 18_200,
+    });
+
+    const psgBarFt = makeMatch({
+      id: "m-psg-bar",
+      status: "FT",
+      rawStatus: "FINISHED",
+      minute: 90,
+      homeTeam: { id: "psg", name: "PSG", shortName: "PSG", color: "#004170", score: 2 },
+      awayTeam: { id: "bar", name: "Barcelona", shortName: "BAR", color: "#A50044", score: 1 },
+    });
+    const totArsDemo = makeMatch({
+      id: "m-tot-ars",
+      status: "LIVE",
+      minute: 58,
+      homeTeam: { id: "tot", name: "Tottenham", shortName: "TOT", color: "#132257", score: 2 },
+      awayTeam: { id: "ars", name: "Arsenal", shortName: "ARS", color: "#EF0107", score: 1 },
+    });
+    const pinnedNewArs = makeMatch({
+      id: "m-new-ars",
+      status: "LIVE",
+      minute: 71,
+      homeTeam: {
+        id: "new",
+        name: "Newcastle",
+        shortName: "NEW",
+        color: "#241F20",
+        score: 1,
+        lineup: [{ id: "p-new-osula", name: "Osula", position: "ST", shirtNumber: 18 }],
+      },
+      awayTeam: {
+        id: "ars",
+        name: "Arsenal",
+        shortName: "ARS",
+        color: "#EF0107",
+        score: 2,
+        lineup: [{ id: "p-ars-havertz", name: "Havertz", position: "ST", shirtNumber: 29 }],
+      },
+      events: [
+        {
+          id: "ev-na-g1",
+          minute: 19,
+          type: "GOAL",
+          playerId: "p-ars-havertz",
+          playerName: "Havertz",
+          source: "REAL",
+        },
+      ],
+    });
+
+    // Today's real API-Football cache: Tottenham has a real LIVE match with a fresh GOAL (triggers 30s CB)
+    const realTotLive = makeMatch({
+      id: "af-777001",
+      leagueId: "pl-2021",
+      status: "LIVE",
+      minute: 61,
+      homeTeam: {
+        id: "tot",
+        name: "Tottenham",
+        shortName: "TOT",
+        color: "#132257",
+        score: 1,
+        lineup: [{ id: "99107", name: "Heung-Min Son", position: "LW", shirtNumber: 7 }],
+      },
+      awayTeam: {
+        id: "che",
+        name: "Chelsea",
+        shortName: "CHE",
+        color: "#034694",
+        score: 0,
+        lineup: [],
+      },
+      events: [
+        {
+          id: "ev-real-son-goal",
+          minute: 60,
+          type: "GOAL",
+          playerId: "99107",
+          playerName: "Heung-Min Son",
+          source: "REAL",
+          detectedAt: nowMs - 5_000,
+        },
+      ],
+    });
+    await fixtureCache.setMatchesByDate({
+      date: "2026-12-12",
+      matches: [realTotLive],
+      status: "LIVE",
+      fetchedAtMs: nowMs - 2_000,
+      ttlMs: 35_000,
+    });
+
+    const priceVerifier = createOrderPriceVerifier({
+      fixtureCache,
+      staticPlayers: [pSon, pLee, pHavertz, pSaka],
+      staticMatches: [psgBarFt, totArsDemo, pinnedNewArs],
+      resolveKstTodayStr: () => "2026-12-12",
+    });
+
+    // 6-a) Omitting matchContext + claiming UPCOMING for p-son MUST resolve real cached af-777001 and fail (CB/price), never execute at basePrice
+    const bypassRealSon = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa6-son-cb-bypass",
+        side: "BUY",
+        playerId: "p-son",
+        quantity: 2,
+        matchStatus: "UPCOMING",
+        basePrice: 18_000,
+        currentPrice: 18_000,
+      },
+    });
+    assert.ok(
+      bypassRealSon.status === 409 || bypassRealSon.status === 422,
+      `Expected p-son bypass to be blocked, got ${bypassRealSon.status}`
+    );
+
+    // 6-b) Pinned m-new-ars player (p-ars-havertz) omitting matchContext + claiming UPCOMING MUST enforce m-new-ars LIVE price
+    const bypassPinnedHavertz = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa6-havertz-pinned-bypass",
+        side: "BUY",
+        playerId: "p-ars-havertz",
+        quantity: 1,
+        matchStatus: "UPCOMING",
+        basePrice: 16_000,
+        currentPrice: 16_000,
+      },
+    });
+    assert.equal(bypassPinnedHavertz.status, 409);
+    assert.equal(bypassPinnedHavertz.body.code, "PRICE_MISMATCH");
+
+    // 6-c) PSG has NO match in today's real API feed -> p-lee (stale demo FT m-psg-bar) executes cleanly at authoritative basePrice 12,000P
+    const validRealModeLee = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa6-lee-real-unmatched",
+        side: "BUY",
+        playerId: "p-lee",
+        quantity: 1,
+        matchStatus: "UPCOMING",
+        basePrice: 12_000,
+        currentPrice: 12_000,
+      },
+    });
+    assert.equal(validRealModeLee.status, 200);
+    assert.equal(validRealModeLee.body.executedPrice, 12_000);
+
+    // 6-d) p-saka is NOT in m-new-ars confirmed lineup & Arsenal has no real match today -> executes at basePrice,
+    // and spoofing unpinned demo m-tot-ars or pinned m-new-ars at inflated price is rejected!
+    const validRealModeSaka = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa6-saka-unmatched-buy",
+        side: "BUY",
+        playerId: "p-saka",
+        quantity: 1,
+        matchStatus: "UPCOMING",
+        basePrice: 17_000,
+        currentPrice: 17_000,
+      },
+    });
+    assert.equal(validRealModeSaka.status, 200);
+    assert.equal(validRealModeSaka.body.executedPrice, 17_000);
+
+    const spoofDemoSellSaka = await handleOrdersPost({
+      auth: { authConfigured: true, sessionUser: TEST_USER },
+      repo: ledgerRepo,
+      priceVerifier,
+      nowMs,
+      body: {
+        idempotencyKey: "qa6-saka-demo-arb-sell",
+        side: "SELL",
+        playerId: "p-saka",
+        quantity: 1,
+        matchStatus: "LIVE",
+        basePrice: 17_000,
+        currentPrice: 18_200,
+        matchContext: {
+          matchId: "m-tot-ars",
+          competition: "프리미어리그",
+          homeTeam: "TOT",
+          awayTeam: "ARS",
+          homeScore: 2,
+          awayScore: 1,
+          status: "LIVE",
+          kickoffTime: "22:00",
+          minute: 58,
+        },
+      },
+    });
+    assert.equal(spoofDemoSellSaka.status, 409);
+    assert.equal(spoofDemoSellSaka.body.code, "PRICE_MISMATCH");
   } finally {
     cleanup();
   }

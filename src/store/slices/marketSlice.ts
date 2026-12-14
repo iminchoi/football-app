@@ -14,6 +14,7 @@ import {
   deduplicateMatches,
   extrapolateProviderMinute,
   isApiBackedMatch,
+  resolveActiveTodayMatches,
   resolveFetchedMatchesForDate,
   resolveMatchClock,
   resolveMatchForPlayerView,
@@ -112,9 +113,7 @@ export function createMarketSlice(
       if (isRealApiSource) {
         const resolvedIds = new Set(resolved.map((m) => m.id));
         const currentMatches = get().matches;
-        const pruned = currentMatches.filter(
-          (m) => isApiBackedMatch(m) || resolvedIds.has(m.id)
-        );
+        const pruned = currentMatches.filter((m) => resolvedIds.has(m.id));
         if (pruned.length !== currentMatches.length) {
           const prunedIds = new Set(pruned.map((m) => m.id));
           const curCtx = get().activeMatchContext;
@@ -130,10 +129,80 @@ export function createMarketSlice(
       const syncedToday = resolved.map((m) =>
         resolveSyncedMatch(m, get().matches, todayStr)
       );
+      let normalizedPlayersPatch:
+        | {
+            players: Player[];
+            playerPrices: Record<string, PersistedPlayerPrice>;
+          }
+        | undefined;
+      if (isRealApiSource) {
+        const curState = get();
+        let changed = false;
+        const nextPlayerPrices: Record<string, PersistedPlayerPrice> = {
+          ...curState.playerPrices,
+        };
+        const nextPlayers = curState.players.map((p) => {
+          const matched = resolveMatchForPlayerView({
+            player: p,
+            storeMatches: syncedToday,
+            belongsToMatch: doesPlayerBelongToMatch,
+          });
+          if (matched) return p;
+          const base = roundToTen(
+            p.basePrice ?? p.initialPrice ?? p.currentPrice
+          );
+          const needsReset =
+            p.currentPrice !== base ||
+            p.openPrice !== base ||
+            p.closePrice !== undefined ||
+            (p.volume ?? 0) !== 0 ||
+            (p.events?.length ?? 0) > 0 ||
+            (p.stats?.goals ?? 0) !== 0 ||
+            (p.stats?.assists ?? 0) !== 0;
+          if (!needsReset) return p;
+          changed = true;
+          const resetPlayer: Player = {
+            ...p,
+            openPrice: base,
+            currentPrice: base,
+            previousPrice: base,
+            highPrice: base,
+            lowPrice: base,
+            closePrice: undefined,
+            volume: 0,
+            events: [],
+            priceHistory: [
+              {
+                minute: 0,
+                timeLabel: "0'",
+                price: base,
+                changePercentFromOpen: 0,
+              },
+            ],
+            stats: {
+              ...p.stats,
+              rating: 7.0,
+              goals: 0,
+              assists: 0,
+              shotsOnTarget: 0,
+              keyPasses: 0,
+            },
+          };
+          nextPlayerPrices[p.id] = toPersistedPlayerPrice(resetPlayer);
+          return resetPlayer;
+        });
+        if (changed) {
+          normalizedPlayersPatch = {
+            players: nextPlayers,
+            playerPrices: nextPlayerPrices,
+          };
+        }
+      }
       set({
         todayMatches: syncedToday,
         isLoadingTodayMatches: false,
         hasFetchedTodayMatches: true,
+        ...(normalizedPlayersPatch ?? {}),
       });
       const result: TodayMatchesFetchResult = {
         source: clientFallback
@@ -182,9 +251,19 @@ export function createMarketSlice(
         // different matchId than the clicked copy) so the context always matches
         // the fixture that drives this player's quote.
         const resolvedId = get().ensurePlayerInStore(player);
-        const { matches, todayMatches, players, holdings } = get();
+        const {
+          matches,
+          todayMatches,
+          hasFetchedTodayMatches,
+          players,
+          holdings,
+        } = get();
         const storedPlayer = players.find((p) => p.id === resolvedId) ?? player;
-        const pool = matches.length > 0 ? matches : todayMatches;
+        const pool = resolveActiveTodayMatches(
+          matches,
+          todayMatches,
+          hasFetchedTodayMatches
+        );
         const clickedMatchContext =
           matchContext ??
           (player.matchId && player.matchId !== storedPlayer.matchId

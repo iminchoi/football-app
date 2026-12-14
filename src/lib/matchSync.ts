@@ -7,6 +7,7 @@ import {
   type Player,
   type TeamInfo,
 } from "../types/index.ts";
+import { doesPlayerNameMatch } from "./playerDisplayName.ts";
 import { resolveMatchTeamColors } from "./teamColors.ts";
 
 export const PINNED_TODAY_FIXTURE_IDS = ["m-new-ars"] as const;
@@ -584,7 +585,7 @@ export function isKickoffWithinInPlayWindow(
   return kickoffMs <= nowMs && nowMs - kickoffMs < MATCH_IN_PLAY_WINDOW_MS;
 }
 
-function isWithinInPlayWindow(match: Match, nowMs: number): boolean {
+export function isWithinInPlayWindow(match: Match, nowMs: number): boolean {
   return isKickoffWithinInPlayWindow(match.utcDate, nowMs);
 }
 
@@ -1002,6 +1003,63 @@ export function resolveSyncedMatchFromContext(
  * Resolve the single authoritative live Match object for a player across
  * chart, header, and order views.
  */
+/**
+ * Return today's authoritative match pool once fetched; fall back to `matches`
+ * before initial hydration (or in isolated unit tests that seed `matches` only).
+ */
+export function resolveActiveTodayMatches(
+  matches: Match[],
+  todayMatches: Match[],
+  hasFetchedTodayMatches: boolean
+): Match[] {
+  return hasFetchedTodayMatches ? todayMatches : matches;
+}
+
+/**
+ * True when `match` carries a confirmed non-dummy roster for the player's side
+ * (or overall) and `player` does not appear in either starters or bench.
+ */
+export function isPlayerExcludedByConfirmedLineup(
+  player: Player,
+  match: Match
+): boolean {
+  if (match.usesDummyLineup) return false;
+  const pKey = canonicalizeTeamKey({
+    id: player.teamId,
+    name: player.teamName,
+    shortName: player.teamShort,
+  });
+  const matchedTeams = [match.homeTeam, match.awayTeam].filter((team) => {
+    const tKey = canonicalizeTeamKey(team);
+    return pKey !== "UNKNOWN" && tKey === pKey;
+  });
+  const teamsToCheck =
+    matchedTeams.length > 0 ? matchedTeams : [match.homeTeam, match.awayTeam];
+  const roster = teamsToCheck.flatMap((team) => [
+    ...(Array.isArray(team.lineup) ? team.lineup : []),
+    ...(Array.isArray(team.bench) ? team.bench : []),
+  ]);
+  if (roster.length === 0) return false;
+
+  const pIdNorm = player.id.trim().toLowerCase();
+  const inRoster = roster.some((entry) => {
+    const rawId =
+      entry.id !== undefined && entry.id !== null
+        ? String(entry.id).trim().toLowerCase()
+        : "";
+    if (
+      rawId &&
+      (rawId === pIdNorm ||
+        `af-p-${rawId}` === pIdNorm ||
+        `api-p-${rawId}` === pIdNorm)
+    ) {
+      return true;
+    }
+    return Boolean(entry.name && doesPlayerNameMatch(player, entry.name));
+  });
+  return !inRoster;
+}
+
 export function resolveMatchForPlayerView(params: {
   player: Player;
   storeMatches: Match[];
@@ -1048,11 +1106,16 @@ export function resolveMatchForPlayerView(params: {
   if (direct) return direct;
 
   const liveMatch = storeMatches.find(
-    (m) => resolveMatchClock(m).isLive && matcher(player, m)
+    (m) =>
+      resolveMatchClock(m).isLive &&
+      matcher(player, m) &&
+      !isPlayerExcludedByConfirmedLineup(player, m)
   );
   if (liveMatch) return liveMatch;
 
-  return storeMatches.find((m) => matcher(player, m));
+  return storeMatches.find(
+    (m) => matcher(player, m) && !isPlayerExcludedByConfirmedLineup(player, m)
+  );
 }
 
 function formatClockMinute(minute: number): string {

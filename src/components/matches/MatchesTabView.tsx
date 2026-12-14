@@ -170,7 +170,9 @@ export default function MatchesTabView({
         return;
       }
 
-      const fallbackMatches = useTradeStore.getState().matches;
+      // Non-today dates stay isolated in local `apiMatches` state so browsing
+      // past/future fixtures never pollutes today's active market match pool.
+      const fallbackMatches = INITIAL_MATCHES;
 
       try {
         const res = await fetch(
@@ -191,7 +193,6 @@ export default function MatchesTabView({
         });
 
         setApiMatches(mergedList);
-        syncPlayersFromMatches(mergedList);
         setStatusMessage(
           data.source === "FOOTBALL_DATA_API" || data.source === "API_FOOTBALL"
             ? null
@@ -210,7 +211,6 @@ export default function MatchesTabView({
           todayStr,
         });
         setApiMatches(fallbackList);
-        syncPlayersFromMatches(fallbackList);
         setStatusMessage(NETWORK_FALLBACK_MESSAGE);
       } finally {
         if (!controller.signal.aborted) setIsLoading(false);
@@ -256,9 +256,9 @@ export default function MatchesTabView({
         setApiMatches((prev) =>
           prev.map((m) => (m.id === detailedMatch.id ? detailedMatch : m))
         );
-        syncPlayersFromMatches([detailedMatch]);
 
         if (selectedDateStr === todayStr) {
+          syncPlayersFromMatches([detailedMatch]);
           const latestToday = useTradeStore.getState().todayMatches;
           if (latestToday.some((m) => m.id === detailedMatch.id)) {
             setTodayMatches(

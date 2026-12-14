@@ -32,6 +32,7 @@ import {
   hasRealPlayerMatchStats,
 } from "@/lib/playerMatchStats";
 import {
+  resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchForPlayerView,
 } from "@/lib/matchSync";
@@ -337,6 +338,15 @@ function TradeBottomSheetInner({
     (state) => state.players.find((p) => p.id === playerId) ?? null
   );
   const matches = useTradeStore((state) => state.matches);
+  const todayMatches = useTradeStore((state) => state.todayMatches);
+  const hasFetchedTodayMatches = useTradeStore(
+    (state) => state.hasFetchedTodayMatches
+  );
+  const activeTodayMatches = useMemo(
+    () =>
+      resolveActiveTodayMatches(matches, todayMatches, hasFetchedTodayMatches),
+    [matches, todayMatches, hasFetchedTodayMatches]
+  );
   const activeMatchContext = useTradeStore((state) => state.activeMatchContext);
   const cash = useTradeStore((state) => state.cash);
   const holdings = useTradeStore((state) => state.holdings);
@@ -398,12 +408,12 @@ function TradeBottomSheetInner({
       player
         ? resolveMatchForPlayerView({
             player,
-            storeMatches: matches,
+            storeMatches: activeTodayMatches,
             activeMatchContext,
             belongsToMatch: doesPlayerBelongToMatch,
           })
         : undefined,
-    [player, matches, activeMatchContext]
+    [player, activeTodayMatches, activeMatchContext]
   );
 
   const matchClock = useMemo(
@@ -454,12 +464,15 @@ function TradeBottomSheetInner({
   );
   const fotMobStats = useMemo(() => {
     if (!player) return [];
+    if (effectiveStatus === "UPCOMING") return [];
     if (hasRealMatchStats) return buildRealMatchStatRows(player);
     if (isApiDeepDataPlayer) return [];
     return buildFotMobStats(player);
-  }, [player, hasRealMatchStats, isApiDeepDataPlayer]);
+  }, [player, effectiveStatus, hasRealMatchStats, isApiDeepDataPlayer]);
 
   if (!player) return null;
+
+  const hasScheduledMatch = Boolean(playerMatch || activeMatchContext);
 
   const playerDisplayName = formatPlayerDisplayName(player, "full");
 
@@ -749,7 +762,7 @@ function TradeBottomSheetInner({
                 </span>
                 {quote.isPreMatch ? (
                   <span className="inline-flex items-center rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-2 py-0.5 text-[12px] font-extrabold text-[#475569]">
-                    킥오프 전 기준가
+                    {hasScheduledMatch ? "킥오프 전 기준가" : "경기 일정 없음 · 기준가"}
                   </span>
                 ) : (
                   <span
@@ -850,7 +863,9 @@ function TradeBottomSheetInner({
             ) : fotMobStats.length === 0 ? (
               <div className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-center text-xs font-bold text-slate-500">
                 {effectiveStatus === "UPCOMING"
-                  ? "킥오프 후 패스·슈팅 등 실측 경기 스탯이 표시됩니다"
+                  ? hasScheduledMatch
+                    ? "킥오프 후 패스·슈팅 등 실측 경기 스탯이 표시됩니다"
+                    : "오늘 예정된 경기가 없습니다 · 기준가로 거래할 수 있습니다"
                   : "이 경기의 선수별 상세 스탯이 제공되지 않았습니다"}
               </div>
             ) : (
