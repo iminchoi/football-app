@@ -5,6 +5,7 @@ import {
   deduplicateMatches,
   extrapolateProviderMinute,
   finalizePastMatches,
+  getLeagueDisplayOrder,
   hasLiveApiMatch,
   isPlayerExcludedByConfirmedLineup,
   isSameMatchFixture,
@@ -735,6 +736,22 @@ test("edge-case rawStatuses (POSTPONED, HALF_TIME, AWARDED, 0:0 UPCOMING) and st
   // resolveActiveTodayMatches isolates todayMatches once hydrated
   assert.deepEqual(resolveActiveTodayMatches([psgBarFt], [confirmedNewArs], true), [confirmedNewArs]);
   assert.deepEqual(resolveActiveTodayMatches([psgBarFt], [], false), [psgBarFt]);
+
+  // Canonical league display order: EPL -> La Liga -> Bundesliga -> Serie A -> Ligue 1 -> A-Match -> others
+  const leagueSample = ["amatch", "cl", "fl1", "sa", "bl1", "pd", "pl-2021", "ded"];
+  const sortedLeagues = [...leagueSample].sort(
+    (a, b) => getLeagueDisplayOrder(a) - getLeagueDisplayOrder(b)
+  );
+  assert.deepEqual(sortedLeagues, [
+    "pl-2021",
+    "pd",
+    "bl1",
+    "sa",
+    "fl1",
+    "amatch",
+    "cl",
+    "ded",
+  ]);
 });
 
 // 2026-12-14 00:41 KST; a 23:00 KST kickoff on 12-13 is 14:00 UTC.

@@ -12,6 +12,34 @@ import { resolveMatchTeamColors } from "./teamColors.ts";
 
 export const PINNED_TODAY_FIXTURE_IDS = ["m-new-ars"] as const;
 
+/**
+ * Display priority for league groups on the Matches tab:
+ * 1. EPL  2. La Liga  3. Bundesliga  4. Serie A  5. Ligue 1  6. A-Match / International
+ * Remaining leagues preserve their existing order after A-Match.
+ */
+export function getLeagueDisplayOrder(
+  leagueId: string,
+  isInternational?: boolean
+): number {
+  const id = (leagueId || "").trim().toLowerCase();
+  if (id === "pl-2021" || id === "epl" || id === "pl") return 1;
+  if (id === "pd" || id === "laliga") return 2;
+  if (id === "bl1" || id === "bundesliga") return 3;
+  if (id === "sa" || id === "seriea") return 4;
+  if (id === "fl1" || id === "ligue1") return 5;
+  if (
+    isInternational ||
+    id === "amatch" ||
+    id === "wc" ||
+    id === "ec" ||
+    id === "nl" ||
+    id === "ca"
+  ) {
+    return 6;
+  }
+  return 100;
+}
+
 export type MatchClockPhase = "PRE" | "1H" | "HT" | "2H" | "FT";
 
 export interface ResolvedMatchClock {

@@ -12,7 +12,11 @@ import {
   Users,
 } from "lucide-react";
 import type { Match } from "@/types";
-import type { resolveMatchClock, resolveMatchScore } from "@/lib/matchSync";
+import {
+  getLeagueDisplayOrder,
+  type resolveMatchClock,
+  type resolveMatchScore,
+} from "@/lib/matchSync";
 import { getTeamBadgeStyle, resolveMatchTeamColors } from "@/lib/teamColors";
 
 /**
@@ -160,9 +164,16 @@ export interface LeagueGroup {
   items: Match[];
 }
 
-/** Group matches by league, keeping first-seen league order. */
+/**
+ * Group matches by league, ordered by canonical league priority
+ * (EPL -> La Liga -> Bundesliga -> Serie A -> Ligue 1 -> A-Match -> others in first-seen order).
+ */
 export function groupMatchesByLeague(matches: Match[]): LeagueGroup[] {
-  const groups = new Map<string, LeagueGroup>();
+  const groups = new Map<
+    string,
+    LeagueGroup & { firstIndex: number; order: number }
+  >();
+  let idx = 0;
   for (const match of matches) {
     let group = groups.get(match.leagueId);
     if (!group) {
@@ -172,12 +183,21 @@ export function groupMatchesByLeague(matches: Match[]): LeagueGroup[] {
         leagueCountry: match.leagueCountry,
         leagueEmblem: match.leagueEmblem,
         items: [],
+        firstIndex: idx++,
+        order: getLeagueDisplayOrder(match.leagueId, match.isInternational),
       };
       groups.set(match.leagueId, group);
+    } else if (match.isInternational) {
+      group.order = Math.min(
+        group.order,
+        getLeagueDisplayOrder(match.leagueId, true)
+      );
     }
     group.items.push(match);
   }
-  return [...groups.values()];
+  return [...groups.values()]
+    .sort((a, b) => a.order - b.order || a.firstIndex - b.firstIndex)
+    .map(({ firstIndex: _firstIndex, order: _order, ...group }) => group);
 }
 
 export function LeagueGroupHeader({ group }: { group: LeagueGroup }) {

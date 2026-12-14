@@ -10,6 +10,7 @@
 - `src/lib/matchSync.ts`, `src/lib/orders/orderPriceVerifier.ts`: Stopped injecting fake demo `m-new-ars` into real `API_FOOTBALL` feeds (`resolveFetchedMatchesForDate`) and aligned server real-API verification so no static demo match (including `m-new-ars`) leaks as LIVE when real API-Football data is active (fixes Declan Rice et al. false LIVE display).
 - `src/store/slices/marketSlice.ts`, `src/store/slices/syncMatchPlayers.ts`: Wiped stale dummy/previous-match events, prices, and stats for non-today `matchId` players before syncing real API fixtures, stripped non-real/simulated events on real API matches (fixes Nico Williams fake `m-eng-esp` goal on real match charts), and blocked `tickMarket` from emitting synthetic events on API-backed fixtures.
 - `src/components/market/MatchTimelineChart.tsx`, `src/components/market/FullScreenCandleChartModal.tsx`: Disabled fabricated `resolveLastMatchReview` synthetic past-match events on charts.
+- `src/lib/matchSync.ts`, `src/components/matches/MatchListParts.tsx`, `src/lib/providers/ApiFootballProvider.ts`: Enforced canonical league display order (`EPL -> La Liga -> Bundesliga -> Serie A -> Ligue 1 -> A-Match -> others`) so A-Match fixtures appear after Ligue 1 instead of at the top.
 - `tests/apiValidationAndPriceVerification.test.ts`, `tests/tradeStoreSlices.test.ts`: Added regression coverage verifying `m-new-ars` is not injected in `API_FOOTBALL` mode, Nico Williams's stale demo events are wiped on real matches, and `tickMarket` emits no simulated events on API fixtures.
 
 ## Known Issues & Next Steps
