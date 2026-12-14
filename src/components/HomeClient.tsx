@@ -75,7 +75,12 @@ export default function HomeClient({
     const updateViewport = () => setIsDesktopViewport(mq.matches);
     updateViewport();
     mq.addEventListener("change", updateViewport);
-    if (!todayMatchesSeed || !seedTodayMatches(todayMatchesSeed)) {
+    if (
+      !todayMatchesSeed ||
+      !seedTodayMatches(todayMatchesSeed) ||
+      // An expired server cache entry: show it now, then load the refreshed list.
+      todayMatchesSeed.revalidating
+    ) {
       void fetchTodayMatches();
     }
     void hydrateSquadFeedsFromServer();

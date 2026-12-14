@@ -46,6 +46,8 @@ export interface MatchesForDatePayload {
   count?: number;
   fromCache?: boolean;
   staleFallback?: boolean;
+  /** An expired cached list was served while a background refresh runs (`staleWhileRevalidateMs`). */
+  revalidating?: boolean;
   /** User-facing note shown above the list (Korean). */
   message?: string;
   errorDetail?: unknown;
@@ -617,9 +619,21 @@ function shiftDateString(dateStr: string, deltaDays: number): string {
 }
 
 
+export interface LoadMatchesForDateOptions {
+  /**
+   * Serve an API-Football list that expired at most this long ago at once and
+   * refresh it in the background. Leave unset where the caller needs the latest
+   * scores (refresh button, live polling).
+   */
+  staleWhileRevalidateMs?: number;
+  /** Receives the background refresh so the host keeps it alive after the response. */
+  waitUntil?: (task: Promise<unknown>) => void;
+}
+
 /** Load the match list for `targetDate` (`YYYY-MM-DD`, KST). Never throws: falls back to demo fixtures. */
 export async function loadMatchesForDate(
-  targetDate: string
+  targetDate: string,
+  options?: LoadMatchesForDateOptions
 ): Promise<MatchesForDatePayload> {
   const rawAfKey = process.env.API_FOOTBALL_KEY?.trim() ?? "";
   const isAfKeyConfigured = ApiFootballProvider.isConfigured(rawAfKey);
@@ -636,13 +650,21 @@ export async function loadMatchesForDate(
   if (isAfKeyConfigured) {
     try {
       const afProvider = new ApiFootballProvider();
-      const afResult = await afProvider.fetchMatchesForDate(targetDate);
+      const afOptions = {
+        staleWhileRevalidateMs: options?.staleWhileRevalidateMs,
+        waitUntil: options?.waitUntil,
+      };
+      const afResult = await afProvider.fetchMatchesForDate(
+        targetDate,
+        afOptions
+      );
       // Late kickoffs from the previous KST day are still running after midnight.
       let carryover: Match[] = [];
       if (includePreviousDayCarryover) {
         try {
           const previousDay = await afProvider.fetchMatchesForDate(
-            shiftDateString(targetDate, -1)
+            shiftDateString(targetDate, -1),
+            afOptions
           );
           const todayIds = new Set(afResult.matches.map((m) => m.id));
           carryover = selectOvernightCarryoverMatches(
@@ -660,6 +682,7 @@ export async function loadMatchesForDate(
         count: combined.length,
         fromCache: afResult.fromCache,
         staleFallback: afResult.staleFallback,
+        ...(afResult.revalidating ? { revalidating: true } : {}),
         matches: combined.map((m) =>
           enrichMatchMetadata(m, Boolean(m.isInternational))
         ),

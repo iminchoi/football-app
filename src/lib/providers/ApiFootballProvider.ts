@@ -216,6 +216,22 @@ export interface ApiFootballRawLineup {
   substitutes?: ApiFootballRawLineupPlayer[];
 }
 
+export interface FetchMatchesForDateOptions {
+  enrichTopDetailsCount?: number;
+  /** Serve a snapshot expired at most this long ago while refreshing it in the background. */
+  staleWhileRevalidateMs?: number;
+  /** Receives the background refresh so the host keeps it running after the response (e.g. `after`). */
+  waitUntil?: (task: Promise<unknown>) => void;
+}
+
+export interface MatchesForDateResult {
+  matches: Match[];
+  fromCache: boolean;
+  staleFallback: boolean;
+  /** True when an expired snapshot was returned and a background refresh is running. */
+  revalidating?: boolean;
+}
+
 interface CacheRecord<T> {
   value: T;
   expiresAt: number;
@@ -1071,14 +1087,7 @@ export class ApiFootballProvider implements MatchDataProvider {
   private static batchIdsSupported: boolean | null = null;
   private static inFlightDateRequests = new WeakMap<
     FixtureCacheRepository,
-    Map<
-      string,
-      Promise<{
-        matches: Match[];
-        fromCache: boolean;
-        staleFallback: boolean;
-      }>
-    >
+    Map<string, Promise<MatchesForDateResult>>
   >();
 
   private readonly apiKey: string;
@@ -1537,12 +1546,8 @@ export class ApiFootballProvider implements MatchDataProvider {
    */
   async getMatchesByDate(
     targetDate: string,
-    options?: { enrichTopDetailsCount?: number }
-  ): Promise<{
-    matches: Match[];
-    fromCache: boolean;
-    staleFallback: boolean;
-  }> {
+    options?: FetchMatchesForDateOptions
+  ): Promise<MatchesForDateResult> {
     return this.fetchMatchesForDate(targetDate, options);
   }
 
@@ -1550,43 +1555,89 @@ export class ApiFootballProvider implements MatchDataProvider {
    * Fetch and normalize matches for `targetDate` (YYYY-MM-DD) with 3-tier caching:
    * 1) in-memory cache -> 2) DB cache (`fixtures_cache`, permanent for FT) -> 3) external API.
    * On 429 or timeout, returns the last cached snapshot if available (`staleFallback: true`).
+   *
+   * With `staleWhileRevalidateMs`, a snapshot that expired at most that long ago
+   * is returned at once (`revalidating: true`) while one shared upstream refresh
+   * runs in the background; it costs no extra upstream calls.
    */
   async fetchMatchesForDate(
     targetDate: string,
-    options?: { enrichTopDetailsCount?: number }
-  ): Promise<{
-    matches: Match[];
-    fromCache: boolean;
-    staleFallback: boolean;
-  }> {
+    options?: FetchMatchesForDateOptions
+  ): Promise<MatchesForDateResult> {
+    const staleWindowMs = options?.staleWhileRevalidateMs ?? 0;
+    if (staleWindowMs > 0) {
+      const staleMatches = await this.findRevalidatableDateSnapshot(
+        targetDate,
+        staleWindowMs
+      );
+      if (staleMatches) {
+        // Errors are already resolved to stale data or surfaced to the next caller.
+        const refresh = this.runSharedDateRequest(targetDate, options).catch(
+          () => undefined
+        );
+        options?.waitUntil?.(refresh);
+        return {
+          matches: staleMatches,
+          fromCache: true,
+          staleFallback: false,
+          revalidating: true,
+        };
+      }
+    }
+    return this.runSharedDateRequest(targetDate, options);
+  }
+
+  /**
+   * Matches of an expired date snapshot (memory first, then the DB cache) whose
+   * expiry lies within `staleWindowMs`; null when the snapshot is fresh (the normal
+   * path serves it), too old, or missing.
+   */
+  private async findRevalidatableDateSnapshot(
+    targetDate: string,
+    staleWindowMs: number
+  ): Promise<Match[] | null> {
+    const now = this.nowFn();
+    const isRevalidatable = (expiresAtMs: number) =>
+      now >= expiresAtMs && now - expiresAtMs <= staleWindowMs;
+
+    const cached = ApiFootballProvider.fixturesByDateCache.get(targetDate);
+    if (cached) {
+      return isRevalidatable(cached.expiresAt) ? cached.value : null;
+    }
+    const staleDb = await this.cacheRepo.getStaleMatchesByDate(targetDate);
+    if (!staleDb || staleDb.expiresAtMs === null) return null;
+    return isRevalidatable(staleDb.expiresAtMs) ? staleDb.matches : null;
+  }
+
+  /** Concurrent requests for the same date and options share one load. */
+  private runSharedDateRequest(
+    targetDate: string,
+    options?: FetchMatchesForDateOptions
+  ): Promise<MatchesForDateResult> {
     const requestKey = `${targetDate}:${options?.enrichTopDetailsCount ?? "default"}`;
     let repoInFlight = ApiFootballProvider.inFlightDateRequests.get(this.cacheRepo);
     const existingInFlight = repoInFlight?.get(requestKey);
     if (existingInFlight) {
       return existingInFlight;
     }
-
-    const work = this.fetchMatchesForDateInternal(targetDate, options);
     if (!repoInFlight) {
       repoInFlight = new Map();
       ApiFootballProvider.inFlightDateRequests.set(this.cacheRepo, repoInFlight);
     }
-    repoInFlight.set(requestKey, work);
-    try {
-      return await work;
-    } finally {
-      repoInFlight.delete(requestKey);
-    }
+    const inFlight = repoInFlight;
+    const work = this.fetchMatchesForDateInternal(targetDate, options).finally(
+      () => {
+        if (inFlight.get(requestKey) === work) inFlight.delete(requestKey);
+      }
+    );
+    inFlight.set(requestKey, work);
+    return work;
   }
 
   private async fetchMatchesForDateInternal(
     targetDate: string,
-    options?: { enrichTopDetailsCount?: number }
-  ): Promise<{
-    matches: Match[];
-    fromCache: boolean;
-    staleFallback: boolean;
-  }> {
+    options?: FetchMatchesForDateOptions
+  ): Promise<MatchesForDateResult> {
     const now = this.nowFn();
     const cached = ApiFootballProvider.fixturesByDateCache.get(targetDate);
     if (cached && now < cached.expiresAt) {

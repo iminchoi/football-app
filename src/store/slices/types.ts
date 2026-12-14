@@ -77,6 +77,8 @@ export interface TodayMatchesSeed {
   source: string;
   message?: string;
   matches: Match[];
+  /** The list is an expired cache entry being refreshed on the server; request a fresh one after mount. */
+  revalidating?: boolean;
 }
 
 export interface MarketSlice {

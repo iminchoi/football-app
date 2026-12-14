@@ -12,6 +12,7 @@ import {
   type ApiFootballRawLineup,
 } from "../src/lib/providers/index.ts";
 import { resolveFetchedMatchesForDate } from "../src/lib/matchSync.ts";
+import { MemoryFixtureCacheRepository } from "../src/lib/repositories/fixtureCacheRepository.ts";
 import {
   resolveHoldingPlayer,
   resolvePlayerQuote,
@@ -987,4 +988,146 @@ test("8. Mocked full API-Football fixture payload maps passes, shots, tackles, d
   assert.ok(saliba);
   assert.equal(hasRealPlayerMatchStats(saliba), false);
   assert.deepEqual(buildRealMatchStatRows(saliba!), []);
+});
+
+test("9. staleWhileRevalidateMs serves an expired date list at once and refreshes it with one shared upstream call", async () => {
+  ApiFootballProvider.clearCachesForTesting();
+
+  let currentTimeMs = 1_700_000_000_000;
+  let callCount = 0;
+  let homeGoals = 0;
+  let releaseUpstream: (() => void) | null = null;
+  const mockFetch: typeof fetch = async (input) => {
+    callCount += 1;
+    if (!String(input).includes("/fixtures?date=")) {
+      return new Response(JSON.stringify({ errors: [], response: [] }), { status: 200 });
+    }
+    if (releaseUpstream === null) {
+      // Hold the refresh until the test releases it, to observe sharing.
+      await new Promise<void>((resolve) => {
+        releaseUpstream = resolve;
+      });
+    }
+    return new Response(
+      JSON.stringify({
+        errors: [],
+        response: [
+          {
+            fixture: {
+              id: 7001,
+              date: "2026-11-23T12:30:00+00:00",
+              status: { short: "1H", elapsed: 30 },
+            },
+            league: { id: 39, name: "Premier League", country: "England" },
+            teams: {
+              home: { id: 40, name: "Liverpool" },
+              away: { id: 50, name: "Manchester City" },
+            },
+            goals: { home: homeGoals, away: 0 },
+          },
+        ],
+      }),
+      { status: 200 }
+    );
+  };
+  const provider = new ApiFootballProvider({
+    apiKey: "testapikey1234567890abcdef",
+    fetchImpl: mockFetch,
+    nowFn: () => currentTimeMs,
+  });
+  const swr = { staleWhileRevalidateMs: 60 * 60_000, enrichTopDetailsCount: 0 };
+
+  releaseUpstream = () => {};
+  const first = await provider.fetchMatchesForDate("2026-11-23", swr);
+  assert.equal(first.revalidating, undefined, "a missing cache entry is loaded, not revalidated");
+  const callsAfterFirst = callCount;
+
+  // Live list TTL (35s) expired: the old list comes back at once.
+  currentTimeMs += CACHE_TTL_MS.LIVE_FIXTURES + 5_000;
+  homeGoals = 1;
+  releaseUpstream = null;
+  const backgroundTasks: Promise<unknown>[] = [];
+  const stale = await provider.fetchMatchesForDate("2026-11-23", {
+    ...swr,
+    waitUntil: (task) => backgroundTasks.push(task),
+  });
+  assert.equal(stale.revalidating, true);
+  assert.equal(stale.fromCache, true);
+  assert.equal(stale.matches[0].id, "af-7001");
+  assert.equal(backgroundTasks.length, 1, "the refresh is handed to waitUntil");
+
+  // A blocking caller (refresh button) joins the running refresh.
+  const blocking = provider.fetchMatchesForDate("2026-11-23", { enrichTopDetailsCount: 0 });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(callCount, callsAfterFirst + 1, "one upstream call for both callers");
+  (releaseUpstream as (() => void) | null)?.();
+  const fresh = await blocking;
+  await Promise.all(backgroundTasks);
+  assert.equal(fresh.fromCache, false);
+  assert.equal(callCount, callsAfterFirst + 1);
+
+  // Expired longer ago than the window: the caller waits for upstream.
+  currentTimeMs += CACHE_TTL_MS.LIVE_FIXTURES + 2 * 60 * 60_000;
+  releaseUpstream = () => {};
+  const tooOld = await provider.fetchMatchesForDate("2026-11-23", swr);
+  assert.equal(tooOld.revalidating, undefined);
+  assert.equal(tooOld.fromCache, false);
+
+  ApiFootballProvider.clearCachesForTesting();
+});
+
+test("10. staleWhileRevalidateMs also serves an expired DB cache entry when the server memory is empty", async () => {
+  ApiFootballProvider.clearCachesForTesting();
+  let nowMs = 1_700_000_000_000;
+  let upstreamCalls = 0;
+  const cacheRepo = new MemoryFixtureCacheRepository();
+  const fixtureBody = JSON.stringify({
+    errors: [],
+    response: [
+      {
+        fixture: {
+          id: 8001,
+          date: "2026-11-24T12:30:00+00:00",
+          status: { short: "2H", elapsed: 60 },
+        },
+        league: { id: 39, name: "Premier League", country: "England" },
+        teams: {
+          home: { id: 40, name: "Liverpool" },
+          away: { id: 50, name: "Manchester City" },
+        },
+        goals: { home: 2, away: 1 },
+      },
+    ],
+  });
+  const makeProvider = () =>
+    new ApiFootballProvider({
+      apiKey: "testapikey1234567890abcdef",
+      fetchImpl: async () => {
+        upstreamCalls += 1;
+        return new Response(fixtureBody, { status: 200 });
+      },
+      nowFn: () => nowMs,
+      cacheRepo,
+    });
+  const options = { enrichTopDetailsCount: 0 };
+
+  await makeProvider().fetchMatchesForDate("2026-11-24", options);
+  assert.equal(upstreamCalls, 1);
+
+  // A restarted server: memory caches are gone, the DB entry expired 10 minutes ago.
+  ApiFootballProvider.clearCachesForTesting();
+  nowMs += CACHE_TTL_MS.LIVE_FIXTURES + 10 * 60_000;
+  const tasks: Promise<unknown>[] = [];
+  const result = await makeProvider().fetchMatchesForDate("2026-11-24", {
+    ...options,
+    staleWhileRevalidateMs: 60 * 60_000,
+    waitUntil: (task) => tasks.push(task),
+  });
+  assert.equal(result.revalidating, true);
+  assert.deepEqual(result.matches.map((m) => m.id), ["af-8001"]);
+  assert.equal(tasks.length, 1);
+  await Promise.all(tasks);
+  assert.equal(upstreamCalls, 2, "the background refresh calls upstream once");
+
+  ApiFootballProvider.clearCachesForTesting();
 });

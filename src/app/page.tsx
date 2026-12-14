@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { connection } from "next/server";
+import { after, connection } from "next/server";
 import HomeClient from "@/components/HomeClient";
 import HomeLoadingScreen from "@/components/HomeLoadingScreen";
 import HomePreview from "@/components/HomePreview";
@@ -8,6 +8,13 @@ import {
   loadMatchesForDate,
 } from "@/lib/matches/loadMatchesForDate";
 import type { TodayMatchesSeed } from "@/store/slices/types";
+
+/**
+ * The first screen accepts a today list that expired up to this long ago rather
+ * than wait 1-3s for API-Football; the server refreshes it in the background and
+ * the client requests the fresh list right after mounting.
+ */
+const SEED_STALE_WHILE_REVALIDATE_MS = 60 * 60_000;
 
 /**
  * Home page. Today's match list (KST) is loaded on the server, drawn as a
@@ -37,12 +44,16 @@ async function HomeWithTodayMatches() {
 
 async function loadTodayMatchesSeed(): Promise<TodayMatchesSeed | null> {
   try {
-    const payload = await loadMatchesForDate(getKstTodayStr());
+    const payload = await loadMatchesForDate(getKstTodayStr(), {
+      staleWhileRevalidateMs: SEED_STALE_WHILE_REVALIDATE_MS,
+      waitUntil: after,
+    });
     return {
       date: payload.date,
       source: payload.source,
       message: payload.message,
       matches: payload.matches,
+      ...(payload.revalidating ? { revalidating: true } : {}),
     };
   } catch {
     // The client requests the list itself when the server load fails.
