@@ -363,39 +363,118 @@ describe("Market Listing Pagination, Major-League Filtering & Dynamic Hot Spotli
     );
   });
 
-  it("matches updated 5-league clubs accurately and excludes Championship Stoke City from EPL filter", () => {
-    const stokePlayer = makePlayer({
-      id: "p-bae-junho",
-      matchId: "m-unmatched",
-      teamId: "stk",
-      teamName: "스토크 시티",
-      teamShort: "STK",
+  it("reflects 2026-27 promotions and relegations in league filters and major-league detection", () => {
+    // Promoted into top-5 for 2026-27
+    const hullPlayer = makePlayer({
+      id: "p-morita",
+      matchId: "",
+      teamId: "hul",
+      teamName: "헐 시티",
+      teamShort: "HUL",
+    });
+    const coventryPlayer = makePlayer({
+      id: "af-p-cov-1",
+      matchId: "",
+      teamId: "cov",
+      teamName: "Coventry City",
+      teamShort: "COV",
+    });
+    const schalkePlayer = makePlayer({
+      id: "p-hwang",
+      matchId: "",
+      teamId: "s04",
+      teamName: "샬케 04",
+      teamShort: "S04",
     });
     const napoliPlayer = makePlayer({
       id: "p-debruyne",
-      matchId: "m-unmatched",
+      matchId: "",
       teamId: "nap",
       teamName: "나폴리",
       teamShort: "NAP",
     });
     const barcaPlayer = makePlayer({
       id: "p-rodri",
-      matchId: "m-unmatched",
+      matchId: "",
       teamId: "bar",
       teamName: "바르셀로나",
       teamShort: "BAR",
     });
     const frankfurtPlayer = makePlayer({
       id: "p-doan",
-      matchId: "m-unmatched",
+      matchId: "",
       teamId: "sge",
       teamName: "아인트라흐트 프랑크푸르트",
       teamShort: "SGE",
     });
 
-    assert.equal(doesPlayerMatchMarketLeague(stokePlayer, "EPL", []), false);
+    // Relegated / 2nd-tier in 2026-27
+    const stokePlayer = makePlayer({
+      id: "p-bae-junho",
+      matchId: "",
+      teamId: "stk",
+      teamName: "스토크 시티",
+      teamShort: "STK",
+    });
+    const westHamPlayer = makePlayer({
+      id: "af-p-whu-1",
+      matchId: "",
+      teamId: "whu",
+      teamName: "West Ham",
+      teamShort: "WHU",
+    });
+    const wolvesPlayer = makePlayer({
+      id: "af-p-wol-1",
+      matchId: "",
+      teamId: "wol",
+      teamName: "울버햄튼",
+      teamShort: "WOL",
+    });
+    const burnleyPlayer = makePlayer({
+      id: "af-p-bur-1",
+      matchId: "",
+      teamId: "bur",
+      teamName: "Burnley",
+      teamShort: "BUR",
+    });
+    const leganesPlayer = makePlayer({
+      id: "af-p-leg-1",
+      matchId: "af-seg-1",
+      teamId: "leg",
+      teamName: "레가네스",
+      teamShort: "LEG",
+    });
+    const wolfsburgPlayer = makePlayer({
+      id: "af-p-wob-1",
+      matchId: "",
+      teamId: "wob",
+      teamName: "VfL Wolfsburg",
+      teamShort: "WOB",
+    });
+    const segundaMatch = makeMatch({
+      id: "af-seg-1",
+      leagueId: "af-league-141",
+      leagueName: "Segunda Division",
+      leagueCountry: "Spain",
+      homeTeam: { id: "leg", name: "Leganes", shortName: "LEG", color: "#005BAC" },
+      awayTeam: { id: "alm", name: "Almeria", shortName: "ALM", color: "#E30613" },
+    });
+
+    // Promoted clubs included
+    assert.equal(doesPlayerMatchMarketLeague(hullPlayer, "EPL", []), true);
+    assert.equal(doesPlayerMatchMarketLeague(coventryPlayer, "EPL", []), true);
+    assert.equal(doesPlayerMatchMarketLeague(schalkePlayer, "BUNDESLIGA", []), true);
     assert.equal(doesPlayerMatchMarketLeague(napoliPlayer, "SERIEA", []), true);
     assert.equal(doesPlayerMatchMarketLeague(barcaPlayer, "LALIGA", []), true);
     assert.equal(doesPlayerMatchMarketLeague(frankfurtPlayer, "BUNDESLIGA", []), true);
+
+    // Relegated / 2nd-tier clubs excluded
+    assert.equal(doesPlayerMatchMarketLeague(stokePlayer, "EPL", []), false);
+    assert.equal(doesPlayerMatchMarketLeague(westHamPlayer, "EPL", []), false);
+    assert.equal(doesPlayerMatchMarketLeague(wolvesPlayer, "EPL", []), false);
+    assert.equal(doesPlayerMatchMarketLeague(burnleyPlayer, "EPL", []), false);
+    assert.equal(doesPlayerMatchMarketLeague(leganesPlayer, "LALIGA", [segundaMatch]), false);
+    assert.equal(isMajorLeaguePlayer(leganesPlayer, [segundaMatch]), false);
+    assert.equal(doesPlayerMatchMarketLeague(wolfsburgPlayer, "BUNDESLIGA", []), false);
   });
 });

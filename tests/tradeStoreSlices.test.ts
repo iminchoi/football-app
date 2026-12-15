@@ -22,6 +22,7 @@ import {
 } from "../src/lib/marketPricingSpec.ts";
 import { computeAutoBasePrice as verifierComputeAutoBasePrice } from "../src/lib/orders/orderPriceVerifier.ts";
 import { toLocalDateStr } from "../src/lib/matchSync.ts";
+import { INITIAL_MATCHES, INITIAL_PLAYERS } from "../src/data/dummyData.ts";
 import { resolveHoldingMarketQuote } from "../src/lib/playerQuote.ts";
 
 const INITIAL_CASH = 100_000;
@@ -1419,5 +1420,32 @@ describe("P2 TradeStore domain slices", () => {
     assert.equal(afterAMatch.teamName, "Atletico Madrid");
     assert.equal(afterAMatch.teamShort, "ATM");
     assert.equal(afterAMatch.teamColor, "#CB3524");
+  });
+
+  it("curated INITIAL_PLAYERS bound to any INITIAL_MATCHES fixture always belong to home or away side", () => {
+    const matchById = new Map(INITIAL_MATCHES.map((m) => [m.id, m] as const));
+    const mismatches: string[] = [];
+    for (const p of INITIAL_PLAYERS) {
+      if (!p.matchId) continue;
+      const linked = matchById.get(p.matchId);
+      if (!linked) continue;
+      if (!doesPlayerBelongToMatch(p, linked)) {
+        mismatches.push(`${p.id} (${p.teamName}) -> ${linked.id}`);
+      }
+    }
+    assert.deepEqual(
+      mismatches,
+      [],
+      `Every curated player bound to a demo match must belong to home or away side: ${mismatches.join(", ")}`
+    );
+
+    // Transferred players without a matching demo fixture start unlinked (UPCOMING basePrice)
+    for (const id of ["p-romero", "p-debruyne", "p-salah"]) {
+      const p = INITIAL_PLAYERS.find((x) => x.id === id);
+      assert.ok(p, `${id} must exist`);
+      assert.equal(p.matchId, "", `${id} must not remain bound to old club demo match`);
+      assert.deepEqual(p.events ?? [], []);
+      assert.equal(p.currentPrice, p.basePrice);
+    }
   });
 });

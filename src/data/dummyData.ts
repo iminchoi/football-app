@@ -1,18 +1,18 @@
-import {
+import type {
   Match,
   Player,
   Position,
   EventSentiment,
   ChartEventMarker,
-} from "@/types";
-import { getTierConfig } from "@/utils/tier";
+} from "../types/index.ts";
+import { getTierConfig } from "../utils/tier.ts";
 import {
   derivePlayerMarketData,
   deriveStatsFromEvents,
   extractInitialMatchEvents,
   type PlayerEvent,
-} from "@/lib/priceEngine";
-import { resolveClubPrimaryColor } from "@/lib/teamColors";
+} from "../lib/priceEngine.ts";
+import { resolveClubPrimaryColor } from "../lib/teamColors.ts";
 
 export const INITIAL_CASH = 100000;
 
@@ -334,7 +334,7 @@ export const INITIAL_MATCHES: Match[] = [
       score: 1,
       formation: "4-3-3",
     },
-    highlightText: "손흥민 1골 1도움 맹활약 · 북런던 더비 공방전",
+    highlightText: "매디슨·사카 중원 격돌 · 북런던 더비 공방전",
   },
   {
     id: "m-mci-liv",
@@ -361,7 +361,7 @@ export const INITIAL_MATCHES: Match[] = [
       score: 1,
       formation: "4-3-3",
     },
-    highlightText: "홀란드 선제골 vs 살라 동점골 맞불",
+    highlightText: "홀란드 선제골 vs 판 다이크 철벽 수비 맞불",
   },
   {
     id: "m-che-mun",
@@ -445,7 +445,7 @@ export const INITIAL_MATCHES: Match[] = [
       score: 2,
       formation: "4-3-3",
     },
-    highlightText: "이강인 날카로운 왼발 크로스 어시스트 기록",
+    highlightText: "비티냐·야말 중원 공방 · 챔피언스리그 2-2 무승부",
   },
 
   // TOMORROW
@@ -648,13 +648,13 @@ function createSquadPlayer(seed: SquadPlayerSeed): Player {
 }
 
 const RAW_INITIAL_PLAYERS: Player[] = [
-  // Match 1: TOT vs ARS
+  // A-Match: KOR vs JPN (LIVE)
   {
     id: "p-son",
     name: "손흥민",
     englishName: "Heung-Min Son",
     nationalTeam: "대한민국",
-    matchId: "m-tot-ars",
+    matchId: "m-kor-jpn",
     teamId: "lafc",
     teamName: "로스앤젤레스 FC",
     teamShort: "LAFC",
@@ -671,7 +671,7 @@ const RAW_INITIAL_PLAYERS: Player[] = [
     })(),
     openPrice: 18000,
     initialPrice: 18000,
-    currentPrice: 19400,
+    currentPrice: 19000,
     previousPrice: 18900,
     priceHistory: [
       { minute: 0, timeLabel: "0'", price: 18000 },
@@ -686,30 +686,20 @@ const RAW_INITIAL_PLAYERS: Player[] = [
           impactPercent: 5.6,
         },
       },
-      { minute: 45, timeLabel: "45'", price: 18900 },
-      { minute: 55, timeLabel: "55'", price: 18900 },
-      {
-        minute: 67,
-        timeLabel: "67'",
-        price: 19400,
-        event: {
-          type: "ASSIST",
-          label: "🅰️ 컷백 결승 도움 (+2.6%)",
-          impactPercent: 2.6,
-        },
-      },
+      { minute: 45, timeLabel: "45'", price: 18950 },
+      { minute: 62, timeLabel: "62'", price: 19000 },
     ],
     lastEvent: {
-      text: "⚽ 페널티 박스 좌측 감아차기 골!!",
+      text: "⚽ A매치 페널티 박스 좌측 감아차기 선제골!",
       sentiment: "positive",
-      minute: 66,
+      minute: 27,
     },
     stats: {
-      rating: 8.7,
+      rating: 8.5,
       goals: 1,
-      assists: 1,
+      assists: 0,
       shotsOnTarget: 3,
-      keyPasses: 3,
+      keyPasses: 2,
     },
   },
   {
@@ -771,7 +761,7 @@ const RAW_INITIAL_PLAYERS: Player[] = [
     name: "크리스티안 로메로",
     englishName: "Cristian Romero",
     nationalTeam: "아르헨티나",
-    matchId: "m-tot-ars",
+    matchId: "",
     teamId: "atm",
     teamName: "아틀레티코 마드리드",
     teamShort: "ATM",
@@ -788,36 +778,20 @@ const RAW_INITIAL_PLAYERS: Player[] = [
     })(),
     openPrice: 9500,
     initialPrice: 9500,
-    currentPrice: 9750,
-    previousPrice: 9600,
-    priceHistory: [
-      { minute: 0, timeLabel: "0'", price: 9500 },
-      { minute: 15, timeLabel: "15'", price: 9550 },
-      {
-        minute: 29,
-        timeLabel: "29'",
-        price: 9320,
-        event: {
-          type: "YELLOW_CARD",
-          label: "🟨 거친 태클 경고 (-2.4%)",
-          impactPercent: -2.4,
-        },
-      },
-      { minute: 45, timeLabel: "45'", price: 9550 },
-      { minute: 55, timeLabel: "55'", price: 9600 },
-      { minute: 67, timeLabel: "67'", price: 9750 },
-    ],
+    currentPrice: 9500,
+    previousPrice: 9500,
+    priceHistory: [{ minute: 0, timeLabel: "0'", price: 9500 }],
     lastEvent: {
-      text: "🛡️ 박스 안 결정적 인터셉트 성공",
-      sentiment: "positive",
-      minute: 61,
+      text: "경기 일정 없음 · 기준가",
+      sentiment: "neutral",
+      minute: 0,
     },
     stats: {
-      rating: 7.4,
+      rating: 7.0,
       goals: 0,
       assists: 0,
       shotsOnTarget: 0,
-      keyPasses: 1,
+      keyPasses: 0,
     },
   },
   {
@@ -1050,7 +1024,7 @@ const RAW_INITIAL_PLAYERS: Player[] = [
     name: "케빈 더 브라위너",
     englishName: "Kevin De Bruyne",
     nationalTeam: "벨기에",
-    matchId: "m-mci-liv",
+    matchId: "",
     teamId: "nap",
     teamName: "나폴리",
     teamShort: "NAP",
@@ -1067,35 +1041,20 @@ const RAW_INITIAL_PLAYERS: Player[] = [
     })(),
     openPrice: 15500,
     initialPrice: 15500,
-    currentPrice: 16150,
-    previousPrice: 15900,
-    priceHistory: [
-      { minute: 0, timeLabel: "0'", price: 15500 },
-      { minute: 14, timeLabel: "14'", price: 15680 },
-      { minute: 26, timeLabel: "26'", price: 15900 },
-      {
-        minute: 35,
-        timeLabel: "35'",
-        price: 16150,
-        event: {
-          type: "ASSIST",
-          label: "🅰️ 택배 크로스 도움 (+4.2%)",
-          impactPercent: 4.2,
-        },
-      },
-      { minute: 38, timeLabel: "38'", price: 16150 },
-    ],
+    currentPrice: 15500,
+    previousPrice: 15500,
+    priceHistory: [{ minute: 0, timeLabel: "0'", price: 15500 }],
     lastEvent: {
-      text: "🅰️ 수비 사이를 가르는 택배 크로스!",
-      sentiment: "positive",
-      minute: 35,
+      text: "경기 일정 없음 · 기준가",
+      sentiment: "neutral",
+      minute: 0,
     },
     stats: {
-      rating: 8.2,
+      rating: 7.0,
       goals: 0,
-      assists: 1,
-      shotsOnTarget: 1,
-      keyPasses: 5,
+      assists: 0,
+      shotsOnTarget: 0,
+      keyPasses: 0,
     },
   },
   {
@@ -1103,7 +1062,7 @@ const RAW_INITIAL_PLAYERS: Player[] = [
     name: "모하메드 살라",
     englishName: "Mohamed Salah",
     nationalTeam: "이집트",
-    matchId: "m-mci-liv",
+    matchId: "",
     teamId: "tra",
     teamName: "트라브존스포르",
     teamShort: "TRA",
@@ -1120,35 +1079,20 @@ const RAW_INITIAL_PLAYERS: Player[] = [
     })(),
     openPrice: 18200,
     initialPrice: 18200,
-    currentPrice: 19100,
-    previousPrice: 18600,
-    priceHistory: [
-      { minute: 0, timeLabel: "0'", price: 18200 },
-      { minute: 12, timeLabel: "12'", price: 18050 },
-      { minute: 25, timeLabel: "25'", price: 18400 },
-      {
-        minute: 36,
-        timeLabel: "36'",
-        price: 19100,
-        event: {
-          type: "GOAL",
-          label: "⚽ 역습 동점골 작렬 (+6.4%)",
-          impactPercent: 6.4,
-        },
-      },
-      { minute: 38, timeLabel: "38'", price: 19100 },
-    ],
+    currentPrice: 18200,
+    previousPrice: 18200,
+    priceHistory: [{ minute: 0, timeLabel: "0'", price: 18200 }],
     lastEvent: {
-      text: "⚽ 역습 찬스 침착한 마무리 동점골!",
-      sentiment: "positive",
-      minute: 36,
+      text: "경기 일정 없음 · 기준가",
+      sentiment: "neutral",
+      minute: 0,
     },
     stats: {
-      rating: 8.3,
-      goals: 1,
+      rating: 7.0,
+      goals: 0,
       assists: 0,
-      shotsOnTarget: 2,
-      keyPasses: 2,
+      shotsOnTarget: 0,
+      keyPasses: 0,
     },
   },
   {
@@ -1542,13 +1486,13 @@ const RAW_INITIAL_PLAYERS: Player[] = [
     },
   },
 
-  // Match 5: PSG vs BAR (FT)
+  // A-Match: KOR vs JPN (LIVE)
   {
     id: "p-lee",
     name: "이강인",
     englishName: "Kang-In Lee",
     nationalTeam: "대한민국",
-    matchId: "m-psg-bar",
+    matchId: "m-kor-jpn",
     teamId: "atm",
     teamName: "아틀레티코 마드리드",
     teamShort: "ATM",
@@ -1564,35 +1508,32 @@ const RAW_INITIAL_PLAYERS: Player[] = [
       };
     })(),
     openPrice: 12000,
-    closePrice: 13450,
     initialPrice: 12000,
-    currentPrice: 13450,
-    previousPrice: 13200,
+    currentPrice: 12650,
+    previousPrice: 12400,
     priceHistory: [
       { minute: 0, timeLabel: "0'", price: 12000 },
       { minute: 15, timeLabel: "15'", price: 12180 },
-      { minute: 35, timeLabel: "35'", price: 12400 },
-      { minute: 45, timeLabel: "45'", price: 12550 },
-      { minute: 60, timeLabel: "60'", price: 12780 },
+      { minute: 35, timeLabel: "35'", price: 12320 },
       {
-        minute: 78,
-        timeLabel: "78'",
-        price: 13450,
+        minute: 52,
+        timeLabel: "52'",
+        price: 12650,
         event: {
           type: "ASSIST",
-          label: "🅰️ 결승 택배 크로스 도움 (+6.2%)",
-          impactPercent: 6.2,
+          label: "🅰️ 왼발 택배 크로스 도움 (+5.4%)",
+          impactPercent: 5.4,
         },
       },
-      { minute: 90, timeLabel: "90'", price: 13450 },
+      { minute: 62, timeLabel: "62'", price: 12650 },
     ],
     lastEvent: {
-      text: "🅰️ 후반 78분 택배 크로스 어시스트! (MOM 선정)",
+      text: "🅰️ 후반 52분 왼발 택배 크로스 어시스트!",
       sentiment: "positive",
-      minute: 90,
+      minute: 52,
     },
     stats: {
-      rating: 8.6,
+      rating: 8.4,
       goals: 0,
       assists: 1,
       shotsOnTarget: 2,
@@ -2879,9 +2820,9 @@ function finalizeDummyPlayer(
   raw: Player,
   matchById: Map<string, Match>
 ): Player {
-  const match = matchById.get(raw.matchId);
-  const status = match?.status ?? "LIVE";
-  const currentMinute = match?.minute ?? 60;
+  const match = raw.matchId ? matchById.get(raw.matchId) : undefined;
+  const status = match?.status ?? "UPCOMING";
+  const currentMinute = match?.minute ?? 0;
   const openBase = raw.openPrice ?? raw.basePrice ?? raw.initialPrice;
   const initialEvents = extractInitialMatchEvents(raw, status);
   const market = derivePlayerMarketData({

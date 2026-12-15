@@ -142,4 +142,31 @@ describe("teamColors master registry & automatic away-kit clash resolution", () 
     assert.equal(match.awayTeam.color, "#EAB308");
     assert.notEqual(match.homeTeam.color, match.awayTeam.color);
   });
+
+  it("blocks substring collisions on similarly named / reserve clubs while matching Brentford Korean spellings and affix-stripped clubs", () => {
+    // Negative tests: must NOT match another club by shared city/word substring
+    for (const nonMatchingName of [
+      "Ulsan Citizen",
+      "Daejeon Korail",
+      "Schalke 04 II",
+      "Inter Miami",
+      "Sporting Gijon",
+      "Real Madrid Castilla",
+      "Hull United",
+      "Stoke Rovers",
+    ]) {
+      assert.equal(
+        lookupClubColorSpec({ name: nonMatchingName }),
+        null,
+        `"${nonMatchingName}" must not falsely match another club's color`
+      );
+    }
+
+    // Positive tests: exact & affix-stripped club names + Brentford spellings
+    assert.equal(lookupClubColorSpec({ name: "1. FC Schalke 04" })?.primary, "#004D9D");
+    assert.equal(lookupClubColorSpec({ name: "울산 HD" })?.primary, "#004EA2");
+    assert.equal(lookupClubColorSpec({ name: "대전 하나 시티즌" })?.primary, "#00664F");
+    assert.equal(lookupClubColorSpec({ name: "브렌트퍼드" })?.primary, "#D20000");
+    assert.equal(lookupClubColorSpec({ name: "브렌트포드" })?.primary, "#D20000");
+  });
 });

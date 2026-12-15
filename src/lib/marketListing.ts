@@ -26,11 +26,13 @@ export const MAJOR_LEAGUE_IDS = new Set<string>([
   "pl",
   "pl-2021",
   "cl",
+  "ucl",
   "pd",
   "laliga",
   "bl1",
   "bundesliga",
   "sa",
+  "serie",
   "seriea",
   "fl1",
   "ligue1",
@@ -44,48 +46,192 @@ export const MAJOR_LEAGUE_IDS = new Set<string>([
   "ca",
 ]);
 
-const MAJOR_CANONICAL_TEAM_KEYS = new Set<string>([
-  // EPL
-  "ARS", "NEW", "TOT", "MCI", "LIV", "CHE", "MUN", "WOL", "BHA", "CRY", "AVL", "WHU", "EVE", "BRE", "FUL", "NFO", "BOU", "IPS", "LEI", "SOU", "LEE", "BUR", "SUN",
-  // La Liga
-  "RMA", "BAR", "ATM", "RSO", "ATH", "VIL", "BET", "SEV", "VAL", "GIR", "GET", "LEG",
-  // Bundesliga
-  "BAY", "LEV", "BVB", "RBL", "STU", "SGE", "M05", "BMG", "SCF", "WOB", "HOF", "AUG", "HSV",
-  // Serie A
-  "INT", "JUV", "MIL", "NAP", "ATA", "ROM", "LAZ", "FIO", "BOL", "PAR", "GEN", "CAG",
-  // Ligue 1
-  "PSG", "MON", "OM", "OL", "LIL", "NIC", "REN", "LEN", "REI",
-  // International
+/**
+ * 2026-27 season top-5 league club registry (single source of truth for
+ * major-league eligibility and Market tab league filters).
+ * Reflects 2025-26 -> 2026-27 promotions and relegations:
+ * - EPL: +Coventry City, +Ipswich Town, +Hull City / -West Ham, -Burnley, -Wolves
+ * - La Liga: +Racing Santander, +Deportivo La Coruna, +Malaga / -Girona, -Mallorca, -Real Oviedo (Leganes in 2nd tier)
+ * - Bundesliga: +Schalke 04, +SV Elversberg, +SC Paderborn / -Heidenheim, -St. Pauli, -Wolfsburg
+ * - Serie A: +Venezia, +Frosinone, +Monza / -Cremonese, -Hellas Verona, -Pisa
+ * - Ligue 1: +Troyes, +Le Mans / -Metz, -Nantes
+ */
+export const MARKET_LEAGUE_SEASON = "2026-27";
+
+interface SeasonLeagueClubSpec {
+  teamKeys: ReadonlySet<string>;
+  clubNames: ReadonlySet<string>;
+}
+
+const SEASON_2026_27_LEAGUE_CLUBS: Record<
+  Exclude<MarketLeagueFilter, "ALL" | "AMATCH">,
+  SeasonLeagueClubSpec
+> = {
+  EPL: {
+    teamKeys: new Set([
+      "ARS", "NEW", "TOT", "MCI", "LIV", "CHE", "MUN", "BHA", "CRY", "AVL",
+      "EVE", "BRE", "FUL", "NFO", "BOU", "LEE", "SUN", "COV", "IPS", "HUL",
+    ]),
+    clubNames: new Set([
+      "토트넘 홋스퍼", "Tottenham", "Tottenham Hotspur",
+      "아스널", "아스날", "Arsenal",
+      "뉴캐슬", "뉴캐슬 유나이티드", "Newcastle", "Newcastle United",
+      "맨체스터 시티", "Manchester City",
+      "리버풀", "Liverpool",
+      "첼시", "Chelsea",
+      "맨체스터 유나이티드", "Manchester United",
+      "브라이튼", "Brighton",
+      "크리스탈 팰리스", "Crystal Palace",
+      "애스턴 빌라", "아스톤 빌라", "Aston Villa",
+      "에버튼", "에버턴", "Everton",
+      "브렌트퍼드", "브렌트포드", "Brentford",
+      "풀럼", "Fulham",
+      "노팅엄 포레스트", "Nottingham Forest",
+      "본머스", "Bournemouth", "AFC Bournemouth",
+      "리즈 유나이티드", "Leeds United",
+      "선덜랜드", "Sunderland",
+      "코번트리", "코번트리 시티", "Coventry City",
+      "입스위치 타운", "Ipswich Town",
+      "헐 시티", "Hull City",
+    ]),
+  },
+  LALIGA: {
+    teamKeys: new Set([
+      "RMA", "BAR", "ATM", "RSO", "ATH", "VIL", "BET", "SEV", "VAL", "GET",
+      "CEL", "OSA", "RAY", "ESP", "ALA", "ELC", "LEV", "RAC", "DEP", "MAL",
+    ]),
+    clubNames: new Set([
+      "레알 마드리드", "Real Madrid",
+      "FC 바르셀로나", "바르셀로나", "Barcelona",
+      "아틀레티코 마드리드", "Atletico Madrid",
+      "레알 소시에다드", "Real Sociedad",
+      "아틀레틱 빌바오", "Athletic Club", "Athletic Bilbao",
+      "비야레알", "Villarreal",
+      "세비야", "Sevilla",
+      "레알 베티스", "Real Betis",
+      "발렌시아", "Valencia",
+      "헤타페", "Getafe",
+      "셀타 비고", "Celta Vigo",
+      "오사수나", "Osasuna",
+      "라요 바예카노", "Rayo Vallecano",
+      "에스파뇰", "Espanyol",
+      "알라베스", "Alaves",
+      "엘체", "Elche",
+      "레반테", "Levante",
+      "라싱 산탄데르", "Racing Santander",
+      "데포르티보 라 코루냐", "Deportivo La Coruna",
+      "말라가", "Malaga",
+    ]),
+  },
+  BUNDESLIGA: {
+    teamKeys: new Set([
+      "BAY", "LEV", "BVB", "RBL", "STU", "SGE", "M05", "BMG", "SCF",
+      "HOF", "AUG", "HSV", "UNB", "SVW", "KOE", "S04", "ELV", "PAD",
+    ]),
+    clubNames: new Set([
+      "바이에른 뮌헨", "Bayern Munich",
+      "레버쿠젠", "Bayer Leverkusen",
+      "도르트문트", "Borussia Dortmund",
+      "마인츠", "Mainz 05",
+      "슈투트가르트", "VfB Stuttgart",
+      "묀헨글라트바흐", "Borussia Monchengladbach",
+      "라이프치히", "RB 라이프치히", "RB Leipzig",
+      "프라이부르크", "SC Freiburg",
+      "아인트라흐트 프랑크푸르트", "Eintracht Frankfurt",
+      "호펜하임", "Hoffenheim", "TSG Hoffenheim",
+      "아우크스부르크", "Augsburg", "FC Augsburg",
+      "함부르크", "Hamburger SV",
+      "우니온 베를린", "Union Berlin",
+      "베르더 브레멘", "Werder Bremen",
+      "쾰른", "1. FC Koln",
+      "샬케 04", "Schalke 04", "FC Schalke 04",
+      "엘베르스베르크", "SV Elversberg",
+      "파더보른", "SC Paderborn",
+    ]),
+  },
+  SERIEA: {
+    teamKeys: new Set([
+      "INT", "JUV", "MIL", "NAP", "ATA", "ROM", "LAZ", "FIO", "BOL", "PAR",
+      "GEN", "CAG", "TOR", "UDI", "COM", "LEC", "SAS", "VEN", "FRO", "MON",
+    ]),
+    clubNames: new Set([
+      "인테르 밀란", "Inter",
+      "유벤투스", "Juventus",
+      "AC 밀란", "AC Milan",
+      "나폴리", "Napoli",
+      "파르마", "Parma",
+      "아탈란타", "Atalanta",
+      "AS 로마", "AS Roma",
+      "라치오", "Lazio",
+      "피오렌티나", "Fiorentina",
+      "볼로냐", "Bologna",
+      "제노아", "Genoa",
+      "칼리아리", "Cagliari",
+      "토리노", "Torino",
+      "우디네세", "Udinese",
+      "코모", "Como",
+      "레체", "Lecce",
+      "사수올로", "Sassuolo",
+      "베네치아", "Venezia",
+      "프로시노네", "Frosinone",
+      "몬차", "Monza",
+    ]),
+  },
+  LIGUE1: {
+    teamKeys: new Set([
+      "PSG", "MON", "OM", "OL", "LIL", "NIC", "REN", "LEN", "STR", "TOU",
+      "SB29", "AUX", "ANG", "HAC", "LOR", "PFC", "TRO", "LEM",
+    ]),
+    clubNames: new Set([
+      "파리 생제르맹", "Paris Saint Germain", "PSG",
+      "AS 모나코", "Monaco",
+      "스타드 렌", "Rennes",
+      "마르세유", "Marseille",
+      "리옹", "Lyon",
+      "릴", "Lille",
+      "니스", "Nice",
+      "랑스", "Lens",
+      "스트라스부르", "Strasbourg",
+      "툴루즈", "Toulouse",
+      "브레스트", "Brest",
+      "오세르", "Auxerre",
+      "앙제", "Angers",
+      "르아브르", "Le Havre",
+      "로리앙", "Lorient",
+      "파리 FC", "Paris FC",
+      "트루아", "Troyes",
+      "르망", "Le Mans",
+    ]),
+  },
+};
+
+const INTERNATIONAL_CANONICAL_TEAM_KEYS = [
   "KOR", "JPN", "ENG", "ESP", "NOR", "POR", "FRA", "GER", "BRA", "ARG", "NED", "ITA",
+] as const;
+
+const MAJOR_CANONICAL_TEAM_KEYS = new Set<string>([
+  ...SEASON_2026_27_LEAGUE_CLUBS.EPL.teamKeys,
+  ...SEASON_2026_27_LEAGUE_CLUBS.LALIGA.teamKeys,
+  ...SEASON_2026_27_LEAGUE_CLUBS.BUNDESLIGA.teamKeys,
+  ...SEASON_2026_27_LEAGUE_CLUBS.SERIEA.teamKeys,
+  ...SEASON_2026_27_LEAGUE_CLUBS.LIGUE1.teamKeys,
+  ...INTERNATIONAL_CANONICAL_TEAM_KEYS,
 ]);
 
-const EPL_CLUB_NAMES = new Set([
-  "토트넘 홋스퍼", "아스널", "아스날", "Arsenal", "뉴캐슬", "뉴캐슬 유나이티드", "Newcastle", "Newcastle United",
-  "맨체스터 시티", "Manchester City", "리버풀", "Liverpool", "첼시", "Chelsea",
-  "맨체스터 유나이티드", "Manchester United", "울버햄튼", "Wolves", "브라이튼", "Brighton",
-  "크리스탈 팰리스", "Crystal Palace", "애스턴 빌라", "아스톤 빌라", "Aston Villa", "West Ham",
-  "에버튼", "Everton", "브렌트퍼드", "Brentford", "풀럼", "Fulham", "Nottingham Forest",
-  "본머스", "Bournemouth", "입스위치 타운", "Ipswich Town", "Tottenham",
-]);
-const LALIGA_CLUB_NAMES = new Set([
-  "레알 마드리드", "Real Madrid", "FC 바르셀로나", "바르셀로나", "Barcelona", "아틀레티코 마드리드", "Atletico Madrid",
-  "레알 소시에다드", "Real Sociedad", "아틀레틱 빌바오", "Athletic Club", "Villarreal", "세비야", "Sevilla",
-  "Real Betis", "Valencia", "헤타페", "Getafe", "레가네스", "Leganes",
-]);
-const BUNDESLIGA_CLUB_NAMES = new Set([
-  "바이에른 뮌헨", "Bayern Munich", "레버쿠젠", "Bayer Leverkusen", "도르트문트", "Borussia Dortmund",
-  "마인츠", "슈투트가르트", "VfB Stuttgart", "묀헨글라트바흐", "라이프치히", "RB 라이프치히", "RB Leipzig",
-  "프라이부르크", "아인트라흐트 프랑크푸르트", "Eintracht Frankfurt", "호펜하임", "Hoffenheim",
-  "아우크스부르크", "Augsburg", "함부르크", "Hamburger SV",
-]);
-const SERIEA_CLUB_NAMES = new Set([
-  "인테르 밀란", "Inter", "유벤투스", "Juventus", "AC 밀란", "AC Milan", "나폴리", "Napoli",
-  "파르마", "Atalanta", "AS Roma", "Lazio", "제노아", "Genoa", "칼리아리", "Cagliari",
-]);
-const LIGUE1_CLUB_NAMES = new Set([
-  "파리 생제르맹", "Paris Saint Germain", "PSG", "AS 모나코", "Monaco", "스타드 랭스",
-  "스타드 렌", "Rennes", "마르세유", "Marseille", "Lyon", "릴", "Lille",
-]);
+function matchesSeasonLeagueClub(
+  player: Player,
+  league: Exclude<MarketLeagueFilter, "ALL" | "AMATCH">
+): boolean {
+  const spec = SEASON_2026_27_LEAGUE_CLUBS[league];
+  const club = (player.teamName || "").trim();
+  if (spec.clubNames.has(club)) return true;
+  const teamKey = canonicalizeTeamKey({
+    id: player.teamId,
+    name: player.teamName,
+    shortName: player.teamShort,
+  });
+  return spec.teamKeys.has(teamKey);
+}
 
 const MAJOR_AMATCH_NATIONAL_TEAMS = new Set([
   "대한민국",
@@ -137,13 +283,12 @@ function isMajorLeaguePlayerWithLinked(
     return true;
   }
 
-  const club = (player.teamName || "").trim();
   if (
-    EPL_CLUB_NAMES.has(club) ||
-    LALIGA_CLUB_NAMES.has(club) ||
-    BUNDESLIGA_CLUB_NAMES.has(club) ||
-    SERIEA_CLUB_NAMES.has(club) ||
-    LIGUE1_CLUB_NAMES.has(club)
+    matchesSeasonLeagueClub(player, "EPL") ||
+    matchesSeasonLeagueClub(player, "LALIGA") ||
+    matchesSeasonLeagueClub(player, "BUNDESLIGA") ||
+    matchesSeasonLeagueClub(player, "SERIEA") ||
+    matchesSeasonLeagueClub(player, "LIGUE1")
   ) {
     return true;
   }
@@ -188,19 +333,19 @@ function doesPlayerMatchMarketLeagueWithLinked(
     );
   }
   if (league === "EPL") {
-    return lid === "epl" || lid === "pl" || lid === "pl-2021" || EPL_CLUB_NAMES.has(club);
+    return lid === "epl" || lid === "pl" || lid === "pl-2021" || matchesSeasonLeagueClub(player, "EPL");
   }
   if (league === "LALIGA") {
-    return lid === "laliga" || lid === "pd" || LALIGA_CLUB_NAMES.has(club);
+    return lid === "laliga" || lid === "pd" || matchesSeasonLeagueClub(player, "LALIGA");
   }
   if (league === "BUNDESLIGA") {
-    return lid === "bundesliga" || lid === "bl1" || BUNDESLIGA_CLUB_NAMES.has(club);
+    return lid === "bundesliga" || lid === "bl1" || matchesSeasonLeagueClub(player, "BUNDESLIGA");
   }
   if (league === "SERIEA") {
-    return lid === "seriea" || lid === "sa" || SERIEA_CLUB_NAMES.has(club);
+    return lid === "seriea" || lid === "serie" || lid === "sa" || matchesSeasonLeagueClub(player, "SERIEA");
   }
   if (league === "LIGUE1") {
-    return lid === "ligue1" || lid === "fl1" || LIGUE1_CLUB_NAMES.has(club);
+    return lid === "ligue1" || lid === "fl1" || matchesSeasonLeagueClub(player, "LIGUE1");
   }
   return true;
 }

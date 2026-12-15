@@ -170,13 +170,14 @@ const CLUB_COLOR_REGISTRY: readonly ClubRegistryEntry[] = [
   { spec: { primary: "#EF0107", away: "#1E293B", third: "#0F766E" }, aliases: ["arsenal", "arsenal fc", "아스날", "아스널"] },
   { spec: { primary: "#670E36", away: "#95BFE5", third: "#1E293B" }, aliases: ["aston villa", "애스턴 빌라", "아스톤 빌라"] },
   { spec: { primary: "#DA291C", away: "#18181B", third: "#0EA5E9" }, aliases: ["bournemouth", "afc bournemouth", "본머스"] },
-  { spec: { primary: "#D20000", away: "#EAB308", third: "#1E293B" }, aliases: ["brentford", "브렌트포드"] },
+  { spec: { primary: "#D20000", away: "#EAB308", third: "#1E293B" }, aliases: ["brentford", "brentford fc", "브렌트포드", "브렌트퍼드"] },
   { spec: { primary: "#0057B8", away: "#FACC15", third: "#18181B" }, aliases: ["brighton", "brighton hove albion", "brighton and hove albion", "브라이튼"] },
   { spec: { primary: "#034694", away: "#FACC15", third: "#18181B" }, aliases: ["chelsea", "chelsea fc", "첼시"] },
   { spec: { primary: "#1B458F", away: "#FACC15", third: "#18181B" }, aliases: ["crystal palace", "크리스탈 팰리스"] },
   { spec: { primary: "#003399", away: "#18181B", third: "#FACC15" }, aliases: ["everton", "에버튼", "에버턴"] },
   { spec: { primary: "#18181B", away: "#E11D48", third: "#0284C7" }, aliases: ["fulham", "풀럼"] },
-  { spec: { primary: "#0044A9", away: "#1E293B", third: "#DC2626" }, aliases: ["ipswich", "ipswich town", "입스위치"] },
+  { spec: { primary: "#0044A9", away: "#1E293B", third: "#DC2626" }, aliases: ["ipswich", "ipswich town", "입스위치", "입스위치 타운"] },
+  { spec: { primary: "#38BDF8", away: "#1E3A8A", third: "#18181B" }, aliases: ["coventry city", "coventry city fc", "코번트리 시티", "코번트리"] },
   { spec: { primary: "#003090", away: "#FACC15", third: "#18181B" }, aliases: ["leicester", "leicester city", "레스터", "레스터 시티"] },
   { spec: { primary: "#C8102E", away: "#0F766E", third: "#1E293B" }, aliases: ["liverpool", "liverpool fc", "리버풀"] },
   { spec: { primary: "#6CABDD", away: "#1C2C5B", third: "#7A263A" }, aliases: ["manchester city", "man city", "맨체스터 시티", "맨시티"] },
@@ -303,15 +304,15 @@ const CLUB_COLOR_REGISTRY: readonly ClubRegistryEntry[] = [
   { spec: { primary: "#FACC15", away: "#18181B", third: "#0284C7" }, aliases: ["young boys", "bsc young boys", "영 보이즈"] },
   { spec: { primary: "#D80027", away: "#1E293B", third: "#0284C7" }, aliases: ["sparta praha", "sparta prague", "스파르타 프라하"] },
   { spec: { primary: "#6E1B2B", away: "#38BDF8", third: "#18181B" }, aliases: ["trabzonspor", "트라브존스포르"] },
-  { spec: { primary: "#004D9D", away: "#1E293B", third: "#16A34A" }, aliases: ["schalke 04", "fc schalke 04", "schalke", "샬케 04"] },
-  { spec: { primary: "#F5A12D", away: "#18181B", third: "#0284C7" }, aliases: ["hull city", "hull", "헐 시티"] },
-  { spec: { primary: "#E03A3E", away: "#1E293B", third: "#0284C7" }, aliases: ["stoke city", "stoke", "스토크 시티"] },
+  { spec: { primary: "#004D9D", away: "#1E293B", third: "#16A34A" }, aliases: ["schalke 04", "fc schalke 04", "샬케 04"] },
+  { spec: { primary: "#F5A12D", away: "#18181B", third: "#0284C7" }, aliases: ["hull city", "hull city afc", "헐 시티"] },
+  { spec: { primary: "#E03A3E", away: "#1E293B", third: "#0284C7" }, aliases: ["stoke city", "stoke city fc", "스토크 시티"] },
   { spec: { primary: "#18181B", away: "#C39E6D", third: "#475569" }, aliases: ["lafc", "los angeles fc", "로스앤젤레스 fc"] },
   { spec: { primary: "#FACC15", away: "#1E3A8A", third: "#18181B" }, aliases: ["al nassr", "al-nassr", "알나스르"] },
-  { spec: { primary: "#004EA2", away: "#FACC15", third: "#18181B" }, aliases: ["ulsan hd", "ulsan", "울산 hd"] },
-  { spec: { primary: "#00664F", away: "#7B1E3B", third: "#18181B" }, aliases: ["daejeon hana citizen", "daejeon", "대전 하나 시티즌"] },
+  { spec: { primary: "#004EA2", away: "#FACC15", third: "#18181B" }, aliases: ["ulsan hd", "ulsan hd fc", "울산 hd"] },
+  { spec: { primary: "#00664F", away: "#7B1E3B", third: "#18181B" }, aliases: ["daejeon hana citizen", "daejeon citizen", "대전 하나 시티즌"] },
   { spec: { primary: "#00693E", away: "#1E293B", third: "#FACC15" }, aliases: ["tokyo verdy", "도쿄 베르디"] },
-  { spec: { primary: "#F37021", away: "#1E3A8A", third: "#18181B" }, aliases: ["shimizu s-pulse", "shimizu s pulse", "shimizu", "시미즈 에스펄스"] },
+  { spec: { primary: "#F37021", away: "#1E3A8A", third: "#18181B" }, aliases: ["shimizu s-pulse", "shimizu s pulse", "시미즈 에스펄스"] },
 
   // ---- National Teams (A-Match / World Cup / Euro) ----
   { spec: { primary: "#E6002D", away: "#18181B", third: "#0047A0" }, aliases: ["south korea", "korea republic", "korea", "대한민국", "한국"] },
@@ -359,21 +360,31 @@ function normalizeClubKey(raw?: string | null): string {
     .trim();
 }
 
+const CLUB_PREFIX_RE =
+  /^(?:1\s+|(?:fc|afc|cf|sc|ac|as|ss|ssc|sv|tsg|vfb|vfl|rb|fsv|bsc|rcd|ud|cd|sd|ca|ogc|losc|sk|fk|jk|bk|if|nk|gnk|us|uc|ec|se|cr)\s+)+/i;
+const CLUB_SUFFIX_RE =
+  /(?:\s+(?:fc|afc|cf|sc|ac|as|ss|ssc|sv|bc|fk|sk|bk|if|kv|cp|club|deportivo))+$/i;
+
+function stripClubAffixes(normalizedKey: string): string {
+  return normalizedKey
+    .replace(CLUB_PREFIX_RE, "")
+    .replace(CLUB_SUFFIX_RE, "")
+    .trim();
+}
+
 const EXACT_ALIAS_MAP = new Map<string, ClubColorSpec>();
-const NORMALIZED_ENTRIES: Array<{ key: string; spec: ClubColorSpec }> = [];
 
 for (const entry of CLUB_COLOR_REGISTRY) {
   for (const alias of entry.aliases) {
     const key = normalizeClubKey(alias);
     if (!key) continue;
     EXACT_ALIAS_MAP.set(key, entry.spec);
-    if (key.length >= 4) {
-      NORMALIZED_ENTRIES.push({ key, spec: entry.spec });
+    const stripped = stripClubAffixes(key);
+    if (stripped && stripped.length >= 4 && !EXACT_ALIAS_MAP.has(stripped)) {
+      EXACT_ALIAS_MAP.set(stripped, entry.spec);
     }
   }
 }
-// Sort longest alias first so "manchester city" matches before shorter substrings
-NORMALIZED_ENTRIES.sort((a, b) => b.key.length - a.key.length);
 
 function fnv1aHash(str: string): number {
   let h = 2166136261;
@@ -399,16 +410,10 @@ export function lookupClubColorSpec(
   for (const key of candidates) {
     const exact = EXACT_ALIAS_MAP.get(key);
     if (exact) return exact;
-  }
-
-  // Substring token match on full club name (e.g. "1. FC Union Berlin" -> "union berlin")
-  const primaryName = candidates[0];
-  if (primaryName && primaryName.length >= 4) {
-    const padded = ` ${primaryName} `;
-    for (const entry of NORMALIZED_ENTRIES) {
-      if (padded.includes(` ${entry.key} `)) {
-        return entry.spec;
-      }
+    const stripped = stripClubAffixes(key);
+    if (stripped && stripped !== key) {
+      const strippedExact = EXACT_ALIAS_MAP.get(stripped);
+      if (strippedExact) return strippedExact;
     }
   }
 

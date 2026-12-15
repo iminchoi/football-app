@@ -771,12 +771,36 @@ test("edge-case rawStatuses (POSTPONED, HALF_TIME, AWARDED, 0:0 UPCOMING) and st
     formatDisplayLeagueMeta("af-league-103", "Eliteserien", "Norway"),
     { leagueName: "Eliteserien", leagueCountry: "노르웨이" }
   );
+  // Demo Serie A (`serie`) matches real API (`sa`), and generic foreign leagues avoid mixed Korean/English
+  assert.deepEqual(
+    formatDisplayLeagueMeta("serie", "세리에 A", "이탈리아"),
+    { leagueName: "세리에 A", leagueCountry: "이탈리아" }
+  );
+  assert.equal(getLeagueDisplayOrder("serie"), 4);
+  assert.deepEqual(
+    formatDisplayLeagueMeta("af-league-330", "Premier League", "Kuwait"),
+    { leagueName: "쿠웨이트 프리미어리그", leagueCountry: "쿠웨이트" }
+  );
+  assert.deepEqual(
+    formatDisplayLeagueMeta("af-league-197", "Super League", "Greece"),
+    { leagueName: "그리스 슈퍼리그", leagueCountry: "그리스" }
+  );
+  assert.deepEqual(
+    formatDisplayLeagueMeta("af-league-999", "Premier League", "Curacao"),
+    { leagueName: "Curacao Premier League", leagueCountry: "Curacao" }
+  );
 
-  // Updated club canonical aliases match Korean and English names
+  // Updated club canonical aliases match Korean, English, and API-generated TLAs
   assert.equal(canonicalizeTeamKey({ id: "", name: "아틀레티코 마드리드", shortName: "" }), "ATM");
   assert.equal(canonicalizeTeamKey({ id: "", name: "나폴리", shortName: "" }), "NAP");
   assert.equal(canonicalizeTeamKey({ id: "", name: "로스앤젤레스 FC", shortName: "" }), "LAFC");
   assert.equal(canonicalizeTeamKey({ id: "", name: "아인트라흐트 프랑크푸르트", shortName: "" }), "SGE");
+  assert.equal(canonicalizeTeamKey({ id: "", name: "Tokyo Verdy", shortName: "TOK" }), "VER");
+  assert.equal(canonicalizeTeamKey({ id: "", name: "도쿄 베르디", shortName: "VER" }), "VER");
+  assert.equal(canonicalizeTeamKey({ id: "", name: "Shimizu S-Pulse", shortName: "SHI" }), "SSP");
+  assert.equal(canonicalizeTeamKey({ id: "", name: "시미즈 에스펄스", shortName: "SSP" }), "SSP");
+  assert.equal(canonicalizeTeamKey({ id: "", name: "Daejeon Citizen", shortName: "DAE" }), "DHC");
+  assert.equal(canonicalizeTeamKey({ id: "", name: "대전 하나 시티즌", shortName: "DHC" }), "DHC");
 });
 
 // 2026-12-14 00:41 KST; a 23:00 KST kickoff on 12-13 is 14:00 UTC.

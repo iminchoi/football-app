@@ -25,7 +25,7 @@ export function getLeagueDisplayOrder(
   if (id === "pl-2021" || id === "epl" || id === "pl") return 1;
   if (id === "pd" || id === "laliga") return 2;
   if (id === "bl1" || id === "bundesliga") return 3;
-  if (id === "sa" || id === "seriea") return 4;
+  if (id === "sa" || id === "seriea" || id === "serie") return 4;
   if (id === "fl1" || id === "ligue1") return 5;
   if (
     isInternational ||
@@ -105,12 +105,63 @@ const COUNTRY_NAME_KO_MAP: Record<string, string> = {
   indonesia: "인도네시아",
   vietnam: "베트남",
   india: "인도",
+  kuwait: "쿠웨이트",
+  iran: "이란",
+  iraq: "이라크",
+  jordan: "요르단",
+  oman: "오만",
+  uzbekistan: "우즈베키스탄",
+  romania: "루마니아",
+  bulgaria: "불가리아",
+  hungary: "헝가리",
+  slovakia: "슬로바키아",
+  slovenia: "슬로베니아",
+  finland: "핀란드",
+  iceland: "아이슬란드",
+  ireland: "아일랜드",
+  "northern ireland": "북아일랜드",
+  "northern-ireland": "북아일랜드",
+  cyprus: "키프로스",
+  ecuador: "에콰도르",
+  peru: "페루",
+  paraguay: "파라과이",
+  venezuela: "베네수엘라",
+  bolivia: "볼리비아",
+  canada: "캐나다",
+  "costa rica": "코스타리카",
+  "costa-rica": "코스타리카",
+  cameroon: "카메룬",
+  senegal: "세네갈",
+  "ivory coast": "코트디부아르",
+  "ivory-coast": "코트디부아르",
+  "new zealand": "뉴질랜드",
+  "new-zealand": "뉴질랜드",
+  bosnia: "보스니아",
+  albania: "알바니아",
+  georgia: "조지아",
+  armenia: "아르메니아",
+  azerbaijan: "아제르바이잔",
+  estonia: "에스토니아",
+  latvia: "라트비아",
+  lithuania: "리투아니아",
+  malta: "말타",
+  luxembourg: "룩셈부르크",
   world: "국제",
 };
 
 const ENGLISH_PREMIER_LEAGUE_IDS = new Set(["pl-2021", "epl", "pl"]);
-const ITALY_SERIE_A_IDS = new Set(["sa", "seriea"]);
+const ITALY_SERIE_A_IDS = new Set(["sa", "seriea", "serie"]);
 const FRANCE_LIGUE_1_IDS = new Set(["fl1", "ligue1"]);
+
+const GENERIC_FOREIGN_LEAGUE_KO: ReadonlyArray<{
+  pattern: RegExp;
+  koName: string;
+}> = [
+  { pattern: /^super\s*league$/i, koName: "슈퍼리그" },
+  { pattern: /^(first\s*division|division\s*1)$/i, koName: "1부 리그" },
+  { pattern: /^primera\s*divisi[oó]n$/i, koName: "프리메라 디비시온" },
+  { pattern: /^liga\s*1$/i, koName: "리가 1" },
+];
 
 /**
  * Normalize league name and country for display so identically named foreign
@@ -128,6 +179,7 @@ export function formatDisplayLeagueMeta(
   const rawCountry = (leagueCountry || "").trim();
   const countryKey = rawCountry.toLowerCase().replace(/\s+/g, " ");
   const koCountry = COUNTRY_NAME_KO_MAP[countryKey] ?? rawCountry;
+  const isKoreanCountry = /[가-힣]/.test(koCountry);
   const hasSpecificCountry =
     Boolean(koCountry) &&
     koCountry !== "국제" &&
@@ -149,31 +201,35 @@ export function formatDisplayLeagueMeta(
       (id.startsWith("af-league-") && /^premier\s*league$/i.test(rawName)))
   ) {
     displayName = hasSpecificCountry
-      ? `${koCountry} 프리미어리그`
+      ? isKoreanCountry
+        ? `${koCountry} 프리미어리그`
+        : `${rawCountry} Premier League`
       : "해외 프리미어리그";
   } else if (
     !ITALY_SERIE_A_IDS.has(id) &&
     /^(serie\s*a|세리에\s*a)$/i.test(rawName)
   ) {
     displayName = hasSpecificCountry
-      ? `${koCountry} 세리에 A`
+      ? isKoreanCountry
+        ? `${koCountry} 세리에 A`
+        : `${rawCountry} Serie A`
       : "해외 세리에 A";
   } else if (
     !FRANCE_LIGUE_1_IDS.has(id) &&
     /^(ligue\s*1|리그\s*1)$/i.test(rawName)
   ) {
     displayName = hasSpecificCountry
-      ? `${koCountry} 리그 1`
+      ? isKoreanCountry
+        ? `${koCountry} 리그 1`
+        : `${rawCountry} Ligue 1`
       : "해외 리그 1";
-  } else if (
-    id.startsWith("af-league-") &&
-    hasSpecificCountry &&
-    !alreadyMentionsCountry &&
-    /^(super\s*league|first\s*division|primera\s*divisi[oó]n|division\s*1|liga\s*1)$/i.test(
-      rawName
-    )
-  ) {
-    displayName = `${koCountry} ${rawName}`;
+  } else if (id.startsWith("af-league-") && hasSpecificCountry && !alreadyMentionsCountry) {
+    const generic = GENERIC_FOREIGN_LEAGUE_KO.find((g) => g.pattern.test(rawName));
+    if (generic) {
+      displayName = isKoreanCountry
+        ? `${koCountry} ${generic.koName}`
+        : `${rawCountry} ${rawName}`;
+    }
   }
 
   return {
@@ -433,8 +489,34 @@ const CANONICAL_TEAM_ALIAS_MAP: Record<string, string> = {
   "울산 hd": "ULS",
 
   dhc: "DHC",
+  dae: "DHC",
+  "daejeon citizen": "DHC",
   "daejeon hana citizen": "DHC",
   "대전 하나 시티즌": "DHC",
+
+  ver: "VER",
+  tok: "VER",
+  "tokyo verdy": "VER",
+  "도쿄 베르디": "VER",
+
+  ssp: "SSP",
+  shi: "SSP",
+  "shimizu s-pulse": "SSP",
+  "shimizu s pulse": "SSP",
+  "시미즈 에스펄스": "SSP",
+
+  hul: "HUL",
+  "hull city": "HUL",
+  "hull city afc": "HUL",
+  "헐 시티": "HUL",
+
+  cov: "COV",
+  coventry: "COV",
+  "coventry city": "COV",
+  코번트리: "COV",
+  "코번트리 시티": "COV",
+
+  브렌트포드: "BRE",
 
   // National teams
   kor: "KOR",
