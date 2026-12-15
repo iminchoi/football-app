@@ -68,28 +68,37 @@ test("base price formula: prestige bonus only for exact PL / CL ids, never for n
   assert.equal(at("elc"), neutral);
 });
 
-test("listing is provisional while club league or age is missing", () => {
+test("only national-team-only listings are provisional; a missing age never is", () => {
   assert.equal(buildInitialListing(candidate(null, 25)).isProvisional, true);
-  assert.equal(buildInitialListing(candidate("pl-2021", null)).isProvisional, true);
-  const final = buildInitialListing(candidate("pl-2021", 25));
-  assert.equal(final.isProvisional, false);
-  assert.equal(final.basePrice, computeAutoBasePrice("RW", "pl-2021", 25, SEED));
+  assert.equal(buildInitialListing(candidate(null, null)).isProvisional, true);
+  const noAge = buildInitialListing(candidate("pl-2021", null));
+  assert.equal(noAge.isProvisional, false);
+  assert.equal(noAge.basePrice, computeAutoBasePrice("RW", "pl-2021", undefined, SEED));
+  const wonderkid = buildInitialListing(candidate("pl-2021", 19));
+  assert.equal(wonderkid.isProvisional, false);
+  assert.equal(wonderkid.basePrice, computeAutoBasePrice("RW", "pl-2021", 19, SEED));
+  assert.ok(wonderkid.basePrice < 5_000, "wonderkid rule applies when age came at listing");
 });
 
-test("provisional listing is recomputed only by a new fact, and keeps facts recorded first", () => {
+test("the first club fixture finalizes a provisional listing and keeps the listing-time age", () => {
   const fromAMatch = buildInitialListing(candidate(null, 20));
   assert.equal(fromAMatch.basePrice, computeListingBasePrice(candidate(null, 20).facts));
 
-  const clubSeen = resolveProvisionalListingUpdate(fromAMatch, candidate("pl-2021", null));
+  const clubSeen = resolveProvisionalListingUpdate(fromAMatch, candidate("pl-2021", 23));
   assert.ok(clubSeen);
   assert.equal(clubSeen.listedLeagueId, "pl-2021");
   assert.equal(clubSeen.listedAge, 20, "age from the first listing is kept");
   assert.equal(clubSeen.isProvisional, false);
 
+  const noAgeAtListing = buildInitialListing(candidate(null, null));
+  const laterAge = resolveProvisionalListingUpdate(noAgeAtListing, candidate("pd", 19));
+  assert.equal(laterAge?.listedAge, null, "an age seen after listing is ignored");
+  assert.equal(laterAge?.basePrice, computeAutoBasePrice("RW", "pd", undefined, SEED));
+
   assert.equal(
     resolveProvisionalListingUpdate(fromAMatch, candidate(null, 31)),
     null,
-    "a later age never replaces the recorded one"
+    "another national-team match changes nothing"
   );
   assert.equal(
     resolveProvisionalListingUpdate(clubSeen, candidate("cl", 22)),
@@ -104,7 +113,7 @@ test("memory repository: first write wins, a filled order freezes a provisional 
   assert.ok(first?.isProvisional);
 
   repo.freezeListingSync(PLAYER_ID);
-  const afterClub = (await repo.ensureListings([candidate("pl-2021", 24)])).get(PLAYER_ID);
+  const afterClub = (await repo.ensureListings([candidate("pl-2021", null)])).get(PLAYER_ID);
   assert.equal(afterClub?.basePrice, first.basePrice);
   assert.equal(afterClub?.isProvisional, false);
 });

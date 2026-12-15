@@ -8,7 +8,7 @@
 - Live-API player base prices are stored once in `player_listings` (rules: `src/lib/playerListing.ts`); transfers, national-team matches, and birthdays never change them. Prestige bonus (+1200) only for exact `pl-2021` / `cl` (demo `epl` / `ucl`).
 
 ## Recent Changes
-- `src/lib/playerListing.ts`, `src/lib/repositories/playerListingRepository.ts`, `src/db/schema.ts`: Listing rules and storage (memory fallback via `globalThis`). Listings missing the club league or age are provisional and recomputed when a later fixture adds the fact.
+- `src/lib/playerListing.ts`, `src/lib/repositories/playerListingRepository.ts`, `src/db/schema.ts`: Listing rules and storage (memory fallback via `globalThis`). Only listings seen solely in national-team matches are provisional; the first club fixture or first fill finalizes them. Age applies the wonderkid rule only when present at listing.
 - `src/lib/marketPricingSpec.ts`: Prestige bonus by exact league id; national-team competitions and `ppl` no longer get +1200.
 - `src/lib/matches/loadMatchesForDate.ts`, `src/app/api/matches/route.ts`: Lineup entries carry the stored `basePrice`; `src/store/slices/syncMatchPlayers.ts` lists and rebases players at that price.
 - `src/lib/orders/orderPriceVerifier.ts`, `src/app/api/orders/route.ts`: Server base price comes from `player_listings`.
@@ -17,7 +17,8 @@
 - `tests/playerListing.test.ts`: Formula, provisional, freeze, verifier, ledger, and store coverage.
 
 ## Known Issues & Next Steps
-- API-Football lineups carry no age, so every seeded listing is provisional (age missing) and is frozen by its first fill; only a football-data fixture can supply the age. A club player first listed from a CL fixture keeps the CL bonus.
+- Stored listings: 2,060 final, 126 provisional (national-team only) as of 2026-12-15. API-Football lineups carry no age, so those listings never get the wonderkid rule. A club player first listed from a CL fixture keeps the CL bonus (intended premium).
+- Unmapped API leagues (`af-league-*`, e.g. 233 Egypt "Premier League") get the neutral +400; the UI shows their provider `leagueName` + `leagueCountry`, never the raw id.
 - `player_listings` was created with the SQL `drizzle-kit push` printed (`strict: true` needs a TTY); `drizzle-kit push` now reports no changes.
 - Load time: the preview cannot be clicked; buttons work only after `HomeClient` mounts (~1.0s on a 4x-throttled mobile CPU), and the header's login/asset area appears then. Preview body heights are tuned to the demo fixtures (off by up to ~70px between breakpoints, below the fold). `syncPlayersFromMatches` name matching blocks the main thread ~0.5s on a 4x-throttled mobile CPU. `/api/matches` (refresh button, live polling) and a home load with no cache entry younger than 1 hour past expiry still wait 1-3s for API-Football; the stale-seed path was verified only by unit tests (every fixture on the test day was FT, so the cache never expired).
 - API-Football free plan (100 calls/day) cannot sustain live refresh: each upstream refresh of a live date costs at least one call per `LIVE_FIXTURES` TTL (35s). Upgrade the plan or lengthen that TTL for longer live coverage.

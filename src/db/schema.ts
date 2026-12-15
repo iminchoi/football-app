@@ -206,8 +206,8 @@ export const squadComments = pgTable(
  * 8. Base price of each live-API player (`player_listings`)
  * - Written once when a fixture first lists the player (`INSERT ... ON CONFLICT DO NOTHING`);
  *   transfers, national-team matches, and birthdays never change it.
- * - `is_provisional` rows (club league or age unknown) may be recomputed when a later
- *   fixture supplies the missing fact; the first filled order sets it to `false` for good.
+ * - `is_provisional` rows (seen only in national-team matches) are recomputed and finalized
+ *   by the first club fixture; the first filled order also sets it to `false` for good.
  * - Rules: `src/lib/playerListing.ts`.
  */
 export const playerListings = pgTable("player_listings", {

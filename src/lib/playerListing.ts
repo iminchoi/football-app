@@ -5,12 +5,16 @@
  * lists him, and stored in `player_listings`. Transfers, national-team call-ups,
  * and birthdays never recompute it; only match events move the price.
  *
- * A listing is provisional while a fact the formula needs is missing:
- * - the club league (the player has been seen only in national-team matches), or
- * - the age (API-Football lineups carry no birth date; only football-data does).
- * A provisional listing is recomputed when a later fixture supplies a missing
- * fact, and frozen for good by the first filled order (see the ledger
- * repositories), so nobody holds a position whose base price can still move.
+ * A listing is provisional only while the club league is unknown, i.e. the
+ * player has been seen only in national-team matches. The first club fixture
+ * recomputes and finalizes it; the first filled order also finalizes it (see
+ * the ledger repositories), so nobody holds a position whose base price can
+ * still move.
+ *
+ * Age applies the wonderkid rule only when the provider sent it at listing
+ * time (API-Football lineups carry no birth date; football-data does). A
+ * missing age never keeps a listing provisional, and an age seen later is
+ * ignored.
  */
 import {
   normalizeDetailedPosition,
@@ -40,7 +44,7 @@ export interface PlayerListingFacts {
   position: Position;
   /** League of the player's club; `null` when only a national-team match listed him. */
   clubLeagueId: string | null;
-  /** Age at listing; `null` when the provider gave none. */
+  /** Age at listing; `null` when the provider gave none (no wonderkid rule). */
   age: number | null;
   /** Hash seed for the formula's variance (`<playerId>-<name>`). */
   seed: string;
@@ -149,37 +153,31 @@ export function buildInitialListing(
     basePrice: computeListingBasePrice(facts),
     listedLeagueId: facts.clubLeagueId,
     listedAge: facts.age,
-    isProvisional: facts.clubLeagueId === null || facts.age === null,
+    isProvisional: facts.clubLeagueId === null,
   };
 }
 
 /**
- * Recompute a provisional listing when the candidate supplies a fact the
- * listing lacks. Known facts are kept, so a later fixture never replaces the
- * club league or age recorded first. Returns `null` when nothing changes.
+ * Finalize a provisional (national-team-only) listing when the candidate comes
+ * from a club fixture. The age recorded at listing is kept as is, so a later
+ * fixture never adds or replaces it. Returns `null` when nothing changes.
  */
 export function resolveProvisionalListingUpdate(
   existing: PlayerListingRecord,
   candidate: PlayerListingCandidate
 ): PlayerListingRecord | null {
-  if (!existing.isProvisional) return null;
-  const addsLeague =
-    existing.listedLeagueId === null && candidate.facts.clubLeagueId !== null;
-  const addsAge = existing.listedAge === null && candidate.facts.age !== null;
-  if (!addsLeague && !addsAge) return null;
-
+  if (!existing.isProvisional || candidate.facts.clubLeagueId === null) {
+    return null;
+  }
   return buildInitialListing({
     playerId: existing.playerId,
-    facts: {
-      ...candidate.facts,
-      clubLeagueId: existing.listedLeagueId ?? candidate.facts.clubLeagueId,
-      age: existing.listedAge ?? candidate.facts.age,
-    },
+    facts: { ...candidate.facts, age: existing.listedAge },
   });
 }
 
+// Within one load, prefer the entry with a club league, then one with an age.
 function countKnownFacts(facts: PlayerListingFacts): number {
-  return (facts.clubLeagueId !== null ? 1 : 0) + (facts.age !== null ? 1 : 0);
+  return (facts.clubLeagueId !== null ? 2 : 0) + (facts.age !== null ? 1 : 0);
 }
 
 /** Listing candidates for every lineup and bench entry of live-API fixtures, one per player. */
