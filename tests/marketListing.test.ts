@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_MARKET_PAGE_SIZE,
   buildMarketRankingList,
+  doesPlayerMatchMarketLeague,
   isMajorLeaguePlayer,
   paginateMarketPlayers,
   selectHotSpotlightPlayers,
@@ -360,5 +361,41 @@ describe("Market Listing Pagination, Major-League Filtering & Dynamic Hot Spotli
       "af-p-live-1",
       "LIVE player with real rating 7.1 must rank above PRE player with stale dummy rating 8.9"
     );
+  });
+
+  it("matches updated 5-league clubs accurately and excludes Championship Stoke City from EPL filter", () => {
+    const stokePlayer = makePlayer({
+      id: "p-bae-junho",
+      matchId: "m-unmatched",
+      teamId: "stk",
+      teamName: "스토크 시티",
+      teamShort: "STK",
+    });
+    const napoliPlayer = makePlayer({
+      id: "p-debruyne",
+      matchId: "m-unmatched",
+      teamId: "nap",
+      teamName: "나폴리",
+      teamShort: "NAP",
+    });
+    const barcaPlayer = makePlayer({
+      id: "p-rodri",
+      matchId: "m-unmatched",
+      teamId: "bar",
+      teamName: "바르셀로나",
+      teamShort: "BAR",
+    });
+    const frankfurtPlayer = makePlayer({
+      id: "p-doan",
+      matchId: "m-unmatched",
+      teamId: "sge",
+      teamName: "아인트라흐트 프랑크푸르트",
+      teamShort: "SGE",
+    });
+
+    assert.equal(doesPlayerMatchMarketLeague(stokePlayer, "EPL", []), false);
+    assert.equal(doesPlayerMatchMarketLeague(napoliPlayer, "SERIEA", []), true);
+    assert.equal(doesPlayerMatchMarketLeague(barcaPlayer, "LALIGA", []), true);
+    assert.equal(doesPlayerMatchMarketLeague(frankfurtPlayer, "BUNDESLIGA", []), true);
   });
 });

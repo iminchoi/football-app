@@ -302,6 +302,16 @@ const CLUB_COLOR_REGISTRY: readonly ClubRegistryEntry[] = [
   { spec: { primary: "#E30613", away: "#1E3A8A", third: "#18181B" }, aliases: ["crvena zvezda", "red star belgrade", "츠르베나 즈베즈다"] },
   { spec: { primary: "#FACC15", away: "#18181B", third: "#0284C7" }, aliases: ["young boys", "bsc young boys", "영 보이즈"] },
   { spec: { primary: "#D80027", away: "#1E293B", third: "#0284C7" }, aliases: ["sparta praha", "sparta prague", "스파르타 프라하"] },
+  { spec: { primary: "#6E1B2B", away: "#38BDF8", third: "#18181B" }, aliases: ["trabzonspor", "트라브존스포르"] },
+  { spec: { primary: "#004D9D", away: "#1E293B", third: "#16A34A" }, aliases: ["schalke 04", "fc schalke 04", "schalke", "샬케 04"] },
+  { spec: { primary: "#F5A12D", away: "#18181B", third: "#0284C7" }, aliases: ["hull city", "hull", "헐 시티"] },
+  { spec: { primary: "#E03A3E", away: "#1E293B", third: "#0284C7" }, aliases: ["stoke city", "stoke", "스토크 시티"] },
+  { spec: { primary: "#18181B", away: "#C39E6D", third: "#475569" }, aliases: ["lafc", "los angeles fc", "로스앤젤레스 fc"] },
+  { spec: { primary: "#FACC15", away: "#1E3A8A", third: "#18181B" }, aliases: ["al nassr", "al-nassr", "알나스르"] },
+  { spec: { primary: "#004EA2", away: "#FACC15", third: "#18181B" }, aliases: ["ulsan hd", "ulsan", "울산 hd"] },
+  { spec: { primary: "#00664F", away: "#7B1E3B", third: "#18181B" }, aliases: ["daejeon hana citizen", "daejeon", "대전 하나 시티즌"] },
+  { spec: { primary: "#00693E", away: "#1E293B", third: "#FACC15" }, aliases: ["tokyo verdy", "도쿄 베르디"] },
+  { spec: { primary: "#F37021", away: "#1E3A8A", third: "#18181B" }, aliases: ["shimizu s-pulse", "shimizu s pulse", "shimizu", "시미즈 에스펄스"] },
 
   // ---- National Teams (A-Match / World Cup / Euro) ----
   { spec: { primary: "#E6002D", away: "#18181B", third: "#0047A0" }, aliases: ["south korea", "korea republic", "korea", "대한민국", "한국"] },

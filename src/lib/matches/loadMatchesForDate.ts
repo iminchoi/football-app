@@ -20,6 +20,7 @@ import {
 } from "../../data/dummyData.ts";
 import {
   deduplicateMatches,
+  formatDisplayLeagueMeta,
   isKickoffWithinInPlayWindow,
   selectOvernightCarryoverMatches,
   shouldIncludePreviousDayCarryover,
@@ -539,8 +540,15 @@ export function enrichMatchMetadata(match: Match, defaultInternational = false):
 
   const preserveFormation = match.providerMode === "DEEP_DATA";
   const resolvedColors = resolveMatchTeamColors(match.homeTeam, match.awayTeam);
+  const displayLeague = formatDisplayLeagueMeta(
+    match.leagueId,
+    match.leagueName,
+    match.leagueCountry
+  );
   return {
     ...match,
+    leagueName: displayLeague.leagueName,
+    leagueCountry: displayLeague.leagueCountry,
     isInternational,
     homeTeam: {
       ...match.homeTeam,

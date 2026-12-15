@@ -23,6 +23,7 @@ import {
   toLocalDateStr,
 } from "../../lib/matchSync.ts";
 import { canonicalizeIncomingPlayerNames } from "../../lib/playerDisplayName.ts";
+import { resolveClubPrimaryColor } from "../../lib/teamColors.ts";
 import {
   clampToPriceLimit,
   derivePlayerMarketData,
@@ -408,8 +409,12 @@ export function createMarketSlice(
               ? newPlayer.teamShort
               : existing.teamShort;
           const nextTeamColor =
-            !isIncomingNatTeam && newPlayer.teamColor
-              ? newPlayer.teamColor
+            !isIncomingNatTeam && nextTeamName
+              ? resolveClubPrimaryColor({
+                  id: nextTeamId,
+                  name: nextTeamName,
+                  shortName: nextTeamShort,
+                })
               : existing.teamColor;
 
           const existingCanonicalNames = canonicalizeIncomingPlayerNames({

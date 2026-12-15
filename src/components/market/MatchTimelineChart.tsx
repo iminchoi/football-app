@@ -28,6 +28,7 @@ import {
 } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
+  formatDisplayLeagueMeta,
   resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchForPlayerView,
@@ -589,7 +590,15 @@ export default function MatchTimelineChart({
               <span className="text-[#0F172A]">{lastMatchReview.matchLabel}</span>
             ) : playerMatch ? (
               <>
-                <span>{playerMatch.leagueName}</span>
+                <span>
+                  {
+                    formatDisplayLeagueMeta(
+                      playerMatch.leagueId,
+                      playerMatch.leagueName,
+                      playerMatch.leagueCountry
+                    ).leagueName
+                  }
+                </span>
                 <span className="mx-1 text-[#CBD5E1]">·</span>
                 <span className="font-mono font-black text-[#0F172A] tabular-nums">
                   {playerMatch.homeTeam.shortName} {matchScore.display}{" "}

@@ -4,17 +4,14 @@
 - Player detail modal follows the light theme.
 - Formation view: PRE (before kickoff) cards, dock, lineup list, bench, and order sheet show a neutral "기준가" state instead of 0.00% and match rating; mobile (< sm) pitch cards use a 3-row compact layout so the whole XI fits one 375px screen.
 - Home first-load JS is 309 kB (`next build`); recharts, lightweight-charts, and the player detail modal load in separate chunks on demand. The home page (`src/app/page.tsx`, rendered per request) loads today's KST list on the server, streams a read-only preview of the matches tab (`src/components/HomePreview.tsx`) that `HomeClient` shows until it mounts, and seeds the client store, so first load sends no `/api/matches` request. That server load accepts an API-Football list expired up to 1 hour (stale-while-revalidate, refreshed via `after`), and the client then requests the fresh list.
-- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (156/156 across 22 files).
+- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (159/159 across 22 files).
 - Live-API player base prices are stored once in `player_listings` (rules: `src/lib/playerListing.ts`); transfers, national-team matches, and birthdays never change them. Prestige bonus (+1200) only for exact `pl-2021` / `cl` (demo `epl` / `ucl`).
 
 ## Recent Changes
-- `src/lib/playerListing.ts`, `src/lib/repositories/playerListingRepository.ts`, `src/db/schema.ts`: Listing rules and storage (memory fallback via `globalThis`). Only listings seen solely in national-team matches are provisional; the first club fixture or first fill finalizes them. Age applies the wonderkid rule only when present at listing.
-- `src/lib/marketPricingSpec.ts`: Prestige bonus by exact league id; national-team competitions and `ppl` no longer get +1200.
-- `src/lib/matches/loadMatchesForDate.ts`, `src/app/api/matches/route.ts`: Lineup entries carry the stored `basePrice`; `src/store/slices/syncMatchPlayers.ts` lists and rebases players at that price.
-- `src/lib/orders/orderPriceVerifier.ts`, `src/app/api/orders/route.ts`: Server base price comes from `player_listings`.
-- `src/lib/repositories/ledgerRepository.ts`: Order transactions lock the listing row, reject a fill at a superseded base price (`CONFLICT`), and set `is_provisional = false` on the first fill.
-- `scripts/seedPlayerListings.ts`: Pre-launch reset (holdings, ledger, balances) and listing seed from `fixtures_cache`; run on 2026-12-14 (2,186 listings).
-- `tests/playerListing.test.ts`: Formula, provisional, freeze, verifier, ledger, and store coverage.
+- `src/data/dummyData.ts`, `src/lib/teamColors.ts`, `src/lib/marketListing.ts`, `src/lib/matchSync.ts`: Updated 36 curated players to their verified December 2026 clubs, resolved curated player `teamColor` via `resolveClubPrimaryColor`, added canonical colors/aliases for newly represented clubs, and removed Stoke City from `EPL_CLUB_NAMES`.
+- `src/store/slices/syncMatchPlayers.ts`, `src/store/slices/marketSlice.ts`: Stopped storing away-kit `team.color` fallbacks as canonical player `teamColor` and synced `teamShort`/`teamId`/`teamColor` cleanly on club fixtures while preserving club identity on A-matches.
+- `src/lib/matchSync.ts`, `src/lib/providers/ApiFootballProvider.ts`, `src/lib/matches/loadMatchesForDate.ts`, `src/components/matches/MatchListParts.tsx`, `src/components/market/MatchTimelineChart.tsx`: Added `formatDisplayLeagueMeta` to translate countries and disambiguate identically named foreign leagues (e.g., Egypt `af-league-233` `"Premier League"` → `"이집트 프리미어리그"` + country badge pill in `LeagueGroupHeader`).
+- `tests/matchSync.test.ts`, `tests/apiFootballProvider.test.ts`, `tests/marketListing.test.ts`, `tests/tradeStoreSlices.test.ts`: Added coverage for Egypt Premier League disambiguation, canonical club color sync, A-match club preservation, and updated league filters.
 
 ## Known Issues & Next Steps
 - Stored listings: 2,060 final, 126 provisional (national-team only) as of 2026-12-15. API-Football lineups carry no age, so those listings never get the wonderkid rule. A club player first listed from a CL fixture keeps the CL bonus (intended premium).

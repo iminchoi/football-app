@@ -26,6 +26,7 @@ import type {
   ScoreDerivedTeamEvent,
   ScoreSnapshot,
 } from "./types.ts";
+import { formatDisplayLeagueMeta } from "../matchSync.ts";
 import { resolveMatchTeamColors } from "../teamColors.ts";
 
 export const API_FOOTBALL_BASE_URL = "https://v3.football.api-sports.io";
@@ -954,12 +955,19 @@ export function normalizeApiFootballFixture(
     { id: awayTeamIdNum ?? awayTla, name: awayTeamName, shortName: awayTla }
   );
 
+  const leagueId = mappedLeague?.leagueId ?? `af-league-${leagueNum}`;
+  const displayLeague = formatDisplayLeagueMeta(
+    leagueId,
+    mappedLeague?.name ?? item.league?.name ?? "유럽 리그",
+    mappedLeague?.country ?? item.league?.country ?? "국제"
+  );
+
   return {
     id: matchId,
     utcDate: item.fixture?.date,
-    leagueId: mappedLeague?.leagueId ?? `af-league-${leagueNum}`,
-    leagueName: mappedLeague?.name ?? item.league?.name ?? "유럽 리그",
-    leagueCountry: mappedLeague?.country ?? item.league?.country ?? "국제",
+    leagueId,
+    leagueName: displayLeague.leagueName,
+    leagueCountry: displayLeague.leagueCountry,
     leagueEmblem: item.league?.logo || undefined,
     isInternational,
     status: mappedStatus.status,

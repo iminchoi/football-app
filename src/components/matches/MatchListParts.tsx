@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { Match } from "@/types";
 import {
+  formatDisplayLeagueMeta,
   getLeagueDisplayOrder,
   type resolveMatchClock,
   type resolveMatchScore,
@@ -177,10 +178,15 @@ export function groupMatchesByLeague(matches: Match[]): LeagueGroup[] {
   for (const match of matches) {
     let group = groups.get(match.leagueId);
     if (!group) {
+      const displayLeague = formatDisplayLeagueMeta(
+        match.leagueId,
+        match.leagueName,
+        match.leagueCountry
+      );
       group = {
         leagueId: match.leagueId,
-        leagueName: match.leagueName,
-        leagueCountry: match.leagueCountry,
+        leagueName: displayLeague.leagueName,
+        leagueCountry: displayLeague.leagueCountry,
         leagueEmblem: match.leagueEmblem,
         items: [],
         firstIndex: idx++,
@@ -215,11 +221,11 @@ export function LeagueGroupHeader({ group }: { group: LeagueGroup }) {
             <Trophy className="h-4 w-4" />
           </div>
         )}
-        <div className="flex items-baseline gap-2">
-          <span className="text-[12px] font-bold text-[#475569]">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="shrink-0 whitespace-nowrap rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-[12px] font-bold text-[#475569]">
             {group.leagueCountry}
           </span>
-          <h2 className="text-[15px] font-black text-[#0F172A]">
+          <h2 className="truncate text-[15px] font-black text-[#0F172A]">
             {group.leagueName}
           </h2>
         </div>

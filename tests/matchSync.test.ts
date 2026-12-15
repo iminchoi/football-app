@@ -5,6 +5,7 @@ import {
   deduplicateMatches,
   extrapolateProviderMinute,
   finalizePastMatches,
+  formatDisplayLeagueMeta,
   getLeagueDisplayOrder,
   hasLiveApiMatch,
   isPlayerExcludedByConfirmedLineup,
@@ -752,6 +753,30 @@ test("edge-case rawStatuses (POSTPONED, HALF_TIME, AWARDED, 0:0 UPCOMING) and st
     "cl",
     "ded",
   ]);
+
+  // Disambiguate foreign leagues named "Premier League" / "Serie A" / "Ligue 1" (e.g. Egypt af-league-233)
+  assert.deepEqual(
+    formatDisplayLeagueMeta("af-league-233", "Premier League", "Egypt"),
+    { leagueName: "이집트 프리미어리그", leagueCountry: "이집트" }
+  );
+  assert.deepEqual(
+    formatDisplayLeagueMeta("pl-2021", "프리미어리그", "잉글랜드"),
+    { leagueName: "프리미어리그", leagueCountry: "잉글랜드" }
+  );
+  assert.deepEqual(
+    formatDisplayLeagueMeta("af-league-71", "Serie A", "Brazil"),
+    { leagueName: "브라질 세리에 A", leagueCountry: "브라질" }
+  );
+  assert.deepEqual(
+    formatDisplayLeagueMeta("af-league-103", "Eliteserien", "Norway"),
+    { leagueName: "Eliteserien", leagueCountry: "노르웨이" }
+  );
+
+  // Updated club canonical aliases match Korean and English names
+  assert.equal(canonicalizeTeamKey({ id: "", name: "아틀레티코 마드리드", shortName: "" }), "ATM");
+  assert.equal(canonicalizeTeamKey({ id: "", name: "나폴리", shortName: "" }), "NAP");
+  assert.equal(canonicalizeTeamKey({ id: "", name: "로스앤젤레스 FC", shortName: "" }), "LAFC");
+  assert.equal(canonicalizeTeamKey({ id: "", name: "아인트라흐트 프랑크푸르트", shortName: "" }), "SGE");
 });
 
 // 2026-12-14 00:41 KST; a 23:00 KST kickoff on 12-13 is 14:00 UTC.

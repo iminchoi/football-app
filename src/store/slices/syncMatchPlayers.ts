@@ -330,23 +330,25 @@ export function computeMatchPlayerSync(
 
           if (!isAMatch) {
             const nextClubName = item.team?.trim() || team.name;
+            const nextTeamShort = team.shortName || existing.teamShort;
+            // Never pass match-scoped `team.color` (may be away clash alternate) as stored primary club color.
             const canonicalClubColor = resolveClubPrimaryColor({
               id: team.id || existing.teamId,
               name: nextClubName,
-              shortName: team.shortName || existing.teamShort,
-              fallbackColor: team.color || existing.teamColor,
+              shortName: nextTeamShort,
             });
             if (
               nextClubName &&
               !isNationalTeamInfo(team) &&
               (existing.teamName !== nextClubName ||
+                existing.teamShort !== nextTeamShort ||
                 existing.teamColor !== canonicalClubColor)
             ) {
               updated = {
                 ...updated,
                 teamId: team.id || existing.teamId,
                 teamName: nextClubName,
-                teamShort: team.shortName || existing.teamShort,
+                teamShort: nextTeamShort,
                 teamColor: canonicalClubColor,
               };
             }
@@ -360,6 +362,7 @@ export function computeMatchPlayerSync(
               updated = {
                 ...updated,
                 teamName: explicitClub,
+                teamColor: resolveClubPrimaryColor({ name: explicitClub }),
               };
             }
           }
@@ -566,7 +569,6 @@ export function computeMatchPlayerSync(
             id: team.id,
             name: clubName,
             shortName: team.shortName,
-            fallbackColor: team.color,
           }),
           position,
           backNumber: item.shirtNumber ?? (idx % 25) + 1,

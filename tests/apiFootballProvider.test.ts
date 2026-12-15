@@ -1131,3 +1131,23 @@ test("10. staleWhileRevalidateMs also serves an expired DB cache entry when the 
 
   ApiFootballProvider.clearCachesForTesting();
 });
+
+test("11. normalizeApiFootballFixture disambiguates Egypt Premier League (league 233) from English Premier League", () => {
+  const egyptMatch = normalizeApiFootballFixture({
+    fixture: {
+      id: 99233,
+      date: "2026-12-15T16:00:00+00:00",
+      status: { short: "NS", elapsed: null },
+    },
+    league: { id: 233, name: "Premier League", country: "Egypt" },
+    teams: {
+      home: { id: 1577, name: "Al Ahly" },
+      away: { id: 1040, name: "Zamalek SC" },
+    },
+    goals: { home: null, away: null },
+  });
+
+  assert.equal(egyptMatch.leagueId, "af-league-233");
+  assert.equal(egyptMatch.leagueCountry, "이집트");
+  assert.equal(egyptMatch.leagueName, "이집트 프리미어리그");
+});

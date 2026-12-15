@@ -40,6 +40,148 @@ export function getLeagueDisplayOrder(
   return 100;
 }
 
+const COUNTRY_NAME_KO_MAP: Record<string, string> = {
+  egypt: "이집트",
+  england: "잉글랜드",
+  scotland: "스코틀랜드",
+  wales: "웨일스",
+  spain: "스페인",
+  germany: "독일",
+  italy: "이탈리아",
+  france: "프랑스",
+  netherlands: "네덜란드",
+  portugal: "포르투갈",
+  belgium: "벨기에",
+  turkey: "튀르키예",
+  turkiye: "튀르키예",
+  greece: "그리스",
+  russia: "러시아",
+  ukraine: "우크라이나",
+  switzerland: "스위스",
+  austria: "오스트리아",
+  denmark: "덴마크",
+  norway: "노르웨이",
+  sweden: "스웨덴",
+  poland: "폴란드",
+  croatia: "크로아티아",
+  serbia: "세르비아",
+  "czech republic": "체코",
+  "czech-republic": "체코",
+  israel: "이스라엘",
+  bahrain: "바레인",
+  "saudi arabia": "사우디아라비아",
+  "saudi-arabia": "사우디아라비아",
+  uae: "아랍에미리트",
+  "united arab emirates": "아랍에미리트",
+  "united-arab-emirates": "아랍에미리트",
+  qatar: "카타르",
+  "south korea": "대한민국",
+  "south-korea": "대한민국",
+  "korea republic": "대한민국",
+  japan: "일본",
+  china: "중국",
+  australia: "호주",
+  usa: "미국",
+  "united states": "미국",
+  mexico: "멕시코",
+  brazil: "브라질",
+  argentina: "아르헨티나",
+  colombia: "콜롬비아",
+  chile: "칠레",
+  uruguay: "우루과이",
+  morocco: "모로코",
+  algeria: "알제리",
+  tunisia: "튀니지",
+  "south africa": "남아공",
+  "south-africa": "남아공",
+  ghana: "가나",
+  kenya: "케냐",
+  nigeria: "나이지리아",
+  uganda: "우간다",
+  belarus: "벨라루스",
+  kazakhstan: "카자흐스탄",
+  malaysia: "말레이시아",
+  thailand: "태국",
+  indonesia: "인도네시아",
+  vietnam: "베트남",
+  india: "인도",
+  world: "국제",
+};
+
+const ENGLISH_PREMIER_LEAGUE_IDS = new Set(["pl-2021", "epl", "pl"]);
+const ITALY_SERIE_A_IDS = new Set(["sa", "seriea"]);
+const FRANCE_LIGUE_1_IDS = new Set(["fl1", "ligue1"]);
+
+/**
+ * Normalize league name and country for display so identically named foreign
+ * competitions (e.g., Egypt's "Premier League" `af-league-233`) cannot be
+ * mistaken for the English Premier League, Serie A, or Ligue 1 even when a
+ * surface omits the country label.
+ */
+export function formatDisplayLeagueMeta(
+  leagueId: string,
+  leagueName: string,
+  leagueCountry: string
+): { leagueName: string; leagueCountry: string } {
+  const id = (leagueId || "").trim().toLowerCase();
+  const rawName = (leagueName || "").trim();
+  const rawCountry = (leagueCountry || "").trim();
+  const countryKey = rawCountry.toLowerCase().replace(/\s+/g, " ");
+  const koCountry = COUNTRY_NAME_KO_MAP[countryKey] ?? rawCountry;
+  const hasSpecificCountry =
+    Boolean(koCountry) &&
+    koCountry !== "국제" &&
+    koCountry !== "유럽" &&
+    countryKey !== "world" &&
+    countryKey !== "europe";
+
+  const alreadyMentionsCountry =
+    hasSpecificCountry &&
+    (rawName.includes(koCountry) ||
+      (rawCountry.length >= 3 &&
+        rawName.toLowerCase().includes(rawCountry.toLowerCase())));
+
+  let displayName = rawName || "유럽 리그";
+
+  if (
+    !ENGLISH_PREMIER_LEAGUE_IDS.has(id) &&
+    (/^(premier\s*league|프리미어\s*리그)$/i.test(rawName) ||
+      (id.startsWith("af-league-") && /^premier\s*league$/i.test(rawName)))
+  ) {
+    displayName = hasSpecificCountry
+      ? `${koCountry} 프리미어리그`
+      : "해외 프리미어리그";
+  } else if (
+    !ITALY_SERIE_A_IDS.has(id) &&
+    /^(serie\s*a|세리에\s*a)$/i.test(rawName)
+  ) {
+    displayName = hasSpecificCountry
+      ? `${koCountry} 세리에 A`
+      : "해외 세리에 A";
+  } else if (
+    !FRANCE_LIGUE_1_IDS.has(id) &&
+    /^(ligue\s*1|리그\s*1)$/i.test(rawName)
+  ) {
+    displayName = hasSpecificCountry
+      ? `${koCountry} 리그 1`
+      : "해외 리그 1";
+  } else if (
+    id.startsWith("af-league-") &&
+    hasSpecificCountry &&
+    !alreadyMentionsCountry &&
+    /^(super\s*league|first\s*division|primera\s*divisi[oó]n|division\s*1|liga\s*1)$/i.test(
+      rawName
+    )
+  ) {
+    displayName = `${koCountry} ${rawName}`;
+  }
+
+  return {
+    leagueName: displayName,
+    leagueCountry: koCountry || "국제",
+  };
+}
+
 export type MatchClockPhase = "PRE" | "1H" | "HT" | "2H" | "FT";
 
 export interface ResolvedMatchClock {
@@ -143,6 +285,157 @@ const CANONICAL_TEAM_ALIAS_MAP: Record<string, string> = {
   juventus: "JUV",
   유벤투스: "JUV",
 
+  atm: "ATM",
+  "atletico madrid": "ATM",
+  "atlético madrid": "ATM",
+  "아틀레티코 마드리드": "ATM",
+
+  nap: "NAP",
+  napoli: "NAP",
+  "ssc napoli": "NAP",
+  나폴리: "NAP",
+
+  ath: "ATH",
+  "athletic club": "ATH",
+  "athletic bilbao": "ATH",
+  "아틀레틱 빌바오": "ATH",
+
+  rso: "RSO",
+  "real sociedad": "RSO",
+  "레알 소시에다드": "RSO",
+
+  get: "GET",
+  getafe: "GET",
+  "getafe cf": "GET",
+  헤타페: "GET",
+
+  leg: "LEG",
+  leganes: "LEG",
+  "leganés": "LEG",
+  레가네스: "LEG",
+
+  bvb: "BVB",
+  dortmund: "BVB",
+  "borussia dortmund": "BVB",
+  도르트문트: "BVB",
+
+  rbl: "RBL",
+  "rb leipzig": "RBL",
+  라이프치히: "RBL",
+  "rb 라이프치히": "RBL",
+
+  sge: "SGE",
+  frankfurt: "SGE",
+  "eintracht frankfurt": "SGE",
+  프랑크푸르트: "SGE",
+  "아인트라흐트 프랑크푸르트": "SGE",
+
+  hof: "HOF",
+  hoffenheim: "HOF",
+  "tsg hoffenheim": "HOF",
+  "1899 hoffenheim": "HOF",
+  호펜하임: "HOF",
+
+  aug: "AUG",
+  augsburg: "AUG",
+  "fc augsburg": "AUG",
+  아우크스부르크: "AUG",
+
+  hsv: "HSV",
+  hamburg: "HSV",
+  "hamburger sv": "HSV",
+  함부르크: "HSV",
+
+  m05: "M05",
+  mainz: "M05",
+  "mainz 05": "M05",
+  마인츠: "M05",
+
+  bmg: "BMG",
+  monchengladbach: "BMG",
+  "borussia monchengladbach": "BMG",
+  묀헨글라트바흐: "BMG",
+
+  cry: "CRY",
+  "crystal palace": "CRY",
+  "크리스탈 팰리스": "CRY",
+
+  avl: "AVL",
+  "aston villa": "AVL",
+  "애스턴 빌라": "AVL",
+  "아스톤 빌라": "AVL",
+
+  ful: "FUL",
+  fulham: "FUL",
+  풀럼: "FUL",
+
+  bre: "BRE",
+  brentford: "BRE",
+  브렌트퍼드: "BRE",
+
+  eve: "EVE",
+  everton: "EVE",
+  에버튼: "EVE",
+
+  bha: "BHA",
+  brighton: "BHA",
+  브라이튼: "BHA",
+
+  bou: "BOU",
+  bournemouth: "BOU",
+  "afc bournemouth": "BOU",
+  본머스: "BOU",
+
+  ips: "IPS",
+  ipswich: "IPS",
+  "ipswich town": "IPS",
+  "입스위치 타운": "IPS",
+
+  lil: "LIL",
+  lille: "LIL",
+  "losc lille": "LIL",
+  릴: "LIL",
+
+  gen: "GEN",
+  genoa: "GEN",
+  제노아: "GEN",
+
+  cag: "CAG",
+  cagliari: "CAG",
+  칼리아리: "CAG",
+
+  fcp: "FCP",
+  "por-fc": "FCP",
+  porto: "FCP",
+  "fc porto": "FCP",
+  "fc 포르투": "FCP",
+
+  gal: "GAL",
+  galatasaray: "GAL",
+  갈라타사라이: "GAL",
+
+  tra: "TRA",
+  trabzonspor: "TRA",
+  트라브존스포르: "TRA",
+
+  s04: "S04",
+  schalke: "S04",
+  "schalke 04": "S04",
+  "fc schalke 04": "S04",
+  "샬케 04": "S04",
+
+  lafc: "LAFC",
+  "los angeles fc": "LAFC",
+  "로스앤젤레스 fc": "LAFC",
+
+  uls: "ULS",
+  "ulsan hd": "ULS",
+  "울산 hd": "ULS",
+
+  dhc: "DHC",
+  "daejeon hana citizen": "DHC",
+  "대전 하나 시티즌": "DHC",
+
   // National teams
   kor: "KOR",
   "south korea": "KOR",
@@ -208,6 +501,7 @@ function cleanTeamToken(raw?: string): string {
   return raw
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
+    .normalize("NFC")
     .trim()
     .toLowerCase()
     .replace(/\s+/g, " ");

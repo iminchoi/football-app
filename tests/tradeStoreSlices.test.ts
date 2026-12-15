@@ -1349,4 +1349,75 @@ describe("P2 TradeStore domain slices", () => {
       "tickMarket must never fabricate SIMULATED events on real API-Football fixtures"
     );
   });
+
+  it("syncPlayersFromMatches updates club identity with canonical primary color (never away clash color) and keeps club intact on A-matches", () => {
+    const store = createTestStore({
+      matches: [],
+      players: [
+        makePlayer({
+          id: "p-lee",
+          name: "이강인",
+          englishName: "Kang-In Lee",
+          nationalTeam: "대한민국",
+          matchId: "m-psg-bar",
+          teamId: "psg",
+          teamName: "파리 생제르맹",
+          teamShort: "PSG",
+          teamColor: "#004170",
+        }),
+      ],
+    });
+
+    // Real club match where Atlético Madrid is away and `team.color` carries an away clash color (#1E293B)
+    const realAtmMatch = makeMatch({
+      id: "af-88020",
+      leagueId: "pd",
+      leagueName: "라리가",
+      status: "UPCOMING",
+      rawStatus: "SCHEDULED",
+      minute: undefined,
+      homeTeam: { id: "sev", name: "Sevilla", shortName: "SEV", color: "#D71920", lineup: [] },
+      awayTeam: {
+        id: "atm",
+        name: "Atletico Madrid",
+        shortName: "ATM",
+        color: "#1E293B", // away clash alternate — must NOT overwrite canonical primary!
+        lineup: [{ id: "10019", name: "Kang-In Lee", position: "RAM", shirtNumber: 19 }],
+      },
+      events: [],
+    });
+
+    store.getState().syncPlayersFromMatches([realAtmMatch]);
+    const syncedClub = store.getState().players.find((p) => p.id === "p-lee");
+    assert.ok(syncedClub);
+    assert.equal(syncedClub.teamName, "Atletico Madrid");
+    assert.equal(syncedClub.teamShort, "ATM");
+    assert.equal(syncedClub.teamColor, "#CB3524", "must store canonical Atlético primary color, not away clash #1E293B");
+
+    // Subsequent national-team A-match must NOT overwrite club teamName/teamShort/teamColor
+    const aMatch = makeMatch({
+      id: "af-88021",
+      leagueId: "amatch",
+      leagueName: "A매치 국가대표 친선전",
+      isInternational: true,
+      status: "LIVE",
+      minute: 40,
+      homeTeam: {
+        id: "kor",
+        name: "South Korea",
+        shortName: "KOR",
+        color: "#E6002D",
+        lineup: [{ id: "10019", name: "Kang-In Lee", position: "RAM", shirtNumber: 19 }],
+      },
+      awayTeam: { id: "jpn", name: "Japan", shortName: "JPN", color: "#00005B", lineup: [] },
+      events: [],
+    });
+
+    store.getState().syncPlayersFromMatches([aMatch]);
+    const afterAMatch = store.getState().players.find((p) => p.id === "p-lee");
+    assert.ok(afterAMatch);
+    assert.equal(afterAMatch.teamName, "Atletico Madrid");
+    assert.equal(afterAMatch.teamShort, "ATM");
+    assert.equal(afterAMatch.teamColor, "#CB3524");
+  });
 });

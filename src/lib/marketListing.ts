@@ -48,11 +48,11 @@ const MAJOR_CANONICAL_TEAM_KEYS = new Set<string>([
   // EPL
   "ARS", "NEW", "TOT", "MCI", "LIV", "CHE", "MUN", "WOL", "BHA", "CRY", "AVL", "WHU", "EVE", "BRE", "FUL", "NFO", "BOU", "IPS", "LEI", "SOU", "LEE", "BUR", "SUN",
   // La Liga
-  "RMA", "BAR", "ATM", "RSO", "ATH", "VIL", "BET", "SEV", "VAL", "GIR",
+  "RMA", "BAR", "ATM", "RSO", "ATH", "VIL", "BET", "SEV", "VAL", "GIR", "GET", "LEG",
   // Bundesliga
-  "BAY", "LEV", "BVB", "RBL", "STU", "SGE", "M05", "BMG", "SCF", "WOB",
+  "BAY", "LEV", "BVB", "RBL", "STU", "SGE", "M05", "BMG", "SCF", "WOB", "HOF", "AUG", "HSV",
   // Serie A
-  "INT", "JUV", "MIL", "NAP", "ATA", "ROM", "LAZ", "FIO", "BOL", "PAR",
+  "INT", "JUV", "MIL", "NAP", "ATA", "ROM", "LAZ", "FIO", "BOL", "PAR", "GEN", "CAG",
   // Ligue 1
   "PSG", "MON", "OM", "OL", "LIL", "NIC", "REN", "LEN", "REI",
   // International
@@ -63,22 +63,28 @@ const EPL_CLUB_NAMES = new Set([
   "토트넘 홋스퍼", "아스널", "아스날", "Arsenal", "뉴캐슬", "뉴캐슬 유나이티드", "Newcastle", "Newcastle United",
   "맨체스터 시티", "Manchester City", "리버풀", "Liverpool", "첼시", "Chelsea",
   "맨체스터 유나이티드", "Manchester United", "울버햄튼", "Wolves", "브라이튼", "Brighton",
-  "크리스탈 팰리스", "Crystal Palace", "스토크 시티", "Aston Villa", "West Ham", "Everton",
-  "Brentford", "Fulham", "Nottingham Forest", "Bournemouth", "Tottenham",
+  "크리스탈 팰리스", "Crystal Palace", "애스턴 빌라", "아스톤 빌라", "Aston Villa", "West Ham",
+  "에버튼", "Everton", "브렌트퍼드", "Brentford", "풀럼", "Fulham", "Nottingham Forest",
+  "본머스", "Bournemouth", "입스위치 타운", "Ipswich Town", "Tottenham",
 ]);
 const LALIGA_CLUB_NAMES = new Set([
-  "레알 마드리드", "Real Madrid", "FC 바르셀로나", "Barcelona", "아틀레티코 마드리드", "Atletico Madrid",
-  "레알 소시에다드", "Real Sociedad", "아틀레틱 빌바오", "Athletic Club", "Villarreal", "Sevilla", "Real Betis", "Valencia",
+  "레알 마드리드", "Real Madrid", "FC 바르셀로나", "바르셀로나", "Barcelona", "아틀레티코 마드리드", "Atletico Madrid",
+  "레알 소시에다드", "Real Sociedad", "아틀레틱 빌바오", "Athletic Club", "Villarreal", "세비야", "Sevilla",
+  "Real Betis", "Valencia", "헤타페", "Getafe", "레가네스", "Leganes",
 ]);
 const BUNDESLIGA_CLUB_NAMES = new Set([
   "바이에른 뮌헨", "Bayern Munich", "레버쿠젠", "Bayer Leverkusen", "도르트문트", "Borussia Dortmund",
-  "마인츠", "슈투트가르트", "VfB Stuttgart", "묀헨글라트바흐", "라이프치히", "RB Leipzig", "프라이부르크", "Eintracht Frankfurt",
+  "마인츠", "슈투트가르트", "VfB Stuttgart", "묀헨글라트바흐", "라이프치히", "RB 라이프치히", "RB Leipzig",
+  "프라이부르크", "아인트라흐트 프랑크푸르트", "Eintracht Frankfurt", "호펜하임", "Hoffenheim",
+  "아우크스부르크", "Augsburg", "함부르크", "Hamburger SV",
 ]);
 const SERIEA_CLUB_NAMES = new Set([
-  "인테르 밀란", "Inter", "유벤투스", "Juventus", "AC 밀란", "AC Milan", "나폴리", "Napoli", "파르마", "Atalanta", "AS Roma", "Lazio",
+  "인테르 밀란", "Inter", "유벤투스", "Juventus", "AC 밀란", "AC Milan", "나폴리", "Napoli",
+  "파르마", "Atalanta", "AS Roma", "Lazio", "제노아", "Genoa", "칼리아리", "Cagliari",
 ]);
 const LIGUE1_CLUB_NAMES = new Set([
-  "파리 생제르맹", "Paris Saint Germain", "PSG", "AS 모나코", "Monaco", "스타드 랭스", "마르세유", "Marseille", "Lyon", "Lille",
+  "파리 생제르맹", "Paris Saint Germain", "PSG", "AS 모나코", "Monaco", "스타드 랭스",
+  "스타드 렌", "Rennes", "마르세유", "Marseille", "Lyon", "릴", "Lille",
 ]);
 
 const MAJOR_AMATCH_NATIONAL_TEAMS = new Set([
