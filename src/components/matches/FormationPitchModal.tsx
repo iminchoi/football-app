@@ -103,7 +103,7 @@ function MatchCardBadges({
           key={`yc-${idx}`}
           data-testid="yellow-card-badge"
           title="옐로카드"
-          className={`inline-block ${cardDim} border border-amber-500/70 bg-[#FACC15] shadow-sm`}
+          className={`inline-block ${cardDim} border border-amber-500/70 bg-yellow-400 shadow-sm`}
         />
       ))}
       {Array.from({ length: redCount }).map((_, idx) => (
@@ -111,7 +111,7 @@ function MatchCardBadges({
           key={`rc-${idx}`}
           data-testid="red-card-badge"
           title="레드카드"
-          className={`inline-block ${cardDim} border border-rose-700/70 bg-[#EF4444] shadow-sm`}
+          className={`inline-block ${cardDim} border border-rose-700/70 bg-[#E11D48] shadow-sm`}
         />
       ))}
     </span>
@@ -137,7 +137,7 @@ function SubTimeBadge({
       data-testid={isIn ? "sub-in-badge" : "sub-out-badge"}
       title={isIn ? `${label} 교체 투입` : `${label} 교체 아웃`}
       className={`inline-flex shrink-0 items-center gap-0.5 rounded-md border font-mono font-extrabold tabular-nums leading-none whitespace-nowrap ${
-        compact ? "px-1 py-0.5 text-[10px]" : "px-1.5 py-0.5 text-[11px]"
+        compact ? "px-1 py-0.5 text-[12px]" : "px-1.5 py-0.5 text-[12px]"
       } ${
         isIn
           ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
@@ -224,7 +224,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
       {status.goals > 0 && (
         <span
           title={`득점 ${status.goals}`}
-          className="text-[10px] sm:text-[11px] font-black leading-none text-[#0F172A]"
+          className="text-[12px] font-black leading-none text-[#0F172A]"
         >
           ⚽{status.goals > 1 ? status.goals : ""}
         </span>
@@ -232,7 +232,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
       {status.assists > 0 && (
         <span
           title={`도움 ${status.assists}`}
-          className="text-[10px] sm:text-[11px] font-black leading-none text-sky-700"
+          className="text-[12px] font-black leading-none text-sky-700"
         >
           🅰️{status.assists > 1 ? status.assists : ""}
         </span>
@@ -251,7 +251,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
   const captainBadge = status.isCaptain && (
     <span
       title="주장"
-      className="inline-flex h-[16px] min-w-[16px] sm:h-[17px] sm:min-w-[17px] shrink-0 items-center justify-center rounded-md bg-[#0F172A] px-0.5 sm:px-1 text-[9.5px] sm:text-[10px] font-black text-white leading-none"
+      className="inline-flex h-[16px] min-w-[16px] sm:h-[17px] sm:min-w-[17px] shrink-0 items-center justify-center rounded-md bg-[#0F172A] px-0.5 sm:px-1 text-[12px] font-black text-white leading-none"
     >
       C
     </span>
@@ -260,7 +260,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
   const backNumberBadge = (
     <span
       style={getTeamBadgeStyle(teamColor)}
-      className="inline-flex h-[17px] min-w-[18px] sm:h-[18px] sm:min-w-[20px] shrink-0 items-center justify-center rounded-md border border-transparent px-1 font-mono text-[10px] sm:text-[11px] font-black tabular-nums leading-none"
+      className="inline-flex h-[17px] min-w-[18px] sm:h-[18px] sm:min-w-[20px] shrink-0 items-center justify-center rounded-md border border-transparent px-0.5 sm:px-1 font-mono text-[12px] font-black tabular-nums leading-none"
     >
       {player.backNumber}
     </span>
@@ -287,7 +287,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
     >
       {/* Top status bar — strictly 1 line so all cards share uniform height */}
       {isPreMatch ? (
-        <div className="flex w-full flex-nowrap items-center justify-between gap-1 whitespace-nowrap bg-[#EFF4F2] px-1 sm:px-2 py-1 text-[9.5px] sm:text-[11px] font-extrabold leading-none text-[#475569]">
+        <div className="flex w-full flex-nowrap items-center justify-between gap-1 whitespace-nowrap bg-[#EFF4F2] px-1 sm:px-2 py-1 text-[12px] font-extrabold leading-none text-[#475569]">
           <span className="flex shrink-0 items-center gap-0.5 sm:hidden">
             {backNumberBadge}
           </span>
@@ -304,18 +304,16 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
         </div>
       ) : (
         <div
-          className={`flex w-full flex-nowrap items-center justify-between gap-1 whitespace-nowrap px-1 sm:px-2 py-1 font-mono text-[9.5px] sm:text-[11px] xl:text-[12px] tracking-tighter sm:tracking-tight font-black tabular-nums leading-none ${heat.headerClass}`}
+          className={`flex w-full flex-nowrap items-center justify-between gap-0.5 sm:gap-1 whitespace-nowrap px-0.5 sm:px-2 py-1 sm:font-mono text-[12px] tracking-tighter sm:tracking-tight font-black tabular-nums leading-none ${heat.headerClass}`}
         >
           <span className="flex shrink-0 items-center gap-0.5 sm:hidden">
             {backNumberBadge}
           </span>
           <span className="truncate">
             {isUp ? "+" : isDown ? "-" : ""}
-            {/* < sm: one decimal from 10% up so "+12.34%" fits beside the jersey # */}
-            <span className={Math.abs(pctNum) >= 10 ? "sm:hidden" : "hidden"}>
-              {Math.abs(pctNum).toFixed(1)}
-            </span>
-            <span className={Math.abs(pctNum) >= 10 ? "hidden sm:inline" : ""}>
+            {/* < sm: one decimal so the 12px change % fits beside the jersey # */}
+            <span className="sm:hidden">{Math.abs(pctNum).toFixed(1)}</span>
+            <span className="hidden sm:inline">
               {Math.abs(pctNum).toFixed(2)}
             </span>
             %
@@ -335,11 +333,11 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
       )}
 
       {/* Pure White Body */}
-      <div className="flex w-full flex-1 flex-col gap-1 bg-[#FFFFFF] px-1.5 py-1.5 sm:px-2 sm:py-2 xl:px-2.5">
+      <div className="flex w-full flex-1 flex-col gap-1 bg-[#FFFFFF] px-1 py-1.5 sm:px-2 sm:py-2 xl:px-2.5">
         {/* < sm: captain + full-width name (jersey # sits in the status bar) */}
         <div className="flex min-w-0 items-center gap-0.5 sm:hidden">
           {captainBadge}
-          <p className="min-w-0 truncate text-[11px] font-black tracking-tight text-[#0F172A] leading-tight">
+          <p className="min-w-0 truncate text-[12px] font-black tracking-tight text-[#0F172A] leading-tight">
             {displayName.pitch}
           </p>
           {status.subOutMinute !== undefined && (
@@ -361,7 +359,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
               </span>
             )}
             {holdingQty > 0 && (
-              <span className="inline-flex h-[17px] shrink-0 items-center justify-center rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1 text-[10px] font-black text-[#007A4D] tabular-nums leading-none whitespace-nowrap">
+              <span className="inline-flex h-[17px] shrink-0 items-center justify-center rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1 text-[12px] font-black text-[#007A4D] tabular-nums leading-none whitespace-nowrap">
                 {holdingQty}주
               </span>
             )}
@@ -385,19 +383,20 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
         {/* Bottom Row: position (>= sm) and price; event icons ride next to the price on < sm */}
         <div className="mt-auto flex w-full items-center justify-between gap-0.5 pt-0.5 sm:flex-col sm:items-start xl:flex-row xl:items-baseline xl:justify-between xl:gap-1">
           <span
-            className={`hidden shrink-0 rounded border px-1 py-0.5 font-mono text-[10px] xl:text-[11px] font-black leading-none sm:inline-flex ${getPositionLineBadgeClass(player.position)}`}
+            className={`hidden shrink-0 rounded border px-1 py-0.5 font-mono text-[12px] font-black leading-none sm:inline-flex ${getPositionLineBadgeClass(player.position)}`}
           >
             {positionCode}
           </span>
           <span
-            className={`shrink-0 whitespace-nowrap font-mono font-black text-[#0F172A] tabular-nums leading-tight ${
+            className={`shrink-0 whitespace-nowrap font-mono font-black tracking-[-0.03em] text-[#0F172A] tabular-nums leading-tight sm:tracking-normal ${
               isPreMatch
-                ? "text-[11.5px] sm:text-[13px] xl:text-[14px]"
-                : "text-[10.5px] sm:text-[12px] xl:text-[13px]"
+                ? "text-[12px] sm:text-[13px] xl:text-[14px]"
+                : "text-[12px] xl:text-[13px]"
             }`}
           >
             {displayPrice.toLocaleString()}
-            <span className="ml-px font-bold text-[#475569]">P</span>
+            {/* < sm: the "P" unit is dropped so price and event icons fit a 12px row */}
+            <span className="ml-px hidden font-bold text-[#475569] sm:inline">P</span>
           </span>
           {hasEventBadges && (
             <span className="flex shrink-0 flex-nowrap items-center gap-0.5 sm:hidden">
@@ -490,12 +489,12 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
               {displayName}
             </span>
             <span
-              className={`rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-black leading-none ${getPositionLineBadgeClass(sub.position)}`}
+              className={`rounded-md border px-1.5 py-0.5 font-mono text-[12px] font-black leading-none ${getPositionLineBadgeClass(sub.position)}`}
             >
               {positionCode}
             </span>
             {!isUpcoming && (
-              <span className="rounded-md bg-[#F6F8F7] border border-[#D5DDE5] px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-[#0F172A] tabular-nums leading-none">
+              <span className="whitespace-nowrap rounded-md bg-[#F6F8F7] border border-[#D5DDE5] px-1.5 py-0.5 font-mono text-[12px] font-extrabold text-[#0F172A] tabular-nums leading-none">
                 ★ {sub.stats.rating.toFixed(1)}
               </span>
             )}
@@ -515,7 +514,7 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
               </span>
             )}
             {holdingQty > 0 && (
-              <span className="inline-flex items-center gap-0.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-extrabold text-[#007A4D] leading-none">
+              <span className="inline-flex items-center gap-0.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-2 py-0.5 text-[12px] font-extrabold text-[#007A4D] leading-none">
                 <ShoppingBag className="h-3 w-3" />
                 {holdingQty}주
               </span>
@@ -546,12 +545,12 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
             {displayPrice.toLocaleString()}P
           </span>
           {isUpcoming ? (
-            <span className="ml-1.5 rounded-md border border-[#D5DDE5] bg-[#FFFFFF] px-1.5 py-0.5 font-sans text-[11px] font-extrabold text-[#475569]">
+            <span className="ml-1.5 rounded-md border border-[#D5DDE5] bg-[#FFFFFF] px-1.5 py-0.5 font-sans text-[12px] font-extrabold text-[#475569]">
               기준가
             </span>
           ) : (
             <span
-              className={`ml-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-black ${heat.pillClass}`}
+              className={`ml-1.5 rounded-md px-1.5 py-0.5 text-[12px] font-black ${heat.pillClass}`}
             >
               {isUp ? "+" : ""}
               {pctNum.toFixed(2)}%
@@ -789,7 +788,7 @@ function FormationDockPanel({
                       <div className="flex items-center gap-1.5">
                         <span
                           style={getTeamBadgeStyle(teamColor)}
-                          className="inline-flex h-5 min-w-[22px] shrink-0 items-center justify-center rounded-md border border-transparent px-1 font-mono text-[11px] font-black tabular-nums"
+                          className="inline-flex h-5 min-w-[22px] shrink-0 items-center justify-center rounded-md border border-transparent px-1 font-mono text-[12px] font-black tabular-nums"
                         >
                           {player.backNumber}
                         </span>
@@ -797,12 +796,12 @@ function FormationDockPanel({
                           {formatPlayerDisplayName(player, "full")}
                         </span>
                         {status?.goals ? (
-                          <span className="text-[11px] font-bold">
+                          <span className="text-[12px] font-bold">
                             ⚽{status.goals > 1 ? status.goals : ""}
                           </span>
                         ) : null}
                         {status?.assists ? (
-                          <span className="text-[11px] font-bold text-sky-700">
+                          <span className="text-[12px] font-bold text-sky-700">
                             🅰️{status.assists > 1 ? status.assists : ""}
                           </span>
                         ) : null}
@@ -816,7 +815,7 @@ function FormationDockPanel({
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[12px] font-bold text-[#475569]">
                         <span
-                          className={`rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-black leading-none ${getPositionLineBadgeClass(player.position)}`}
+                          className={`rounded-md border px-1.5 py-0.5 font-mono text-[12px] font-black leading-none ${getPositionLineBadgeClass(player.position)}`}
                         >
                           {positionCode}
                         </span>
@@ -829,7 +828,7 @@ function FormationDockPanel({
                           </>
                         )}
                         {qty > 0 && (
-                          <span className="rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-1.5 py-0.5 text-[11px] font-extrabold text-[#007A4D] tabular-nums">
+                          <span className="rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-1.5 py-0.5 text-[12px] font-extrabold text-[#007A4D] tabular-nums">
                             보유 {qty}주
                           </span>
                         )}
@@ -842,12 +841,12 @@ function FormationDockPanel({
                           {quote.currentPrice.toLocaleString()}P
                         </p>
                         {quote.isPreMatch ? (
-                          <span className="inline-block rounded-md border border-[#D5DDE5] bg-[#FFFFFF] px-1.5 py-0.5 font-sans text-[11px] font-extrabold text-[#475569]">
+                          <span className="inline-block rounded-md border border-[#D5DDE5] bg-[#FFFFFF] px-1.5 py-0.5 font-sans text-[12px] font-extrabold text-[#475569]">
                             {getTierConfig(quote.basePrice).tier}티어
                           </span>
                         ) : (
                           <span
-                            className={`inline-block rounded-md px-1.5 py-0.5 text-[11px] font-black ${heat.pillClass}`}
+                            className={`inline-block rounded-md px-1.5 py-0.5 text-[12px] font-black ${heat.pillClass}`}
                           >
                             {isUp ? "+" : ""}
                             {quote.changePct.toFixed(2)}%
@@ -1230,7 +1229,7 @@ export function FormationPitchContent({
         <div className="flex items-center gap-2">
           {/* Price-change legend; hidden before kickoff because every card is neutral then */}
           <div
-            className={`hidden items-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-1.5 text-[11px] font-extrabold text-[#475569] ${
+            className={`hidden items-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-1.5 text-[12px] font-extrabold text-[#475569] ${
               isUpcoming ? "" : "md:flex"
             }`}
           >
@@ -1239,11 +1238,11 @@ export function FormationPitchContent({
               급등 +5%↑
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-sm border border-[#6EE7B7] bg-[#D8F5E7]" />
+              <span className={`h-2.5 w-2.5 rounded-sm border border-[#6EE7B7] ${getPriceHeatmapStyles(1).headerClass}`} />
               상승
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-sm border border-[#FDA4AF] bg-[#FFE4E8]" />
+              <span className={`h-2.5 w-2.5 rounded-sm border border-[#FDA4AF] ${getPriceHeatmapStyles(-1).headerClass}`} />
               하락
             </span>
             <span className="inline-flex items-center gap-1">
