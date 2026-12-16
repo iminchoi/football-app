@@ -45,7 +45,7 @@ import {
 import { getTierConfig, getAvailableShares } from "@/utils/tier";
 import { getCircuitBreakerRemainingSec } from "@/lib/orderGate";
 import { WEIGHTS } from "@/lib/weights";
-import { TradeType } from "@/types";
+import { ActiveMatchContext, TradeType } from "@/types";
 import {
   LazyMatchTimelineChart,
   LazyFullScreenCandleChartModal,
@@ -59,6 +59,10 @@ interface TradeBottomSheetProps {
   initialTradeType?: TradeType;
   onClose: () => void;
   onRequireAuth?: () => void;
+  /** Fixture the sheet was opened from; may differ from the fixture pricing the player. */
+  viewedMatchContext?: ActiveMatchContext | null;
+  /** While the AuthModal is open, Escape belongs to it and must not close the sheet. */
+  isAuthModalOpen?: boolean;
 }
 
 interface ToastNotificationState {
@@ -81,6 +85,8 @@ function TradeBottomSheetInner({
   initialTradeType = "BUY",
   onClose,
   onRequireAuth,
+  viewedMatchContext,
+  isAuthModalOpen = false,
 }: Omit<TradeBottomSheetProps, "playerId"> & { playerId: string }) {
   const user = useTradeStore((state) => state.user);
   const player = useTradeStore(
@@ -192,21 +198,24 @@ function TradeBottomSheetInner({
   const effectiveStatus = matchClock.status;
   const effectiveMinute = matchClock.minute;
 
+  // `selectPlayer` rewrites the store context to the pricing fixture, so the
+  // fixture the user was viewing comes from the opener when available.
+  const viewedContext = viewedMatchContext ?? activeMatchContext;
   const viewedMatchId = useMemo(() => {
-    if (!activeMatchContext) return null;
+    if (!viewedContext) return null;
     return (
-      resolveSyncedMatchFromContext(activeMatchContext, activeTodayMatches)
-        ?.id ?? activeMatchContext.matchId
+      resolveSyncedMatchFromContext(viewedContext, activeTodayMatches)?.id ??
+      viewedContext.matchId
     );
-  }, [activeMatchContext, activeTodayMatches]);
+  }, [viewedContext, activeTodayMatches]);
 
   // Multi-fixture players (e.g. club + national team on the same day) may be
   // priced by a fixture other than the one being viewed.
   const otherPriceMatch =
-    activeMatchContext &&
+    viewedContext &&
     playerMatch &&
     playerMatch.id !== viewedMatchId &&
-    playerMatch.id !== activeMatchContext.matchId
+    playerMatch.id !== viewedContext.matchId
       ? playerMatch
       : null;
 
@@ -428,8 +437,10 @@ function TradeBottomSheetInner({
   return (
     <ModalPortal
       onClose={() => {
-        // Escape closes only the topmost child modal while one is open.
-        if (!isDetailModalOpen && !isCandleModalOpen) onClose();
+        // Escape closes only the topmost modal while a child or the AuthModal is open.
+        if (!isDetailModalOpen && !isCandleModalOpen && !isAuthModalOpen) {
+          onClose();
+        }
       }}
     >
       <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 animate-fadeIn">
@@ -856,7 +867,7 @@ function TradeBottomSheetInner({
                   onClick={handleSetMax}
                   aria-label="최대 수량"
                   disabled={isQuantityLocked || !user || maxQty <= 0}
-                  className="h-9 rounded-xl bg-[#ECFDF5] border border-[#6EE7B7] px-2.5 font-mono text-[12px] font-extrabold text-[#007A4D] transition hover:bg-[#ECFDF5] active:scale-95 disabled:opacity-40"
+                  className="h-9 rounded-xl bg-[#ECFDF5] border border-[#6EE7B7] px-2.5 font-mono text-[12px] font-extrabold text-[#007A4D] transition hover:border-[#00985F] active:scale-95 disabled:opacity-40"
                 >
                   MAX
                 </button>

@@ -54,6 +54,9 @@ export default function HomeClient({
   // Selected player for Right Docked Trading Panel (PC lg:) & Bottom Sheet (Mobile < lg)
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [modalTradeType, setModalTradeType] = useState<TradeType>("BUY");
+  // Fixture the trade sheet was opened from (selectPlayer stores the pricing fixture instead).
+  const [viewedMatchContext, setViewedMatchContext] =
+    useState<ActiveMatchContext | null>(null);
   const [recentPlayerIds, setRecentPlayerIds] = useState<string[]>([]);
 
   // Refresh scores and clocks while a real match is live. The server caches each
@@ -135,6 +138,7 @@ export default function HomeClient({
     ) => {
       const resolvedPlayerId = selectPlayer(player, matchContext ?? null);
       setSelectedPlayerId(resolvedPlayerId);
+      setViewedMatchContext(matchContext ?? null);
       setModalTradeType(type);
       handleTrackRecentPlayer(resolvedPlayerId);
     },
@@ -143,6 +147,7 @@ export default function HomeClient({
 
   const handleCloseTradeSheet = useCallback(() => {
     setSelectedPlayerId(null);
+    setViewedMatchContext(null);
   }, []);
 
   const handleOpenAuthModal = useCallback(() => {
@@ -243,6 +248,8 @@ export default function HomeClient({
             initialTradeType={modalTradeType}
             onClose={handleCloseTradeSheet}
             onRequireAuth={handleOpenAuthModal}
+            viewedMatchContext={viewedMatchContext}
+            isAuthModalOpen={isAuthModalOpen}
           />
         </div>
       )}
