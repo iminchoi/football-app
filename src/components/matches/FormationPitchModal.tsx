@@ -682,7 +682,7 @@ function FormationDockPanel({
   return (
     <aside
       data-testid="formation-dock-panel"
-      className="flex flex-col overflow-clip rounded-2xl border-[1.5px] border-[#D5DDE5] bg-[#FFFFFF] shadow-[0_2px_8px_rgba(15,23,42,0.05)] lg:sticky lg:top-[132px] lg:max-h-[calc(100dvh-156px)]"
+      className="flex flex-col overflow-clip rounded-2xl border-[1.5px] border-[#D5DDE5] bg-[#FFFFFF] shadow-[0_2px_8px_rgba(15,23,42,0.05)] lg:sticky lg:top-[132px] lg:max-h-[min(calc(100dvh-156px),720px)]"
     >
       {/* Top Segmented Tabs: [선택 선수 주문 | 선발 11명 시세] (Pinned) */}
       <div
@@ -1273,13 +1273,15 @@ export function FormationPitchContent({
         }`}
       >
         {/* Left Column: Tactical Pitch + Collapsible Bench & Managers.
-            With the inline dock, the column reserves at least pitch height (~590px
-            above the GK row at 1440x900) plus the dock cap (100dvh-156px), so the
-            sticky dock stays below the date bar (top 132px) until the GK row
-            scrolls away, whether the bench is open or collapsed. */}
+            With the inline dock, the column reserves the dock cap min(100dvh-156px,
+            720px) plus the pitch height down to the GK row (~691px in the narrow lg
+            column at 1024 wide, ~612px from xl up; reserved as 700px / 626px), so
+            the sticky dock stays below the date bar (top 132px) until the GK row
+            scrolls away, whether the bench is open or collapsed. The 720px cap keeps
+            1080p+ screens from reserving empty space below the bench. */}
         <div
           className={`space-y-3 min-w-0 ${
-            showInlineDock ? "lg:min-h-[calc(100dvh+470px)]" : ""
+            showInlineDock ? "lg:min-h-[min(calc(100dvh+544px),1420px)] xl:min-h-[min(calc(100dvh+470px),1346px)]" : ""
           }`}
         >
           <div className="space-y-2 min-w-0">

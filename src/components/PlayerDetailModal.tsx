@@ -193,11 +193,11 @@ function PlayerDetailModalContent({
 
           {/* Sticky Top Navigation Header */}
           <div className="flex shrink-0 items-center justify-between border-b border-[#D5DDE5] bg-white px-5 pb-3 pt-1">
-            <div className="flex items-center gap-2">
-              <span className="shrink-0 whitespace-nowrap rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-2 py-0.5 text-[10px] font-extrabold text-[#007A4D]">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 whitespace-nowrap rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-2 py-0.5 text-[12px] font-extrabold text-[#007A4D]">
                 선수 리포트
               </span>
-              <h2 className="text-sm font-extrabold text-[#0F172A]">
+              <h2 className="min-w-0 truncate text-sm font-extrabold text-[#0F172A]">
                 {displayName.full} 상세 프로필
               </h2>
             </div>
@@ -205,7 +205,7 @@ function PlayerDetailModalContent({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full bg-[#EFF4F2] p-2 text-[#475569] transition hover:bg-[#D5DDE5] hover:text-[#0F172A] active:scale-95"
+              className="shrink-0 rounded-full bg-[#EFF4F2] p-2 text-[#475569] transition hover:bg-[#D5DDE5] hover:text-[#0F172A] active:scale-95"
               aria-label="선수 상세 모달 닫기"
             >
               <X className="h-4 w-4" />
@@ -225,7 +225,7 @@ function PlayerDetailModalContent({
                       size={64}
                       className="border-2 border-white shadow-md"
                     />
-                    <span className="absolute -bottom-1 -right-1 rounded-md bg-[#00985F] px-1.5 py-0.5 text-[10px] font-black text-white shadow-sm">
+                    <span className="absolute -bottom-1 -right-1 rounded-md bg-[#00985F] px-1 py-0.5 text-[12px] font-black leading-none text-white shadow-sm">
                       {getPositionCode(primaryRoleLabel)}
                     </span>
                   </div>
@@ -240,7 +240,7 @@ function PlayerDetailModalContent({
                         {player.teamName}
                       </span>
                     </div>
-                    <h3 className="mt-0.5 truncate text-xl font-black tracking-tight text-[#0F172A]">
+                    <h3 className="mt-0.5 line-clamp-2 break-words text-xl font-black leading-tight tracking-tight text-[#0F172A]">
                       {displayName.full}
                     </h3>
                     {displayName.hasDistinctEnglish && (
@@ -254,7 +254,7 @@ function PlayerDetailModalContent({
                 {/* Right: Mini Pitch Graphic with Primary & Secondary Position Markers */}
                 <div className="shrink-0 flex flex-col items-center">
                   <div
-                    className="relative h-24 w-16 overflow-hidden rounded-xl border border-[#9BD8BA] bg-gradient-to-b from-[#E3F5EC] to-[#EDF9F3]"
+                    className="relative h-28 w-20 overflow-hidden rounded-xl border border-[#9BD8BA] bg-gradient-to-b from-[#E3F5EC] to-[#EDF9F3]"
                   >
                     {/* Mini Pitch Lines */}
                     <div className="pointer-events-none absolute inset-1 rounded border border-[#9BD8BA]">
@@ -267,15 +267,16 @@ function PlayerDetailModalContent({
                     {/* Primary Position Marker Badge */}
                     <div
                       style={{
-                        left: `${primaryCoords.x}%`,
-                        top: `${primaryCoords.y}%`,
+                        // Clamp so wide-side codes (LWB, RAM) at 12px stay inside the pitch.
+                        left: `clamp(19px, ${primaryCoords.x}%, calc(100% - 19px))`,
+                        top: `clamp(11px, ${primaryCoords.y}%, calc(100% - 11px))`,
                       }}
-                      className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md bg-[#00985F] border border-[#FFFFFF] px-1 py-0.5 text-[9px] font-black text-white shadow-sm"
+                      className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md bg-[#00985F] border border-[#FFFFFF] px-1 py-0.5 text-[12px] font-black leading-none text-white shadow-sm"
                     >
                       {getPositionCode(primaryRoleLabel)}
                     </div>
                   </div>
-                  <span className="mt-1 text-[11px] font-bold text-[#475569]">
+                  <span className="mt-1 max-w-[112px] break-keep text-center text-[12px] font-bold leading-tight text-[#475569]">
                     주 포지션: {getPositionFullLabel(primaryRoleLabel)}
                   </span>
                 </div>
@@ -288,7 +289,7 @@ function PlayerDetailModalContent({
                     key={item.label}
                     className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] px-2.5 py-2"
                   >
-                    <span className="block text-[10px] font-semibold text-[#475569]">
+                    <span className="block truncate text-[12px] font-semibold text-[#475569]">
                       {item.label}
                     </span>
                     {item.value ? (
@@ -308,14 +309,14 @@ function PlayerDetailModalContent({
             {/* 2.5) 당일 경기 실측 스탯 (API-Football 패스/슈팅/수비 데이터 존재 시 표시) */}
             {realMatchStatRows.length > 0 && (
               <div className="rounded-2xl border border-[#6EE7B7] bg-white p-4 shadow-[0_2px_8px_rgba(15,23,42,0.05)]">
-                <div className="mb-3 flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <Sparkles className="h-4 w-4 text-[#007A4D]" />
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <Sparkles className="h-4 w-4 shrink-0 text-[#007A4D]" />
                     <h3 className="text-xs font-extrabold text-[#0F172A]">
                       당일 경기 실측 스탯 (패스·슈팅·수비)
                     </h3>
                   </div>
-                  <span className="rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#007A4D]">
+                  <span className="shrink-0 whitespace-nowrap rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-2 py-0.5 font-mono text-[12px] font-extrabold text-[#007A4D]">
                     평점 {player.stats.rating.toFixed(1)}
                   </span>
                 </div>
@@ -325,7 +326,7 @@ function PlayerDetailModalContent({
                       key={row.label}
                       className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2"
                     >
-                      <span className="block text-[10px] font-semibold text-[#475569] truncate">
+                      <span className="block text-[12px] font-semibold text-[#475569] truncate">
                         {row.label}
                       </span>
                       <strong className="mt-0.5 block font-mono text-xs font-extrabold text-[#0F172A] tabular-nums">
