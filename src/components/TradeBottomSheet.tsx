@@ -24,7 +24,6 @@ import {
 import {
   derivePlayerMarketData,
   extractInitialMatchEvents,
-  seededNoise,
 } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
@@ -45,7 +44,7 @@ import {
 import { getTierConfig, getAvailableShares } from "@/utils/tier";
 import { getCircuitBreakerRemainingSec } from "@/lib/orderGate";
 import { WEIGHTS } from "@/lib/weights";
-import { Player, TradeType, getPositionLine } from "@/types";
+import { TradeType } from "@/types";
 import {
   LazyMatchTimelineChart,
   LazyFullScreenCandleChartModal,
@@ -60,15 +59,6 @@ interface TradeBottomSheetProps {
   onRequireAuth?: () => void;
 }
 
-type StatGaugeTier = "HIGH" | "MID" | "LOW";
-
-interface FotMobStatBarItem {
-  label: string;
-  valueText: string;
-  percent: number; // 0 ~ 100
-  tier: StatGaugeTier; // HIGH=emerald, MID=amber, LOW=rose
-}
-
 interface ToastNotificationState {
   id: number;
   message: string;
@@ -78,250 +68,6 @@ interface ToastNotificationState {
 
 const MAX_PRICE_MULTIPLIER = 1 + WEIGHTS.CAP_LIMIT;
 const MIN_PRICE_MULTIPLIER = 1 - WEIGHTS.CAP_LIMIT;
-
-// Build FotMob-style horizontal gauge bar stats (7 rows per position)
-function buildFotMobStats(player: Player): FotMobStatBarItem[] {
-  const seed = Math.round(seededNoise(player.id, 99) * 100);
-  const pos = getPositionLine(player.position);
-  const goals = player.stats?.goals ?? 0;
-  const assists = player.stats?.assists ?? 0;
-
-  if (pos === "FW") {
-    const xg = (0.42 + goals * 0.68 + (seed % 45) * 0.01).toFixed(2);
-    const totalShots = Math.max(goals + 2, 3 + (seed % 3));
-    const shotsOnTarget = Math.max(
-      goals + 1,
-      Math.min(totalShots, (player.stats?.shotsOnTarget ?? 2) + (seed % 2))
-    );
-    const chancesCreated = Math.max(1, (player.stats?.keyPasses ?? 1) + (seed % 2));
-    const dribbleTotal = 4 + (seed % 3);
-    const dribbleSuccess = Math.min(dribbleTotal, 2 + (seed % 3));
-    const dribblePct = Math.round((dribbleSuccess / dribbleTotal) * 100);
-    const touchesInBox = 6 + goals * 2 + (seed % 5);
-    const bigChanceMissed = seed % 4 === 0 ? 1 : 0;
-
-    return [
-      {
-        label: "득점 (예상 골 xG)",
-        valueText: `${goals} (${xg})`,
-        percent: goals > 0 ? Math.min(96, 68 + goals * 14) : 45,
-        tier: goals > 0 ? "HIGH" : "MID",
-      },
-      {
-        label: "유효 슈팅",
-        valueText: `${shotsOnTarget}/${totalShots}`,
-        percent: Math.round((shotsOnTarget / totalShots) * 100),
-        tier: shotsOnTarget >= 2 ? "HIGH" : "MID",
-      },
-      {
-        label: "기회 창출",
-        valueText: `${chancesCreated}회`,
-        percent: Math.min(92, 32 + chancesCreated * 20),
-        tier: chancesCreated >= 2 ? "HIGH" : "MID",
-      },
-      {
-        label: "드리블 성공 %",
-        valueText: `${dribbleSuccess}/${dribbleTotal} (${dribblePct}%)`,
-        percent: dribblePct,
-        tier: dribblePct >= 60 ? "HIGH" : "MID",
-      },
-      {
-        label: "어시스트",
-        valueText: `${assists}`,
-        percent: assists > 0 ? Math.min(95, 70 + assists * 15) : 8,
-        tier: assists > 0 ? "HIGH" : "LOW",
-      },
-      {
-        label: "상대 박스 내 터치",
-        valueText: `${touchesInBox}회`,
-        percent: Math.min(94, 52 + touchesInBox * 4),
-        tier: "HIGH",
-      },
-      {
-        label: "빅 찬스 미스 (결정적 기회 놓침)",
-        valueText: `${bigChanceMissed}회`,
-        percent: bigChanceMissed === 0 ? 88 : 16,
-        tier: bigChanceMissed === 0 ? "HIGH" : "LOW",
-      },
-    ];
-  }
-
-  if (pos === "MF") {
-    const passPct = 85 + (seed % 10);
-    const longTotal = 7 + (seed % 4);
-    const longSuccess = Math.min(longTotal, 5 + (seed % 3));
-    const longPct = Math.round((longSuccess / longTotal) * 100);
-    const chances = 2 + assists + (seed % 3);
-    const xa = (0.28 + assists * 0.45 + (seed % 30) * 0.01).toFixed(2);
-    const dribblePct = 52 + (seed % 34);
-    const duelPct = 48 + (seed % 32);
-    const keyPasses = Math.max(2, (player.stats?.keyPasses ?? 2) + assists + (seed % 3));
-    const tacklesInterceptions = 3 + (seed % 4);
-
-    return [
-      {
-        label: "성공한 패스 %",
-        valueText: `${passPct}.0%`,
-        percent: passPct,
-        tier: "HIGH",
-      },
-      {
-        label: "정확한 긴 패스 %",
-        valueText: `${longSuccess}/${longTotal} (${longPct}%)`,
-        percent: longPct,
-        tier: longPct >= 68 ? "HIGH" : "MID",
-      },
-      {
-        label: "기회 창출 (예상 어시스트 xA)",
-        valueText: `${chances} (${xa})`,
-        percent: Math.min(94, 45 + chances * 14),
-        tier: chances >= 3 ? "HIGH" : "MID",
-      },
-      {
-        label: "드리블 성공 %",
-        valueText: `${dribblePct}.4%`,
-        percent: dribblePct,
-        tier: dribblePct >= 65 ? "HIGH" : "MID",
-      },
-      {
-        label: "볼 경합 성공 %",
-        valueText: `${duelPct}.2%`,
-        percent: duelPct,
-        tier: duelPct >= 62 ? "HIGH" : "MID",
-      },
-      {
-        label: "키패스 / 찬스 메이킹",
-        valueText: `${keyPasses}회`,
-        percent: Math.min(93, 55 + keyPasses * 8),
-        tier: "HIGH",
-      },
-      {
-        label: "태클 및 가로채기 성공",
-        valueText: `${tacklesInterceptions}회`,
-        percent: Math.min(88, 44 + tacklesInterceptions * 9),
-        tier: tacklesInterceptions >= 5 ? "HIGH" : "MID",
-      },
-    ];
-  }
-
-  if (pos === "DF") {
-    const tackleTotal = 4 + (seed % 3);
-    const tackleWon = Math.min(tackleTotal, 3 + (seed % 2));
-    const tacklePct = Math.round((tackleWon / tackleTotal) * 100);
-    const aerialPct = 60 + (seed % 28);
-    const interceptions = 2 + (seed % 4);
-    const longPct = 55 + (seed % 28);
-    const passPct = 86 + (seed % 10);
-    const clearances = 4 + (seed % 4);
-    const blocks = 1 + (seed % 3);
-
-    return [
-      {
-        label: "태클 성공 %",
-        valueText: `${tackleWon}/${tackleTotal} (${tacklePct}%)`,
-        percent: tacklePct,
-        tier: tacklePct >= 70 ? "HIGH" : "MID",
-      },
-      {
-        label: "공중 볼 경합 성공 %",
-        valueText: `${aerialPct}.0%`,
-        percent: aerialPct,
-        tier: aerialPct >= 65 ? "HIGH" : "MID",
-      },
-      {
-        label: "가로채기",
-        valueText: `${interceptions}회`,
-        percent: Math.min(92, 38 + interceptions * 14),
-        tier: interceptions >= 3 ? "HIGH" : "MID",
-      },
-      {
-        label: "정확한 긴 패스 %",
-        valueText: `${longPct}.5%`,
-        percent: longPct,
-        tier: longPct >= 68 ? "HIGH" : "MID",
-      },
-      {
-        label: "패스 성공 %",
-        valueText: `${passPct}.2%`,
-        percent: passPct,
-        tier: "HIGH",
-      },
-      {
-        label: "클리어링 (걷어내기)",
-        valueText: `${clearances}회`,
-        percent: Math.min(92, 54 + clearances * 6),
-        tier: "HIGH",
-      },
-      {
-        label: "슈팅 블로킹",
-        valueText: `${blocks}회`,
-        percent: Math.min(84, 42 + blocks * 14),
-        tier: blocks >= 3 ? "HIGH" : "MID",
-      },
-    ];
-  }
-
-  // GK (7 items)
-  const saves = 3 + (seed % 4);
-  const shotsFaced = saves + (seed % 2);
-  const savePct = Math.round((saves / Math.max(1, shotsFaced)) * 100);
-  const prevented = (0.35 + (seed % 50) * 0.01).toFixed(2);
-  const passPct = 78 + (seed % 15);
-  const longPct = 48 + (seed % 26);
-  const highClaims = 3 + (seed % 3);
-  const sweeperClearances = 1 + (seed % 3);
-
-  return [
-    {
-      label: "유효슈팅 선방(세이브)",
-      valueText: `${saves}/${shotsFaced} (${savePct}%)`,
-      percent: savePct,
-      tier: "HIGH",
-    },
-    {
-      label: "예방한 실점 (xGOT 대비)",
-      valueText: `+${prevented}`,
-      percent: Math.min(92, 55 + Math.round(parseFloat(prevented) * 40)),
-      tier: "HIGH",
-    },
-    {
-      label: "패스 성공 %",
-      valueText: `${passPct}.0%`,
-      percent: passPct,
-      tier: "HIGH",
-    },
-    {
-      label: "정확한 긴 패스 %",
-      valueText: `${longPct}.5%`,
-      percent: longPct,
-      tier: "MID",
-    },
-    {
-      label: "펀칭/캐칭 실책",
-      valueText: "0건",
-      percent: 8,
-      tier: "LOW",
-    },
-    {
-      label: "공중볼 경합/캐칭 성공",
-      valueText: `${highClaims}회`,
-      percent: Math.min(92, 62 + highClaims * 6),
-      tier: "HIGH",
-    },
-    {
-      label: "박스 밖 스위핑 걷어내기",
-      valueText: `${sweeperClearances}회`,
-      percent: Math.min(78, 42 + sweeperClearances * 12),
-      tier: "MID",
-    },
-  ];
-}
-
-function getGaugeBarColor(tier: StatGaugeTier): string {
-  if (tier === "HIGH") return "bg-[#10b981]"; // FotMob signature green
-  if (tier === "MID") return "bg-[#f59e0b]"; // FotMob orange/amber
-  return "bg-[#f43f5e]"; // FotMob rose/red
-}
 
 export default function TradeBottomSheet(props: TradeBottomSheetProps) {
   if (!props.playerId) return null;
@@ -456,20 +202,12 @@ function TradeBottomSheetInner({
     });
   }, [player, effectiveStatus, effectiveMinute]);
 
-  // Real API-Football stats when present; otherwise demo FotMob Gauge Stats (never fabricating for SCORE_ONLY / unpopulated DEEP_DATA)
+  // Real API-Football stats only; players without them get an empty-state message.
   const hasRealMatchStats = player ? hasRealPlayerMatchStats(player) : false;
-  const isApiDeepDataPlayer = Boolean(
-    player &&
-      (playerMatch?.providerMode === "DEEP_DATA" ||
-        player.id.startsWith("af-p-"))
-  );
-  const fotMobStats = useMemo<Array<RealMatchStatRow | FotMobStatBarItem>>(() => {
-    if (!player) return [];
-    if (effectiveStatus === "UPCOMING") return [];
-    if (hasRealMatchStats) return buildRealMatchStatRows(player);
-    if (isApiDeepDataPlayer) return [];
-    return buildFotMobStats(player);
-  }, [player, effectiveStatus, hasRealMatchStats, isApiDeepDataPlayer]);
+  const matchStatRows = useMemo<RealMatchStatRow[]>(() => {
+    if (!player || effectiveStatus === "UPCOMING" || !hasRealMatchStats) return [];
+    return buildRealMatchStatRows(player);
+  }, [player, effectiveStatus, hasRealMatchStats]);
 
   if (!player) return null;
 
@@ -832,7 +570,7 @@ function TradeBottomSheetInner({
           </div>
         </div>
 
-        {/* Scrollable Middle Area: 0~90m Match Timeline Chart + 7-Row FotMob Gauge Stats */}
+        {/* Scrollable Middle Area: 0~90m Match Timeline Chart + real match stats */}
         <div className="flex-1 overflow-y-auto px-5 py-2.5 space-y-2.5">
           {/* A. 0~90 Minute Match Timeline Chart & Event Chips */}
           <LazyMatchTimelineChart
@@ -840,7 +578,7 @@ function TradeBottomSheetInner({
             onOpenFullScreenCandle={() => setIsCandleModalOpen(true)}
           />
 
-          {/* B. FotMob Style Horizontal Gauge Bar Stats (7 Rows) */}
+          {/* B. Real per-match stats (API-Football); no estimated values */}
           <div className="bg-[#F6F8F7] border border-[#D5DDE5] rounded-xl p-2.5">
             <div className="mb-2 flex items-center justify-between">
               <div className="flex items-center gap-1.5">
@@ -849,11 +587,11 @@ function TradeBottomSheetInner({
                   오늘 경기 핵심 스탯 ({getPositionCode(player.position)})
                 </span>
               </div>
-              <span className="text-[11px] font-semibold text-[#475569]">
-                {hasRealMatchStats
-                  ? "API-Football 실측 경기 스탯"
-                  : "데모 퍼포먼스 지표 (7개 항목)"}
-              </span>
+              {hasRealMatchStats && (
+                <span className="text-[11px] font-semibold text-[#475569]">
+                  API-Football 실측 경기 스탯
+                </span>
+              )}
             </div>
 
             {playerMatch?.providerMode === "SCORE_ONLY" &&
@@ -861,7 +599,7 @@ function TradeBottomSheetInner({
               <div className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-center text-xs font-bold text-slate-600">
                 데이터 없음 (실제 스코어 전용 모드)
               </div>
-            ) : fotMobStats.length === 0 ? (
+            ) : matchStatRows.length === 0 ? (
               <div className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-center text-xs font-bold text-slate-500">
                 {effectiveStatus === "UPCOMING"
                   ? hasScheduledMatch
@@ -871,39 +609,17 @@ function TradeBottomSheetInner({
               </div>
             ) : (
               <div className="space-y-1.5">
-                {fotMobStats.map((stat, idx) => (
+                {matchStatRows.map((stat) => (
                   <div
-                    key={idx}
-                    className="grid grid-cols-[1.3fr_auto_1fr] items-center gap-2 text-xs"
+                    key={stat.label}
+                    className="flex items-center justify-between gap-2 text-xs"
                   >
-                    {/* Left: Stat Label */}
-                    <span className="truncate text-[11px] font-medium text-gray-600">
+                    <span className="truncate text-[11px] font-medium text-[#475569]">
                       {stat.label}
                     </span>
-
-                    {/* Center: Numeric Value (Right-aligned next to vertical divider like FotMob) */}
-                    <div className="flex items-center gap-2">
-                      <span className="min-w-[52px] text-right font-mono text-[11px] font-extrabold text-gray-900">
-                        {stat.valueText}
-                      </span>
-                      <span className="h-3 w-[1px] bg-gray-200" />
-                    </div>
-
-                    {/* Right: gauge bar for demo metrics only; real API rows carry no grade to draw */}
-                    {"percent" in stat ? (
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-gray-200/80">
-                        <div
-                          style={{
-                            width: `${Math.max(5, Math.min(100, stat.percent))}%`,
-                          }}
-                          className={`h-full rounded-full transition-all duration-500 ${getGaugeBarColor(
-                            stat.tier
-                          )}`}
-                        />
-                      </div>
-                    ) : (
-                      <span />
-                    )}
+                    <span className="shrink-0 text-right font-mono text-[11px] font-extrabold text-[#0F172A] tabular-nums">
+                      {stat.valueText}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -915,7 +631,7 @@ function TradeBottomSheetInner({
               onClick={() => setIsDetailModalOpen(true)}
               className="mt-3 flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F7F9F8] text-xs font-semibold text-gray-800 transition hover:bg-[#E8F5EF] active:scale-[0.99]"
             >
-              <span>📊 선수 상세 스탯 · 최근 경기 히스토리 보기 →</span>
+              <span>📊 선수 상세 프로필 보기 →</span>
             </button>
           </div>
         </div>
@@ -1174,7 +890,7 @@ function TradeBottomSheetInner({
         </form>
       </div>
 
-      {/* Fullscreen Player Detail & Season Statistics Modal */}
+      {/* Fullscreen Player Detail Modal */}
       <LazyPlayerDetailModal
         player={player}
         isOpen={isDetailModalOpen}

@@ -296,7 +296,7 @@ function RightTradeDockPanelInner({
             onClick={() => setIsDetailModalOpen(true)}
             className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-[0.99]"
           >
-            <span>📊 선수 상세 스탯 · 최근 경기 히스토리 보기 →</span>
+            <span>📊 선수 상세 프로필 보기 →</span>
           </button>
 
           {/* Instant Order Form */}

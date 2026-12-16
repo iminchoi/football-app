@@ -1268,14 +1268,14 @@ function FormationDockPanel({
                     </div>
                   )}
 
-                  {/* 4. Detail Chart & History Modal Trigger */}
+                  {/* 4. Player Detail Modal Trigger */}
                   <button
                     type="button"
                     onClick={() => setIsDetailModalOpen(true)}
                     className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 text-[12px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5]"
                   >
                     <BarChart3 className="h-4 w-4 text-[#00985F]" />
-                    <span>상세 차트 · 스탯 히스토리 보기</span>
+                    <span>선수 상세 프로필 보기</span>
                   </button>
                 </div>
               </>
