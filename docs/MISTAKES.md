@@ -113,3 +113,7 @@
 - **[데이터/API] 외부 API 필드 단위는 이름이 아니라 실제 응답 값으로 확인**
   - 원인/배경: API-Football 경기별 `passes.accuracy`를 이름만 보고 %로 해석해 "19/22 (19%)"처럼 잘못 표시하고 100으로 잘라 저장함. 실제로는 성공한 패스 수였음(저장된 64경기, 선수 1,463명 중 시도 수 초과 0건, 평균 비율 0.794).
   - 올바른 패턴: 새 필드를 파싱하기 전 저장된 응답이나 실호출 1건으로 단위·범위를 확인하고, 타입에 단위를 JSDoc으로 명시하며, 테스트 픽스처는 실제 응답 형식(`"19"`)을 그대로 씀.
+
+- **[레이아웃/모달] `sticky`·`overflow-clip` 도킹 패널 내부에 전체화면 모달 직접 마운트 금지 (`createPortal` 필수)**
+  - 원인/배경: `position: sticky` `<aside>`(`RightTradeDockPanel`, `FormationDockPanel`)가 독립 스태킹 컨텍스트(`z-index: auto`)를 생성해, 내부에 직접 렌더링한 `fixed inset-0 z-[80]` 모달(`PlayerDetailModal`, `FullScreenCandleChartModal`)이 형제 피치(`z-10`)·글로벌 헤더·스티키 날짜바·우측 퀵레일 아래에 깔리고 닫기(`X`) 버튼이 클릭 불가해짐.
+  - 올바른 패턴: 뷰포트 전체를 덮는 모달·바텀시트는 항상 `createPortal(..., document.body)`(공용 `ModalPortal`)로 루트 바디에 마운트해 조상 `sticky`/`transform`/`overflow` 스태킹 컨텍스트에서 분리하고, 브라우저에서 `document.elementFromPoint()`로 닫기 버튼 가림 여부를 검증함.
