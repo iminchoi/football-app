@@ -224,6 +224,34 @@ export const playerListings = pgTable("player_listings", {
     .notNull(),
 });
 
+/**
+ * API-Football `/players/profiles` facts per live-API player (rules: `src/lib/playerProfile.ts`).
+ * Age is derived from `birth_date` at read time and never stored. `not_found` rows are
+ * negative-cache entries with a shorter `expires_at`.
+ */
+export const playerProfiles = pgTable(
+  "player_profiles",
+  {
+    playerId: text("player_id").primaryKey(),
+    externalPlayerId: integer("external_player_id").notNull(),
+    heightCm: integer("height_cm"),
+    /** `YYYY-MM-DD` as returned by the provider. */
+    birthDate: text("birth_date"),
+    /** Provider's English country name; localized when rendered. */
+    nationality: text("nationality"),
+    notFound: boolean("not_found").notNull().default(false),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [index("player_profiles_fetched_at_idx").on(table.fetchedAt)]
+);
+
 export type FixtureCacheRow = typeof fixturesCache.$inferSelect;
 export type NewFixtureCacheRow = typeof fixturesCache.$inferInsert;
 export type DbUser = typeof users.$inferSelect;
@@ -233,3 +261,4 @@ export type DbSquadPost = typeof squadPosts.$inferSelect;
 export type DbSquadSlot = typeof squadSlots.$inferSelect;
 export type DbSquadComment = typeof squadComments.$inferSelect;
 export type DbPlayerListing = typeof playerListings.$inferSelect;
+export type DbPlayerProfile = typeof playerProfiles.$inferSelect;

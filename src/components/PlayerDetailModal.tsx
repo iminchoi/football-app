@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { X, Trophy, Sparkles } from "lucide-react";
 import { Player, normalizeDetailedPosition } from "@/types";
 import { resolvePlayerDisplayName } from "@/lib/playerDisplayName";
@@ -12,6 +12,11 @@ import {
   buildRealMatchStatRows,
   hasRealPlayerMatchStats,
 } from "@/lib/playerMatchStats";
+import {
+  parseApiFootballPlayerNumericId,
+  type PlayerProfileView,
+} from "@/lib/playerProfile";
+import type { PlayerProfileSuccessBody } from "@/lib/playerProfileService";
 import PlayerAvatar from "@/components/PlayerAvatar";
 import ModalPortal from "@/components/ModalPortal";
 
@@ -25,6 +30,51 @@ interface PlayerDetailModalProps {
 interface BioItem {
   label: string;
   value: string | null;
+  /** Profile lookup still pending for this fact. */
+  loading?: boolean;
+}
+
+/** Profile answer tagged with the player it belongs to, so a stale answer is never shown. */
+interface LoadedProfile {
+  playerId: string;
+  profile: PlayerProfileView | null;
+}
+
+/**
+ * Fetch `/api/players/[id]/profile` while the modal shows an `af-p-<digits>` player.
+ * Switching players or closing aborts the request; answers for another id are ignored.
+ */
+function usePlayerProfile(playerId: string): {
+  profile: PlayerProfileView | null;
+  loading: boolean;
+} {
+  const supported = parseApiFootballPlayerNumericId(playerId) !== null;
+  const [loaded, setLoaded] = useState<LoadedProfile | null>(null);
+
+  useEffect(() => {
+    if (!supported) return;
+    const controller = new AbortController();
+    fetch(`/api/players/${encodeURIComponent(playerId)}/profile`, {
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        const body = (await res.json()) as Partial<PlayerProfileSuccessBody>;
+        return res.ok && body.success && body.playerId === playerId
+          ? body.profile ?? null
+          : null;
+      })
+      .catch(() => null)
+      .then((profile) => {
+        if (!controller.signal.aborted) setLoaded({ playerId, profile });
+      });
+    return () => controller.abort();
+  }, [playerId, supported]);
+
+  const current = loaded?.playerId === playerId ? loaded : null;
+  return {
+    profile: current?.profile ?? null,
+    loading: supported && current === null,
+  };
 }
 
 // Coordinates on the mini pitch graphic (x: 0~100%, y: 0~100% from top)
@@ -95,20 +145,34 @@ function PlayerDetailModalContent({
     [player]
   );
 
-  // Height and age have no source until player profiles are fetched. National team
-  // comes from the roster; club players without one carry "" or the "기타" placeholder
-  // set in `syncMatchPlayers.ts`.
+  // Height, age, and nationality come from the API-Football profile (live-API players
+  // only). Nationality falls back to the roster's national team; club players without
+  // one carry "" or the "기타" placeholder set in `syncMatchPlayers.ts`.
+  const { profile, loading: profileLoading } = usePlayerProfile(player.id);
   const rawNationalTeam = player.nationalTeam?.trim();
   const nationalTeam =
     rawNationalTeam && rawNationalTeam !== "기타" ? rawNationalTeam : null;
+  const nationality = profile?.nationalityLabel ?? nationalTeam;
   const bioItems: BioItem[] = [
-    { label: "신장 (키)", value: null },
+    {
+      label: "신장 (키)",
+      value: profile?.heightCm != null ? `${profile.heightCm}cm` : null,
+      loading: profileLoading,
+    },
     {
       label: "등번호",
       value: `#${player.backNumber} (${getPositionCode(player.position)})`,
     },
-    { label: "나이", value: null },
-    { label: "국적", value: nationalTeam },
+    {
+      label: "나이",
+      value: profile?.ageKst != null ? `만 ${profile.ageKst}세` : null,
+      loading: profileLoading,
+    },
+    {
+      label: "국적",
+      value: nationality,
+      loading: profileLoading && !nationality,
+    },
   ];
 
   return (
@@ -233,7 +297,7 @@ function PlayerDetailModalContent({
                       </strong>
                     ) : (
                       <span className="mt-0.5 block text-xs font-semibold text-[#475569]">
-                        정보 없음
+                        {item.loading ? "불러오는 중" : "정보 없음"}
                       </span>
                     )}
                   </div>

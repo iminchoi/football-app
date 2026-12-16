@@ -40,7 +40,7 @@ export function getLeagueDisplayOrder(
   return 100;
 }
 
-const COUNTRY_NAME_KO_MAP: Record<string, string> = {
+export const COUNTRY_NAME_KO_MAP: Record<string, string> = {
   egypt: "이집트",
   england: "잉글랜드",
   scotland: "스코틀랜드",

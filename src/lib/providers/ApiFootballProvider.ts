@@ -27,6 +27,14 @@ import type {
   ScoreSnapshot,
 } from "./types.ts";
 import { formatDisplayLeagueMeta } from "../matchSync.ts";
+import {
+  PLAYER_PROFILE_DAILY_CALL_LIMIT,
+  PLAYER_PROFILE_MIN_REMAINING_QUOTA,
+  getUtcDayKey,
+  normalizeBirthDate,
+  parseHeightCm,
+  type PlayerProfileFields,
+} from "../playerProfile.ts";
 import { resolveMatchTeamColors } from "../teamColors.ts";
 
 export const API_FOOTBALL_BASE_URL = "https://v3.football.api-sports.io";
@@ -239,6 +247,106 @@ export interface MatchesForDateResult {
 interface CacheRecord<T> {
   value: T;
   expiresAt: number;
+}
+
+/** Latest `x-ratelimit-requests-remaining` seen on the UTC day `dayKey`. */
+interface RemainingQuotaSnapshot {
+  dayKey: string;
+  remaining: number;
+}
+
+/** Profile calls this process sent on the UTC day `dayKey`, including failed ones. */
+interface ProfileCallCounter {
+  dayKey: string;
+  count: number;
+}
+
+const REMAINING_QUOTA_SYMBOL = Symbol.for("pitchtrade.apiFootballRemainingQuota");
+const PROFILE_CALL_COUNTER_SYMBOL = Symbol.for(
+  "pitchtrade.apiFootballProfileCallCounter"
+);
+
+// Shared through `globalThis` so every route bundle sees the same quota state.
+const quotaSlots = globalThis as Record<
+  symbol,
+  RemainingQuotaSnapshot | ProfileCallCounter | undefined
+>;
+
+/** Record the daily remaining-call header; ignores missing or non-numeric values. */
+export function recordApiFootballRemainingQuota(
+  headerValue: string | null,
+  nowMs: number
+): void {
+  if (headerValue === null || !/^\d+$/.test(headerValue.trim())) return;
+  quotaSlots[REMAINING_QUOTA_SYMBOL] = {
+    dayKey: getUtcDayKey(nowMs),
+    remaining: Number(headerValue.trim()),
+  };
+}
+
+/** Remaining daily calls last reported today (UTC), or `null` when none was seen yet. */
+export function getApiFootballRemainingQuota(nowMs: number): number | null {
+  const snapshot = quotaSlots[REMAINING_QUOTA_SYMBOL] as
+    | RemainingQuotaSnapshot
+    | undefined;
+  return snapshot && snapshot.dayKey === getUtcDayKey(nowMs)
+    ? snapshot.remaining
+    : null;
+}
+
+function getProfileCallsToday(nowMs: number): number {
+  const counter = quotaSlots[PROFILE_CALL_COUNTER_SYMBOL] as
+    | ProfileCallCounter
+    | undefined;
+  return counter && counter.dayKey === getUtcDayKey(nowMs) ? counter.count : 0;
+}
+
+function incrementProfileCallsToday(nowMs: number): void {
+  quotaSlots[PROFILE_CALL_COUNTER_SYMBOL] = {
+    dayKey: getUtcDayKey(nowMs),
+    count: getProfileCallsToday(nowMs) + 1,
+  };
+}
+
+export function clearApiFootballQuotaStateForTesting(): void {
+  quotaSlots[REMAINING_QUOTA_SYMBOL] = undefined;
+  quotaSlots[PROFILE_CALL_COUNTER_SYMBOL] = undefined;
+}
+
+/** One `/players/profiles` response item; `position` exists upstream but is unreliable and not typed. */
+export interface ApiFootballRawPlayerProfileItem {
+  player?: {
+    id?: number;
+    birth?: { date?: string | null } | null;
+    nationality?: string | null;
+    /** Whole centimeters as a string, e.g. `"175"`. */
+    height?: string | null;
+  } | null;
+}
+
+export type PlayerProfileSkipReason =
+  | "NOT_CONFIGURED"
+  | "LOW_REMAINING_QUOTA"
+  | "DAILY_LIMIT";
+
+export type PlayerProfileFetchResult =
+  | { status: "FOUND"; fields: PlayerProfileFields }
+  | { status: "NOT_FOUND" }
+  | { status: "SKIPPED"; reason: PlayerProfileSkipReason };
+
+/** Extract height, birth date, and nationality; `null` when the response has no player. */
+export function extractPlayerProfileFields(
+  items: readonly ApiFootballRawPlayerProfileItem[]
+): PlayerProfileFields | null {
+  const player = items.find((item) => item?.player)?.player;
+  if (!player) return null;
+  const nationality =
+    typeof player.nationality === "string" ? player.nationality.trim() : "";
+  return {
+    heightCm: parseHeightCm(player.height),
+    birthDate: normalizeBirthDate(player.birth?.date),
+    nationality: nationality || null,
+  };
 }
 
 const MAJOR_LEAGUE_ID_MAP: Record<
@@ -1139,6 +1247,42 @@ export class ApiFootballProvider implements MatchDataProvider {
     ApiFootballProvider.batchIdsSupported = null;
     ApiFootballProvider.inFlightDateRequests = new WeakMap();
     clearDefaultFixtureCacheRepositoryForTesting();
+    clearApiFootballQuotaStateForTesting();
+  }
+
+  /**
+   * Look up `/players/profiles?player=<id>`. Skips the call without a key, when the
+   * last reported remaining daily quota is below `PLAYER_PROFILE_MIN_REMAINING_QUOTA`,
+   * or when today's profile calls reach `PLAYER_PROFILE_DAILY_CALL_LIMIT`. The daily
+   * count is the larger of `persistedFetchesToday` (stored rows, survives restarts) and
+   * this process's attempts (includes failed calls). Upstream errors throw `ApiFootballError`.
+   */
+  async fetchPlayerProfile(
+    externalPlayerId: number,
+    options: { persistedFetchesToday?: number } = {}
+  ): Promise<PlayerProfileFetchResult> {
+    if (!ApiFootballProvider.isConfigured(this.apiKey)) {
+      return { status: "SKIPPED", reason: "NOT_CONFIGURED" };
+    }
+    const nowMs = this.nowFn();
+    const remaining = getApiFootballRemainingQuota(nowMs);
+    if (remaining !== null && remaining < PLAYER_PROFILE_MIN_REMAINING_QUOTA) {
+      return { status: "SKIPPED", reason: "LOW_REMAINING_QUOTA" };
+    }
+    const callsToday = Math.max(
+      options.persistedFetchesToday ?? 0,
+      getProfileCallsToday(nowMs)
+    );
+    if (callsToday >= PLAYER_PROFILE_DAILY_CALL_LIMIT) {
+      return { status: "SKIPPED", reason: "DAILY_LIMIT" };
+    }
+
+    incrementProfileCallsToday(nowMs);
+    const items = await this.requestJson<ApiFootballRawPlayerProfileItem[]>(
+      `/players/profiles?player=${externalPlayerId}`
+    );
+    const fields = extractPlayerProfileFields(Array.isArray(items) ? items : []);
+    return fields ? { status: "FOUND", fields } : { status: "NOT_FOUND" };
   }
 
   private async requestJson<T>(endpointWithQuery: string): Promise<T> {
@@ -1154,6 +1298,10 @@ export class ApiFootballProvider implements MatchDataProvider {
           },
           signal: controller.signal,
         }
+      );
+      recordApiFootballRemainingQuota(
+        res.headers.get("x-ratelimit-requests-remaining"),
+        this.nowFn()
       );
 
       if (res.status === 429) {

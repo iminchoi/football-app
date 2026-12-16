@@ -708,6 +708,29 @@ export function parseEntityIdParam(
   return { ok: true, data: trimmed };
 }
 
+/** Player id path segment for `/api/players/[id]/profile` (any player id shape, not only `af-p-*`). */
+export function parsePlayerProfileIdParam(
+  raw: unknown
+): SchemaValidationResult<string> {
+  if (typeof raw !== "string") {
+    return fail("유효하지 않은 선수 식별자입니다.", {
+      playerId: "문자열 식별자가 필요합니다.",
+    });
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_ID_LENGTH) {
+    return fail("유효하지 않은 선수 식별자입니다.", {
+      playerId: `식별자는 1자 이상 ${MAX_ID_LENGTH}자 이내여야 합니다.`,
+    });
+  }
+  if (!/^[A-Za-z0-9._:-]+$/.test(trimmed)) {
+    return fail("유효하지 않은 선수 식별자입니다.", {
+      playerId: "영문, 숫자, '.', '_', ':', '-'만 사용할 수 있습니다.",
+    });
+  }
+  return { ok: true, data: trimmed };
+}
+
 export function parseSquadPostCreateBody(
   raw: unknown
 ): SchemaValidationResult<ParsedSquadPostCreateBody> {
