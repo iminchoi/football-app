@@ -8,13 +8,10 @@
 - Live-API player base prices are stored once in `player_listings` (rules: `src/lib/playerListing.ts`); transfers, national-team matches, and birthdays never change them. Prestige bonus (+1200) only for exact `pl-2021` / `cl` (demo `epl` / `ucl`).
 
 ## Recent Changes
-- `src/components/PlayerDetailModal.tsx`: Removed hash-seeded profile generation, the name-to-nationality table, and the radar/season/career sections (and its recharts import); bio grid shows height, shirt number, age, national team with "정보 없음" for missing values (the `기타` roster placeholder counts as missing).
-- `src/data/dummyData.ts`: Removed `PLAYER_DETAILED_PROFILES`, `PlayerDetailedProfile`, and `CareerSeasonRow`.
-- `src/components/TradeBottomSheet.tsx`: Removed seeded demo stat rows (`buildFotMobStats`) and gauge helpers; players without API-Football stats get the empty-state message.
-- `TradeBottomSheet.tsx`, `RightTradeDockPanel.tsx`, `matches/FormationPitchModal.tsx`: Detail button label is now "선수 상세 프로필 보기".
+- `docs/RADAR_PERCENTILE_RULES.md`: Added radar percentile rules (not implemented): named constants (`RADAR_MIN_MINUTES` 450 etc.), six position profiles with API-Football-only axes, detailed-position pools with four-group fallback and Korean pool labels, mid-rank percentile formula, and per-league season labels (`2026/27` vs `2026`).
 
 ## Known Issues & Next Steps
-- Player profiles: API-Football free plan blocks `/players?season=2026` (seasons 2022-2024 only), so season summary, career, and radar need a paid plan; `/players/profiles` works on the free key (height, birth date, nationality) but is not wired yet. Radar rules: `docs/RADAR_PERCENTILE_RULES.md` (pending). Fixtures cached before the pass fix keep counts clamped at 100 and no `goalsConceded`. Demo mode (empty API keys) not re-verified in the browser after the modal cleanup.
+- Player profiles: API-Football free plan blocks `/players?season=2026` (seasons 2022-2024 only), so season summary, career, and radar need a paid plan; `/players/profiles` works on the free key (height, birth date, nationality) but is not wired yet. Radar rules: `docs/RADAR_PERCENTILE_RULES.md`; before implementing, verify season-level `passes.accuracy` units and `/leagues` `seasons[].start`/`end` field names on real responses. Fixtures cached before the pass fix keep counts clamped at 100 and no `goalsConceded`. Demo mode (empty API keys) not re-verified in the browser after the modal cleanup.
 - Stored listings: 2,060 final, 126 provisional (national-team only) as of 2026-12-15. API-Football lineups carry no age, so those listings never get the wonderkid rule. A club player first listed from a CL fixture keeps the CL bonus (intended premium).
 - Unmapped API leagues (`af-league-*`, e.g. 233 Egypt "Premier League") get the neutral +400; the UI shows their provider `leagueName` + `leagueCountry`, never the raw id.
 - `player_listings` was created with the SQL `drizzle-kit push` printed (`strict: true` needs a TTY); `drizzle-kit push` now reports no changes.
