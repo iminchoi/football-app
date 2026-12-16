@@ -13,6 +13,7 @@ import {
   hasRealPlayerMatchStats,
 } from "@/lib/playerMatchStats";
 import PlayerAvatar from "@/components/PlayerAvatar";
+import ModalPortal from "@/components/ModalPortal";
 
 interface PlayerDetailModalProps {
   player: Player | null;
@@ -111,177 +112,179 @@ function PlayerDetailModalContent({
   ];
 
   return (
-    <div
-      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 animate-fade-in"
-      onClick={onClose}
-    >
-      {/* Fullscreen Bottom Sheet Container */}
+    <ModalPortal onClose={onClose}>
       <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative z-10 flex h-[93vh] max-h-[95vh] w-full max-w-[480px] flex-col overflow-hidden rounded-t-3xl bg-[#F6F8F7] shadow-2xl"
+        className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 animate-fade-in"
+        onClick={onClose}
       >
-        {/* Top Grab Handle */}
-        <div className="flex shrink-0 justify-center bg-white pt-2.5 pb-1">
-          <div className="h-1.5 w-11 rounded-full bg-[#D5DDE5]" />
-        </div>
-
-        {/* Sticky Top Navigation Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-[#D5DDE5] bg-white px-5 pb-3 pt-1">
-          <div className="flex items-center gap-2">
-            <span className="shrink-0 whitespace-nowrap rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-2 py-0.5 text-[10px] font-extrabold text-[#007A4D]">
-              선수 리포트
-            </span>
-            <h2 className="text-sm font-extrabold text-[#0F172A]">
-              {displayName.full} 상세 프로필
-            </h2>
+        {/* Fullscreen Bottom Sheet Container */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="relative z-10 flex h-[93vh] max-h-[95vh] w-full max-w-[480px] flex-col overflow-hidden rounded-t-3xl bg-[#F6F8F7] shadow-2xl"
+        >
+          {/* Top Grab Handle */}
+          <div className="flex shrink-0 justify-center bg-white pt-2.5 pb-1">
+            <div className="h-1.5 w-11 rounded-full bg-[#D5DDE5]" />
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full bg-[#EFF4F2] p-2 text-[#475569] transition hover:bg-[#D5DDE5] hover:text-[#0F172A] active:scale-95"
-            aria-label="선수 상세 모달 닫기"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+          {/* Sticky Top Navigation Header */}
+          <div className="flex shrink-0 items-center justify-between border-b border-[#D5DDE5] bg-white px-5 pb-3 pt-1">
+            <div className="flex items-center gap-2">
+              <span className="shrink-0 whitespace-nowrap rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-2 py-0.5 text-[10px] font-extrabold text-[#007A4D]">
+                선수 리포트
+              </span>
+              <h2 className="text-sm font-extrabold text-[#0F172A]">
+                {displayName.full} 상세 프로필
+              </h2>
+            </div>
 
-        {/* Scrollable Content Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 pb-[calc(2rem+env(safe-area-inset-bottom))] space-y-4">
-          {/* 1) 상단 바이오 카드 (Hero Card) */}
-          <div className="overflow-hidden rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] p-4 shadow-[0_2px_8px_rgba(15,23,42,0.05)]">
-            <div className="flex items-start justify-between gap-3">
-              {/* Left: Player Avatar + Name + Team Badge */}
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="relative shrink-0">
-                  <PlayerAvatar
-                    player={player}
-                    size={64}
-                    className="border-2 border-white shadow-md"
-                  />
-                  <span className="absolute -bottom-1 -right-1 rounded-md bg-[#00985F] px-1.5 py-0.5 text-[10px] font-black text-white shadow-sm">
-                    {getPositionCode(primaryRoleLabel)}
-                  </span>
-                </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-full bg-[#EFF4F2] p-2 text-[#475569] transition hover:bg-[#D5DDE5] hover:text-[#0F172A] active:scale-95"
+              aria-label="선수 상세 모달 닫기"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
 
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      style={{ backgroundColor: player.teamColor }}
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+          {/* Scrollable Content Body */}
+          <div className="flex-1 overflow-y-auto px-4 py-4 pb-[calc(2rem+env(safe-area-inset-bottom))] space-y-4">
+            {/* 1) 상단 바이오 카드 (Hero Card) */}
+            <div className="overflow-hidden rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] p-4 shadow-[0_2px_8px_rgba(15,23,42,0.05)]">
+              <div className="flex items-start justify-between gap-3">
+                {/* Left: Player Avatar + Name + Team Badge */}
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="relative shrink-0">
+                    <PlayerAvatar
+                      player={player}
+                      size={64}
+                      className="border-2 border-white shadow-md"
                     />
-                    <span className="truncate text-xs font-bold text-[#475569]">
-                      {player.teamName}
+                    <span className="absolute -bottom-1 -right-1 rounded-md bg-[#00985F] px-1.5 py-0.5 text-[10px] font-black text-white shadow-sm">
+                      {getPositionCode(primaryRoleLabel)}
                     </span>
                   </div>
-                  <h3 className="mt-0.5 truncate text-xl font-black tracking-tight text-[#0F172A]">
-                    {displayName.full}
-                  </h3>
-                  {displayName.hasDistinctEnglish && (
-                    <p className="truncate text-xs font-medium text-[#475569]">
-                      {displayName.english}
-                    </p>
-                  )}
-                </div>
-              </div>
 
-              {/* Right: Mini Pitch Graphic with Primary & Secondary Position Markers */}
-              <div className="shrink-0 flex flex-col items-center">
-                <div
-                  className="relative h-24 w-16 overflow-hidden rounded-xl border border-[#9BD8BA] bg-gradient-to-b from-[#E3F5EC] to-[#EDF9F3]"
-                >
-                  {/* Mini Pitch Lines */}
-                  <div className="pointer-events-none absolute inset-1 rounded border border-[#9BD8BA]">
-                    <div className="mx-auto h-3 w-7 border-x border-b border-[#9BD8BA]" />
-                    <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 border-t border-[#9BD8BA]" />
-                    <div className="absolute left-1/2 top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#9BD8BA]" />
-                    <div className="absolute bottom-0 left-1/2 h-3 w-7 -translate-x-1/2 border-x border-t border-[#9BD8BA]" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        style={{ backgroundColor: player.teamColor }}
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      />
+                      <span className="truncate text-xs font-bold text-[#475569]">
+                        {player.teamName}
+                      </span>
+                    </div>
+                    <h3 className="mt-0.5 truncate text-xl font-black tracking-tight text-[#0F172A]">
+                      {displayName.full}
+                    </h3>
+                    {displayName.hasDistinctEnglish && (
+                      <p className="truncate text-xs font-medium text-[#475569]">
+                        {displayName.english}
+                      </p>
+                    )}
                   </div>
+                </div>
 
-                  {/* Primary Position Marker Badge */}
+                {/* Right: Mini Pitch Graphic with Primary & Secondary Position Markers */}
+                <div className="shrink-0 flex flex-col items-center">
                   <div
-                    style={{
-                      left: `${primaryCoords.x}%`,
-                      top: `${primaryCoords.y}%`,
-                    }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md bg-[#00985F] border border-[#FFFFFF] px-1 py-0.5 text-[9px] font-black text-white shadow-sm"
+                    className="relative h-24 w-16 overflow-hidden rounded-xl border border-[#9BD8BA] bg-gradient-to-b from-[#E3F5EC] to-[#EDF9F3]"
                   >
-                    {getPositionCode(primaryRoleLabel)}
-                  </div>
-                </div>
-                <span className="mt-1 text-[11px] font-bold text-[#475569]">
-                  주 포지션: {getPositionFullLabel(primaryRoleLabel)}
-                </span>
-              </div>
-            </div>
+                    {/* Mini Pitch Lines */}
+                    <div className="pointer-events-none absolute inset-1 rounded border border-[#9BD8BA]">
+                      <div className="mx-auto h-3 w-7 border-x border-b border-[#9BD8BA]" />
+                      <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 border-t border-[#9BD8BA]" />
+                      <div className="absolute left-1/2 top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#9BD8BA]" />
+                      <div className="absolute bottom-0 left-1/2 h-3 w-7 -translate-x-1/2 border-x border-t border-[#9BD8BA]" />
+                    </div>
 
-            {/* Bio grid: real values only; a missing source shows "정보 없음" */}
-            <div className="mt-4 grid grid-cols-2 gap-2 border-t border-[#EFF4F2] pt-3">
-              {bioItems.map((item) => (
-                <div
-                  key={item.label}
-                  className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] px-2.5 py-2"
-                >
-                  <span className="block text-[10px] font-semibold text-[#475569]">
-                    {item.label}
+                    {/* Primary Position Marker Badge */}
+                    <div
+                      style={{
+                        left: `${primaryCoords.x}%`,
+                        top: `${primaryCoords.y}%`,
+                      }}
+                      className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md bg-[#00985F] border border-[#FFFFFF] px-1 py-0.5 text-[9px] font-black text-white shadow-sm"
+                    >
+                      {getPositionCode(primaryRoleLabel)}
+                    </div>
+                  </div>
+                  <span className="mt-1 text-[11px] font-bold text-[#475569]">
+                    주 포지션: {getPositionFullLabel(primaryRoleLabel)}
                   </span>
-                  {item.value ? (
-                    <strong className="mt-0.5 block truncate font-mono text-xs font-extrabold text-[#0F172A] tabular-nums">
-                      {item.value}
-                    </strong>
-                  ) : (
-                    <span className="mt-0.5 block text-xs font-semibold text-[#475569]">
-                      정보 없음
-                    </span>
-                  )}
                 </div>
-              ))}
-            </div>
-          </div>
-
-          {/* 2.5) 당일 경기 실측 스탯 (API-Football 패스/슈팅/수비 데이터 존재 시 표시) */}
-          {realMatchStatRows.length > 0 && (
-            <div className="rounded-2xl border border-[#6EE7B7] bg-white p-4 shadow-[0_2px_8px_rgba(15,23,42,0.05)]">
-              <div className="mb-3 flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <Sparkles className="h-4 w-4 text-[#007A4D]" />
-                  <h3 className="text-xs font-extrabold text-[#0F172A]">
-                    당일 경기 실측 스탯 (패스·슈팅·수비)
-                  </h3>
-                </div>
-                <span className="rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#007A4D]">
-                  평점 {player.stats.rating.toFixed(1)}
-                </span>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                {realMatchStatRows.map((row) => (
+
+              {/* Bio grid: real values only; a missing source shows "정보 없음" */}
+              <div className="mt-4 grid grid-cols-2 gap-2 border-t border-[#EFF4F2] pt-3">
+                {bioItems.map((item) => (
                   <div
-                    key={row.label}
-                    className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2"
+                    key={item.label}
+                    className="rounded-xl bg-[#F6F8F7] border border-[#D5DDE5] px-2.5 py-2"
                   >
-                    <span className="block text-[10px] font-semibold text-[#475569] truncate">
-                      {row.label}
+                    <span className="block text-[10px] font-semibold text-[#475569]">
+                      {item.label}
                     </span>
-                    <strong className="mt-0.5 block font-mono text-xs font-extrabold text-[#0F172A] tabular-nums">
-                      {row.valueText}
-                    </strong>
+                    {item.value ? (
+                      <strong className="mt-0.5 block truncate font-mono text-xs font-extrabold text-[#0F172A] tabular-nums">
+                        {item.value}
+                      </strong>
+                    ) : (
+                      <span className="mt-0.5 block text-xs font-semibold text-[#475569]">
+                        정보 없음
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
             </div>
-          )}
 
-          {/* Bottom Return to Trade Sheet CTA Button */}
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-full rounded-2xl bg-[#00985F] py-3.5 text-[14px] font-black text-white shadow-sm transition hover:bg-[#007A4D] active:scale-95 flex items-center justify-center gap-1.5"
-          >
-            <Trophy className="h-4 w-4 text-white" />
-            <span>매수/매도 주문 화면으로 돌아가기</span>
-          </button>
+            {/* 2.5) 당일 경기 실측 스탯 (API-Football 패스/슈팅/수비 데이터 존재 시 표시) */}
+            {realMatchStatRows.length > 0 && (
+              <div className="rounded-2xl border border-[#6EE7B7] bg-white p-4 shadow-[0_2px_8px_rgba(15,23,42,0.05)]">
+                <div className="mb-3 flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Sparkles className="h-4 w-4 text-[#007A4D]" />
+                    <h3 className="text-xs font-extrabold text-[#0F172A]">
+                      당일 경기 실측 스탯 (패스·슈팅·수비)
+                    </h3>
+                  </div>
+                  <span className="rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#007A4D]">
+                    평점 {player.stats.rating.toFixed(1)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {realMatchStatRows.map((row) => (
+                    <div
+                      key={row.label}
+                      className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2"
+                    >
+                      <span className="block text-[10px] font-semibold text-[#475569] truncate">
+                        {row.label}
+                      </span>
+                      <strong className="mt-0.5 block font-mono text-xs font-extrabold text-[#0F172A] tabular-nums">
+                        {row.valueText}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Bottom Return to Trade Sheet CTA Button */}
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full rounded-2xl bg-[#00985F] py-3.5 text-[14px] font-black text-white shadow-sm transition hover:bg-[#007A4D] active:scale-95 flex items-center justify-center gap-1.5"
+            >
+              <Trophy className="h-4 w-4 text-white" />
+              <span>매수/매도 주문 화면으로 돌아가기</span>
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

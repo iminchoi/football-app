@@ -9,6 +9,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { X, Star } from "lucide-react";
+import ModalPortal from "@/components/ModalPortal";
 import {
   AreaSeries,
   CandlestickSeries,
@@ -881,399 +882,407 @@ export default function FullScreenCandleChartModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[85] flex flex-col bg-[#F6F8F7] animate-fade-in">
-      <div className="mx-auto flex h-full w-full max-w-[480px] flex-col bg-[#F6F8F7] text-[#0F172A] overflow-hidden">
-        {/* Tier 1: Slim Header Bar */}
-        <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3.5 pb-1.5">
-          <div className="flex min-w-0 items-center gap-2.5">
+    <ModalPortal onClose={onClose}>
+      <div
+        className="fixed inset-0 z-[85] flex flex-col bg-[#F6F8F7] animate-fade-in"
+        onClick={(e) => {
+          // Clicks on the canvas beside the centered 480px column close the modal.
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div className="mx-auto flex h-full w-full max-w-[480px] flex-col bg-[#F6F8F7] text-[#0F172A] overflow-hidden">
+          {/* Tier 1: Slim Header Bar */}
+          <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3.5 pb-1.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="닫기"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] transition hover:text-[#0F172A]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+
+              <div className="flex min-w-0 items-center gap-1.5">
+                <h2 className="truncate text-base font-bold tracking-[-0.02em] text-[#0F172A]">
+                  {formatPlayerDisplayName(player, "full")}
+                </h2>
+                <span className="shrink-0 rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-xs font-semibold text-[#475569]">
+                  {getPositionFullLabel(player.position)}
+                </span>
+                <span className="shrink-0 font-sans tabular-nums text-xs font-semibold text-[#0F172A]">
+                  ★{player.stats.rating.toFixed(1)}
+                </span>
+              </div>
+            </div>
+
             <button
               type="button"
-              onClick={onClose}
-              aria-label="닫기"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] transition hover:text-[#0F172A]"
-            >
-              <X className="h-4 w-4" />
-            </button>
-
-            <div className="flex min-w-0 items-center gap-1.5">
-              <h2 className="truncate text-base font-bold tracking-[-0.02em] text-[#0F172A]">
-                {formatPlayerDisplayName(player, "full")}
-              </h2>
-              <span className="shrink-0 rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-xs font-semibold text-[#475569]">
-                {getPositionFullLabel(player.position)}
-              </span>
-              <span className="shrink-0 font-sans tabular-nums text-xs font-semibold text-[#0F172A]">
-                ★{player.stats.rating.toFixed(1)}
-              </span>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => toggleWatchlist(player.id)}
-            aria-label={isWatched ? "관심선수 해제" : "관심선수 등록"}
-            className={`flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition active:scale-95 ${
-              isWatched
-                ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
-                : "border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] hover:text-[#0F172A]"
-            }`}
-          >
-            <span>관심</span>
-            <Star
-              className={`h-3.5 w-3.5 ${
-                isWatched ? "fill-[#00985F] text-[#00985F]" : ""
+              onClick={() => toggleWatchlist(player.id)}
+              aria-label={isWatched ? "관심선수 해제" : "관심선수 등록"}
+              className={`flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition active:scale-95 ${
+                isWatched
+                  ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
+                  : "border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] hover:text-[#0F172A]"
               }`}
-            />
-          </button>
-        </div>
-
-        {/* Tier 2: Core Price & Change Badge */}
-        <div className="flex shrink-0 items-baseline gap-2.5 px-4 pb-2.5">
-          <span
-            className={`font-sans tabular-nums text-[28px] font-extrabold leading-none tracking-[-0.03em] ${
-              isUpOverall
-                ? "text-[#007A4D]"
-                : isDownOverall
-                ? "text-[#BE123C]"
-                : "text-[#0F172A]"
-            }`}
-          >
-            {closePrice.toLocaleString()} P
-          </span>
-          <span
-            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold tracking-[-0.02em] ${
-              isUpOverall
-                ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
-                : isDownOverall
-                ? "border-[#FDA4AF] bg-[#FFF1F2] text-[#BE123C]"
-                : "border-[#CBD5E1] bg-[#EFF4F2] text-[#475569]"
-            }`}
-          >
-            {pctFromOpen > 0 ? "+" : ""}
-            {pctFromOpen.toFixed(2)}% ({diffFromOpen > 0 ? "+" : ""}
-            {diffFromOpen.toLocaleString()}P)
-          </span>
-        </div>
-
-        {/* Tier 3: Timeframe Tabs + [캔들 | 라인] Mode Switcher */}
-        <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2.5">
-          <div className="inline-flex rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] p-0.5 text-xs font-semibold">
-            {TIMEFRAME_TABS.map((tf) => (
-              <button
-                key={tf.key}
-                type="button"
-                onClick={() => setTimeframe(tf.key)}
-                className={`rounded-md px-2.5 py-1 transition ${
-                  timeframe === tf.key
-                    ? "bg-[#ECFDF5] text-[#007A4D]"
-                    : "text-[#475569] hover:text-[#0F172A]"
+            >
+              <span>관심</span>
+              <Star
+                className={`h-3.5 w-3.5 ${
+                  isWatched ? "fill-[#00985F] text-[#00985F]" : ""
                 }`}
-              >
-                {tf.label}
-              </button>
-            ))}
+              />
+            </button>
           </div>
 
-          <div className="inline-flex rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] p-0.5 text-xs font-semibold">
-            {(
-              [
-                { key: "CANDLE", label: "캔들" },
-                { key: "LINE", label: "라인" },
-              ] as { key: ChartDisplayMode; label: string }[]
-            ).map((mode) => (
-              <button
-                key={mode.key}
-                type="button"
-                onClick={() => setChartMode(mode.key)}
-                className={`rounded-md px-2.5 py-1 transition ${
-                  chartMode === mode.key
-                    ? "bg-[#ECFDF5] text-[#007A4D]"
-                    : "text-[#475569] hover:text-[#0F172A]"
-                }`}
-              >
-                {mode.label}
-              </button>
-            ))}
+          {/* Tier 2: Core Price & Change Badge */}
+          <div className="flex shrink-0 items-baseline gap-2.5 px-4 pb-2.5">
+            <span
+              className={`font-sans tabular-nums text-[28px] font-extrabold leading-none tracking-[-0.03em] ${
+                isUpOverall
+                  ? "text-[#007A4D]"
+                  : isDownOverall
+                  ? "text-[#BE123C]"
+                  : "text-[#0F172A]"
+              }`}
+            >
+              {closePrice.toLocaleString()} P
+            </span>
+            <span
+              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold tracking-[-0.02em] ${
+                isUpOverall
+                  ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
+                  : isDownOverall
+                  ? "border-[#FDA4AF] bg-[#FFF1F2] text-[#BE123C]"
+                  : "border-[#CBD5E1] bg-[#EFF4F2] text-[#475569]"
+              }`}
+            >
+              {pctFromOpen > 0 ? "+" : ""}
+              {pctFromOpen.toFixed(2)}% ({diffFromOpen > 0 ? "+" : ""}
+              {diffFromOpen.toLocaleString()}P)
+            </span>
           </div>
-        </div>
 
-        {/* FT / Last Match Review Summary Mode Bar */}
-        {(matchStatus === "FT" || isViewingLastMatch) && (
-          <div className="mx-4 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2 font-sans tabular-nums text-xs">
-            <div className="flex items-center gap-1">
-              <span className="text-[#475569]">
-                {isViewingLastMatch ? "직전 종가" : "최종 종가"}
-              </span>
-              <strong className="font-bold text-[#0F172A]">
-                {summaryClosePrice.toLocaleString()}P
-              </strong>
+          {/* Tier 3: Timeframe Tabs + [캔들 | 라인] Mode Switcher */}
+          <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2.5">
+            <div className="inline-flex rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] p-0.5 text-xs font-semibold">
+              {TIMEFRAME_TABS.map((tf) => (
+                <button
+                  key={tf.key}
+                  type="button"
+                  onClick={() => setTimeframe(tf.key)}
+                  className={`rounded-md px-2.5 py-1 transition ${
+                    timeframe === tf.key
+                      ? "bg-[#ECFDF5] text-[#007A4D]"
+                      : "text-[#475569] hover:text-[#0F172A]"
+                  }`}
+                >
+                  {tf.label}
+                </button>
+              ))}
             </div>
-            <span className="text-[#D5DDE5]">|</span>
-            <div className="flex items-center gap-1">
-              <span className="text-[#475569]">최고</span>
-              <strong className="font-semibold text-[#007A4D]">
-                {allHigh.toLocaleString()}
-              </strong>
-            </div>
-            <span className="text-[#D5DDE5]">|</span>
-            <div className="flex items-center gap-1">
-              <span className="text-[#475569]">최저</span>
-              <strong className="font-semibold text-[#BE123C]">
-                {allLow.toLocaleString()}
-              </strong>
-            </div>
-            <span className="text-[#D5DDE5]">|</span>
-            <div className="flex items-center gap-1">
-              <span className="text-[#475569]">변동</span>
-              <strong
-                className={`font-bold ${
-                  summaryPctFromOpen > 0
-                    ? "text-[#007A4D]"
-                    : summaryPctFromOpen < 0
-                    ? "text-[#BE123C]"
-                    : "text-[#0F172A]"
-                }`}
-              >
-                {summaryPctFromOpen > 0 ? "+" : ""}
-                {summaryPctFromOpen.toFixed(1)}%
-              </strong>
+
+            <div className="inline-flex rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] p-0.5 text-xs font-semibold">
+              {(
+                [
+                  { key: "CANDLE", label: "캔들" },
+                  { key: "LINE", label: "라인" },
+                ] as { key: ChartDisplayMode; label: string }[]
+              ).map((mode) => (
+                <button
+                  key={mode.key}
+                  type="button"
+                  onClick={() => setChartMode(mode.key)}
+                  className={`rounded-md px-2.5 py-1 transition ${
+                    chartMode === mode.key
+                      ? "bg-[#ECFDF5] text-[#007A4D]"
+                      : "text-[#475569] hover:text-[#0F172A]"
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
             </div>
           </div>
-        )}
 
-        {/* White Main Chart Surface + Floating 1-Line Crosshair HUD */}
-        <div className="chart-surface-contain relative mx-4 flex-1 min-h-0 overflow-hidden rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF]">
-          <CrosshairHud
-            subscribe={subscribeHoveredCandle}
-            getSnapshot={getHoveredCandleSnapshot}
-            timeframe={timeframe}
-            chartMode={chartMode}
-          />
-
-          {matchStatus === "UPCOMING" && !isViewingLastMatch && (
-            <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#FFFFFF]/70 px-4 text-center backdrop-blur-[1px]">
-              <div className="pointer-events-none absolute inset-x-6 top-1/2 -translate-y-1/2 border-t border-dashed border-[#CBD5E1]" />
-              <div className="relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3.5 py-2 text-xs font-semibold text-[#0F172A] shadow-sm">
-                <span>⏱ KICK-OFF 대기 · 경기 시작 후 실시간 시세 및 이벤트 반영</span>
-              </div>
-              <p className="relative z-10 mt-2 font-sans tabular-nums text-xs font-medium text-[#475569]">
-                기준 시가{" "}
+          {/* FT / Last Match Review Summary Mode Bar */}
+          {(matchStatus === "FT" || isViewingLastMatch) && (
+            <div className="mx-4 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2 font-sans tabular-nums text-xs">
+              <div className="flex items-center gap-1">
+                <span className="text-[#475569]">
+                  {isViewingLastMatch ? "직전 종가" : "최종 종가"}
+                </span>
                 <strong className="font-bold text-[#0F172A]">
-                  {openPrice.toLocaleString()} P
-                </strong>{" "}
-                · 장전 매수/매도 주문 가능
-              </p>
-              <button
-                type="button"
-                onClick={() => setPreMatchMode("LAST_FT")}
-                className="pointer-events-auto relative z-10 mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-1.5 text-xs font-bold text-[#007A4D] shadow-sm transition hover:bg-[#00985F] hover:text-white active:scale-95"
-              >
-                <span>📊 지난 경기 시세 차트 바로 보기 →</span>
-              </button>
+                  {summaryClosePrice.toLocaleString()}P
+                </strong>
+              </div>
+              <span className="text-[#D5DDE5]">|</span>
+              <div className="flex items-center gap-1">
+                <span className="text-[#475569]">최고</span>
+                <strong className="font-semibold text-[#007A4D]">
+                  {allHigh.toLocaleString()}
+                </strong>
+              </div>
+              <span className="text-[#D5DDE5]">|</span>
+              <div className="flex items-center gap-1">
+                <span className="text-[#475569]">최저</span>
+                <strong className="font-semibold text-[#BE123C]">
+                  {allLow.toLocaleString()}
+                </strong>
+              </div>
+              <span className="text-[#D5DDE5]">|</span>
+              <div className="flex items-center gap-1">
+                <span className="text-[#475569]">변동</span>
+                <strong
+                  className={`font-bold ${
+                    summaryPctFromOpen > 0
+                      ? "text-[#007A4D]"
+                      : summaryPctFromOpen < 0
+                      ? "text-[#BE123C]"
+                      : "text-[#0F172A]"
+                  }`}
+                >
+                  {summaryPctFromOpen > 0 ? "+" : ""}
+                  {summaryPctFromOpen.toFixed(1)}%
+                </strong>
+              </div>
             </div>
           )}
 
-          <div ref={chartContainerRef} className="h-full w-full" />
-        </div>
+          {/* White Main Chart Surface + Floating 1-Line Crosshair HUD */}
+          <div className="chart-surface-contain relative mx-4 flex-1 min-h-0 overflow-hidden rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF]">
+            <CrosshairHud
+              subscribe={subscribeHoveredCandle}
+              getSnapshot={getHoveredCandleSnapshot}
+              timeframe={timeframe}
+              chartMode={chartMode}
+            />
 
-        {/* PitchTrade Signature: MATCH TIMELINE Progress Bar + Event Chips */}
-        <div className="shrink-0 px-4 pt-2.5 pb-1.5">
-          <div className="rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2">
-            {matchStatus === "UPCOMING" && (
-              <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#EFF4F2] pb-2">
-                <span className="truncate text-xs font-semibold text-[#475569]">
-                  {isViewingLastMatch && lastMatchReview
-                    ? lastMatchReview.matchLabel
-                    : "오늘 경기 킥오프 대기 중"}
-                </span>
-                <div className="inline-flex shrink-0 rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] p-0.5 text-xs font-bold">
-                  <button
-                    type="button"
-                    onClick={() => setPreMatchMode("PRE")}
-                    className={`rounded-md px-2 py-0.5 transition ${
-                      preMatchMode === "PRE"
-                        ? "bg-[#FFFFFF] text-[#007A4D] shadow-sm"
-                        : "text-[#475569] hover:text-[#0F172A]"
-                    }`}
-                  >
-                    오늘 경기 (PRE)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreMatchMode("LAST_FT")}
-                    className={`rounded-md px-2 py-0.5 transition ${
-                      preMatchMode === "LAST_FT"
-                        ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
-                        : "text-[#475569] hover:text-[#0F172A]"
-                    }`}
-                  >
-                    지난 경기 (FT)
-                  </button>
+            {matchStatus === "UPCOMING" && !isViewingLastMatch && (
+              <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#FFFFFF]/70 px-4 text-center backdrop-blur-[1px]">
+                <div className="pointer-events-none absolute inset-x-6 top-1/2 -translate-y-1/2 border-t border-dashed border-[#CBD5E1]" />
+                <div className="relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3.5 py-2 text-xs font-semibold text-[#0F172A] shadow-sm">
+                  <span>⏱ KICK-OFF 대기 · 경기 시작 후 실시간 시세 및 이벤트 반영</span>
                 </div>
+                <p className="relative z-10 mt-2 font-sans tabular-nums text-xs font-medium text-[#475569]">
+                  기준 시가{" "}
+                  <strong className="font-bold text-[#0F172A]">
+                    {openPrice.toLocaleString()} P
+                  </strong>{" "}
+                  · 장전 매수/매도 주문 가능
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setPreMatchMode("LAST_FT")}
+                  className="pointer-events-auto relative z-10 mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-1.5 text-xs font-bold text-[#007A4D] shadow-sm transition hover:bg-[#00985F] hover:text-white active:scale-95"
+                >
+                  <span>📊 지난 경기 시세 차트 바로 보기 →</span>
+                </button>
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold uppercase tracking-[0.04em] text-[#475569]">
-                  MATCH TIMELINE
-                </span>
-                {isViewingLastMatch ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
-                    LAST MATCH · FT
-                  </span>
-                ) : matchStatus === "UPCOMING" ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
-                    <span>PRE</span>
-                    <span className="text-[#475569] font-semibold">KICK-OFF 예정</span>
-                  </span>
-                ) : isHalfTime ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold text-white">
-                    HT 45&apos;
-                  </span>
-                ) : matchStatus === "LIVE" ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#00985F] px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold text-white">
-                    <span className="relative flex h-1.5 w-1.5">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" />
-                      <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white" />
-                    </span>
-                    {matchClock.chartLabel}
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
-                    FULL TIME
-                  </span>
-                )}
-                {!isViewingLastMatch && (playerMatch || activeMatchContext) && (
-                  <span className="font-mono text-xs font-extrabold text-[#0F172A] tabular-nums">
-                    {playerMatch?.homeTeam.shortName ??
-                      activeMatchContext?.homeTeam}{" "}
-                    {matchScore.display}{" "}
-                    {playerMatch?.awayTeam.shortName ??
-                      activeMatchContext?.awayTeam}
-                  </span>
-                )}
-              </div>
-              <span className="font-sans tabular-nums text-xs font-semibold text-[#475569]">
-                0&apos; —{" "}
-                <span
-                  className={
-                    isHalfTime
-                      ? "rounded bg-amber-500/15 px-1 py-0.5 font-bold text-amber-700"
-                      : ""
-                  }
-                >
-                  HT 45&apos;
-                </span>{" "}
-                — 90&apos;
-              </span>
-            </div>
+            <div ref={chartContainerRef} className="h-full w-full" />
+          </div>
 
-            <div className="relative h-2 w-full rounded-full bg-[#EFF4F2]">
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${
-                  isHalfTime ? "bg-amber-500" : "bg-[#00985F]"
-                }`}
-                style={{ width: `${progressPct}%` }}
-              />
-              {/* Center HT 45' tick mark */}
-              <span
-                className={`absolute top-1/2 left-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full ${
-                  isHalfTime ? "bg-amber-500" : "bg-[#CBD5E1]"
-                }`}
-              />
-              {/* Event marker dots along the 0'-90' timeline track */}
-              {sortedEventsAsc.map((ev) => {
-                const posPct = Math.min(98, Math.max(2, (ev.minute / 90) * 100));
-                const isNeg = ev.priceImpactPercent < 0;
-                const dotColor =
-                  ev.type === "YELLOW_CARD"
-                    ? "bg-amber-400"
-                    : isNeg
-                    ? "bg-[#E11D48]"
-                    : "bg-[#00985F]";
-                return (
-                  <button
-                    key={`track-pin-${ev.id}`}
-                    type="button"
-                    onClick={() => focusEventCandle(ev.minute)}
-                    title={`${ev.minute}' ${getEventChipLabel(ev.type)}`}
-                    className={`absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-sm transition hover:scale-125 ${dotColor}`}
-                    style={{ left: `${posPct}%` }}
-                  />
-                );
-              })}
-            </div>
-
-            {sortedEventsAsc.length > 0 && (
-              <div className="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                {sortedEventsAsc.map((ev) => {
-                  const cfg = EVENT_PIN_CONFIG[ev.type] ?? EVENT_PIN_CONFIG.GOAL;
-                  const isSelected = selectedEventMinute === ev.minute;
-                  const impact = ev.priceImpactPercent;
-
-                  return (
+          {/* PitchTrade Signature: MATCH TIMELINE Progress Bar + Event Chips */}
+          <div className="shrink-0 px-4 pt-2.5 pb-1.5">
+            <div className="rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2">
+              {matchStatus === "UPCOMING" && (
+                <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#EFF4F2] pb-2">
+                  <span className="truncate text-xs font-semibold text-[#475569]">
+                    {isViewingLastMatch && lastMatchReview
+                      ? lastMatchReview.matchLabel
+                      : "오늘 경기 킥오프 대기 중"}
+                  </span>
+                  <div className="inline-flex shrink-0 rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] p-0.5 text-xs font-bold">
                     <button
-                      key={ev.id}
                       type="button"
-                      onClick={() => focusEventCandle(ev.minute)}
-                      className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
-                        isSelected
-                          ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#0F172A]"
-                          : "border-[#D5DDE5] bg-[#F6F8F7] text-[#0F172A] hover:border-[#6EE7B7]"
+                      onClick={() => setPreMatchMode("PRE")}
+                      className={`rounded-md px-2 py-0.5 transition ${
+                        preMatchMode === "PRE"
+                          ? "bg-[#FFFFFF] text-[#007A4D] shadow-sm"
+                          : "text-[#475569] hover:text-[#0F172A]"
                       }`}
                     >
-                      <span>{cfg.icon}</span>
-                      <span className="font-sans tabular-nums text-[#475569]">
-                        {formatMinuteLabel(ev.minute)}
-                      </span>
-                      <span>{getEventChipLabel(ev.type)}</span>
-                      <span
-                        className={`font-sans tabular-nums text-xs font-bold ${
-                          impact > 0
-                            ? "text-[#007A4D]"
-                            : impact < 0
-                            ? "text-[#BE123C]"
-                            : "text-[#475569]"
-                        }`}
-                      >
-                        {impact > 0 ? "+" : ""}
-                        {impact.toFixed(1)}%
-                      </span>
+                      오늘 경기 (PRE)
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreMatchMode("LAST_FT")}
+                      className={`rounded-md px-2 py-0.5 transition ${
+                        preMatchMode === "LAST_FT"
+                          ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
+                          : "text-[#475569] hover:text-[#0F172A]"
+                      }`}
+                    >
+                      지난 경기 (FT)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold uppercase tracking-[0.04em] text-[#475569]">
+                    MATCH TIMELINE
+                  </span>
+                  {isViewingLastMatch ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
+                      LAST MATCH · FT
+                    </span>
+                  ) : matchStatus === "UPCOMING" ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
+                      <span>PRE</span>
+                      <span className="text-[#475569] font-semibold">KICK-OFF 예정</span>
+                    </span>
+                  ) : isHalfTime ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold text-white">
+                      HT 45&apos;
+                    </span>
+                  ) : matchStatus === "LIVE" ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#00985F] px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold text-white">
+                      <span className="relative flex h-1.5 w-1.5">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" />
+                        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white" />
+                      </span>
+                      {matchClock.chartLabel}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
+                      FULL TIME
+                    </span>
+                  )}
+                  {!isViewingLastMatch && (playerMatch || activeMatchContext) && (
+                    <span className="font-mono text-xs font-extrabold text-[#0F172A] tabular-nums">
+                      {playerMatch?.homeTeam.shortName ??
+                        activeMatchContext?.homeTeam}{" "}
+                      {matchScore.display}{" "}
+                      {playerMatch?.awayTeam.shortName ??
+                        activeMatchContext?.awayTeam}
+                    </span>
+                  )}
+                </div>
+                <span className="font-sans tabular-nums text-xs font-semibold text-[#475569]">
+                  0&apos; —{" "}
+                  <span
+                    className={
+                      isHalfTime
+                        ? "rounded bg-amber-500/15 px-1 py-0.5 font-bold text-amber-700"
+                        : ""
+                    }
+                  >
+                    HT 45&apos;
+                  </span>{" "}
+                  — 90&apos;
+                </span>
+              </div>
+
+              <div className="relative h-2 w-full rounded-full bg-[#EFF4F2]">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    isHalfTime ? "bg-amber-500" : "bg-[#00985F]"
+                  }`}
+                  style={{ width: `${progressPct}%` }}
+                />
+                {/* Center HT 45' tick mark */}
+                <span
+                  className={`absolute top-1/2 left-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full ${
+                    isHalfTime ? "bg-amber-500" : "bg-[#CBD5E1]"
+                  }`}
+                />
+                {/* Event marker dots along the 0'-90' timeline track */}
+                {sortedEventsAsc.map((ev) => {
+                  const posPct = Math.min(98, Math.max(2, (ev.minute / 90) * 100));
+                  const isNeg = ev.priceImpactPercent < 0;
+                  const dotColor =
+                    ev.type === "YELLOW_CARD"
+                      ? "bg-amber-400"
+                      : isNeg
+                      ? "bg-[#E11D48]"
+                      : "bg-[#00985F]";
+                  return (
+                    <button
+                      key={`track-pin-${ev.id}`}
+                      type="button"
+                      onClick={() => focusEventCandle(ev.minute)}
+                      title={`${ev.minute}' ${getEventChipLabel(ev.type)}`}
+                      className={`absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-sm transition hover:scale-125 ${dotColor}`}
+                      style={{ left: `${posPct}%` }}
+                    />
                   );
                 })}
               </div>
-            )}
-          </div>
-        </div>
 
-        {/* Bottom Safe-Area Action Bar: Direct Buy / Sell Trigger */}
-        <div className="shrink-0 bg-[#F6F8F7] px-4 pt-1.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                if (onSelectTrade) onSelectTrade(player, "BUY");
-              }}
-              className="flex h-12 items-center justify-center rounded-xl bg-[#00985F] text-sm font-semibold text-white transition hover:bg-[#007A4D] active:scale-[0.98]"
-            >
-              매수 주문하기
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                if (onSelectTrade) onSelectTrade(player, "SELL");
-              }}
-              className="flex h-12 items-center justify-center rounded-xl bg-[#E11D48] text-sm font-semibold text-white transition hover:bg-[#BE123C] active:scale-[0.98]"
-            >
-              매도 주문하기
-            </button>
+              {sortedEventsAsc.length > 0 && (
+                <div className="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {sortedEventsAsc.map((ev) => {
+                    const cfg = EVENT_PIN_CONFIG[ev.type] ?? EVENT_PIN_CONFIG.GOAL;
+                    const isSelected = selectedEventMinute === ev.minute;
+                    const impact = ev.priceImpactPercent;
+
+                    return (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        onClick={() => focusEventCandle(ev.minute)}
+                        className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                          isSelected
+                            ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#0F172A]"
+                            : "border-[#D5DDE5] bg-[#F6F8F7] text-[#0F172A] hover:border-[#6EE7B7]"
+                        }`}
+                      >
+                        <span>{cfg.icon}</span>
+                        <span className="font-sans tabular-nums text-[#475569]">
+                          {formatMinuteLabel(ev.minute)}
+                        </span>
+                        <span>{getEventChipLabel(ev.type)}</span>
+                        <span
+                          className={`font-sans tabular-nums text-xs font-bold ${
+                            impact > 0
+                              ? "text-[#007A4D]"
+                              : impact < 0
+                              ? "text-[#BE123C]"
+                              : "text-[#475569]"
+                          }`}
+                        >
+                          {impact > 0 ? "+" : ""}
+                          {impact.toFixed(1)}%
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Bottom Safe-Area Action Bar: Direct Buy / Sell Trigger */}
+          <div className="shrink-0 bg-[#F6F8F7] px-4 pt-1.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  if (onSelectTrade) onSelectTrade(player, "BUY");
+                }}
+                className="flex h-12 items-center justify-center rounded-xl bg-[#00985F] text-sm font-semibold text-white transition hover:bg-[#007A4D] active:scale-[0.98]"
+              >
+                매수 주문하기
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  if (onSelectTrade) onSelectTrade(player, "SELL");
+                }}
+                className="flex h-12 items-center justify-center rounded-xl bg-[#E11D48] text-sm font-semibold text-white transition hover:bg-[#BE123C] active:scale-[0.98]"
+              >
+                매도 주문하기
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

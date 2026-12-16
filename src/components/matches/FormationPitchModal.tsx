@@ -682,7 +682,7 @@ function FormationDockPanel({
   return (
     <aside
       data-testid="formation-dock-panel"
-      className="flex flex-col overflow-clip rounded-2xl border-[1.5px] border-[#D5DDE5] bg-[#FFFFFF] shadow-[0_2px_8px_rgba(15,23,42,0.05)] lg:sticky lg:top-[132px] lg:max-h-[calc(100dvh-144px)]"
+      className="flex flex-col overflow-clip rounded-2xl border-[1.5px] border-[#D5DDE5] bg-[#FFFFFF] shadow-[0_2px_8px_rgba(15,23,42,0.05)] lg:sticky lg:top-[132px] lg:max-h-[calc(100dvh-156px)]"
     >
       {/* Top Segmented Tabs: [선택 선수 주문 | 선발 11명 시세] (Pinned) */}
       <div
@@ -1272,8 +1272,16 @@ export function FormationPitchContent({
             : "lg:grid-cols-[minmax(0,1fr)_minmax(332px,368px)] xl:grid-cols-[minmax(0,1.42fr)_minmax(380px,424px)] 2xl:grid-cols-[minmax(0,1.52fr)_minmax(400px,448px)]"
         }`}
       >
-        {/* Left Column: Tactical Pitch + Collapsible Bench & Managers (Eliminates empty vertical void) */}
-        <div className="space-y-3 min-w-0">
+        {/* Left Column: Tactical Pitch + Collapsible Bench & Managers.
+            With the inline dock, the column reserves at least pitch height (~590px
+            above the GK row at 1440x900) plus the dock cap (100dvh-156px), so the
+            sticky dock stays below the date bar (top 132px) until the GK row
+            scrolls away, whether the bench is open or collapsed. */}
+        <div
+          className={`space-y-3 min-w-0 ${
+            showInlineDock ? "lg:min-h-[calc(100dvh+470px)]" : ""
+          }`}
+        >
           <div className="space-y-2 min-w-0">
             <div className="flex items-center justify-between gap-2 px-1 text-[12px] sm:text-[13px] text-[#475569]">
               <span className="flex min-w-0 items-center gap-1.5 font-bold">

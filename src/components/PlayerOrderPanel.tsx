@@ -318,15 +318,8 @@ export default function PlayerOrderPanel({
                 <span className="shrink-0 whitespace-nowrap rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-[12px] font-extrabold leading-tight text-[#475569]">
                   {getPositionFullLabel(player.position)}
                 </span>
-                {/* Chevron shares a no-wrap group with the tier badge so it never wraps onto its own line. */}
-                <span className="inline-flex shrink-0 items-center gap-1">
-                  <span className="whitespace-nowrap rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 font-mono text-[12px] font-black leading-tight text-[#007A4D]">
-                    {tierCfg.tier}티어
-                  </span>
-                  <ChevronRight
-                    aria-hidden="true"
-                    className="h-4 w-4 shrink-0 text-[#475569] transition group-hover:translate-x-0.5 group-hover:text-[#00985F]"
-                  />
+                <span className="shrink-0 whitespace-nowrap rounded-md border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 font-mono text-[12px] font-black leading-tight text-[#007A4D]">
+                  {tierCfg.tier}티어
                 </span>
               </span>
               <span className="mt-0.5 block truncate text-[12px] font-bold text-[#475569] tabular-nums">
@@ -342,6 +335,11 @@ export default function PlayerOrderPanel({
                 )}
               </span>
             </span>
+            {/* Chevron sits outside the wrapping name/badge row so long position labels never leave it alone on a line. */}
+            <ChevronRight
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-[#475569] transition group-hover:translate-x-0.5 group-hover:text-[#00985F]"
+            />
           </button>
 
           <div className="flex shrink-0 items-center gap-1">
@@ -572,7 +570,9 @@ export default function PlayerOrderPanel({
             </div>
           )}
 
-          {user ? (
+          {/* A finished match closes trading for everyone, so FT shows the disabled
+              order button even when logged out instead of the login CTA. */}
+          {user || isMatchFinished ? (
             <button
               type="button"
               disabled={
