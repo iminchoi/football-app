@@ -589,6 +589,9 @@ export function applyLineupEntryMeta(
       : {}),
     ...(typeof entry.duelsWon === "number" ? { duelsWon: entry.duelsWon } : {}),
     ...(typeof entry.saves === "number" ? { saves: entry.saves } : {}),
+    ...(typeof entry.goalsConceded === "number"
+      ? { goalsConceded: entry.goalsConceded }
+      : {}),
     ...(isPositiveCount(entry.yellowCards)
       ? { yellowCards: Math.floor(entry.yellowCards) }
       : {}),

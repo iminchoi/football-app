@@ -487,6 +487,9 @@ export function computeMatchPlayerSync(
                 ...(typeof item.saves === "number"
                   ? { saves: item.saves }
                   : {}),
+                ...(typeof item.goalsConceded === "number"
+                  ? { goalsConceded: item.goalsConceded }
+                  : {}),
               };
               if (!shallowEqualPlayerStats(nextRealStats, updated.stats)) {
                 updated = { ...updated, stats: nextRealStats };
@@ -635,6 +638,9 @@ export function computeMatchPlayerSync(
               : {}),
             ...(allowLineupEvents && typeof item.saves === "number"
               ? { saves: item.saves }
+              : {}),
+            ...(allowLineupEvents && typeof item.goalsConceded === "number"
+              ? { goalsConceded: item.goalsConceded }
               : {}),
             ...(allowLineupEvents &&
             typeof item.yellowCards === "number" &&

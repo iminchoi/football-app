@@ -94,7 +94,7 @@ function createFullFtFixturePayload(fixtureId: number): ApiFootballRawFixtureIte
               {
                 games: { minutes: 90, rating: "7.9", captain: false },
                 goals: { saves: 5 },
-                passes: { total: 34, accuracy: "85%" },
+                passes: { total: 34, accuracy: "29" },
               },
             ],
           },
@@ -104,7 +104,7 @@ function createFullFtFixturePayload(fixtureId: number): ApiFootballRawFixtureIte
               {
                 games: { minutes: 90, rating: "8.4", captain: true },
                 goals: { assists: 1 },
-                passes: { total: 68, key: 4, accuracy: "91%" },
+                passes: { total: 68, key: 4, accuracy: "62" },
               },
             ],
           },
@@ -278,7 +278,7 @@ test("2. DB cache hit serves permanently retained FT fixture (lineups, events, s
   const odegaard = match.homeTeam.lineup?.find((p) => p.id === "af-p-1003");
   assert.equal(odegaard?.passesTotal, 68);
   assert.equal(odegaard?.keyPasses, 4);
-  assert.equal(odegaard?.passAccuracy, 91);
+  assert.equal(odegaard?.passAccuracy, 62);
   assert.equal(odegaard?.rating, 8.4);
   assert.equal(odegaard?.isCaptain, true);
 

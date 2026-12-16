@@ -30,6 +30,7 @@ import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
   buildRealMatchStatRows,
   hasRealPlayerMatchStats,
+  type RealMatchStatRow,
 } from "@/lib/playerMatchStats";
 import {
   resolveActiveTodayMatches,
@@ -462,7 +463,7 @@ function TradeBottomSheetInner({
       (playerMatch?.providerMode === "DEEP_DATA" ||
         player.id.startsWith("af-p-"))
   );
-  const fotMobStats = useMemo(() => {
+  const fotMobStats = useMemo<Array<RealMatchStatRow | FotMobStatBarItem>>(() => {
     if (!player) return [];
     if (effectiveStatus === "UPCOMING") return [];
     if (hasRealMatchStats) return buildRealMatchStatRows(player);
@@ -888,17 +889,21 @@ function TradeBottomSheetInner({
                       <span className="h-3 w-[1px] bg-gray-200" />
                     </div>
 
-                    {/* Right: FotMob Horizontal Gauge Bar */}
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-gray-200/80">
-                      <div
-                        style={{
-                          width: `${Math.max(5, Math.min(100, stat.percent))}%`,
-                        }}
-                        className={`h-full rounded-full transition-all duration-500 ${getGaugeBarColor(
-                          stat.tier
-                        )}`}
-                      />
-                    </div>
+                    {/* Right: gauge bar for demo metrics only; real API rows carry no grade to draw */}
+                    {"percent" in stat ? (
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-gray-200/80">
+                        <div
+                          style={{
+                            width: `${Math.max(5, Math.min(100, stat.percent))}%`,
+                          }}
+                          className={`h-full rounded-full transition-all duration-500 ${getGaugeBarColor(
+                            stat.tier
+                          )}`}
+                        />
+                      </div>
+                    ) : (
+                      <span />
+                    )}
                   </div>
                 ))}
               </div>

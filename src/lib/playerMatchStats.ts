@@ -1,17 +1,14 @@
 import { getPositionLine, type Player } from "../types/index.ts";
 
-export type RealMatchStatTier = "HIGH" | "MID" | "LOW";
-
+/** One real per-match stat as a label and its display value; no derived gauge or grade. */
 export interface RealMatchStatRow {
   label: string;
   valueText: string;
-  percent: number;
-  tier: RealMatchStatTier;
 }
 
 /**
  * Return true when the player carries real match performance stats from API-Football
- * (`players[].players[].statistics[0]`) such as passes, pass accuracy, shots, tackles, duels, or saves.
+ * (`players[].players[].statistics[0]`) such as passes, shots, tackles, duels, or saves.
  */
 export function hasRealPlayerMatchStats(
   player?: Pick<Player, "stats"> | null
@@ -28,14 +25,20 @@ export function hasRealPlayerMatchStats(
     s.dribblesAttempted !== undefined ||
     s.duelsTotal !== undefined ||
     s.saves !== undefined ||
+    s.goalsConceded !== undefined ||
     s.minutesPlayed !== undefined
   );
 }
 
+/** Format `success/attempts (rate%)`, or `0/0` when nothing was attempted. */
+function formatRatio(success: number, attempts: number): string {
+  if (attempts <= 0) return "0/0";
+  return `${success}/${attempts} (${Math.round((success / attempts) * 100)}%)`;
+}
+
 /**
- * Build real API-backed performance gauge rows without any seeded/fabricated noise.
- * Only metrics actually delivered by API-Football (`passes`, `shots`, `goals`, `tackles`,
- * `dribbles`, `duels`, `saves`, `minutes`) are included.
+ * Build real API-backed stat rows ordered by position line. Only values API-Football
+ * actually delivered are shown; missing metrics are skipped rather than estimated.
  */
 export function buildRealMatchStatRows(
   player: Pick<Player, "position" | "stats">
@@ -47,87 +50,49 @@ export function buildRealMatchStatRows(
   const rows: RealMatchStatRow[] = [];
 
   const pushPassRow = () => {
-    if (s.passesTotal === undefined && s.passAccuracy === undefined) return;
     const total = s.passesTotal;
-    const acc = s.passAccuracy;
-    const completed =
-      total !== undefined && acc !== undefined
-        ? Math.round((total * acc) / 100)
-        : undefined;
+    const accurate = s.passAccuracy;
+    if (total === undefined && accurate === undefined) return;
     const valueText =
-      completed !== undefined && total !== undefined && acc !== undefined
-        ? `${completed}/${total} (${acc}%)`
+      total !== undefined && accurate !== undefined
+        ? formatRatio(Math.min(accurate, total), total)
         : total !== undefined
         ? `${total}회`
-        : `${acc}%`;
-    const pct = acc ?? Math.min(100, (total ?? 0) * 2);
-    rows.push({
-      label: "패스 (성공/시도 · 정확도)",
-      valueText,
-      percent: pct,
-      tier: pct >= 80 ? "HIGH" : pct >= 60 ? "MID" : "LOW",
-    });
+        : `${accurate}회 성공`;
+    rows.push({ label: "패스 (성공/시도 · 성공률)", valueText });
   };
 
   const pushKeyPassRow = () => {
     if (s.keyPasses === undefined && s.passesTotal === undefined) return;
-    const kp = s.keyPasses ?? 0;
-    rows.push({
-      label: "키패스",
-      valueText: `${kp}회`,
-      percent: kp > 0 ? Math.min(96, 35 + kp * 18) : 8,
-      tier: kp >= 2 ? "HIGH" : kp >= 1 ? "MID" : "LOW",
-    });
+    rows.push({ label: "키패스", valueText: `${s.keyPasses ?? 0}회` });
   };
 
   const pushShotsRow = () => {
     if (s.shotsTotal === undefined && s.shotsOnTarget === undefined) return;
     const total = s.shotsTotal ?? s.shotsOnTarget ?? 0;
     const on = Math.min(total, s.shotsOnTarget ?? 0);
-    const pct = total > 0 ? Math.round((on / total) * 100) : 0;
-    rows.push({
-      label: "유효 슈팅 / 전체 슈팅",
-      valueText: `${on}/${total}`,
-      percent: total > 0 ? Math.max(12, pct) : 8,
-      tier: on >= 2 ? "HIGH" : on >= 1 ? "MID" : "LOW",
-    });
+    rows.push({ label: "유효 슈팅 / 전체 슈팅", valueText: `${on}/${total}` });
   };
 
   const pushGoalsAssistsRow = () => {
-    const g = s.goals ?? 0;
-    const a = s.assists ?? 0;
     rows.push({
       label: "득점 / 도움",
-      valueText: `${g}골 · ${a}도움`,
-      percent: g + a > 0 ? Math.min(98, 60 + (g + a) * 18) : 10,
-      tier: g + a > 0 ? "HIGH" : "LOW",
+      valueText: `${s.goals ?? 0}골 · ${s.assists ?? 0}도움`,
     });
   };
 
   const pushDribblesRow = () => {
     if (s.dribblesAttempted === undefined && s.dribblesSuccess === undefined) return;
-    const att = s.dribblesAttempted ?? s.dribblesSuccess ?? 0;
-    const suc = Math.min(att, s.dribblesSuccess ?? 0);
-    const pct = att > 0 ? Math.round((suc / att) * 100) : 0;
-    rows.push({
-      label: "드리블 성공",
-      valueText: att > 0 ? `${suc}/${att} (${pct}%)` : "0/0",
-      percent: att > 0 ? Math.max(12, pct) : 8,
-      tier: pct >= 60 && suc > 0 ? "HIGH" : suc > 0 ? "MID" : "LOW",
-    });
+    const attempts = s.dribblesAttempted ?? s.dribblesSuccess ?? 0;
+    const success = Math.min(attempts, s.dribblesSuccess ?? 0);
+    rows.push({ label: "드리블 성공", valueText: formatRatio(success, attempts) });
   };
 
   const pushDuelsRow = () => {
     if (s.duelsTotal === undefined && s.duelsWon === undefined) return;
     const total = s.duelsTotal ?? s.duelsWon ?? 0;
     const won = Math.min(total, s.duelsWon ?? 0);
-    const pct = total > 0 ? Math.round((won / total) * 100) : 0;
-    rows.push({
-      label: "볼 경합 성공",
-      valueText: total > 0 ? `${won}/${total} (${pct}%)` : "0/0",
-      percent: total > 0 ? Math.max(12, pct) : 8,
-      tier: pct >= 60 && won > 0 ? "HIGH" : pct >= 40 ? "MID" : "LOW",
-    });
+    rows.push({ label: "볼 경합 성공", valueText: formatRatio(won, total) });
   };
 
   const pushDefensiveRow = () => {
@@ -138,42 +103,30 @@ export function buildRealMatchStatRows(
     ) {
       return;
     }
-    const tackles = s.tackles ?? 0;
-    const interceptions = s.interceptions ?? 0;
-    const blocks = s.blocks ?? 0;
-    const sum = tackles + interceptions + blocks;
     rows.push({
       label: "태클 / 가로채기 / 블로킹",
-      valueText: `${tackles} / ${interceptions} / ${blocks}`,
-      percent: sum > 0 ? Math.min(95, 30 + sum * 12) : 8,
-      tier: sum >= 4 ? "HIGH" : sum >= 2 ? "MID" : "LOW",
+      valueText: `${s.tackles ?? 0} / ${s.interceptions ?? 0} / ${s.blocks ?? 0}`,
     });
   };
 
   const pushSavesRow = () => {
     if (s.saves === undefined) return;
-    const saves = s.saves;
-    rows.push({
-      label: "선방 (세이브)",
-      valueText: `${saves}회`,
-      percent: saves > 0 ? Math.min(96, 40 + saves * 14) : 12,
-      tier: saves >= 3 ? "HIGH" : saves >= 1 ? "MID" : "LOW",
-    });
+    rows.push({ label: "선방 (세이브)", valueText: `${s.saves}회` });
+  };
+
+  const pushConcededRow = () => {
+    if (s.goalsConceded === undefined) return;
+    rows.push({ label: "실점", valueText: `${s.goalsConceded}골` });
   };
 
   const pushMinutesRow = () => {
     if (s.minutesPlayed === undefined) return;
-    const mins = s.minutesPlayed;
-    rows.push({
-      label: "출전 시간",
-      valueText: `${mins}분`,
-      percent: Math.min(100, Math.round((mins / 90) * 100)),
-      tier: mins >= 70 ? "HIGH" : mins >= 30 ? "MID" : "LOW",
-    });
+    rows.push({ label: "출전 시간", valueText: `${s.minutesPlayed}분` });
   };
 
   if (pos === "GK") {
     pushSavesRow();
+    pushConcededRow();
     pushPassRow();
     pushDuelsRow();
     pushMinutesRow();

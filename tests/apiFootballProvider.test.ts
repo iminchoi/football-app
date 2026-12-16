@@ -899,7 +899,7 @@ test("8. Mocked full API-Football fixture payload maps passes, shots, tackles, d
               {
                 games: { minutes: 90, rating: "7.9", captain: false },
                 goals: { total: 0, conceded: 1, assists: 0, saves: 5 },
-                passes: { total: 28, key: 0, accuracy: "79%" },
+                passes: { total: 28, key: 0, accuracy: "22" },
                 duels: { total: 2, won: 2 },
               },
             ],
@@ -911,7 +911,7 @@ test("8. Mocked full API-Football fixture payload maps passes, shots, tackles, d
                 games: { minutes: 90, rating: "8.6", captain: true },
                 shots: { total: 4, on: 2 },
                 goals: { total: 1, assists: 1 },
-                passes: { total: 64, key: 3, accuracy: "88%" },
+                passes: { total: 64, key: 3, accuracy: "56" },
                 tackles: { total: 3, blocks: 1, interceptions: 2 },
                 dribbles: { attempts: 4, success: 3 },
                 duels: { total: 9, won: 6 },
@@ -953,7 +953,7 @@ test("8. Mocked full API-Football fixture payload maps passes, shots, tackles, d
 
   assert.ok(ode);
   assert.equal(ode?.stats.passesTotal, 64);
-  assert.equal(ode?.stats.passAccuracy, 88);
+  assert.equal(ode?.stats.passAccuracy, 56);
   assert.equal(ode?.stats.keyPasses, 3);
   assert.equal(ode?.stats.shotsTotal, 4);
   assert.equal(ode?.stats.shotsOnTarget, 2);
@@ -983,6 +983,10 @@ test("8. Mocked full API-Football fixture payload maps passes, shots, tackles, d
     rayaRows.find((r) => r.label.includes("패스"))?.valueText,
     "22/28 (79%)"
   );
+  assert.equal(raya?.stats.goalsConceded, 1);
+  assert.equal(rayaRows.find((r) => r.label === "실점")?.valueText, "1골");
+  // Rows expose only real values; no derived gauge percent or grade.
+  assert.ok(rayaRows.every((r) => !("percent" in r) && !("tier" in r)));
 
   // Player without players[] stats returns false / [] cleanly (no fake seeded stats)
   assert.ok(saliba);
@@ -1150,4 +1154,52 @@ test("11. normalizeApiFootballFixture disambiguates Egypt Premier League (league
   assert.equal(egyptMatch.leagueId, "af-league-233");
   assert.equal(egyptMatch.leagueCountry, "이집트");
   assert.equal(egyptMatch.leagueName, "이집트 프리미어리그");
+});
+
+test("10. passes.accuracy is read as an accurate-pass count, and a count above passes.total is rejected", () => {
+  const buildFixture = (accuracy: string) => ({
+    fixture: { id: 777001, date: "2026-12-14T15:00:00+00:00", status: { short: "FT", elapsed: 90 } },
+    league: { id: 39, name: "Premier League", country: "England", season: 2026 },
+    teams: { home: { id: 42, name: "Arsenal" }, away: { id: 49, name: "Chelsea" } },
+    goals: { home: 0, away: 0 },
+    lineups: [
+      {
+        team: { id: 42, name: "Arsenal" },
+        formation: "4-3-3",
+        startXI: [{ player: { id: 1003, name: "Martin Odegaard", number: 8, pos: "M", grid: "3:2" } }],
+        substitutes: [],
+      },
+      { team: { id: 49, name: "Chelsea" }, formation: "4-3-3", startXI: [], substitutes: [] },
+    ],
+    players: [
+      {
+        team: { id: 42, name: "Arsenal" },
+        players: [
+          {
+            player: { id: 1003, name: "Martin Odegaard" },
+            statistics: [{ games: { minutes: 90 }, passes: { total: 22, key: 1, accuracy } }],
+          },
+        ],
+      },
+    ],
+  });
+
+  const lowVolume = buildTeamLineupForMatch(
+    normalizeApiFootballFixture(buildFixture("19")),
+    "HOME",
+    []
+  ).startingLineup.find((p) => p.id === "af-p-1003");
+  assert.equal(lowVolume?.stats.passAccuracy, 19);
+  assert.equal(
+    buildRealMatchStatRows(lowVolume!).find((r) => r.label.includes("패스"))?.valueText,
+    "19/22 (86%)"
+  );
+
+  const inconsistent = buildTeamLineupForMatch(
+    normalizeApiFootballFixture(buildFixture("30")),
+    "HOME",
+    []
+  ).startingLineup.find((p) => p.id === "af-p-1003");
+  assert.equal(inconsistent?.stats.passesTotal, 22);
+  assert.equal(inconsistent?.stats.passAccuracy, undefined);
 });

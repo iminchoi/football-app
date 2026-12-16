@@ -842,6 +842,15 @@ function FormationDockPanel({
   const isSelectedGK = liveSelectedPlayer
     ? getPositionLine(liveSelectedPlayer.position) === "GK"
     : false;
+  // `passAccuracy` is the accurate-pass count, so the rate needs the attempt total.
+  const selectedPassesTotal = liveSelectedPlayer?.stats.passesTotal;
+  const selectedAccuratePasses = liveSelectedPlayer?.stats.passAccuracy;
+  const selectedPassRate =
+    selectedPassesTotal !== undefined &&
+    selectedPassesTotal > 0 &&
+    selectedAccuratePasses !== undefined
+      ? Math.round((Math.min(selectedAccuratePasses, selectedPassesTotal) / selectedPassesTotal) * 100)
+      : undefined;
   const selectedGoals =
     selectedStatus?.goals ?? liveSelectedPlayer?.stats.goals ?? 0;
   const selectedAssists =
@@ -1248,13 +1257,11 @@ function FormationDockPanel({
                       </div>
                       <div className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-2 py-1.5 text-center">
                         <span className="block text-[11px] font-bold text-[#475569]">
-                          {liveSelectedPlayer.stats.passAccuracy !== undefined
-                            ? "패스 성공률"
-                            : "키패스"}
+                          {selectedPassRate !== undefined ? "패스 성공률" : "키패스"}
                         </span>
                         <strong className="mt-0.5 block font-mono text-[14px] font-black text-[#0F172A] tabular-nums">
-                          {liveSelectedPlayer.stats.passAccuracy !== undefined
-                            ? `${liveSelectedPlayer.stats.passAccuracy}%`
+                          {selectedPassRate !== undefined
+                            ? `${selectedPassRate}%`
                             : `${liveSelectedPlayer.stats.keyPasses}회`}
                         </strong>
                       </div>

@@ -175,6 +175,7 @@ interface ParsedApiFootballPlayerStats {
   shotsTotal?: number;
   shotsOnTarget?: number;
   passesTotal?: number;
+  /** Count of accurate passes (API-Football fixture `passes.accuracy`), not a percentage. */
   passAccuracy?: number;
   keyPasses?: number;
   tackles?: number;
@@ -185,6 +186,8 @@ interface ParsedApiFootballPlayerStats {
   duelsTotal?: number;
   duelsWon?: number;
   saves?: number;
+  /** Goals conceded while on the pitch (API-Football `goals.conceded`); meaningful for GK only. */
+  goalsConceded?: number;
   yellowCards?: number;
   redCards?: number;
 }
@@ -324,19 +327,20 @@ function parseNonNegativeInt(val: unknown): number | undefined {
   return undefined;
 }
 
-function parsePassAccuracyPercent(val: unknown): number | undefined {
-  if (typeof val === "number" && Number.isFinite(val)) {
-    return Math.max(0, Math.min(100, Math.round(val)));
-  }
-  if (typeof val === "string") {
-    const cleaned = val.trim().replace(/%$/, "").trim();
-    if (!cleaned) return undefined;
-    const num = Number(cleaned);
-    if (Number.isFinite(num)) {
-      return Math.max(0, Math.min(100, Math.round(num)));
-    }
-  }
-  return undefined;
+/**
+ * Parse fixture-level `passes.accuracy`, which API-Football sends as the count of
+ * accurate passes (e.g. `"19"` out of 22), not a percentage. Cached fixtures confirm
+ * this: across 1,463 players with 5+ passes the value never exceeded `passes.total`.
+ * A value above `passesTotal` is rejected as inconsistent.
+ */
+function parseAccuratePassCount(
+  val: unknown,
+  passesTotal: number | undefined
+): number | undefined {
+  const count = parseNonNegativeInt(val);
+  if (count === undefined) return undefined;
+  if (passesTotal !== undefined && count > passesTotal) return undefined;
+  return count;
 }
 
 export function parseApiFootballGrid(
@@ -520,6 +524,9 @@ export function normalizeApiFootballLineupList(
       ...(statMeta?.duelsTotal !== undefined ? { duelsTotal: statMeta.duelsTotal } : {}),
       ...(statMeta?.duelsWon !== undefined ? { duelsWon: statMeta.duelsWon } : {}),
       ...(statMeta?.saves !== undefined ? { saves: statMeta.saves } : {}),
+      ...(statMeta?.goalsConceded !== undefined
+        ? { goalsConceded: statMeta.goalsConceded }
+        : {}),
       ...(statMeta?.yellowCards !== undefined && statMeta.yellowCards > 0
         ? { yellowCards: statMeta.yellowCards }
         : {}),
@@ -846,7 +853,8 @@ export function normalizeApiFootballFixture(
         const shotsOnTarget = parseNonNegativeInt(stat.shots?.on);
         const passesTotal = parseNonNegativeInt(stat.passes?.total);
         const keyPasses = parseNonNegativeInt(stat.passes?.key);
-        const passAccuracy = parsePassAccuracyPercent(stat.passes?.accuracy);
+        const passAccuracy = parseAccuratePassCount(stat.passes?.accuracy, passesTotal);
+        const goalsConceded = parseNonNegativeInt(stat.goals?.conceded);
         const tackles = parseNonNegativeInt(stat.tackles?.total);
         const blocks = parseNonNegativeInt(stat.tackles?.blocks);
         const interceptions = parseNonNegativeInt(stat.tackles?.interceptions);
@@ -864,6 +872,7 @@ export function normalizeApiFootballFixture(
           ...(goals !== undefined ? { goals } : {}),
           ...(assists !== undefined ? { assists } : {}),
           ...(saves !== undefined ? { saves } : {}),
+          ...(goalsConceded !== undefined ? { goalsConceded } : {}),
           ...(shotsTotal !== undefined ? { shotsTotal } : {}),
           ...(shotsOnTarget !== undefined ? { shotsOnTarget } : {}),
           ...(passesTotal !== undefined ? { passesTotal } : {}),

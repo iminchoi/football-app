@@ -4,17 +4,18 @@
 - Player detail modal follows the light theme.
 - Formation view: PRE (before kickoff) cards, dock, lineup list, bench, and order sheet show a neutral "기준가" state instead of 0.00% and match rating; mobile (< sm) pitch cards use a 3-row compact layout so the whole XI fits one 375px screen.
 - Home first-load JS is 309 kB (`next build`); recharts, lightweight-charts, and the player detail modal load in separate chunks on demand. The home page (`src/app/page.tsx`, rendered per request) loads today's KST list on the server, streams a read-only preview of the matches tab (`src/components/HomePreview.tsx`) that `HomeClient` shows until it mounts, and seeds the client store, so first load sends no `/api/matches` request. That server load accepts an API-Football list expired up to 1 hour (stale-while-revalidate, refreshed via `after`), and the client then requests the fresh list.
-- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (161/161 across 22 files).
+- `npx tsc --noEmit --incremental false` passes (0 errors); `node --experimental-strip-types --test tests/*.test.ts` passes (162/162 across 22 files).
 - Live-API player base prices are stored once in `player_listings` (rules: `src/lib/playerListing.ts`); transfers, national-team matches, and birthdays never change them. Prestige bonus (+1200) only for exact `pl-2021` / `cl` (demo `epl` / `ucl`).
 
 ## Recent Changes
-- `src/data/dummyData.ts`: Aligned 5 transferred players' demo match bindings (`p-son`/`p-lee` → `m-kor-jpn`; `p-romero`/`p-debruyne`/`p-salah` unlinked to `UPCOMING` basePrice), updated stale `highlightText`, defaulted unmatched `finalizeDummyPlayer` status to `UPCOMING`, and switched imports to relative paths for direct test verification.
-- `src/lib/marketListing.ts`: Replaced league club sets with a single `SEASON_2026_27_LEAGUE_CLUBS` table reflecting 2026-27 promotions/relegations (+Hull City, +Coventry City, +Schalke 04 / -West Ham, -Burnley, -Wolves, -Leganes, -Wolfsburg).
-- `src/lib/teamColors.ts`: Replaced substring matching in `lookupClubColorSpec` with affix-stripped exact matching, removed city-only aliases (`ulsan`, `daejeon`, `schalke`, `hull`, `stoke`, `shimizu`), and added Brentford `"브렌트퍼드"` + Coventry City.
-- `src/lib/matchSync.ts`: Added `"serie"` to Serie A display/order rules, expanded `COUNTRY_NAME_KO_MAP` + Korean generic league suffixes to avoid mixed Korean/English labels, and added Tokyo Verdy/Shimizu/Daejeon/Hull/Coventry canonical aliases.
-- `tests/tradeStoreSlices.test.ts`, `tests/marketListing.test.ts`, `tests/teamColors.test.ts`, `tests/matchSync.test.ts`: Added regression coverage for `INITIAL_PLAYERS` demo-match membership invariant, 2026-27 promoted/relegated league filters, negative club-color collision checks, and `formatDisplayLeagueMeta`.
+- `src/lib/providers/ApiFootballProvider.ts`: Fixture `passes.accuracy` is parsed as the accurate-pass count (verified against 1,463 cached player rows; never above `passes.total`), rejecting values above `passesTotal`; `goals.conceded` is parsed into `goalsConceded`.
+- `src/types/index.ts`, `src/lib/matches/loadMatchesForDate.ts`, `src/lib/lineupStatus.ts`, `src/store/slices/syncMatchPlayers.ts`: Added `goalsConceded` alongside `saves` and documented `passAccuracy` as a count.
+- `src/lib/playerMatchStats.ts`: Rows carry only `label`/`valueText` (no derived gauge percent or grade); pass row shows `success/attempts (rate%)`; GK rows add `실점`.
+- `src/components/TradeBottomSheet.tsx`: Gauge bars render only for demo metrics; real API rows show values only. `FormationPitchModal.tsx`: pass success rate is computed from count / attempts.
+- `tests/apiFootballProvider.test.ts`, `tests/fixtureCacheRepository.test.ts`: Fixtures use real count format; added GK conceded and count-above-total regression coverage.
 
 ## Known Issues & Next Steps
+- Player detail modal: height, age, nationality, contract, foot, secondary positions, radar, season summary, and career are still hash-seeded or hardcoded (`PLAYER_DETAILED_PROFILES`); next step removes them. API-Football free plan blocks `/players?season=2026` (seasons 2022-2024 only); `/players/profiles` works. Fixtures cached before the pass fix keep counts clamped at 100 and no `goalsConceded`.
 - Stored listings: 2,060 final, 126 provisional (national-team only) as of 2026-12-15. API-Football lineups carry no age, so those listings never get the wonderkid rule. A club player first listed from a CL fixture keeps the CL bonus (intended premium).
 - Unmapped API leagues (`af-league-*`, e.g. 233 Egypt "Premier League") get the neutral +400; the UI shows their provider `leagueName` + `leagueCountry`, never the raw id.
 - `player_listings` was created with the SQL `drizzle-kit push` printed (`strict: true` needs a TTY); `drizzle-kit push` now reports no changes.

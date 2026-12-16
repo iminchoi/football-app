@@ -277,6 +277,7 @@ export interface Player {
     shotsOnTarget: number;
     keyPasses: number;
     passesTotal?: number;
+    /** Count of accurate passes (API-Football fixture `passes.accuracy`), not a percentage. */
     passAccuracy?: number;
     minutesPlayed?: number;
     tackles?: number;
@@ -287,6 +288,8 @@ export interface Player {
     duelsTotal?: number;
     duelsWon?: number;
     saves?: number;
+    /** Goals conceded while on the pitch (API-Football `goals.conceded`); meaningful for GK only. */
+    goalsConceded?: number;
     yellowCards?: number;
     redCards?: number;
   };
@@ -316,6 +319,7 @@ export interface ApiLineupPlayer {
   shotsTotal?: number;
   shotsOnTarget?: number;
   passesTotal?: number;
+  /** Count of accurate passes (API-Football fixture `passes.accuracy`), not a percentage. */
   passAccuracy?: number;
   keyPasses?: number;
   tackles?: number;
@@ -326,6 +330,8 @@ export interface ApiLineupPlayer {
   duelsTotal?: number;
   duelsWon?: number;
   saves?: number;
+  /** Goals conceded while on the pitch (API-Football `goals.conceded`); meaningful for GK only. */
+  goalsConceded?: number;
 }
 
 export interface ApiMatchEvent {

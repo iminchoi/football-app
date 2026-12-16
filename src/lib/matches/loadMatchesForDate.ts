@@ -254,6 +254,7 @@ interface FootballDataLineupPlayerRaw {
   shotsTotal?: number;
   shotsOnTarget?: number;
   passesTotal?: number;
+  /** Count of accurate passes (API-Football fixture `passes.accuracy`), not a percentage. */
   passAccuracy?: number;
   keyPasses?: number;
   tackles?: number;
@@ -264,6 +265,8 @@ interface FootballDataLineupPlayerRaw {
   duelsTotal?: number;
   duelsWon?: number;
   saves?: number;
+  /** Goals conceded while on the pitch (API-Football `goals.conceded`); meaningful for GK only. */
+  goalsConceded?: number;
 }
 
 interface FootballDataTeamRaw {
@@ -526,6 +529,7 @@ function normalizeLineupPlayers(
       ...(raw.duelsTotal !== undefined ? { duelsTotal: raw.duelsTotal } : {}),
       ...(raw.duelsWon !== undefined ? { duelsWon: raw.duelsWon } : {}),
       ...(raw.saves !== undefined ? { saves: raw.saves } : {}),
+      ...(raw.goalsConceded !== undefined ? { goalsConceded: raw.goalsConceded } : {}),
     };
   });
 }
