@@ -1,8 +1,10 @@
 import type { AuthenticatedUser } from "../supabase/config.ts";
 import {
   INITIAL_SEED_CASH,
+  WalletAccessError,
   normalizeLedgerUserId,
   type LedgerRepository,
+  type OrderErrorCode,
 } from "../repositories/ledgerRepository.ts";
 import type { SquadFeedRepository } from "../repositories/squadFeedRepository.ts";
 import type { OrderPriceVerifier } from "../orders/orderPriceVerifier.ts";
@@ -177,6 +179,39 @@ function deleteFailureStatus(code?: string): number {
   return 400;
 }
 
+/** HTTP status of a failed order or idempotent replay. */
+function orderFailureStatus(code?: OrderErrorCode): number {
+  switch (code) {
+    case "INVALID_INPUT":
+      return 400;
+    case "FORBIDDEN":
+      return 403;
+    case "NOT_FOUND":
+      return 404;
+    case "CONFLICT":
+      return 409;
+    default:
+      return 422;
+  }
+}
+
+function toWalletAccessErrorResponse(
+  err: WalletAccessError,
+  repoKind: LedgerRepository["kind"],
+  actor: ApiActor
+): ApiServiceResponse {
+  return {
+    status: err.code === "FORBIDDEN" ? 403 : 404,
+    body: {
+      success: false,
+      code: err.code,
+      message: err.message,
+      source: repoKind,
+      authSource: actor.source,
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // 1. Portfolio API Service (`GET/POST /api/portfolio`)
 // ---------------------------------------------------------------------------
@@ -185,6 +220,8 @@ export async function handlePortfolioGet(params: {
   auth: AuthRequestContext;
   repo: LedgerRepository;
   requestedUserId?: string;
+  /** Wallet to read; absent means the actor's default wallet. */
+  requestedWalletId?: string;
   requestedNickname?: string;
   requestedEmail?: string;
   limit?: number | string | null;
@@ -192,22 +229,13 @@ export async function handlePortfolioGet(params: {
   const unauth = requireConfiguredSession(params.auth);
   if (unauth) return unauth;
 
-  const parsedQuery = parsePortfolioGetQuery({
-    userId: params.requestedUserId,
-    nickname: params.requestedNickname,
-    email: params.requestedEmail,
-    limit: params.limit,
-  });
-  if (!parsedQuery.ok) {
-    return toValidationErrorResponse(parsedQuery);
-  }
-
+  // Order: 401 session -> 403 impersonation -> 400 query -> 403/404 wallet ownership.
   const resolved = resolveApiActorFromContext({
     authConfigured: params.auth.authConfigured,
     sessionUser: params.auth.sessionUser,
-    requestedUserId: parsedQuery.data.userId,
-    requestedNickname: parsedQuery.data.nickname,
-    requestedEmail: parsedQuery.data.email,
+    requestedUserId: params.requestedUserId,
+    requestedNickname: params.requestedNickname,
+    requestedEmail: params.requestedEmail,
     missingFallbackStatus: 400,
     missingFallbackMessage: "userId 파라미터가 필요합니다.",
   });
@@ -216,12 +244,32 @@ export async function handlePortfolioGet(params: {
     return toAuthErrorResponse(resolved);
   }
 
-  const portfolio = await params.repo.getPortfolio(resolved.actor.id, {
-    nickname: resolved.actor.nickname,
-    email: resolved.actor.email,
-    autoCreate: true,
-    limit: parsedQuery.data.limit,
+  const parsedQuery = parsePortfolioGetQuery({
+    userId: params.requestedUserId,
+    walletId: params.requestedWalletId,
+    nickname: params.requestedNickname,
+    email: params.requestedEmail,
+    limit: params.limit,
   });
+  if (!parsedQuery.ok) {
+    return toValidationErrorResponse(parsedQuery);
+  }
+
+  let portfolio;
+  try {
+    portfolio = await params.repo.getPortfolio(resolved.actor.id, {
+      nickname: resolved.actor.nickname,
+      email: resolved.actor.email,
+      autoCreate: true,
+      limit: parsedQuery.data.limit,
+      walletId: parsedQuery.data.walletId,
+    });
+  } catch (err: unknown) {
+    if (err instanceof WalletAccessError) {
+      return toWalletAccessErrorResponse(err, params.repo.kind, resolved.actor);
+    }
+    throw err;
+  }
 
   if (!portfolio) {
     return {
@@ -385,23 +433,18 @@ export async function handleOrdersGet(params: {
   auth: AuthRequestContext;
   repo: LedgerRepository;
   requestedUserId?: string;
+  /** Wallet to read; absent means the actor's default wallet. */
+  requestedWalletId?: string;
   limit?: number | string | null;
 }): Promise<ApiServiceResponse> {
   const unauth = requireConfiguredSession(params.auth);
   if (unauth) return unauth;
 
-  const parsedQuery = parseOrdersGetQuery({
-    userId: params.requestedUserId,
-    limit: params.limit,
-  });
-  if (!parsedQuery.ok) {
-    return toValidationErrorResponse(parsedQuery);
-  }
-
+  // Order: 401 session -> 403 impersonation -> 400 query -> 403/404 wallet ownership.
   const resolved = resolveApiActorFromContext({
     authConfigured: params.auth.authConfigured,
     sessionUser: params.auth.sessionUser,
-    requestedUserId: parsedQuery.data.userId,
+    requestedUserId: params.requestedUserId,
     missingFallbackStatus: 400,
     missingFallbackMessage: "userId 파라미터가 필요합니다.",
   });
@@ -410,12 +453,30 @@ export async function handleOrdersGet(params: {
     return toAuthErrorResponse(resolved);
   }
 
-  const portfolio = await params.repo.getPortfolio(resolved.actor.id, {
-    nickname: resolved.actor.nickname,
-    email: resolved.actor.email,
-    autoCreate: true,
-    limit: parsedQuery.data.limit,
+  const parsedQuery = parseOrdersGetQuery({
+    userId: params.requestedUserId,
+    walletId: params.requestedWalletId,
+    limit: params.limit,
   });
+  if (!parsedQuery.ok) {
+    return toValidationErrorResponse(parsedQuery);
+  }
+
+  let portfolio;
+  try {
+    portfolio = await params.repo.getPortfolio(resolved.actor.id, {
+      nickname: resolved.actor.nickname,
+      email: resolved.actor.email,
+      autoCreate: true,
+      limit: parsedQuery.data.limit,
+      walletId: parsedQuery.data.walletId,
+    });
+  } catch (err: unknown) {
+    if (err instanceof WalletAccessError) {
+      return toWalletAccessErrorResponse(err, params.repo.kind, resolved.actor);
+    }
+    throw err;
+  }
 
   return {
     status: 200,
@@ -423,6 +484,7 @@ export async function handleOrdersGet(params: {
       success: true,
       source: params.repo.kind,
       authSource: resolved.actor.source,
+      ...(portfolio ? { walletId: portfolio.walletId } : {}),
       cashBalance: portfolio?.cashBalance ?? 0,
       entries: portfolio?.entries ?? [],
     },
@@ -527,10 +589,11 @@ async function executeValidatedOrderPost(params: {
 }): Promise<ApiServiceResponse> {
   const { actor, parsedOrder, repo } = params;
 
-  // 1. Fast idempotency check before price verification / DB transaction lock
+  // 1. Wallet ownership (403/404) and idempotent replay before price verification / DB transaction lock
   if (repo.findOrderByIdempotencyKey) {
     const existingReplay = await repo.findOrderByIdempotencyKey({
       userId: actor.id,
+      walletId: parsedOrder.walletId,
       idempotencyKey: parsedOrder.idempotencyKey,
       playerId: parsedOrder.playerId,
       side: parsedOrder.side,
@@ -541,9 +604,7 @@ async function executeValidatedOrderPost(params: {
       return {
         status: existingReplay.success
           ? 200
-          : existingReplay.code === "CONFLICT"
-          ? 409
-          : 422,
+          : orderFailureStatus(existingReplay.code),
         body: {
           ...existingReplay,
           source: repo.kind,
@@ -627,6 +688,7 @@ async function executeValidatedOrderPost(params: {
   // 4. Transactional ledger execution (atomic FOR UPDATE lock + idempotency + balance/holdings check)
   const result = await repo.executeOrder({
     userId: actor.id,
+    walletId: parsedOrder.walletId,
     nickname: actor.nickname,
     email: actor.email,
     idempotencyKey: parsedOrder.idempotencyKey,
@@ -644,14 +706,8 @@ async function executeValidatedOrderPost(params: {
   });
 
   if (!result.success) {
-    const status =
-      result.code === "INVALID_INPUT"
-        ? 400
-        : result.code === "CONFLICT"
-        ? 409
-        : 422;
     return {
-      status,
+      status: orderFailureStatus(result.code),
       body: {
         ...result,
         source: repo.kind,

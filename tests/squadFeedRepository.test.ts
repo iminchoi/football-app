@@ -3,18 +3,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { PitchTradeDb } from "../src/db/index.ts";
+import { and, eq } from "drizzle-orm";
 import {
   holdings,
+  leagues,
   squadComments,
   squadPosts,
   squadSlots,
   users,
+  wallets,
 } from "../src/db/schema.ts";
-import {
-  FileLedgerRepository,
-  INITIAL_SEED_CASH,
-} from "../src/lib/repositories/ledgerRepository.ts";
+import { FileLedgerRepository } from "../src/lib/repositories/ledgerRepository.ts";
 import {
   FileSquadFeedRepository,
   PostgresSquadFeedRepository,
@@ -25,6 +24,7 @@ import {
 } from "../src/lib/repositories/squadFeedRepository.ts";
 import { SimulatedEventsProvider } from "../src/lib/providers/index.ts";
 import type { Position } from "../src/types/index.ts";
+import { MemoryDrizzleDb } from "./support/memoryDrizzleDb.ts";
 
 const TEST_LEDGER_FILE = path.join(
   os.tmpdir(),
@@ -547,231 +547,59 @@ test("4. Unset DATABASE_URL falls back cleanly to FileSquadFeedRepository with d
 });
 
 test("5. PostgresSquadFeedRepository validates holdings inside db.transaction, rolls back invalid drafts, evaluates live badges, and enforces author-only delete", async () => {
-  interface PgUserRow {
-    id: string;
-    email: string;
-    nickname: string;
-    cashBalance: number;
-    createdAt: Date;
-  }
-  interface PgHoldingRow {
-    id: number;
-    userId: string;
-    playerId: string;
-    quantity: number;
-    avgPrice: number;
-    matchContext: null;
-    updatedAt: Date;
-  }
-  interface PgPostRow {
-    id: string;
-    authorId: string;
-    authorName: string;
-    title: string;
-    description: string;
-    formation: string;
-    createdAt: Date;
-  }
-  interface PgSlotRow {
-    id: number;
-    postId: string;
-    slotIndex: number;
-    slotLabel: string;
-    playerId: string;
-    playerName: string;
-    teamName: string;
-    teamShort: string;
-    teamColor: string;
-    position: Position;
-    backNumber: number;
-    snapshotQuantity: number;
-    snapshotPrice: number;
-    avgBuyPrice: number;
-  }
-  interface PgCommentRow {
-    id: string;
-    postId: string;
-    authorId: string;
-    authorName: string;
-    content: string;
-    createdAt: Date;
-  }
-
-  let state = {
-    users: new Map<string, PgUserRow>([
-      [
-        "pg-alice",
-        {
-          id: "pg-alice",
-          email: "pg-alice@pitchtrade.local",
-          nickname: "PG앨리스",
-          cashBalance: INITIAL_SEED_CASH,
-          createdAt: new Date(),
-        },
-      ],
-    ]),
-    holdings: ROSTER_12.slice(0, 11).map((spec, idx) => ({
-      id: idx + 1,
+  const mem = new MemoryDrizzleDb([
+    users,
+    leagues,
+    wallets,
+    holdings,
+    squadPosts,
+    squadSlots,
+    squadComments,
+  ]);
+  const defaultWalletId = "w-pg-alice-default";
+  const leagueWalletId = "w-pg-alice-league";
+  const startsAt = new Date("2026-12-01T00:00:00Z");
+  mem.seed(users, [
+    { id: "pg-alice", email: "pg-alice@pitchtrade.local", nickname: "PG앨리스" },
+  ]);
+  mem.seed(leagues, [
+    {
+      id: "lg-squad",
+      name: "스쿼드 리그",
+      ownerId: "pg-alice",
+      inviteCode: "SQD001",
+      visibility: "private",
+      startsAt,
+      joinDeadline: startsAt,
+      endsAt: new Date("2026-12-31T00:00:00Z"),
+    },
+  ]);
+  mem.seed(wallets, [
+    { id: defaultWalletId, userId: "pg-alice", type: "default", leagueId: null },
+    { id: leagueWalletId, userId: "pg-alice", type: "league", leagueId: "lg-squad" },
+  ]);
+  mem.seed(
+    holdings,
+    ROSTER_12.slice(0, 11).map((spec) => ({
       userId: "pg-alice",
+      walletId: defaultWalletId,
       playerId: spec.playerId,
       quantity: spec.quantity,
       avgPrice: spec.price,
-      matchContext: null,
-      updatedAt: new Date(),
-    })) as PgHoldingRow[],
-    posts: [] as PgPostRow[],
-    slots: [] as PgSlotRow[],
-    comments: [] as PgCommentRow[],
-  };
+    }))
+  );
+  // League wallet positions never count toward squad ownership or sale badges
+  mem.seed(holdings, [
+    { userId: "pg-alice", walletId: leagueWalletId, playerId: ROSTER_12[11].playerId, quantity: 5, avgPrice: 9_500 },
+    { userId: "pg-alice", walletId: leagueWalletId, playerId: "p-mf-1", quantity: 9, avgPrice: 11_000 },
+  ]);
 
-  let commitCount = 0;
-  let rollbackCount = 0;
-  let nextSlotId = 1;
-
-  const makeQueryApi = (dbRef: typeof state) => ({
-    insert(table: unknown) {
-      return {
-        values(val: Record<string, unknown> | Array<Record<string, unknown>>) {
-          const run = async () => {
-            const list = Array.isArray(val) ? val : [val];
-            if (table === users) {
-              for (const row of list) {
-                const id = String(row.id);
-                if (!dbRef.users.has(id)) {
-                  dbRef.users.set(id, {
-                    id,
-                    email: String(row.email),
-                    nickname: String(row.nickname),
-                    cashBalance: Number(row.cashBalance),
-                    createdAt: new Date(),
-                  });
-                }
-              }
-            } else if (table === squadPosts) {
-              for (const row of list) {
-                dbRef.posts.unshift({
-                  id: String(row.id),
-                  authorId: String(row.authorId),
-                  authorName: String(row.authorName),
-                  title: String(row.title),
-                  description: String(row.description ?? ""),
-                  formation: String(row.formation),
-                  createdAt: (row.createdAt as Date) ?? new Date(),
-                });
-              }
-            } else if (table === squadSlots) {
-              for (const row of list) {
-                dbRef.slots.push({
-                  id: nextSlotId++,
-                  postId: String(row.postId),
-                  slotIndex: Number(row.slotIndex),
-                  slotLabel: String(row.slotLabel),
-                  playerId: String(row.playerId),
-                  playerName: String(row.playerName),
-                  teamName: String(row.teamName),
-                  teamShort: String(row.teamShort),
-                  teamColor: String(row.teamColor),
-                  position: row.position as Position,
-                  backNumber: Number(row.backNumber),
-                  snapshotQuantity: Number(row.snapshotQuantity),
-                  snapshotPrice: Number(row.snapshotPrice),
-                  avgBuyPrice: Number(row.avgBuyPrice),
-                });
-              }
-            } else if (table === squadComments) {
-              for (const row of list) {
-                dbRef.comments.push({
-                  id: String(row.id),
-                  postId: String(row.postId),
-                  authorId: String(row.authorId),
-                  authorName: String(row.authorName),
-                  content: String(row.content),
-                  createdAt: (row.createdAt as Date) ?? new Date(),
-                });
-              }
-            }
-          };
-          return {
-            onConflictDoNothing: async () => run(),
-            then: (resolve: (v: unknown) => void, reject: (e: unknown) => void) =>
-              run().then(resolve, reject),
-          };
-        },
-      };
-    },
-    select() {
-      return {
-        from(table: unknown) {
-          const allRows = (): unknown[] => {
-            if (table === holdings) return [...dbRef.holdings];
-            if (table === squadPosts) return [...dbRef.posts];
-            if (table === squadSlots) return [...dbRef.slots];
-            if (table === squadComments) return [...dbRef.comments];
-            return [];
-          };
-          const chain = {
-            where: () => chain,
-            orderBy: () => chain,
-            limit: async (n: number) => allRows().slice(0, n),
-            then: (resolve: (v: unknown) => void, reject: (e: unknown) => void) =>
-              Promise.resolve(allRows()).then(resolve, reject),
-          };
-          return chain;
-        },
-      };
-    },
-    delete(table: unknown) {
-      return {
-        where: async () => {
-          if (table === squadPosts) {
-            const removed = dbRef.posts.shift();
-            if (removed) {
-              dbRef.slots = dbRef.slots.filter((s) => s.postId !== removed.id);
-              dbRef.comments = dbRef.comments.filter(
-                (c) => c.postId !== removed.id
-              );
-            }
-          } else if (table === squadComments) {
-            dbRef.comments.pop();
-          }
-        },
-      };
-    },
-  });
-
-  const mockDb = {
-    ...makeQueryApi(state),
-    select() {
-      return makeQueryApi(state).select();
-    },
-    async transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
-      const working = {
-        users: new Map(
-          Array.from(state.users.entries()).map(([k, v]) => [k, { ...v }])
-        ),
-        holdings: state.holdings.map((h) => ({ ...h })),
-        posts: state.posts.map((p) => ({ ...p })),
-        slots: state.slots.map((s) => ({ ...s })),
-        comments: state.comments.map((c) => ({ ...c })),
-      };
-      try {
-        const res = await fn(makeQueryApi(working));
-        state = working;
-        commitCount += 1;
-        return res;
-      } catch (err) {
-        rollbackCount += 1;
-        throw err;
-      }
-    },
-  } as unknown as PitchTradeDb;
-
-  const pgRepo = new PostgresSquadFeedRepository(mockDb);
+  const pgRepo = new PostgresSquadFeedRepository(mem.asDb());
   const valid11 = ROSTER_12.slice(0, 11).map((spec, idx) =>
     toDraftSlot(spec, idx)
   );
 
-  // 1) Invalid draft (unowned player) rolls back transaction with 0 inserts
+  // 1) A player held only in the league wallet is unowned: the transaction rolls back with 0 inserts
   const badDraft = await pgRepo.createPost({
     authorId: "pg-alice",
     title: "미보유 스쿼드",
@@ -779,9 +607,9 @@ test("5. PostgresSquadFeedRepository validates holdings inside db.transaction, r
   });
   assert.equal(badDraft.success, false);
   assert.equal(badDraft.code, "NOT_OWNED");
-  assert.equal(rollbackCount, 1);
-  assert.equal(state.posts.length, 0);
-  assert.equal(state.slots.length, 0);
+  assert.equal(mem.stats.rollbacks, 1);
+  assert.equal(mem.rows(squadPosts).length, 0);
+  assert.equal(mem.rows(squadSlots).length, 0);
 
   // 2) Valid publish commits 1 squad_post + 11 squad_slots
   const okPublish = await pgRepo.createPost({
@@ -793,14 +621,19 @@ test("5. PostgresSquadFeedRepository validates holdings inside db.transaction, r
     nowMs: 1_765_000_500_000,
   });
   assert.equal(okPublish.success, true);
-  assert.equal(commitCount, 1);
-  assert.equal(state.posts.length, 1);
-  assert.equal(state.slots.length, 11);
+  assert.equal(mem.stats.commits, 1);
+  assert.equal(mem.rows(squadPosts).length, 1);
+  assert.equal(mem.rows(squadSlots).length, 11);
 
-  // 3) Mutate holdings in DB (Saka 5 -> 2 PARTIAL_SOLD, Rice 4 -> 0 FULLY_SOLD) -> listPosts reflects live badges
-  state.holdings = state.holdings
-    .map((h) => (h.playerId === "p-fw-1" ? { ...h, quantity: 2 } : h))
-    .filter((h) => h.playerId !== "p-mf-1");
+  // 3) Default-wallet holdings change (Saka 5 -> 2 PARTIAL_SOLD, Rice 4 -> 0 FULLY_SOLD);
+  //    the league wallet's 9 Rice shares must not hide the full sale
+  await mem
+    .update(holdings)
+    .set({ quantity: 2 })
+    .where(and(eq(holdings.walletId, defaultWalletId), eq(holdings.playerId, "p-fw-1")));
+  await mem
+    .delete(holdings)
+    .where(and(eq(holdings.walletId, defaultWalletId), eq(holdings.playerId, "p-mf-1")));
 
   const listed = await pgRepo.listPosts();
   assert.equal(listed.length, 1);
@@ -815,6 +648,11 @@ test("5. PostgresSquadFeedRepository validates holdings inside db.transaction, r
     listed[0].slots.find((s) => s.playerId === "p-mf-1")?.saleStatus,
     "FULLY_SOLD"
   );
+  const single = await pgRepo.getPostById(okPublish.post!.id);
+  assert.equal(
+    single?.slots.find((s) => s.playerId === "p-mf-1")?.saleStatus,
+    "FULLY_SOLD"
+  );
 
   // 4) Non-author delete rolls back with FORBIDDEN; author delete commits and cascades slots
   const badDel = await pgRepo.deletePost({
@@ -823,14 +661,14 @@ test("5. PostgresSquadFeedRepository validates holdings inside db.transaction, r
   });
   assert.equal(badDel.success, false);
   assert.equal(badDel.code, "FORBIDDEN");
-  assert.equal(rollbackCount, 2);
-  assert.equal(state.posts.length, 1);
+  assert.equal(mem.stats.rollbacks, 2);
+  assert.equal(mem.rows(squadPosts).length, 1);
 
   const okDel = await pgRepo.deletePost({
     postId: okPublish.post!.id,
     requesterId: "pg-alice",
   });
   assert.equal(okDel.success, true);
-  assert.equal(state.posts.length, 0);
-  assert.equal(state.slots.length, 0);
+  assert.equal(mem.rows(squadPosts).length, 0);
+  assert.equal(mem.rows(squadSlots).length, 0);
 });

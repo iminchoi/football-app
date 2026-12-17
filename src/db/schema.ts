@@ -1,6 +1,8 @@
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -47,11 +49,13 @@ export const fixturesCache = pgTable(
     index("fixtures_cache_fixture_id_idx").on(table.fixtureId),
     index("fixtures_cache_status_expires_idx").on(table.status, table.expiresAt),
   ]
-);
+).enableRLS();
 
 /**
  * 2. User accounts (`users`)
- * - `cash_balance` stored as integer bigint in PitchTrade Points (P).
+ * - `cash_balance` is legacy: balances live in `wallets.cash_balance`, and the app
+ *   neither reads it for balances nor writes it. The column stays so schema pushes
+ *   never emit a destructive DROP; removing it is a separate migration.
  */
 export const users = pgTable("users", {
   id: text("id").primaryKey(),
@@ -63,11 +67,136 @@ export const users = pgTable("users", {
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
-});
+}).enableRLS();
 
 /**
- * 3. Current portfolio positions (`holdings`)
- * - Composite unique index on `(user_id, player_id)` enforces one position row per player.
+ * 3. Leagues (`leagues`). Lifecycle status is derived from `starts_at`, `join_deadline`,
+ * and `ends_at`; there is no stored status column (docs/superpowers/specs/2026-12-17-league-wallets-design.md).
+ */
+export type LeagueVisibility = "public" | "private";
+
+export const leagues = pgTable("leagues", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  ownerId: text("owner_id")
+    .notNull()
+    .references(() => users.id),
+  /** 6-character invite code shared in league links. */
+  inviteCode: text("invite_code").notNull().unique(),
+  visibility: text("visibility").$type<LeagueVisibility>().notNull(),
+  /** Football competition ids a league trades in; empty means every competition. */
+  competitionScope: jsonb("competition_scope")
+    .$type<string[]>()
+    .notNull()
+    .default(sql`'[]'::jsonb`),
+  startingBalance: bigint("starting_balance", { mode: "number" })
+    .notNull()
+    .default(100_000),
+  maxMembers: integer("max_members").notNull().default(50),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  joinDeadline: timestamp("join_deadline", { withTimezone: true }).notNull(),
+  endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+  /** Null until final ranks are stored; set once the league is read-only. */
+  finalizedAt: timestamp("finalized_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}).enableRLS();
+
+/**
+ * 4. Cash wallets (`wallets`). Every user has exactly one `default` wallet (partial
+ * unique index) plus at most one `league` wallet per league. Holdings and ledger
+ * entries belong to a wallet, so balances never mix across leagues.
+ */
+export type WalletType = "default" | "league";
+
+export const wallets = pgTable(
+  "wallets",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    type: text("type").$type<WalletType>().notNull(),
+    /** Null for the default wallet. */
+    leagueId: text("league_id").references(() => leagues.id, {
+      onDelete: "cascade",
+    }),
+    cashBalance: bigint("cash_balance", { mode: "number" })
+      .notNull()
+      .default(100_000),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("wallets_user_default_uidx")
+      .on(table.userId)
+      .where(sql`${table.type} = 'default'`),
+    uniqueIndex("wallets_user_league_uidx").on(table.userId, table.leagueId),
+    index("wallets_user_idx").on(table.userId),
+  ]
+).enableRLS();
+
+/** 5. League membership (`league_members`); final columns stay null until finalization. */
+export const leagueMembers = pgTable(
+  "league_members",
+  {
+    id: serial("id").primaryKey(),
+    leagueId: text("league_id")
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    walletId: text("wallet_id")
+      .notNull()
+      .references(() => wallets.id, { onDelete: "cascade" }),
+    joinedAt: timestamp("joined_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    kickedAt: timestamp("kicked_at", { withTimezone: true }),
+    /** First filled order in this league; members without one are not ranked. */
+    firstFillAt: timestamp("first_fill_at", { withTimezone: true }),
+    finalRank: integer("final_rank"),
+    finalTotalValue: bigint("final_total_value", { mode: "number" }),
+    finalReturnPct: doublePrecision("final_return_pct"),
+  },
+  (table) => [
+    uniqueIndex("league_members_league_user_uidx").on(
+      table.leagueId,
+      table.userId
+    ),
+    index("league_members_user_idx").on(table.userId),
+    index("league_members_wallet_idx").on(table.walletId),
+  ]
+).enableRLS();
+
+/** 6. Top-3 league finish badges (`user_badges`); one per user and league. */
+export const userBadges = pgTable(
+  "user_badges",
+  {
+    id: serial("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    leagueId: text("league_id")
+      .notNull()
+      .references(() => leagues.id, { onDelete: "cascade" }),
+    rank: integer("rank").notNull(),
+    grantedAt: timestamp("granted_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("user_badges_user_league_uidx").on(table.userId, table.leagueId),
+  ]
+).enableRLS();
+
+/**
+ * 7. Current portfolio positions (`holdings`)
+ * - One position row per `(wallet_id, player_id)`; `user_id` is kept for auditing
+ *   and owner lookups.
  */
 export const holdings = pgTable(
   "holdings",
@@ -76,6 +205,9 @@ export const holdings = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    walletId: text("wallet_id")
+      .notNull()
+      .references(() => wallets.id, { onDelete: "cascade" }),
     playerId: text("player_id").notNull(),
     quantity: integer("quantity").notNull().default(0),
     avgPrice: bigint("avg_price", { mode: "number" }).notNull().default(0),
@@ -85,14 +217,20 @@ export const holdings = pgTable(
       .notNull(),
   },
   (table) => [
-    uniqueIndex("holdings_user_player_uidx").on(table.userId, table.playerId),
+    uniqueIndex("holdings_wallet_player_uidx").on(
+      table.walletId,
+      table.playerId
+    ),
     index("holdings_user_idx").on(table.userId),
+    index("holdings_wallet_idx").on(table.walletId),
   ]
-);
+).enableRLS();
 
 /**
- * 4. Append-only trade ledger (`ledger_entries`)
- * - Immutable audit record of every BUY/SELL execution.
+ * 8. Append-only trade ledger (`ledger_entries`)
+ * - Immutable audit record of every BUY/SELL execution, scoped to one wallet.
+ * - Idempotency keys stay unique per user (not per wallet), so a replayed key
+ *   aimed at a different wallet is detected and rejected.
  */
 export const ledgerEntries = pgTable(
   "ledger_entries",
@@ -101,6 +239,9 @@ export const ledgerEntries = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    walletId: text("wallet_id")
+      .notNull()
+      .references(() => wallets.id, { onDelete: "cascade" }),
     playerId: text("player_id").notNull(),
     side: text("side").$type<TradeType>().notNull(),
     quantity: integer("quantity").notNull(),
@@ -117,12 +258,16 @@ export const ledgerEntries = pgTable(
       table.idempotencyKey
     ),
     index("ledger_entries_user_created_idx").on(table.userId, table.createdAt),
+    index("ledger_entries_wallet_created_idx").on(
+      table.walletId,
+      table.createdAt
+    ),
     index("ledger_entries_player_idx").on(table.playerId),
   ]
-);
+).enableRLS();
 
 /**
- * 5. Published 11-player squad community posts (`squad_posts`)
+ * 9. Published 11-player squad community posts (`squad_posts`)
  * - Immutable after publish (delete-only at application layer).
  */
 export const squadPosts = pgTable(
@@ -143,10 +288,10 @@ export const squadPosts = pgTable(
   (table) => [
     index("squad_posts_author_created_idx").on(table.authorId, table.createdAt),
   ]
-);
+).enableRLS();
 
 /**
- * 6. Per-slot player snapshots for published squads (`squad_slots`)
+ * 10. Per-slot player snapshots for published squads (`squad_slots`)
  * - Stores `snapshot_quantity` at publish time to evaluate '일부 매도' / '전량 매도' badges.
  * - Unique constraints on `(post_id, slot_index)` and `(post_id, player_id)` prevent duplicate players.
  */
@@ -177,10 +322,10 @@ export const squadSlots = pgTable(
     uniqueIndex("squad_slots_post_player_uidx").on(table.postId, table.playerId),
     index("squad_slots_post_idx").on(table.postId),
   ]
-);
+).enableRLS();
 
 /**
- * 7. Community comments on published squads (`squad_comments`)
+ * 11. Community comments on published squads (`squad_comments`)
  */
 export const squadComments = pgTable(
   "squad_comments",
@@ -201,10 +346,10 @@ export const squadComments = pgTable(
   (table) => [
     index("squad_comments_post_created_idx").on(table.postId, table.createdAt),
   ]
-);
+).enableRLS();
 
 /**
- * 8. Base price of each live-API player (`player_listings`)
+ * 12. Base price of each live-API player (`player_listings`)
  * - Written once when a fixture first lists the player (`INSERT ... ON CONFLICT DO NOTHING`);
  *   transfers, national-team matches, and birthdays never change it.
  * - `is_provisional` rows (seen only in national-team matches) are recomputed and finalized
@@ -223,7 +368,7 @@ export const playerListings = pgTable("player_listings", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
-});
+}).enableRLS();
 
 /**
  * API-Football `/players/profiles` facts per live-API player (rules: `src/lib/playerProfile.ts`).
@@ -251,7 +396,7 @@ export const playerProfiles = pgTable(
       .notNull(),
   },
   (table) => [index("player_profiles_fetched_at_idx").on(table.fetchedAt)]
-);
+).enableRLS();
 
 /**
  * League, team, and player follows (`user_follows`); rules in `src/lib/follow.ts`.
@@ -282,7 +427,7 @@ export const userFollows = pgTable(
     ),
     index("user_follows_target_idx").on(table.targetType, table.targetId),
   ]
-);
+).enableRLS();
 
 /**
  * In-app notification inbox (`notification_logs`). The unique index on
@@ -314,7 +459,7 @@ export const notificationLogs = pgTable(
     ),
     index("notification_logs_user_sent_idx").on(table.userId, table.sentAt),
   ]
-);
+).enableRLS();
 
 /**
  * Browser Web Push subscriptions (`push_subscriptions`). A push endpoint
@@ -344,11 +489,15 @@ export const pushSubscriptions = pgTable(
     uniqueIndex("push_subscriptions_endpoint_uidx").on(table.endpoint),
     index("push_subscriptions_user_idx").on(table.userId),
   ]
-);
+).enableRLS();
 
 export type FixtureCacheRow = typeof fixturesCache.$inferSelect;
 export type NewFixtureCacheRow = typeof fixturesCache.$inferInsert;
 export type DbUser = typeof users.$inferSelect;
+export type DbLeague = typeof leagues.$inferSelect;
+export type DbWallet = typeof wallets.$inferSelect;
+export type DbLeagueMember = typeof leagueMembers.$inferSelect;
+export type DbUserBadge = typeof userBadges.$inferSelect;
 export type DbHolding = typeof holdings.$inferSelect;
 export type DbLedgerEntry = typeof ledgerEntries.$inferSelect;
 export type DbSquadPost = typeof squadPosts.$inferSelect;

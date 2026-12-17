@@ -6,6 +6,7 @@ import path from "node:path";
 import type { Match, Player } from "../src/types/index.ts";
 import type { AuthenticatedUser } from "../src/lib/supabase/config.ts";
 import {
+  MAX_ID_LENGTH,
   createOrderSchema,
   parseEntityIdParam,
   parseMatchesGetQuery,
@@ -296,6 +297,49 @@ test("1. Runtime API input schema validators reject malformed bodies, strip clie
   assert.equal(okFixtureQuery.ok, true);
   if (okFixtureQuery.ok) {
     assert.equal(okFixtureQuery.data.numericFixtureId, 1557467);
+  }
+});
+
+test("1b. walletId is an optional, trimmed, length-bounded string on order and portfolio inputs", () => {
+  const baseOrder = {
+    idempotencyKey: "schema-wallet-1",
+    side: "BUY",
+    playerId: "p-haaland",
+    quantity: 1,
+    basePrice: 18_000,
+    currentPrice: 18_000,
+  };
+  const tooLong = `w-${"x".repeat(MAX_ID_LENGTH)}`;
+
+  const omitted = parseOrdersPostBody(baseOrder);
+  assert.equal(omitted.ok, true);
+  if (omitted.ok) assert.equal(omitted.data.walletId, undefined);
+
+  const valid = parseOrdersPostBody({ ...baseOrder, walletId: "  w-league-1  " });
+  assert.equal(valid.ok, true);
+  if (valid.ok) assert.equal(valid.data.walletId, "w-league-1");
+
+  for (const walletId of [tooLong, 42, { id: "w-1" }, ["w-1"]]) {
+    const rejected = parseOrdersPostBody({ ...baseOrder, walletId });
+    assert.equal(rejected.ok, false, `POST walletId ${JSON.stringify(walletId)}`);
+    if (!rejected.ok) {
+      assert.equal(rejected.code, "INVALID_INPUT");
+      assert.ok(rejected.fieldErrors.walletId);
+    }
+  }
+
+  for (const parse of [parseOrdersGetQuery, parsePortfolioGetQuery]) {
+    const ok = parse({ walletId: "w-league-1" });
+    assert.equal(ok.ok, true);
+    if (ok.ok) assert.equal(ok.data.walletId, "w-league-1");
+    const none = parse({ walletId: null });
+    assert.equal(none.ok, true);
+    if (none.ok) assert.equal(none.data.walletId, undefined);
+    for (const walletId of [tooLong, 7]) {
+      const rejected = parse({ walletId });
+      assert.equal(rejected.ok, false);
+      if (!rejected.ok) assert.ok(rejected.fieldErrors.walletId);
+    }
   }
 });
 

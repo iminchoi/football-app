@@ -536,8 +536,10 @@ describe("P2 TradeStore domain slices", () => {
       Object.keys(partialized).sort(),
       [
         "accounts",
+        "activeWalletId",
         "cash",
         "defaultNotifyMinutes",
+        "defaultWalletId",
         "follows",
         "holdings",
         "playerPrices",
@@ -545,6 +547,7 @@ describe("P2 TradeStore domain slices", () => {
         "squadFeeds",
         "transactions",
         "user",
+        "walletsById",
         "watchlist",
       ]
     );
@@ -887,6 +890,192 @@ describe("P2 TradeStore domain slices", () => {
     assert.deepEqual(merged.transactions, []);
     assert.deepEqual(merged.watchlist, ["p-son"]);
     assert.deepEqual(merged.accounts, {});
+  });
+
+  it("portfolioSlice wallets: caches each wallet separately, sends walletId on orders, and clears wallets on account changes", async () => {
+    const store = createTestStore();
+    store.getState().signup("WalletUser", "pass1234", "지갑유저");
+
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: { removeItem: () => {} } },
+      configurable: true,
+    });
+    const portfolioQueries: URLSearchParams[] = [];
+    const orderBodies: Array<Record<string, unknown>> = [];
+    const portfolioByWallet: Record<string, Record<string, unknown>> = {
+      "w-def": {
+        walletId: "w-def",
+        cashBalance: 90_000,
+        holdings: { "p-son": { playerId: "p-son", quantity: 1, avgBuyPrice: 10_000 } },
+      },
+      "w-lg": { walletId: "w-lg", cashBalance: 40_000, holdings: {} },
+    };
+    const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    try {
+      globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
+        const u = String(url);
+        const reply = (body: Record<string, unknown>) =>
+          Promise.resolve({ ok: true, status: 200, json: async () => body } as Response);
+        if (u.startsWith("/api/portfolio?")) {
+          const query = new URLSearchParams(u.slice("/api/portfolio?".length));
+          portfolioQueries.push(query);
+          const wallet = portfolioByWallet[query.get("walletId") ?? "w-def"];
+          return reply({
+            success: true,
+            source: "postgres",
+            user: { defaultWalletId: "w-def" },
+            entries: [],
+            ...wallet,
+          });
+        }
+        if (u.startsWith("/api/orders")) {
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          orderBodies.push(body);
+          return reply({
+            success: true,
+            message: "매수 완료",
+            executedPrice: 10_000,
+            portfolio: {
+              walletId: "w-lg",
+              user: { defaultWalletId: "w-def" },
+              cashBalance: 30_000,
+              holdings: { "p-son": { playerId: "p-son", quantity: 1, avgBuyPrice: 10_000 } },
+              entries: [],
+            },
+          });
+        }
+        return reply({ success: true, posts: [] });
+      }) as typeof fetch;
+
+      // A league wallet cannot be activated before the default wallet id is known
+      store.getState().setActiveWalletId("w-lg");
+      assert.equal(store.getState().activeWalletId, null);
+
+      // The first default sync learns the default wallet id without a walletId query
+      await store.getState().hydratePortfolioFromServer();
+      assert.equal(portfolioQueries.at(-1)?.has("walletId"), false);
+      assert.equal(store.getState().defaultWalletId, "w-def");
+      assert.equal(store.getState().activeWalletId, null);
+      assert.equal(store.getState().cash, 90_000);
+      assert.equal(store.getState().walletsById["w-def"]?.cash, 90_000);
+
+      // Switching to the league wallet caches the default wallet and loads the league one
+      store.getState().setActiveWalletId("w-lg");
+      assert.equal(store.getState().activeWalletId, "w-lg");
+      assert.equal(store.getState().cash, 0);
+      assert.deepEqual(store.getState().holdings, {});
+      assert.equal(store.getState().walletsById["w-def"]?.holdings["p-son"]?.quantity, 1);
+      await flush();
+      assert.equal(portfolioQueries.at(-1)?.get("walletId"), "w-lg");
+      assert.equal(store.getState().cash, 40_000);
+      assert.equal(store.getState().walletsById["w-lg"]?.cash, 40_000);
+      assert.equal(store.getState().user?.cash, 90_000, "user.cash stays the default wallet balance");
+
+      // Orders carry the active walletId and update only that wallet
+      const order = await store.getState().submitOrder("BUY", "p-son", 1);
+      assert.equal(order.success, true);
+      assert.equal(orderBodies.at(-1)?.walletId, "w-lg");
+      assert.equal(store.getState().cash, 30_000);
+      assert.equal(store.getState().walletsById["w-lg"]?.cash, 30_000);
+      assert.equal(store.getState().walletsById["w-def"]?.cash, 90_000);
+      assert.equal(store.getState().user?.cash, 90_000);
+
+      // Persisted league state restores with user.cash taken from the cached default wallet
+      const merged = mergePersistedTradeStoreState(
+        partializeTradeStoreState(store.getState()),
+        createTestStore().getState()
+      );
+      assert.equal(merged.activeWalletId, "w-lg");
+      assert.equal(merged.defaultWalletId, "w-def");
+      assert.equal(merged.cash, 30_000);
+      assert.equal(merged.user?.cash, 90_000);
+      assert.equal(merged.walletsById["w-def"]?.holdings["p-son"]?.quantity, 1);
+
+      // Switching back (by id or null) restores the cached default wallet; the league cache stays
+      store.getState().setActiveWalletId("w-def");
+      assert.equal(store.getState().activeWalletId, null);
+      assert.equal(store.getState().cash, 90_000);
+      assert.equal(store.getState().holdings["p-son"]?.quantity, 1);
+      assert.equal(store.getState().walletsById["w-lg"]?.cash, 30_000);
+      await flush();
+      assert.equal(portfolioQueries.at(-1)?.get("walletId"), "w-def");
+
+      // Orders on the default wallet send no walletId
+      await store.getState().submitOrder("BUY", "p-son", 1);
+      assert.equal("walletId" in (orderBodies.at(-1) ?? {}), false);
+
+      // resetAll resets the default wallet only and keeps league caches
+      store.getState().setActiveWalletId("w-lg");
+      store.getState().resetAll();
+      assert.equal(store.getState().activeWalletId, null);
+      assert.equal(store.getState().cash, INITIAL_CASH);
+      assert.equal(store.getState().walletsById["w-def"]?.cash, INITIAL_CASH);
+      assert.ok(store.getState().walletsById["w-lg"]);
+      await flush();
+
+      // Account changes and sign-out clear every wallet field
+      store.getState().setActiveWalletId("w-lg");
+      store.getState().signup("OtherUser", "pass1234", "다른유저");
+      assert.equal(store.getState().activeWalletId, null);
+      assert.equal(store.getState().defaultWalletId, null);
+      assert.deepEqual(store.getState().walletsById, {});
+      await flush();
+      store.getState().login("WalletUser", "pass1234");
+      assert.equal(store.getState().defaultWalletId, null);
+      assert.deepEqual(store.getState().walletsById, {});
+      await flush();
+      await store.getState().signOutAll();
+      assert.equal(store.getState().activeWalletId, null);
+      assert.equal(store.getState().defaultWalletId, null);
+      assert.deepEqual(store.getState().walletsById, {});
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it("mergePersistedTradeStoreState accepts pre-wallet snapshots and drops malformed wallet caches", () => {
+    const fresh = createTestStore().getState();
+    const legacy = mergePersistedTradeStoreState(
+      {
+        cash: 72_340,
+        holdings: { "p-son": { playerId: "p-son", quantity: 2, avgBuyPrice: 10_000 } },
+        transactions: [],
+        user: { id: "legacy", name: "레거시", role: "user", cash: 72_340 },
+      },
+      fresh
+    );
+    assert.equal(legacy.activeWalletId, null);
+    assert.equal(legacy.defaultWalletId, null);
+    assert.deepEqual(legacy.walletsById, {});
+    assert.equal(legacy.cash, 72_340);
+    assert.equal(legacy.user?.cash, 72_340);
+    assert.equal(legacy.holdings["p-son"]?.quantity, 2);
+
+    const corrupted = mergePersistedTradeStoreState(
+      {
+        cash: 10_000,
+        activeWalletId: "w-def",
+        defaultWalletId: "w-def",
+        walletsById: {
+          "w-def": { walletId: "w-def", cash: 10_000, holdings: null, transactions: "x" },
+          "w-key-mismatch": { walletId: "w-other", cash: 5_000 },
+          "w-bad-cash": { walletId: "w-bad-cash", cash: Number.NaN },
+          "w-not-object": 42,
+        },
+      },
+      fresh
+    );
+    assert.equal(corrupted.activeWalletId, null, "an active default wallet is stored as null");
+    assert.deepEqual(Object.keys(corrupted.walletsById), ["w-def"]);
+    assert.deepEqual(corrupted.walletsById["w-def"]?.holdings, {});
+    assert.deepEqual(corrupted.walletsById["w-def"]?.transactions, []);
   });
 
   it("QA Major 3 & Minor 5/6: single SSOT pricing spec, instance-scoped in-flight promises, and resetAll clears todayMatches", async () => {

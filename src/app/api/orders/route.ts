@@ -40,6 +40,7 @@ function getServerOrderPriceVerifier(): OrderPriceVerifier {
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const requestedUserId = searchParams.get("userId") ?? undefined;
+  const requestedWalletId = searchParams.get("walletId") ?? undefined;
   const rawLimit = searchParams.get("limit");
 
   try {
@@ -50,6 +51,7 @@ export async function GET(request: NextRequest) {
       auth,
       repo,
       requestedUserId,
+      requestedWalletId,
       limit: rawLimit,
     });
 

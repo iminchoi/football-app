@@ -430,6 +430,19 @@ export interface PointTransaction {
   timestamp: string;
 }
 
+/**
+ * Client cache of one server wallet (`wallets` row): its cash, positions, and recent
+ * trades. The store keeps one per wallet id so switching wallets never overwrites
+ * another wallet's data.
+ */
+export interface WalletPortfolioState {
+  walletId: string;
+  cash: number;
+  realizedPnL: number;
+  holdings: Record<string, Holding>;
+  transactions: PointTransaction[];
+}
+
 export type SquadSaleBadgeStatus = "HOLDING" | "PARTIAL_SOLD" | "FULLY_SOLD";
 
 export interface SquadFeedPlayerSnapshot {

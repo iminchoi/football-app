@@ -14,6 +14,9 @@ import {
   ledgerEntries,
   playerListings,
   users,
+  wallets,
+  type DbWallet,
+  type WalletType,
 } from "../../db/schema.ts";
 import { validateTradeOrder } from "../orderGate.ts";
 import {
@@ -23,11 +26,17 @@ import {
   type MemoryPlayerListingRepository,
 } from "./playerListingRepository.ts";
 
-/** Initial virtual seed balance (matches `INITIAL_CASH` and `users.cash_balance` default). */
+/** Initial virtual seed balance of a new default wallet (matches `INITIAL_CASH` and `wallets.cash_balance` default). */
 export const INITIAL_SEED_CASH = 100_000;
 const DEFAULT_ENTRIES_LIMIT = 40;
 const LISTING_PRICE_CHANGED_MESSAGE =
   "선수 기준가가 방금 확정되어 바뀌었습니다. 시세를 새로고침 후 다시 시도해주세요.";
+const WALLET_FORBIDDEN_MESSAGE = "본인 지갑으로만 거래하거나 조회할 수 있습니다.";
+const WALLET_NOT_FOUND_MESSAGE = "지갑을 찾을 수 없습니다.";
+const IDEMPOTENCY_WALLET_CONFLICT_MESSAGE =
+  "이 주문 키는 다른 지갑의 주문에 이미 사용되었습니다.";
+const CONCURRENT_ORDER_CONFLICT_MESSAGE =
+  "동시에 처리된 주문과 충돌했습니다. 주문 내역을 확인한 뒤 다시 시도해주세요.";
 
 /**
  * Email to store for an existing user, or `null` to keep the stored one.
@@ -64,17 +73,24 @@ function isUniqueViolationError(err: unknown): boolean {
   return false;
 }
 
+export type { WalletType };
+
 export interface LedgerUserProfile {
   id: string;
   email: string;
   nickname: string;
+  /** Balance of the user's default wallet (never a league wallet). */
   cashBalance: number;
+  /** Id of the user's default wallet. */
+  defaultWalletId?: string;
   createdAt: string;
 }
 
 export interface LedgerTradeEntry {
   id: string;
   userId: string;
+  /** Wallet whose cash and holdings this trade moved. */
+  walletId: string;
   playerId: string;
   side: TradeType;
   quantity: number;
@@ -90,6 +106,8 @@ export interface LedgerTradeEntry {
 
 export interface PortfolioSnapshot {
   user: LedgerUserProfile;
+  /** Wallet that `cashBalance`, `holdings`, and `entries` belong to. */
+  walletId: string;
   cashBalance: number;
   holdings: Record<string, Holding>;
   entries: LedgerTradeEntry[];
@@ -99,11 +117,23 @@ export interface EnsureUserInput {
   userId: string;
   nickname?: string;
   email?: string;
+  /** Seed balance of the default wallet when it is created; ignored afterwards. */
   initialCash?: number;
+}
+
+export interface PortfolioQueryOptions {
+  nickname?: string;
+  email?: string;
+  autoCreate?: boolean;
+  limit?: number;
+  /** Wallet to read; absent means the user's default wallet. */
+  walletId?: string;
 }
 
 export interface ExecuteOrderInput {
   userId: string;
+  /** Wallet to trade with; absent means the user's default wallet. */
+  walletId?: string;
   nickname?: string;
   email?: string;
   idempotencyKey?: string;
@@ -122,6 +152,8 @@ export interface ExecuteOrderInput {
 
 export interface FindIdempotentOrderInput {
   userId: string;
+  /** Wallet the replayed order targets; absent means the user's default wallet. */
+  walletId?: string;
   idempotencyKey: string;
   playerId: string;
   side: TradeType;
@@ -129,12 +161,15 @@ export interface FindIdempotentOrderInput {
   playerName?: string;
 }
 
+export type WalletAccessErrorCode = "FORBIDDEN" | "NOT_FOUND";
+
 export type OrderErrorCode =
   | "INVALID_INPUT"
   | "ORDER_GATE_REJECTED"
   | "INSUFFICIENT_FUNDS"
   | "INSUFFICIENT_HOLDINGS"
-  | "CONFLICT";
+  | "CONFLICT"
+  | WalletAccessErrorCode;
 
 export interface ExecuteOrderResult {
   success: boolean;
@@ -148,28 +183,46 @@ export interface ExecuteOrderResult {
   portfolio?: PortfolioSnapshot;
 }
 
+function walletAccessMessage(code: WalletAccessErrorCode): string {
+  return code === "FORBIDDEN" ? WALLET_FORBIDDEN_MESSAGE : WALLET_NOT_FOUND_MESSAGE;
+}
+
+/**
+ * Thrown by `getPortfolio` when an explicit `walletId` does not exist
+ * (`NOT_FOUND`) or belongs to another user (`FORBIDDEN`). Callers that omit
+ * `walletId` never see it.
+ */
+export class WalletAccessError extends Error {
+  readonly code: WalletAccessErrorCode;
+
+  constructor(code: WalletAccessErrorCode) {
+    super(walletAccessMessage(code));
+    this.name = "WalletAccessError";
+    this.code = code;
+  }
+}
+
 export interface LedgerRepository {
   readonly kind: "file" | "postgres";
+  /** Create or load the user and their default wallet. */
   ensureUser(input: EnsureUserInput): Promise<LedgerUserProfile>;
+  /** Throws `WalletAccessError` when `options.walletId` is missing or not owned by `userId`. */
   getPortfolio(
     userId: string,
-    options?: {
-      nickname?: string;
-      email?: string;
-      autoCreate?: boolean;
-      limit?: number;
-    }
+    options?: PortfolioQueryOptions
   ): Promise<PortfolioSnapshot | null>;
   findOrderByIdempotencyKey?(
     input: FindIdempotentOrderInput
   ): Promise<ExecuteOrderResult | null>;
   executeOrder(input: ExecuteOrderInput): Promise<ExecuteOrderResult>;
+  /** Changes the default wallet's balance only. */
   adjustCash(input: {
     userId: string;
     delta: number;
     nickname?: string;
     email?: string;
   }): Promise<LedgerUserProfile>;
+  /** Clears the default wallet's holdings and ledger and reseeds its cash; league wallets are untouched. */
   resetUser(input: {
     userId: string;
     initialCash?: number;
@@ -186,6 +239,10 @@ export function normalizeLedgerUserId(rawUserId: string): string {
   return rawUserId.trim().toLowerCase();
 }
 
+function normalizeWalletId(rawWalletId: string | undefined): string | undefined {
+  return rawWalletId?.trim() || undefined;
+}
+
 function defaultEmailForUser(normalizedUserId: string): string {
   const safeLocal =
     normalizedUserId.replace(/[^a-z0-9._+-]/g, "_") || "trader";
@@ -195,6 +252,10 @@ function defaultEmailForUser(normalizedUserId: string): string {
 function generateLedgerEntryId(nowMs: number): string {
   const rand = crypto.randomBytes(4).toString("hex");
   return `le-${nowMs}-${rand}`;
+}
+
+function generateWalletId(): string {
+  return `w-${crypto.randomUUID()}`;
 }
 
 class OrderRollbackError extends Error {
@@ -207,6 +268,18 @@ class OrderRollbackError extends Error {
     this.code = code;
     this.executedPrice = executedPrice;
   }
+}
+
+function walletAccessFailure(code: WalletAccessErrorCode): ExecuteOrderResult {
+  return { success: false, code, message: walletAccessMessage(code) };
+}
+
+function idempotencyWalletConflict(): ExecuteOrderResult {
+  return {
+    success: false,
+    code: "CONFLICT",
+    message: IDEMPOTENCY_WALLET_CONFLICT_MESSAGE,
+  };
 }
 
 function validateRawOrderInput(
@@ -284,13 +357,14 @@ function formatSuccessMessage(
 
 function mapDbUserRow(
   row: typeof users.$inferSelect,
-  cashBalanceOverride?: number
+  defaultWallet: { id: string; cashBalance: number }
 ): LedgerUserProfile {
   return {
     id: row.id,
     email: row.email,
     nickname: row.nickname,
-    cashBalance: cashBalanceOverride ?? Number(row.cashBalance),
+    cashBalance: Number(defaultWallet.cashBalance),
+    defaultWalletId: defaultWallet.id,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -317,6 +391,7 @@ function mapDbLedgerEntryRow(
   return {
     id: row.id,
     userId: row.userId,
+    walletId: row.walletId,
     playerId: row.playerId,
     side: row.side,
     quantity: row.quantity,
@@ -372,6 +447,13 @@ function buildIdempotentReplayResult(params: {
 // 1. PostgreSQL + Drizzle ORM Transactional Repository
 // ---------------------------------------------------------------------------
 
+/** Query surface shared by the pooled client and an open transaction. */
+type LedgerExecutor = Pick<PitchTradeDb, "select" | "insert" | "update" | "delete">;
+
+type WalletLookup =
+  | { ok: true; wallet: DbWallet }
+  | { ok: false; code: WalletAccessErrorCode };
+
 export class PostgresLedgerRepository implements LedgerRepository {
   readonly kind = "postgres" as const;
   private readonly db: PitchTradeDb;
@@ -380,27 +462,159 @@ export class PostgresLedgerRepository implements LedgerRepository {
     this.db = db;
   }
 
-  async ensureUser(input: EnsureUserInput): Promise<LedgerUserProfile> {
-    const normalizedId = normalizeLedgerUserId(input.userId);
-    const existingRows = await this.db
+  private async selectUserRow(
+    exec: LedgerExecutor,
+    normalizedUserId: string
+  ): Promise<typeof users.$inferSelect | undefined> {
+    const rows = await exec
       .select()
       .from(users)
-      .where(eq(users.id, normalizedId))
+      .where(eq(users.id, normalizedUserId))
       .limit(1);
-    if (existingRows[0]) {
-      const existing = mapDbUserRow(existingRows[0]);
-      const nextEmail = resolveEmailSyncTarget(existing.email, input.email);
-      if (!nextEmail) return existing;
+    return rows[0];
+  }
+
+  private async selectDefaultWallet(
+    exec: LedgerExecutor,
+    normalizedUserId: string,
+    lock: boolean
+  ): Promise<DbWallet | undefined> {
+    const query = exec
+      .select()
+      .from(wallets)
+      .where(
+        and(eq(wallets.userId, normalizedUserId), eq(wallets.type, "default"))
+      );
+    const rows = lock ? await query.for("update") : await query.limit(1);
+    return rows[0];
+  }
+
+  /**
+   * Return the user's default wallet, creating it with `seedCash` when missing.
+   * The bare `ON CONFLICT DO NOTHING` also covers the partial unique index
+   * `wallets_user_default_uidx`, so concurrent callers end up with one wallet.
+   */
+  private async ensureDefaultWallet(
+    exec: LedgerExecutor,
+    normalizedUserId: string,
+    seedCash: number,
+    lock: boolean
+  ): Promise<DbWallet> {
+    const existing = await this.selectDefaultWallet(exec, normalizedUserId, lock);
+    if (existing) return existing;
+
+    await exec
+      .insert(wallets)
+      .values({
+        id: generateWalletId(),
+        userId: normalizedUserId,
+        type: "default",
+        leagueId: null,
+        cashBalance: seedCash,
+      })
+      .onConflictDoNothing();
+
+    const created = await this.selectDefaultWallet(exec, normalizedUserId, lock);
+    if (!created) {
+      throw new Error(`Failed to initialize default wallet: ${normalizedUserId}`);
+    }
+    return created;
+  }
+
+  /**
+   * Resolve the wallet an operation targets: the default wallet when `walletId`
+   * is absent, otherwise the named wallet, which must belong to the user.
+   */
+  private async resolveWallet(
+    exec: LedgerExecutor,
+    normalizedUserId: string,
+    walletId: string | undefined,
+    lock: boolean
+  ): Promise<WalletLookup> {
+    if (!walletId) {
+      return {
+        ok: true,
+        wallet: await this.ensureDefaultWallet(
+          exec,
+          normalizedUserId,
+          INITIAL_SEED_CASH,
+          lock
+        ),
+      };
+    }
+    const query = exec.select().from(wallets).where(eq(wallets.id, walletId));
+    const rows = lock ? await query.for("update") : await query.limit(1);
+    const wallet = rows[0];
+    if (!wallet) return { ok: false, code: "NOT_FOUND" };
+    if (wallet.userId !== normalizedUserId) return { ok: false, code: "FORBIDDEN" };
+    return { ok: true, wallet };
+  }
+
+  /** Profile whose `cashBalance` is always the default wallet's, even when `wallet` is a league wallet. */
+  private async buildProfile(
+    exec: LedgerExecutor,
+    userRow: typeof users.$inferSelect,
+    wallet: DbWallet
+  ): Promise<LedgerUserProfile> {
+    if (wallet.type === "default") return mapDbUserRow(userRow, wallet);
+    const defaultWallet = await this.ensureDefaultWallet(
+      exec,
+      userRow.id,
+      INITIAL_SEED_CASH,
+      false
+    );
+    return mapDbUserRow(userRow, defaultWallet);
+  }
+
+  private async readWalletPortfolio(
+    exec: LedgerExecutor,
+    profile: LedgerUserProfile,
+    wallet: DbWallet,
+    limit: number
+  ): Promise<PortfolioSnapshot> {
+    const [holdingRows, entryRows] = await Promise.all([
+      exec.select().from(holdings).where(eq(holdings.walletId, wallet.id)),
+      exec
+        .select()
+        .from(ledgerEntries)
+        .where(eq(ledgerEntries.walletId, wallet.id))
+        .orderBy(desc(ledgerEntries.createdAt))
+        .limit(limit),
+    ]);
+    return {
+      user: profile,
+      walletId: wallet.id,
+      cashBalance: Number(wallet.cashBalance),
+      holdings: mapDbHoldingRows(holdingRows),
+      entries: entryRows.map(mapDbLedgerEntryRow),
+    };
+  }
+
+  private async ensureUserWithDefaultWallet(
+    input: EnsureUserInput
+  ): Promise<{ userRow: typeof users.$inferSelect; defaultWallet: DbWallet }> {
+    const normalizedId = normalizeLedgerUserId(input.userId);
+    const seedCash = roundTen(input.initialCash ?? INITIAL_SEED_CASH);
+    const existingRow = await this.selectUserRow(this.db, normalizedId);
+    if (existingRow) {
+      const defaultWallet = await this.ensureDefaultWallet(
+        this.db,
+        normalizedId,
+        seedCash,
+        false
+      );
+      const nextEmail = resolveEmailSyncTarget(existingRow.email, input.email);
+      if (!nextEmail) return { userRow: existingRow, defaultWallet };
       try {
         await this.db
           .update(users)
           .set({ email: nextEmail })
           .where(eq(users.id, normalizedId));
-        return { ...existing, email: nextEmail };
+        return { userRow: { ...existingRow, email: nextEmail }, defaultWallet };
       } catch (err: unknown) {
         // Another row already owns that address (`users.email` is UNIQUE):
         // keep the stored row instead of failing the session request.
-        if (isUniqueViolationError(err)) return existing;
+        if (isUniqueViolationError(err)) return { userRow: existingRow, defaultWallet };
         throw err;
       }
     }
@@ -408,83 +622,78 @@ export class PostgresLedgerRepository implements LedgerRepository {
     const nickname = input.nickname?.trim() || input.userId.trim();
     const email =
       input.email?.trim().toLowerCase() || defaultEmailForUser(normalizedId);
-    const seedCash = roundTen(input.initialCash ?? INITIAL_SEED_CASH);
 
+    // `users.cash_balance` is left to its column default; balances live in `wallets`.
     await this.db
       .insert(users)
-      .values({
-        id: normalizedId,
-        email,
-        nickname,
-        cashBalance: seedCash,
-      })
+      .values({ id: normalizedId, email, nickname })
       .onConflictDoNothing({ target: users.id });
 
-    const rows = await this.db
-      .select()
-      .from(users)
-      .where(eq(users.id, normalizedId))
-      .limit(1);
-
-    const row = rows[0];
+    const row = await this.selectUserRow(this.db, normalizedId);
     if (!row) {
       throw new Error(`Failed to initialize user record: ${normalizedId}`);
     }
+    const defaultWallet = await this.ensureDefaultWallet(
+      this.db,
+      normalizedId,
+      seedCash,
+      false
+    );
+    return { userRow: row, defaultWallet };
+  }
 
-    return mapDbUserRow(row);
+  async ensureUser(input: EnsureUserInput): Promise<LedgerUserProfile> {
+    const { userRow, defaultWallet } = await this.ensureUserWithDefaultWallet(input);
+    return mapDbUserRow(userRow, defaultWallet);
   }
 
   async getPortfolio(
     userId: string,
-    options?: {
-      nickname?: string;
-      email?: string;
-      autoCreate?: boolean;
-      limit?: number;
-    }
+    options?: PortfolioQueryOptions
   ): Promise<PortfolioSnapshot | null> {
     const normalizedId = normalizeLedgerUserId(userId);
     if (!normalizedId) return null;
+    const requestedWalletId = normalizeWalletId(options?.walletId);
 
-    let userProfile: LedgerUserProfile | null = null;
+    let userRow: typeof users.$inferSelect;
+    let defaultWallet: DbWallet;
     if (options?.autoCreate !== false) {
-      userProfile = await this.ensureUser({
+      ({ userRow, defaultWallet } = await this.ensureUserWithDefaultWallet({
         userId,
         nickname: options?.nickname,
         email: options?.email,
-      });
+      }));
     } else {
-      const rows = await this.db
-        .select()
-        .from(users)
-        .where(eq(users.id, normalizedId))
-        .limit(1);
-      const row = rows[0];
+      const row = await this.selectUserRow(this.db, normalizedId);
       if (!row) return null;
-      userProfile = mapDbUserRow(row);
+      userRow = row;
+      defaultWallet = await this.ensureDefaultWallet(
+        this.db,
+        normalizedId,
+        INITIAL_SEED_CASH,
+        false
+      );
+    }
+
+    let target = defaultWallet;
+    if (requestedWalletId) {
+      const lookup = await this.resolveWallet(
+        this.db,
+        normalizedId,
+        requestedWalletId,
+        false
+      );
+      if (!lookup.ok) throw new WalletAccessError(lookup.code);
+      target = lookup.wallet;
     }
 
     const limit = Math.max(1, Math.min(200, options?.limit ?? DEFAULT_ENTRIES_LIMIT));
-
-    const [holdingRows, entryRows] = await Promise.all([
-      this.db
-        .select()
-        .from(holdings)
-        .where(eq(holdings.userId, normalizedId)),
-      this.db
-        .select()
-        .from(ledgerEntries)
-        .where(eq(ledgerEntries.userId, normalizedId))
-        .orderBy(desc(ledgerEntries.createdAt))
-        .limit(limit),
-    ]);
-
-    return {
-      user: userProfile,
-      cashBalance: userProfile.cashBalance,
-      holdings: mapDbHoldingRows(holdingRows),
-      entries: entryRows.map(mapDbLedgerEntryRow),
-    };
+    return this.readWalletPortfolio(
+      this.db,
+      mapDbUserRow(userRow, defaultWallet),
+      target,
+      limit
+    );
   }
 
   async findOrderByIdempotencyKey(
@@ -493,6 +702,20 @@ export class PostgresLedgerRepository implements LedgerRepository {
     const cleanKey = input.idempotencyKey.trim();
     if (!cleanKey) return null;
     const normalizedUserId = normalizeLedgerUserId(input.userId);
+    const requestedWalletId = normalizeWalletId(input.walletId);
+
+    // Ownership first, so another user's wallet id cannot be probed for a 409.
+    let explicitWallet: DbWallet | undefined;
+    if (requestedWalletId) {
+      const lookup = await this.resolveWallet(
+        this.db,
+        normalizedUserId,
+        requestedWalletId,
+        false
+      );
+      if (!lookup.ok) return walletAccessFailure(lookup.code);
+      explicitWallet = lookup.wallet;
+    }
 
     const existingRows = await this.db
       .select()
@@ -504,15 +727,24 @@ export class PostgresLedgerRepository implements LedgerRepository {
         )
       )
       .limit(1);
-
     const existingRow = existingRows[0];
     if (!existingRow) return null;
 
-    const portfolio = await this.getPortfolio(normalizedUserId, {
-      autoCreate: false,
-      limit: DEFAULT_ENTRIES_LIMIT,
-    });
-    if (!portfolio) return null;
+    const targetWallet =
+      explicitWallet ??
+      (await this.selectDefaultWallet(this.db, normalizedUserId, false));
+    if (!targetWallet || existingRow.walletId !== targetWallet.id) {
+      return idempotencyWalletConflict();
+    }
+
+    const userRow = await this.selectUserRow(this.db, normalizedUserId);
+    if (!userRow) return null;
+    const portfolio = await this.readWalletPortfolio(
+      this.db,
+      await this.buildProfile(this.db, userRow, targetWallet),
+      targetWallet,
+      DEFAULT_ENTRIES_LIMIT
+    );
 
     return buildIdempotentReplayResult({
       existing: mapDbLedgerEntryRow(existingRow),
@@ -535,6 +767,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
     }
 
     const normalizedUserId = normalizeLedgerUserId(input.userId);
+    const requestedWalletId = normalizeWalletId(input.walletId);
     const playerId = input.playerId.trim();
     const cleanIdempotencyKey = input.idempotencyKey?.trim() || undefined;
     const nickname = input.nickname?.trim() || input.userId.trim();
@@ -546,32 +779,33 @@ export class PostgresLedgerRepository implements LedgerRepository {
 
     try {
       return await this.db.transaction(async (tx) => {
-        // 1. Ensure user row exists without overwriting an existing balance
+        // 1. Ensure the user row exists (FK target) without touching any balance
         await tx
           .insert(users)
-          .values({
-            id: normalizedUserId,
-            email,
-            nickname,
-            cashBalance: INITIAL_SEED_CASH,
-          })
+          .values({ id: normalizedUserId, email, nickname })
           .onConflictDoNothing({ target: users.id });
-
-        // 2. Lock user row (`FOR UPDATE`) to prevent concurrent negative cash balance & serialize duplicate idempotency keys
-        const lockedUsers = await tx
-          .select()
-          .from(users)
-          .where(eq(users.id, normalizedUserId))
-          .for("update");
-        const lockedUser = lockedUsers[0];
-        if (!lockedUser) {
+        const userRow = await this.selectUserRow(tx, normalizedUserId);
+        if (!userRow) {
           throw new OrderRollbackError(
             "CONFLICT",
-            "계정 정보를 잠그는 중 오류가 발생했습니다."
+            "계정 정보를 확인하는 중 오류가 발생했습니다."
           );
         }
 
-        // 2b. Atomic idempotency check inside the locked transaction
+        // 2. Lock the target wallet (`FOR UPDATE`): serializes orders on one wallet so
+        //    cash never goes negative, and rejects a wallet the user does not own
+        const lookup = await this.resolveWallet(
+          tx,
+          normalizedUserId,
+          requestedWalletId,
+          true
+        );
+        if (!lookup.ok) {
+          throw new OrderRollbackError(lookup.code, walletAccessMessage(lookup.code));
+        }
+        const lockedWallet = lookup.wallet;
+
+        // 2b. Idempotency check inside the locked transaction (keys are unique per user)
         if (cleanIdempotencyKey) {
           const existingIdemRows = await tx
             .select()
@@ -584,31 +818,26 @@ export class PostgresLedgerRepository implements LedgerRepository {
             )
             .limit(1);
 
-          if (existingIdemRows[0]) {
-            const [allHoldings, recentEntries] = await Promise.all([
-              tx
-                .select()
-                .from(holdings)
-                .where(eq(holdings.userId, normalizedUserId)),
-              tx
-                .select()
-                .from(ledgerEntries)
-                .where(eq(ledgerEntries.userId, normalizedUserId))
-                .orderBy(desc(ledgerEntries.createdAt))
-                .limit(DEFAULT_ENTRIES_LIMIT),
-            ]);
+          const existingIdem = existingIdemRows[0];
+          if (existingIdem) {
+            if (existingIdem.walletId !== lockedWallet.id) {
+              throw new OrderRollbackError(
+                "CONFLICT",
+                IDEMPOTENCY_WALLET_CONFLICT_MESSAGE
+              );
+            }
             const replay = buildIdempotentReplayResult({
-              existing: mapDbLedgerEntryRow(existingIdemRows[0]),
+              existing: mapDbLedgerEntryRow(existingIdem),
               requestedPlayerId: playerId,
               requestedSide: input.side,
               requestedQuantity: input.quantity,
               fallbackPlayerLabel: playerLabel,
-              portfolio: {
-                user: mapDbUserRow(lockedUser),
-                cashBalance: Number(lockedUser.cashBalance),
-                holdings: mapDbHoldingRows(allHoldings),
-                entries: recentEntries.map(mapDbLedgerEntryRow),
-              },
+              portfolio: await this.readWalletPortfolio(
+                tx,
+                await this.buildProfile(tx, userRow, lockedWallet),
+                lockedWallet,
+                DEFAULT_ENTRIES_LIMIT
+              ),
             });
             if (!replay.success) {
               throw new OrderRollbackError(
@@ -620,19 +849,19 @@ export class PostgresLedgerRepository implements LedgerRepository {
           }
         }
 
-        // 3. Lock target holding row (`FOR UPDATE`) to prevent concurrent overselling
+        // 3. Lock the wallet's holding row (`FOR UPDATE`) to prevent concurrent overselling
         const lockedHoldings = await tx
           .select()
           .from(holdings)
           .where(
             and(
-              eq(holdings.userId, normalizedUserId),
+              eq(holdings.walletId, lockedWallet.id),
               eq(holdings.playerId, playerId)
             )
           )
           .for("update");
         const existingHolding = lockedHoldings[0];
-        const currentCash = Number(lockedUser.cashBalance);
+        const currentCash = Number(lockedWallet.cashBalance);
         const currentQty = existingHolding?.quantity ?? 0;
 
         // 3b. Lock the player's listing: a provisional recompute after price
@@ -690,20 +919,20 @@ export class PostgresLedgerRepository implements LedgerRepository {
 
         if (input.side === "BUY") {
           // Conditional atomic deduction double-guarding against negative balance
-          const updatedUsers = await tx
-            .update(users)
+          const updatedWallets = await tx
+            .update(wallets)
             .set({
-              cashBalance: sql`${users.cashBalance} - ${totalAmount}`,
+              cashBalance: sql`${wallets.cashBalance} - ${totalAmount}`,
             })
             .where(
               and(
-                eq(users.id, normalizedUserId),
-                gte(users.cashBalance, totalAmount)
+                eq(wallets.id, lockedWallet.id),
+                gte(wallets.cashBalance, totalAmount)
               )
             )
             .returning();
 
-          if (updatedUsers.length === 0) {
+          if (updatedWallets.length === 0) {
             throw new OrderRollbackError(
               "INSUFFICIENT_FUNDS",
               `보유 포인트가 부족합니다. (필요: ${totalAmount.toLocaleString()} P)`,
@@ -711,7 +940,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
             );
           }
 
-          nextCash = Number(updatedUsers[0].cashBalance);
+          nextCash = Number(updatedWallets[0].cashBalance);
           const prevInvested = currentQty * Number(existingHolding?.avgPrice ?? 0);
           const newQty = currentQty + input.quantity;
           const newAvgPrice = roundTen((prevInvested + totalAmount) / newQty);
@@ -724,6 +953,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
             .insert(holdings)
             .values({
               userId: normalizedUserId,
+              walletId: lockedWallet.id,
               playerId,
               quantity: newQty,
               avgPrice: newAvgPrice,
@@ -731,7 +961,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
               updatedAt: nowDate,
             })
             .onConflictDoUpdate({
-              target: [holdings.userId, holdings.playerId],
+              target: [holdings.walletId, holdings.playerId],
               set: {
                 quantity: newQty,
                 avgPrice: newAvgPrice,
@@ -758,7 +988,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
               .delete(holdings)
               .where(
                 and(
-                  eq(holdings.userId, normalizedUserId),
+                  eq(holdings.walletId, lockedWallet.id),
                   eq(holdings.playerId, playerId),
                   eq(holdings.quantity, input.quantity)
                 )
@@ -780,7 +1010,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
               })
               .where(
                 and(
-                  eq(holdings.userId, normalizedUserId),
+                  eq(holdings.walletId, lockedWallet.id),
                   eq(holdings.playerId, playerId),
                   gte(holdings.quantity, input.quantity)
                 )
@@ -795,17 +1025,17 @@ export class PostgresLedgerRepository implements LedgerRepository {
             }
           }
 
-          const updatedUsers = await tx
-            .update(users)
+          const updatedWallets = await tx
+            .update(wallets)
             .set({
-              cashBalance: sql`${users.cashBalance} + ${totalAmount}`,
+              cashBalance: sql`${wallets.cashBalance} + ${totalAmount}`,
             })
-            .where(eq(users.id, normalizedUserId))
+            .where(eq(wallets.id, lockedWallet.id))
             .returning();
 
           nextCash =
-            updatedUsers.length > 0
-              ? Number(updatedUsers[0].cashBalance)
+            updatedWallets.length > 0
+              ? Number(updatedWallets[0].cashBalance)
               : roundTen(currentCash + totalAmount);
         }
 
@@ -821,6 +1051,7 @@ export class PostgresLedgerRepository implements LedgerRepository {
         await tx.insert(ledgerEntries).values({
           id: entryId,
           userId: normalizedUserId,
+          walletId: lockedWallet.id,
           playerId,
           side: input.side,
           quantity: input.quantity,
@@ -830,25 +1061,19 @@ export class PostgresLedgerRepository implements LedgerRepository {
           createdAt: nowDate,
         });
 
-        // 6. Read updated holdings & recent ledger entries inside the same transaction
-        const [allHoldings, recentEntries] = await Promise.all([
-          tx
-            .select()
-            .from(holdings)
-            .where(eq(holdings.userId, normalizedUserId)),
-          tx
-            .select()
-            .from(ledgerEntries)
-            .where(eq(ledgerEntries.userId, normalizedUserId))
-            .orderBy(desc(ledgerEntries.createdAt))
-            .limit(DEFAULT_ENTRIES_LIMIT),
-        ]);
-
-        const holdingsMap = mapDbHoldingRows(allHoldings);
+        // 6. Read the wallet's holdings & recent ledger entries inside the same transaction
+        const walletAfter: DbWallet = { ...lockedWallet, cashBalance: nextCash };
+        const portfolio = await this.readWalletPortfolio(
+          tx,
+          await this.buildProfile(tx, userRow, walletAfter),
+          walletAfter,
+          DEFAULT_ENTRIES_LIMIT
+        );
 
         const entry: LedgerTradeEntry = {
           id: entryId,
           userId: normalizedUserId,
+          walletId: lockedWallet.id,
           playerId,
           side: input.side,
           quantity: input.quantity,
@@ -861,12 +1086,6 @@ export class PostgresLedgerRepository implements LedgerRepository {
           balanceAfter: nextCash,
           ...(realizedPnL !== undefined ? { realizedPnL } : {}),
         };
-
-        const entries: LedgerTradeEntry[] = recentEntries.map((e) =>
-          e.id === entryId ? entry : mapDbLedgerEntryRow(e)
-        );
-
-        const userProfile = mapDbUserRow(lockedUser, nextCash);
 
         return {
           success: true,
@@ -881,10 +1100,8 @@ export class PostgresLedgerRepository implements LedgerRepository {
           ...(realizedPnL !== undefined ? { realizedPnL } : {}),
           entry,
           portfolio: {
-            user: userProfile,
-            cashBalance: nextCash,
-            holdings: holdingsMap,
-            entries,
+            ...portfolio,
+            entries: portfolio.entries.map((e) => (e.id === entryId ? entry : e)),
           },
         };
       });
@@ -897,6 +1114,15 @@ export class PostgresLedgerRepository implements LedgerRepository {
           ...(err.executedPrice !== undefined
             ? { executedPrice: err.executedPrice }
             : {}),
+        };
+      }
+      // A concurrent order on another wallet of the same user inserted the same
+      // per-user idempotency key first.
+      if (isUniqueViolationError(err)) {
+        return {
+          success: false,
+          code: "CONFLICT",
+          message: CONCURRENT_ORDER_CONFLICT_MESSAGE,
         };
       }
       throw err;
@@ -920,26 +1146,30 @@ export class PostgresLedgerRepository implements LedgerRepository {
           email:
             input.email?.trim().toLowerCase() || defaultEmailForUser(normalizedId),
           nickname: input.nickname?.trim() || input.userId.trim(),
-          cashBalance: INITIAL_SEED_CASH,
         })
         .onConflictDoNothing({ target: users.id });
 
-      const locked = await tx
-        .select()
-        .from(users)
-        .where(eq(users.id, normalizedId))
-        .for("update");
-      const current = locked[0];
-      const nextCash = Math.max(0, roundTen(Number(current.cashBalance) + safeDelta));
-
+      const defaultWallet = await this.ensureDefaultWallet(
+        tx,
+        normalizedId,
+        INITIAL_SEED_CASH,
+        true
+      );
+      const nextCash = Math.max(
+        0,
+        roundTen(Number(defaultWallet.cashBalance) + safeDelta)
+      );
       const updated = await tx
-        .update(users)
+        .update(wallets)
         .set({ cashBalance: nextCash })
-        .where(eq(users.id, normalizedId))
+        .where(eq(wallets.id, defaultWallet.id))
         .returning();
 
-      const row = updated[0] ?? current;
-      return mapDbUserRow(row);
+      const userRow = await this.selectUserRow(tx, normalizedId);
+      if (!userRow) {
+        throw new Error(`Failed to load user record: ${normalizedId}`);
+      }
+      return mapDbUserRow(userRow, updated[0] ?? { ...defaultWallet, cashBalance: nextCash });
     });
   }
 
@@ -960,25 +1190,34 @@ export class PostgresLedgerRepository implements LedgerRepository {
           email:
             input.email?.trim().toLowerCase() || defaultEmailForUser(normalizedId),
           nickname: input.nickname?.trim() || input.userId.trim(),
-          cashBalance: seedCash,
         })
         .onConflictDoNothing({ target: users.id });
 
-      await tx.delete(holdings).where(eq(holdings.userId, normalizedId));
+      const defaultWallet = await this.ensureDefaultWallet(
+        tx,
+        normalizedId,
+        seedCash,
+        true
+      );
+      await tx.delete(holdings).where(eq(holdings.walletId, defaultWallet.id));
       await tx
         .delete(ledgerEntries)
-        .where(eq(ledgerEntries.userId, normalizedId));
-
+        .where(eq(ledgerEntries.walletId, defaultWallet.id));
       const updated = await tx
-        .update(users)
+        .update(wallets)
         .set({ cashBalance: seedCash })
-        .where(eq(users.id, normalizedId))
+        .where(eq(wallets.id, defaultWallet.id))
         .returning();
-      const userProfile = mapDbUserRow(updated[0]);
 
+      const userRow = await this.selectUserRow(tx, normalizedId);
+      if (!userRow) {
+        throw new Error(`Failed to load user record: ${normalizedId}`);
+      }
+      const resetWallet = updated[0] ?? { ...defaultWallet, cashBalance: seedCash };
       return {
-        user: userProfile,
-        cashBalance: userProfile.cashBalance,
+        user: mapDbUserRow(userRow, resetWallet),
+        walletId: resetWallet.id,
+        cashBalance: seedCash,
         holdings: {},
         entries: [],
       };
@@ -990,25 +1229,172 @@ export class PostgresLedgerRepository implements LedgerRepository {
 // 2. Local File Fallback Repository (`.cache/trade-ledger.json` + per-user mutex)
 // ---------------------------------------------------------------------------
 
+interface FileLedgerStoredUser {
+  id: string;
+  email: string;
+  nickname: string;
+  createdAt: string;
+}
+
 interface FileLedgerAccountState {
-  user: LedgerUserProfile;
+  user: FileLedgerStoredUser;
+  defaultWalletId: string;
+}
+
+interface FileLedgerWalletState {
+  id: string;
+  userId: string;
+  type: WalletType;
+  leagueId: string | null;
+  cashBalance: number;
+  createdAt: string;
   holdings: Record<string, Holding>;
+  /** Newest first. */
   entries: LedgerTradeEntry[];
 }
 
+/**
+ * On-disk shape (version 2). Version 1 files kept `cashBalance`, `holdings`, and
+ * `entries` on each account; `readStore` upgrades them into one default wallet
+ * per account and writes the result back.
+ */
 interface FileLedgerDiskPayload {
-  version: 1;
+  version: 2;
   /** Preserves simulated event entries if ever pointed at `.cache/ledger.json`. */
   entries?: Record<string, unknown>;
   tradeAccounts: Record<string, FileLedgerAccountState>;
+  /** Keyed by wallet id. */
+  wallets: Record<string, FileLedgerWalletState>;
 }
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readStoredUser(raw: unknown, fallbackId: string): FileLedgerStoredUser | null {
+  if (!isPlainRecord(raw)) return null;
+  const id = typeof raw.id === "string" && raw.id ? raw.id : fallbackId;
+  return {
+    id,
+    email:
+      typeof raw.email === "string" && raw.email
+        ? raw.email
+        : defaultEmailForUser(fallbackId),
+    nickname: typeof raw.nickname === "string" ? raw.nickname : id,
+    createdAt:
+      typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
+  };
+}
+
+function readWalletState(raw: unknown): FileLedgerWalletState | null {
+  if (
+    !isPlainRecord(raw) ||
+    typeof raw.id !== "string" ||
+    typeof raw.userId !== "string" ||
+    (raw.type !== "default" && raw.type !== "league") ||
+    typeof raw.cashBalance !== "number" ||
+    !Number.isFinite(raw.cashBalance)
+  ) {
+    return null;
+  }
+  return {
+    id: raw.id,
+    userId: raw.userId,
+    type: raw.type,
+    leagueId: typeof raw.leagueId === "string" ? raw.leagueId : null,
+    cashBalance: raw.cashBalance,
+    createdAt:
+      typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
+    holdings: isPlainRecord(raw.holdings)
+      ? (raw.holdings as Record<string, Holding>)
+      : {},
+    entries: Array.isArray(raw.entries) ? (raw.entries as LedgerTradeEntry[]) : [],
+  };
+}
+
+/**
+ * Normalize a parsed ledger file into version 2. Returns `upgraded: true` when a
+ * version 1 account was converted (or a missing default wallet was rebuilt), so
+ * the caller persists the new layout once and wallet ids stay stable across restarts.
+ */
+function normalizeFileLedgerPayload(raw: unknown): {
+  payload: FileLedgerDiskPayload;
+  upgraded: boolean;
+} {
+  const payload: FileLedgerDiskPayload = {
+    version: 2,
+    tradeAccounts: {},
+    wallets: {},
+  };
+  if (!isPlainRecord(raw)) return { payload, upgraded: false };
+  if (raw.entries !== undefined && isPlainRecord(raw.entries)) {
+    payload.entries = raw.entries;
+  }
+  let upgraded = raw.version !== 2;
+
+  if (isPlainRecord(raw.wallets)) {
+    for (const value of Object.values(raw.wallets)) {
+      const wallet = readWalletState(value);
+      if (wallet) payload.wallets[wallet.id] = wallet;
+    }
+  }
+
+  const rawAccounts = isPlainRecord(raw.tradeAccounts) ? raw.tradeAccounts : {};
+  for (const [accountKey, rawAccount] of Object.entries(rawAccounts)) {
+    if (!isPlainRecord(rawAccount)) continue;
+    const user = readStoredUser(rawAccount.user, accountKey);
+    if (!user) continue;
+
+    const linkedWalletId =
+      typeof rawAccount.defaultWalletId === "string"
+        ? rawAccount.defaultWalletId
+        : undefined;
+    if (linkedWalletId && payload.wallets[linkedWalletId]) {
+      payload.tradeAccounts[accountKey] = { user, defaultWalletId: linkedWalletId };
+      continue;
+    }
+
+    // Version 1 account: its balance, positions, and history become the default wallet.
+    const legacyUser = isPlainRecord(rawAccount.user) ? rawAccount.user : {};
+    const legacyCash =
+      typeof legacyUser.cashBalance === "number" &&
+      Number.isFinite(legacyUser.cashBalance)
+        ? legacyUser.cashBalance
+        : INITIAL_SEED_CASH;
+    const walletId = generateWalletId();
+    const legacyEntries = Array.isArray(rawAccount.entries)
+      ? (rawAccount.entries as LedgerTradeEntry[])
+      : [];
+    payload.wallets[walletId] = {
+      id: walletId,
+      userId: accountKey,
+      type: "default",
+      leagueId: null,
+      cashBalance: legacyCash,
+      createdAt: user.createdAt,
+      holdings: isPlainRecord(rawAccount.holdings)
+        ? (rawAccount.holdings as Record<string, Holding>)
+        : {},
+      entries: legacyEntries.map((entry) => ({ ...entry, walletId })),
+    };
+    payload.tradeAccounts[accountKey] = { user, defaultWalletId: walletId };
+    upgraded = true;
+  }
+
+  return { payload, upgraded };
+}
+
+type FileWalletLookup =
+  | { ok: true; wallet: FileLedgerWalletState }
+  | { ok: false; code: WalletAccessErrorCode };
 
 /**
  * File-backed fallback trade ledger used automatically when `DATABASE_URL` is unset.
  * - Uses `.cache/trade-ledger.json` by default so `SimulatedEventsProvider`'s `.cache/ledger.json`
  *   event ledger remains 100% isolated and untouched.
  * - Mirrors `SimulatedEventsProvider`'s in-memory fallback for read-only sandboxes.
- * - Enforces per-user async serialization and snapshot rollback for atomic BUY/SELL semantics.
+ * - Enforces per-user async serialization and snapshot rollback for atomic BUY/SELL semantics,
+ *   with the same wallet ownership, idempotency, and default-wallet-only admin rules as Postgres.
  */
 export class FileLedgerRepository implements LedgerRepository {
   readonly kind = "file" as const;
@@ -1071,26 +1457,22 @@ export class FileLedgerRepository implements LedgerRepository {
     try {
       if (fs.existsSync(this.ledgerFilePath)) {
         const raw = fs.readFileSync(this.ledgerFilePath, "utf8");
-        const parsed = JSON.parse(raw) as Partial<FileLedgerDiskPayload>;
-        const normalized: FileLedgerDiskPayload = {
-          version: 1,
-          ...(parsed.entries !== undefined ? { entries: parsed.entries } : {}),
-          tradeAccounts:
-            parsed.tradeAccounts && typeof parsed.tradeAccounts === "object"
-              ? parsed.tradeAccounts
-              : {},
-        };
-        FileLedgerRepository.memoryStoreByPath.set(
-          this.ledgerFilePath,
-          structuredClone(normalized)
-        );
-        return normalized;
+        const { payload, upgraded } = normalizeFileLedgerPayload(JSON.parse(raw));
+        if (upgraded) {
+          this.writeStore(payload);
+        } else {
+          FileLedgerRepository.memoryStoreByPath.set(
+            this.ledgerFilePath,
+            structuredClone(payload)
+          );
+        }
+        return payload;
       }
     } catch {
       // Corrupt or unreadable file falls back cleanly to empty store
     }
 
-    return { version: 1, tradeAccounts: {} };
+    return { version: 2, tradeAccounts: {}, wallets: {} };
   }
 
   private writeStore(payload: FileLedgerDiskPayload): void {
@@ -1111,96 +1493,187 @@ export class FileLedgerRepository implements LedgerRepository {
     }
   }
 
+  private static createWallet(
+    store: FileLedgerDiskPayload,
+    userId: string,
+    seedCash: number
+  ): FileLedgerWalletState {
+    const wallet: FileLedgerWalletState = {
+      id: generateWalletId(),
+      userId,
+      type: "default",
+      leagueId: null,
+      cashBalance: seedCash,
+      createdAt: new Date().toISOString(),
+      holdings: {},
+      entries: [],
+    };
+    store.wallets[wallet.id] = wallet;
+    return wallet;
+  }
+
+  /** Load or create the account and its default wallet inside `store` (not persisted here). */
   private ensureAccountInStore(
     store: FileLedgerDiskPayload,
     input: EnsureUserInput
-  ): { account: FileLedgerAccountState; created: boolean } {
+  ): {
+    account: FileLedgerAccountState;
+    defaultWallet: FileLedgerWalletState;
+    created: boolean;
+  } {
     const normalizedId = normalizeLedgerUserId(input.userId);
+    const seedCash = roundTen(input.initialCash ?? INITIAL_SEED_CASH);
     const existing = store.tradeAccounts[normalizedId];
     if (existing) {
-      return { account: existing, created: false };
+      let defaultWallet = store.wallets[existing.defaultWalletId];
+      let created = false;
+      if (!defaultWallet || defaultWallet.userId !== normalizedId) {
+        defaultWallet = FileLedgerRepository.createWallet(store, normalizedId, seedCash);
+        existing.defaultWalletId = defaultWallet.id;
+        created = true;
+      }
+      return { account: existing, defaultWallet, created };
     }
 
-    const seedCash = roundTen(input.initialCash ?? INITIAL_SEED_CASH);
-    const createdAccount: FileLedgerAccountState = {
+    const defaultWallet = FileLedgerRepository.createWallet(
+      store,
+      normalizedId,
+      seedCash
+    );
+    const account: FileLedgerAccountState = {
       user: {
         id: normalizedId,
         email:
           input.email?.trim().toLowerCase() || defaultEmailForUser(normalizedId),
         nickname: input.nickname?.trim() || input.userId.trim(),
-        cashBalance: seedCash,
         createdAt: new Date().toISOString(),
       },
-      holdings: {},
-      entries: [],
+      defaultWalletId: defaultWallet.id,
     };
-    store.tradeAccounts[normalizedId] = createdAccount;
-    return { account: createdAccount, created: true };
+    store.tradeAccounts[normalizedId] = account;
+    return { account, defaultWallet, created: true };
+  }
+
+  private static toProfile(
+    account: FileLedgerAccountState,
+    defaultWallet: FileLedgerWalletState
+  ): LedgerUserProfile {
+    return {
+      id: account.user.id,
+      email: account.user.email,
+      nickname: account.user.nickname,
+      cashBalance: defaultWallet.cashBalance,
+      defaultWalletId: defaultWallet.id,
+      createdAt: account.user.createdAt,
+    };
+  }
+
+  private static toSnapshot(
+    profile: LedgerUserProfile,
+    wallet: FileLedgerWalletState,
+    limit: number
+  ): PortfolioSnapshot {
+    return {
+      user: structuredClone(profile),
+      walletId: wallet.id,
+      cashBalance: wallet.cashBalance,
+      holdings: structuredClone(wallet.holdings),
+      entries: structuredClone(wallet.entries.slice(0, limit)),
+    };
+  }
+
+  private static resolveWallet(
+    store: FileLedgerDiskPayload,
+    normalizedUserId: string,
+    walletId: string | undefined,
+    defaultWallet: FileLedgerWalletState
+  ): FileWalletLookup {
+    if (!walletId) return { ok: true, wallet: defaultWallet };
+    const wallet = store.wallets[walletId];
+    if (!wallet) return { ok: false, code: "NOT_FOUND" };
+    if (wallet.userId !== normalizedUserId) return { ok: false, code: "FORBIDDEN" };
+    return { ok: true, wallet };
+  }
+
+  /** Idempotency keys are unique per user, so every wallet of the user is searched. */
+  private static findEntryByKey(
+    store: FileLedgerDiskPayload,
+    normalizedUserId: string,
+    idempotencyKey: string
+  ): LedgerTradeEntry | undefined {
+    for (const wallet of Object.values(store.wallets)) {
+      if (wallet.userId !== normalizedUserId) continue;
+      const found = wallet.entries.find((e) => e.idempotencyKey === idempotencyKey);
+      if (found) return found;
+    }
+    return undefined;
   }
 
   async ensureUser(input: EnsureUserInput): Promise<LedgerUserProfile> {
     const normalizedId = normalizeLedgerUserId(input.userId);
     return this.withUserLock(normalizedId, () => {
       const store = this.readStore();
-      const { account, created } = this.ensureAccountInStore(store, input);
+      const { account, defaultWallet, created } = this.ensureAccountInStore(
+        store,
+        input
+      );
       let emailUpdated = false;
-      if (!created) {
-        const nextEmail = resolveEmailSyncTarget(account.user.email, input.email);
-        // Mirror the Postgres UNIQUE constraint: an address owned by another
-        // account is never copied over, and the stored row is kept as is.
-        const isOwnedByOther =
-          nextEmail !== null &&
-          Object.entries(store.tradeAccounts).some(
-            ([id, other]) => id !== normalizedId && other.user.email === nextEmail
-          );
-        if (nextEmail && !isOwnedByOther) {
-          account.user.email = nextEmail;
-          emailUpdated = true;
-        }
+      const nextEmail = resolveEmailSyncTarget(account.user.email, input.email);
+      // Mirror the Postgres UNIQUE constraint: an address owned by another
+      // account is never copied over, and the stored row is kept as is.
+      const isOwnedByOther =
+        nextEmail !== null &&
+        Object.entries(store.tradeAccounts).some(
+          ([id, other]) => id !== normalizedId && other.user.email === nextEmail
+        );
+      if (nextEmail && !isOwnedByOther) {
+        account.user.email = nextEmail;
+        emailUpdated = true;
       }
       if (created || emailUpdated) {
         this.writeStore(store);
       }
-      return structuredClone(account.user);
+      return FileLedgerRepository.toProfile(account, defaultWallet);
     });
   }
 
   async getPortfolio(
     userId: string,
-    options?: {
-      nickname?: string;
-      email?: string;
-      autoCreate?: boolean;
-      limit?: number;
-    }
+    options?: PortfolioQueryOptions
   ): Promise<PortfolioSnapshot | null> {
     const normalizedId = normalizeLedgerUserId(userId);
     if (!normalizedId) return null;
+    const requestedWalletId = normalizeWalletId(options?.walletId);
 
     return this.withUserLock(normalizedId, () => {
       const store = this.readStore();
-      let account = store.tradeAccounts[normalizedId];
-      if (!account) {
-        if (options?.autoCreate === false) return null;
-        const ensured = this.ensureAccountInStore(store, {
-          userId,
-          nickname: options?.nickname,
-          email: options?.email,
-        });
-        account = ensured.account;
-        this.writeStore(store);
+      if (!store.tradeAccounts[normalizedId] && options?.autoCreate === false) {
+        return null;
       }
+      const { account, defaultWallet, created } = this.ensureAccountInStore(store, {
+        userId,
+        nickname: options?.nickname,
+        email: options?.email,
+      });
+      if (created) this.writeStore(store);
+
+      const lookup = FileLedgerRepository.resolveWallet(
+        store,
+        normalizedId,
+        requestedWalletId,
+        defaultWallet
+      );
+      if (!lookup.ok) throw new WalletAccessError(lookup.code);
 
       const limit = Math.max(
         1,
         Math.min(200, options?.limit ?? DEFAULT_ENTRIES_LIMIT)
       );
-      return {
-        user: structuredClone(account.user),
-        cashBalance: account.user.cashBalance,
-        holdings: structuredClone(account.holdings),
-        entries: structuredClone(account.entries.slice(0, limit)),
-      };
+      return FileLedgerRepository.toSnapshot(
+        FileLedgerRepository.toProfile(account, defaultWallet),
+        lookup.wallet,
+        limit
+      );
     });
   }
 
@@ -1210,16 +1683,34 @@ export class FileLedgerRepository implements LedgerRepository {
     const cleanKey = input.idempotencyKey.trim();
     if (!cleanKey) return null;
     const normalizedUserId = normalizeLedgerUserId(input.userId);
+    const requestedWalletId = normalizeWalletId(input.walletId);
 
     return this.withUserLock(normalizedUserId, () => {
       const store = this.readStore();
+
+      // Ownership first, so another user's wallet id cannot be probed for a 409.
+      if (requestedWalletId) {
+        const wallet = store.wallets[requestedWalletId];
+        if (!wallet) return walletAccessFailure("NOT_FOUND");
+        if (wallet.userId !== normalizedUserId) return walletAccessFailure("FORBIDDEN");
+      }
+
       const account = store.tradeAccounts[normalizedUserId];
       if (!account) return null;
-
-      const existing = account.entries.find(
-        (e: LedgerTradeEntry) => e.idempotencyKey === cleanKey
+      const existing = FileLedgerRepository.findEntryByKey(
+        store,
+        normalizedUserId,
+        cleanKey
       );
       if (!existing) return null;
+
+      const defaultWallet = store.wallets[account.defaultWalletId];
+      const targetWallet = requestedWalletId
+        ? store.wallets[requestedWalletId]
+        : defaultWallet;
+      if (!targetWallet || !defaultWallet || existing.walletId !== targetWallet.id) {
+        return idempotencyWalletConflict();
+      }
 
       return buildIdempotentReplayResult({
         existing,
@@ -1227,14 +1718,11 @@ export class FileLedgerRepository implements LedgerRepository {
         requestedSide: input.side,
         requestedQuantity: input.quantity,
         fallbackPlayerLabel: input.playerName?.trim() || input.playerId.trim(),
-        portfolio: {
-          user: structuredClone(account.user),
-          cashBalance: account.user.cashBalance,
-          holdings: structuredClone(account.holdings),
-          entries: structuredClone(
-            account.entries.slice(0, DEFAULT_ENTRIES_LIMIT)
-          ),
-        },
+        portfolio: FileLedgerRepository.toSnapshot(
+          FileLedgerRepository.toProfile(account, defaultWallet),
+          targetWallet,
+          DEFAULT_ENTRIES_LIMIT
+        ),
       });
     });
   }
@@ -1250,45 +1738,59 @@ export class FileLedgerRepository implements LedgerRepository {
     }
 
     const normalizedUserId = normalizeLedgerUserId(input.userId);
+    const requestedWalletId = normalizeWalletId(input.walletId);
     const playerId = input.playerId.trim();
     const cleanIdempotencyKey = input.idempotencyKey?.trim() || undefined;
     const nowMs = input.nowMs ?? Date.now();
     const playerLabel = input.playerName?.trim() || playerId;
 
     return this.withUserLock(normalizedUserId, () => {
+      // Every early return below discards this working copy, which is the file
+      // ledger's rollback: nothing is persisted unless `writeStore` runs.
       const store = this.readStore();
-      const { account } = this.ensureAccountInStore(store, {
+      const { account, defaultWallet } = this.ensureAccountInStore(store, {
         userId: input.userId,
         nickname: input.nickname,
         email: input.email,
       });
 
+      const lookup = FileLedgerRepository.resolveWallet(
+        store,
+        normalizedUserId,
+        requestedWalletId,
+        defaultWallet
+      );
+      if (!lookup.ok) return walletAccessFailure(lookup.code);
+      const wallet = lookup.wallet;
+
       // Atomic idempotency check inside the per-user lock
       if (cleanIdempotencyKey) {
-        const existingEntry = account.entries.find(
-          (e) => e.idempotencyKey === cleanIdempotencyKey
+        const existingEntry = FileLedgerRepository.findEntryByKey(
+          store,
+          normalizedUserId,
+          cleanIdempotencyKey
         );
         if (existingEntry) {
+          if (existingEntry.walletId !== wallet.id) {
+            return idempotencyWalletConflict();
+          }
           return buildIdempotentReplayResult({
             existing: existingEntry,
             requestedPlayerId: playerId,
             requestedSide: input.side,
             requestedQuantity: input.quantity,
             fallbackPlayerLabel: playerLabel,
-            portfolio: {
-              user: structuredClone(account.user),
-              cashBalance: account.user.cashBalance,
-              holdings: structuredClone(account.holdings),
-              entries: structuredClone(
-                account.entries.slice(0, DEFAULT_ENTRIES_LIMIT)
-              ),
-            },
+            portfolio: FileLedgerRepository.toSnapshot(
+              FileLedgerRepository.toProfile(account, defaultWallet),
+              wallet,
+              DEFAULT_ENTRIES_LIMIT
+            ),
           });
         }
       }
 
-      const currentCash = account.user.cashBalance;
-      const existingHolding = account.holdings[playerId];
+      const currentCash = wallet.cashBalance;
+      const existingHolding = wallet.holdings[playerId];
       const currentQty = existingHolding?.quantity ?? 0;
 
       const listingCheck = checkListingForFill(
@@ -1325,7 +1827,6 @@ export class FileLedgerRepository implements LedgerRepository {
           gate.executedPrice,
           gate.message
         );
-        // Atomic rollback: discard working copy without persisting any change
         return {
           success: false,
           code,
@@ -1358,7 +1859,7 @@ export class FileLedgerRepository implements LedgerRepository {
             ? input.matchContext ?? undefined
             : existingHolding?.matchContext;
 
-        account.holdings[playerId] = {
+        wallet.holdings[playerId] = {
           playerId,
           quantity: newQty,
           avgBuyPrice: newAvg,
@@ -1378,9 +1879,9 @@ export class FileLedgerRepository implements LedgerRepository {
         );
         const remainingQty = currentQty - input.quantity;
         if (remainingQty === 0) {
-          delete account.holdings[playerId];
+          delete wallet.holdings[playerId];
         } else {
-          account.holdings[playerId] = {
+          wallet.holdings[playerId] = {
             ...existingHolding,
             quantity: remainingQty,
           };
@@ -1388,11 +1889,12 @@ export class FileLedgerRepository implements LedgerRepository {
         nextCash = roundTen(currentCash + totalAmount);
       }
 
-      account.user.cashBalance = nextCash;
+      wallet.cashBalance = nextCash;
 
       const entry: LedgerTradeEntry = {
         id: entryId,
         userId: normalizedUserId,
+        walletId: wallet.id,
         playerId,
         side: input.side,
         quantity: input.quantity,
@@ -1407,7 +1909,7 @@ export class FileLedgerRepository implements LedgerRepository {
       };
 
       // Append-only ledger history (newest first for UI/API query convenience)
-      account.entries = [entry, ...account.entries];
+      wallet.entries = [entry, ...wallet.entries];
       this.writeStore(store);
       this.playerListings.freezeListingSync(playerId);
 
@@ -1423,12 +1925,11 @@ export class FileLedgerRepository implements LedgerRepository {
         totalAmount,
         ...(realizedPnL !== undefined ? { realizedPnL } : {}),
         entry: structuredClone(entry),
-        portfolio: {
-          user: structuredClone(account.user),
-          cashBalance: nextCash,
-          holdings: structuredClone(account.holdings),
-          entries: structuredClone(account.entries.slice(0, DEFAULT_ENTRIES_LIMIT)),
-        },
+        portfolio: FileLedgerRepository.toSnapshot(
+          FileLedgerRepository.toProfile(account, defaultWallet),
+          wallet,
+          DEFAULT_ENTRIES_LIMIT
+        ),
       };
     });
   }
@@ -1442,17 +1943,17 @@ export class FileLedgerRepository implements LedgerRepository {
     const normalizedId = normalizeLedgerUserId(input.userId);
     return this.withUserLock(normalizedId, () => {
       const store = this.readStore();
-      const { account } = this.ensureAccountInStore(store, {
+      const { account, defaultWallet } = this.ensureAccountInStore(store, {
         userId: input.userId,
         nickname: input.nickname,
         email: input.email,
       });
-      account.user.cashBalance = Math.max(
+      defaultWallet.cashBalance = Math.max(
         0,
-        roundTen(account.user.cashBalance + roundTen(input.delta))
+        roundTen(defaultWallet.cashBalance + roundTen(input.delta))
       );
       this.writeStore(store);
-      return structuredClone(account.user);
+      return FileLedgerRepository.toProfile(account, defaultWallet);
     });
   }
 
@@ -1466,22 +1967,21 @@ export class FileLedgerRepository implements LedgerRepository {
     const seedCash = roundTen(input.initialCash ?? INITIAL_SEED_CASH);
     return this.withUserLock(normalizedId, () => {
       const store = this.readStore();
-      const { account } = this.ensureAccountInStore(store, {
+      const { account, defaultWallet } = this.ensureAccountInStore(store, {
         userId: input.userId,
         nickname: input.nickname,
         email: input.email,
         initialCash: seedCash,
       });
-      account.user.cashBalance = seedCash;
-      account.holdings = {};
-      account.entries = [];
+      defaultWallet.cashBalance = seedCash;
+      defaultWallet.holdings = {};
+      defaultWallet.entries = [];
       this.writeStore(store);
-      return {
-        user: structuredClone(account.user),
-        cashBalance: seedCash,
-        holdings: {},
-        entries: [],
-      };
+      return FileLedgerRepository.toSnapshot(
+        FileLedgerRepository.toProfile(account, defaultWallet),
+        defaultWallet,
+        DEFAULT_ENTRIES_LIMIT
+      );
     });
   }
 

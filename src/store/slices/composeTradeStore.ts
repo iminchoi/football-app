@@ -7,6 +7,7 @@ import type {
   PointTransaction,
   StoredUserAccount,
   UserSession,
+  WalletPortfolioState,
 } from "../../types/index.ts";
 import { roundToTen } from "../../lib/priceEngine.ts";
 import { sanitizePersistedSquadFeeds } from "../../lib/squadFeed.ts";
@@ -78,6 +79,8 @@ export function createTradeStoreCreator(
     ...squadSliceCreator(set, get, api),
     ...followSliceCreator(set, get, api),
 
+    // Resets the default wallet only (as `RESET` does on the server) and makes it
+    // active again; cached league wallets are kept.
     resetAll: () => {
       const state = get();
       const { user } = state;
@@ -86,8 +89,22 @@ export function createTradeStoreCreator(
         window.localStorage.removeItem("fotmob-pitchtrade-storage-v2");
         window.localStorage.removeItem("fotmob-pitchtrade-storage-v3");
       }
+      const walletsById = state.defaultWalletId
+        ? {
+            ...state.walletsById,
+            [state.defaultWalletId]: {
+              walletId: state.defaultWalletId,
+              cash: initialCash,
+              realizedPnL: 0,
+              holdings: {},
+              transactions: [],
+            },
+          }
+        : state.walletsById;
       const nextAccounts = syncActiveUserToAccounts({
         ...state,
+        activeWalletId: null,
+        walletsById,
         cash: initialCash,
         realizedPnL: 0,
         holdings: {},
@@ -97,6 +114,8 @@ export function createTradeStoreCreator(
       });
       set({
         accounts: nextAccounts,
+        activeWalletId: null,
+        walletsById,
         cash: initialCash,
         realizedPnL: 0,
         user: user ? { ...user, cash: initialCash } : null,
@@ -141,6 +160,9 @@ export function partializeTradeStoreState(state: TradeStoreState) {
     holdings: state.holdings,
     transactions: state.transactions,
     realizedPnL: state.realizedPnL,
+    activeWalletId: state.activeWalletId,
+    defaultWalletId: state.defaultWalletId,
+    walletsById: state.walletsById,
     user: state.user,
     accounts: state.accounts,
     watchlist: state.watchlist,
@@ -175,6 +197,39 @@ function sanitizePersistedHoldings(
   return result;
 }
 
+function readFiniteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function sanitizePersistedTransactions(raw: unknown): PointTransaction[] {
+  return Array.isArray(raw) ? (raw as PointTransaction[]) : [];
+}
+
+/** Keep only well-formed wallet caches whose key matches their `walletId`. */
+function sanitizePersistedWallets(
+  raw: unknown
+): Record<string, WalletPortfolioState> {
+  if (!isPlainRecord(raw)) return {};
+  const result: Record<string, WalletPortfolioState> = {};
+  for (const [key, entry] of Object.entries(raw)) {
+    if (!isPlainRecord(entry) || entry.walletId !== key || !key) continue;
+    const cash = readFiniteNumber(entry.cash);
+    if (cash === null) continue;
+    result[key] = {
+      walletId: key,
+      cash: roundToTen(cash),
+      realizedPnL: roundToTen(readFiniteNumber(entry.realizedPnL) ?? 0),
+      holdings: sanitizePersistedHoldings(entry.holdings),
+      transactions: sanitizePersistedTransactions(entry.transactions),
+    };
+  }
+  return result;
+}
+
+function readPersistedWalletId(value: unknown): string | null {
+  return typeof value === "string" && value ? value : null;
+}
+
 function sanitizePersistedUser(
   raw: unknown,
   cash: number
@@ -200,7 +255,7 @@ function sanitizePersistedUser(
 }
 
 /**
- * Rehydrate only the 11 whitelisted persisted fields onto normalized initial
+ * Rehydrate only the 14 whitelisted persisted fields onto normalized initial
  * store state so corrupted localStorage payloads cannot crash selectors or
  * overwrite slice actions / master fixtures.
  */
@@ -234,14 +289,27 @@ export function mergePersistedTradeStoreState(
     ? { ...(persisted.accounts as Record<string, StoredUserAccount>) }
     : {};
   const holdings = sanitizePersistedHoldings(persisted.holdings);
-  const transactions: PointTransaction[] = Array.isArray(persisted.transactions)
-    ? (persisted.transactions as PointTransaction[])
-    : [];
+  const transactions = sanitizePersistedTransactions(persisted.transactions);
+  // Storage written before wallets existed has none of these keys: the top-level
+  // fields are then the default wallet, which is active.
+  const walletsById = sanitizePersistedWallets(persisted.walletsById);
+  const defaultWalletId = readPersistedWalletId(persisted.defaultWalletId);
+  const persistedActiveWalletId = readPersistedWalletId(persisted.activeWalletId);
+  const activeWalletId =
+    persistedActiveWalletId === defaultWalletId ? null : persistedActiveWalletId;
   const watchlist = Array.isArray(persisted.watchlist)
     ? persisted.watchlist.filter((id): id is string => typeof id === "string")
     : currentState.watchlist;
   const squadFeeds = sanitizePersistedSquadFeeds(persisted.squadFeeds);
-  const user = sanitizePersistedUser(persisted.user, cash);
+  // `user.cash` is the default wallet's balance even while a league wallet is active.
+  const defaultWalletCache =
+    activeWalletId !== null && defaultWalletId
+      ? walletsById[defaultWalletId]
+      : undefined;
+  const user = sanitizePersistedUser(
+    persisted.user,
+    defaultWalletCache?.cash ?? cash
+  );
   const defaultNotifyMinutes = isNotifyMinutesBefore(
     persisted.defaultNotifyMinutes
   )
@@ -259,6 +327,9 @@ export function mergePersistedTradeStoreState(
     accounts,
     holdings,
     transactions,
+    activeWalletId,
+    defaultWalletId,
+    walletsById,
     watchlist: followState.watchlist,
     follows: followState.follows,
     defaultNotifyMinutes,

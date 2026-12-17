@@ -30,6 +30,13 @@ export interface AuthSliceDeps {
 /** In-app notifications belong to one account; cleared whenever the signed-in account changes. */
 const CLEARED_NOTIFICATIONS = { notifications: [], unreadNotificationCount: 0 };
 
+/** Wallet ids and caches belong to one account; cleared whenever the signed-in account changes. */
+const CLEARED_WALLETS = {
+  activeWalletId: null,
+  defaultWalletId: null,
+  walletsById: {},
+};
+
 export function createAuthSlice(
   deps: AuthSliceDeps
 ): StateCreator<TradeStoreState, [], [], AuthSlice> {
@@ -103,6 +110,7 @@ export function createAuthSlice(
             watchlist: adminWatchlist,
             follows: adminFollowState.follows,
             ...CLEARED_NOTIFICATIONS,
+            ...CLEARED_WALLETS,
             user: {
               id: "Admin",
               name: "총괄관리자",
@@ -165,6 +173,7 @@ export function createAuthSlice(
         watchlist: restoredFollowState.watchlist,
         follows: restoredFollowState.follows,
         ...CLEARED_NOTIFICATIONS,
+        ...CLEARED_WALLETS,
         user: {
           id: targetAccount.id,
           name: targetAccount.name,
@@ -261,6 +270,7 @@ export function createAuthSlice(
         watchlist: [],
         follows: [],
         ...CLEARED_NOTIFICATIONS,
+        ...CLEARED_WALLETS,
         realizedPnL: 0,
         user: {
           id: trimmedId,
@@ -325,6 +335,7 @@ export function createAuthSlice(
                 watchlist: [],
                 follows: [],
                 ...CLEARED_NOTIFICATIONS,
+                ...CLEARED_WALLETS,
               });
             }
             return null;
@@ -344,17 +355,22 @@ export function createAuthSlice(
             normalizeAccountKey(prevUser.id) !==
               normalizeAccountKey(nextUser.id);
 
+          // `nextUser.cash` is the default wallet's balance, so it only replaces the
+          // top-level cash while the default wallet is active.
+          const keepsLeagueWallet = !isDifferentUser && get().activeWalletId !== null;
+
           // A guest's follows carry over into the first login (merged by
           // `syncFollowsWithServer`); switching from another account drops them.
           set({
             user: nextUser,
-            cash: nextUser.cash,
+            ...(keepsLeagueWallet ? {} : { cash: nextUser.cash }),
             ...(isDifferentUser
               ? {
                   holdings: {},
                   transactions: [],
                   realizedPnL: 0,
                   ...CLEARED_NOTIFICATIONS,
+                  ...CLEARED_WALLETS,
                   ...(prevUser ? { watchlist: [], follows: [] } : {}),
                 }
               : {}),
@@ -409,6 +425,7 @@ export function createAuthSlice(
         watchlist: [],
         follows: [],
         ...CLEARED_NOTIFICATIONS,
+        ...CLEARED_WALLETS,
       });
     },
   };

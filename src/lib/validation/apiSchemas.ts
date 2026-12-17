@@ -90,11 +90,15 @@ export type PortfolioAction = "INIT_USER" | "ADMIN_TOPUP" | "RESET";
 
 export interface ParsedOrdersGetQuery {
   userId?: string;
+  /** Wallet to read; absent means the caller's default wallet. */
+  walletId?: string;
   limit: number;
 }
 
 export interface ParsedOrdersPostBody {
   userId?: string;
+  /** Wallet to trade with; absent means the caller's default wallet. */
+  walletId?: string;
   nickname?: string;
   email?: string;
   idempotencyKey: string;
@@ -114,6 +118,8 @@ export type CreateOrderInput = ParsedOrdersPostBody;
 
 export interface ParsedPortfolioGetQuery {
   userId?: string;
+  /** Wallet to read; absent means the caller's default wallet. */
+  walletId?: string;
   nickname?: string;
   email?: string;
   limit: number;
@@ -386,6 +392,7 @@ export function extractActorHintsFromBody(
 
 export function parseOrdersGetQuery(input: {
   userId?: string | null;
+  walletId?: unknown;
   limit?: string | number | null;
 }): SchemaValidationResult<ParsedOrdersGetQuery> {
   const fieldErrors: Record<string, string> = {};
@@ -395,12 +402,18 @@ export function parseOrdersGetQuery(input: {
     MAX_ID_LENGTH,
     fieldErrors
   );
+  const walletId = readOptionalBoundedString(
+    input.walletId,
+    "walletId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
   const limit = parseQueryLimit(input.limit, 40, MAX_QUERY_LIMIT, fieldErrors);
 
   if (Object.keys(fieldErrors).length > 0) {
     return fail("조회 파라미터 형식이 올바르지 않습니다.", fieldErrors);
   }
-  return { ok: true, data: { userId, limit } };
+  return { ok: true, data: { userId, walletId, limit } };
 }
 
 export function parseOrdersPostBody(
@@ -417,6 +430,12 @@ export function parseOrdersPostBody(
   const userId = readOptionalBoundedString(
     raw.userId,
     "userId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const walletId = readOptionalBoundedString(
+    raw.walletId,
+    "walletId",
     MAX_ID_LENGTH,
     fieldErrors
   );
@@ -535,6 +554,7 @@ export function parseOrdersPostBody(
     ok: true,
     data: {
       userId,
+      walletId,
       nickname,
       email,
       idempotencyKey: idempotencyKey!,
@@ -564,6 +584,7 @@ export const createOrderSchema = {
 
 export function parsePortfolioGetQuery(input: {
   userId?: string | null;
+  walletId?: unknown;
   nickname?: string | null;
   email?: string | null;
   limit?: string | number | null;
@@ -572,6 +593,12 @@ export function parsePortfolioGetQuery(input: {
   const userId = readOptionalBoundedString(
     input.userId,
     "userId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const walletId = readOptionalBoundedString(
+    input.walletId,
+    "walletId",
     MAX_ID_LENGTH,
     fieldErrors
   );
@@ -592,7 +619,7 @@ export function parsePortfolioGetQuery(input: {
   if (Object.keys(fieldErrors).length > 0) {
     return fail("포트폴리오 조회 파라미터 형식이 올바르지 않습니다.", fieldErrors);
   }
-  return { ok: true, data: { userId, nickname, email, limit } };
+  return { ok: true, data: { userId, walletId, nickname, email, limit } };
 }
 
 export function parsePortfolioPostBody(

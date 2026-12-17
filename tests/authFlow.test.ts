@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createStore } from "zustand/vanilla";
 import type { PitchTradeDb } from "../src/db/index.ts";
+import { wallets, type DbWallet } from "../src/db/schema.ts";
 import {
   AUTH_FEEDBACK_MESSAGES,
   resolveAuthErrorMessage,
@@ -230,20 +231,32 @@ interface MockUserRow {
   createdAt: Date;
 }
 
+const MOCK_DEFAULT_WALLET_ID = "w-supa-user-a";
+
 /**
- * Minimal Drizzle stand-in for `ensureUser` on an existing user:
- * `select().from().where().limit()` and `update().set().where()`.
+ * Minimal Drizzle stand-in for `ensureUser` on an existing user with a default
+ * wallet: `select().from(users | wallets).where().limit()` and
+ * `update().set().where()`.
  */
 function createEnsureUserMockDb(
   row: MockUserRow,
   updateError?: unknown
 ): { db: PitchTradeDb; updates: Array<{ email?: string }> } {
   const updates: Array<{ email?: string }> = [];
+  const defaultWallet: DbWallet = {
+    id: MOCK_DEFAULT_WALLET_ID,
+    userId: row.id,
+    type: "default",
+    leagueId: null,
+    cashBalance: 95_000,
+    createdAt: new Date("2026-12-01T00:00:00Z"),
+  };
   const db = {
     select: () => ({
-      from: () => ({
+      from: (table: unknown) => ({
         where: () => ({
-          limit: async () => [{ ...row }],
+          limit: async () =>
+            table === wallets ? [{ ...defaultWallet }] : [{ ...row }],
         }),
       }),
     }),
@@ -266,7 +279,8 @@ function makeRow(): MockUserRow {
     id: "supa-user-a",
     email: "old@example.com",
     nickname: "A",
-    cashBalance: 95_000,
+    // Legacy column; balances are read from the default wallet (95,000 P).
+    cashBalance: 100_000,
     createdAt: new Date("2026-12-01T00:00:00Z"),
   };
 }
@@ -282,6 +296,7 @@ describe("PostgresLedgerRepository.ensureUser email sync", () => {
     assert.deepEqual(updates, [{ email: "new@example.com" }]);
     assert.equal(result.email, "new@example.com");
     assert.equal(result.cashBalance, 95_000);
+    assert.equal(result.defaultWalletId, MOCK_DEFAULT_WALLET_ID);
   });
 
   it("never touches the email when it is missing, blank, or unchanged", async () => {

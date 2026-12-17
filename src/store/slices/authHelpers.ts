@@ -1,4 +1,8 @@
-import type { StoredUserAccount } from "../../types/index.ts";
+import type {
+  Holding,
+  PointTransaction,
+  StoredUserAccount,
+} from "../../types/index.ts";
 import { roundToTen } from "../../lib/priceEngine.ts";
 import type { TradeStoreState } from "./types.ts";
 
@@ -25,26 +29,81 @@ export function hashPassword(accountKey: string, rawPassword: string): string {
 
 export const ADMIN_DEFAULT_HASH = hashPassword("admin", "Admin1234");
 
+/** Portfolio fields kept per wallet. */
+export interface WalletPortfolioFields {
+  cash: number;
+  realizedPnL: number;
+  holdings: Record<string, Holding>;
+  transactions: PointTransaction[];
+}
+
+type WalletViewState = Pick<
+  TradeStoreState,
+  | "activeWalletId"
+  | "defaultWalletId"
+  | "walletsById"
+  | "cash"
+  | "realizedPnL"
+  | "holdings"
+  | "transactions"
+>;
+
+/**
+ * The default wallet's portfolio: the top-level fields while it is active,
+ * otherwise its cached entry. `null` when a league wallet is active and the
+ * default wallet is not cached.
+ */
+export function resolveDefaultWalletFields(
+  state: WalletViewState
+): WalletPortfolioFields | null {
+  if (
+    state.activeWalletId === null ||
+    state.activeWalletId === state.defaultWalletId
+  ) {
+    return {
+      cash: state.cash,
+      realizedPnL: state.realizedPnL,
+      holdings: state.holdings,
+      transactions: state.transactions,
+    };
+  }
+  const cached = state.defaultWalletId
+    ? state.walletsById[state.defaultWalletId]
+    : undefined;
+  return cached
+    ? {
+        cash: cached.cash,
+        realizedPnL: cached.realizedPnL,
+        holdings: cached.holdings,
+        transactions: cached.transactions,
+      }
+    : null;
+}
+
+/**
+ * Copy the signed-in user's state into their local account record. The record
+ * always stores the default wallet, so an active league wallet never replaces it.
+ */
 export function syncActiveUserToAccounts(
   state: Pick<
     TradeStoreState,
     | "user"
     | "accounts"
-    | "cash"
-    | "realizedPnL"
-    | "holdings"
-    | "transactions"
     | "watchlist"
     | "follows"
-  >
+  > &
+    WalletViewState
 ): Record<string, StoredUserAccount> {
   const nextAccounts = { ...(state.accounts ?? {}) };
   if (!state.user) return nextAccounts;
 
   const key = normalizeAccountKey(state.user.id);
   const existing = nextAccounts[key];
-  const safeCash = roundToTen(state.cash);
-  const safeRealizedPnL = roundToTen(state.realizedPnL ?? 0);
+  const defaultWallet = resolveDefaultWalletFields(state);
+  const safeCash = roundToTen(defaultWallet?.cash ?? existing?.cash ?? state.user.cash);
+  const safeRealizedPnL = roundToTen(
+    defaultWallet?.realizedPnL ?? existing?.realizedPnL ?? 0
+  );
 
   nextAccounts[key] = {
     id: existing?.id ?? state.user.id,
@@ -54,8 +113,8 @@ export function syncActiveUserToAccounts(
       existing?.passwordHash ?? (key === "admin" ? ADMIN_DEFAULT_HASH : ""),
     cash: safeCash,
     realizedPnL: safeRealizedPnL,
-    holdings: state.holdings ?? {},
-    transactions: state.transactions ?? [],
+    holdings: defaultWallet?.holdings ?? existing?.holdings ?? {},
+    transactions: defaultWallet?.transactions ?? existing?.transactions ?? [],
     watchlist: state.watchlist ?? existing?.watchlist ?? [],
     follows: state.follows ?? existing?.follows ?? [],
     createdAt: existing?.createdAt ?? new Date().toISOString(),

@@ -9,6 +9,7 @@ import {
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const requestedUserId = searchParams.get("userId") ?? undefined;
+  const requestedWalletId = searchParams.get("walletId") ?? undefined;
   const requestedNickname = searchParams.get("nickname") ?? undefined;
   const requestedEmail = searchParams.get("email") ?? undefined;
   const rawLimit = searchParams.get("limit");
@@ -21,6 +22,7 @@ export async function GET(request: NextRequest) {
       auth,
       repo,
       requestedUserId,
+      requestedWalletId,
       requestedNickname,
       requestedEmail,
       limit: rawLimit,

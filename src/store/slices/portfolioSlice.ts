@@ -16,7 +16,9 @@ import { resolvePlayerQuote } from "../../lib/playerQuote.ts";
 import { roundToTen } from "../../lib/priceEngine.ts";
 import {
   normalizeAccountKey,
+  resolveDefaultWalletFields,
   syncActiveUserToAccounts,
+  type WalletPortfolioFields,
 } from "./authHelpers.ts";
 import { doesPlayerBelongToMatch } from "./marketHelpers.ts";
 import { resolvePlayerFollowName } from "./followSlice.ts";
@@ -37,9 +39,15 @@ interface ServerLedgerEntryPayload {
   realizedPnL?: number;
 }
 
+interface ServerUserPayload {
+  defaultWalletId?: string;
+}
+
 interface ServerPortfolioPayload {
   success: boolean;
   source?: "file" | "postgres";
+  walletId?: string;
+  user?: ServerUserPayload;
   cashBalance: number;
   holdings: Record<string, Holding>;
   entries: ServerLedgerEntryPayload[];
@@ -56,10 +64,70 @@ interface ServerOrderResponsePayload {
   idempotentReplay?: boolean;
   entry?: ServerLedgerEntryPayload;
   portfolio?: {
+    walletId?: string;
+    user?: ServerUserPayload;
     cashBalance: number;
     holdings: Record<string, Holding>;
     entries: ServerLedgerEntryPayload[];
   };
+}
+
+function readNonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value ? value : null;
+}
+
+/** Wallet the top-level portfolio fields mirror; `null` when the default wallet's id is not known yet. */
+function resolveActiveWalletKey(
+  state: Pick<TradeStoreState, "activeWalletId" | "defaultWalletId">
+): string | null {
+  return state.activeWalletId ?? state.defaultWalletId;
+}
+
+function isWalletActive(state: TradeStoreState, walletId: string | null): boolean {
+  return walletId === null
+    ? state.activeWalletId === null
+    : walletId === resolveActiveWalletKey(state);
+}
+
+/** Latest known fields of `walletId`: the top-level fields when it is active, else its cache. */
+function readWalletFields(
+  state: TradeStoreState,
+  walletId: string | null
+): WalletPortfolioFields | null {
+  if (isWalletActive(state, walletId)) {
+    return {
+      cash: state.cash,
+      realizedPnL: state.realizedPnL,
+      holdings: state.holdings,
+      transactions: state.transactions,
+    };
+  }
+  return walletId ? state.walletsById[walletId] ?? null : null;
+}
+
+/**
+ * State patch recording `fields` as the latest state of `walletId` (`null` = the
+ * default wallet before its id is known). The top-level fields follow only when
+ * that wallet is active; `user.cash` and the local account record follow only the
+ * default wallet.
+ */
+function buildWalletPatch(
+  state: TradeStoreState,
+  walletId: string | null,
+  fields: WalletPortfolioFields
+): Partial<TradeStoreState> {
+  const walletsById = walletId
+    ? { ...state.walletsById, [walletId]: { walletId, ...fields } }
+    : state.walletsById;
+  const patch: Partial<TradeStoreState> = {
+    walletsById,
+    ...(isWalletActive(state, walletId) ? fields : {}),
+  };
+  if (walletId === null || walletId === state.defaultWalletId) {
+    patch.accounts = syncActiveUserToAccounts({ ...state, ...patch });
+    patch.user = state.user ? { ...state.user, cash: fields.cash } : null;
+  }
+  return patch;
 }
 
 function formatLedgerTimestamp(isoString: string): string {
@@ -140,7 +208,49 @@ export function createPortfolioSlice(
     realizedPnL: 0,
     holdings: {},
     transactions: [],
+    activeWalletId: null,
+    defaultWalletId: null,
+    walletsById: {},
     watchlist: [],
+
+    // A league wallet can be activated only once the default wallet id is known
+    // (set by the first portfolio sync), so the default wallet always has a cache key.
+    setActiveWalletId: (walletId) => {
+      const state = get();
+      const nextActive =
+        walletId === null || walletId === state.defaultWalletId ? null : walletId;
+      if (nextActive === state.activeWalletId) return;
+      if (nextActive !== null && state.defaultWalletId === null) return;
+
+      const currentKey = resolveActiveWalletKey(state);
+      const walletsById = currentKey
+        ? {
+            ...state.walletsById,
+            [currentKey]: {
+              walletId: currentKey,
+              cash: state.cash,
+              realizedPnL: state.realizedPnL,
+              holdings: state.holdings,
+              transactions: state.transactions,
+            },
+          }
+        : state.walletsById;
+      const targetKey = nextActive ?? state.defaultWalletId;
+      const cached = targetKey ? walletsById[targetKey] : undefined;
+
+      set({
+        activeWalletId: nextActive,
+        walletsById,
+        cash: cached?.cash ?? 0,
+        realizedPnL: cached?.realizedPnL ?? 0,
+        holdings: cached?.holdings ?? {},
+        transactions: cached?.transactions ?? [],
+      });
+      void get().hydratePortfolioFromServer(
+        undefined,
+        targetKey ? { walletId: targetKey } : undefined
+      );
+    },
 
     // The watchlist star is the PLAYER follow; `toggleFollow` keeps both lists in sync.
     toggleWatchlist: (playerId) => {
@@ -260,20 +370,14 @@ export function createPortfolioSlice(
       };
       const nextTransactions = [newTx, ...transactions].slice(0, 40);
       const stateSnapshot = get();
-      const nextAccounts = syncActiveUserToAccounts({
-        ...stateSnapshot,
-        cash: nextCash,
-        holdings: nextHoldings,
-        transactions: nextTransactions,
-      });
-
-      set({
-        accounts: nextAccounts,
-        cash: nextCash,
-        user: user ? { ...user, cash: nextCash } : null,
-        holdings: nextHoldings,
-        transactions: nextTransactions,
-      });
+      set(
+        buildWalletPatch(stateSnapshot, resolveActiveWalletKey(stateSnapshot), {
+          cash: nextCash,
+          realizedPnL: stateSnapshot.realizedPnL,
+          holdings: nextHoldings,
+          transactions: nextTransactions,
+        })
+      );
 
       return {
         success: true,
@@ -391,22 +495,14 @@ export function createPortfolioSlice(
 
       const nextTransactions = [newTx, ...transactions].slice(0, 40);
       const stateSnapshot = get();
-      const nextAccounts = syncActiveUserToAccounts({
-        ...stateSnapshot,
-        cash: nextCash,
-        realizedPnL: nextRealizedPnL,
-        holdings: nextHoldings,
-        transactions: nextTransactions,
-      });
-
-      set({
-        accounts: nextAccounts,
-        cash: nextCash,
-        realizedPnL: nextRealizedPnL,
-        user: user ? { ...user, cash: nextCash } : null,
-        holdings: nextHoldings,
-        transactions: nextTransactions,
-      });
+      set(
+        buildWalletPatch(stateSnapshot, resolveActiveWalletKey(stateSnapshot), {
+          cash: nextCash,
+          realizedPnL: nextRealizedPnL,
+          holdings: nextHoldings,
+          transactions: nextTransactions,
+        })
+      );
 
       return {
         success: true,
@@ -415,15 +511,18 @@ export function createPortfolioSlice(
       };
     },
 
-    hydratePortfolioFromServer: async (userOverride) => {
+    hydratePortfolioFromServer: async (userOverride, options) => {
       if (typeof window === "undefined" || typeof fetch !== "function") return;
       const targetUser = userOverride ?? get().user;
       if (!targetUser?.id) return;
+      const requestedWalletId =
+        options?.walletId ?? get().activeWalletId ?? undefined;
 
       try {
         const qs = new URLSearchParams({
           userId: targetUser.id,
           ...(targetUser.name ? { nickname: targetUser.name } : {}),
+          ...(requestedWalletId ? { walletId: requestedWalletId } : {}),
         });
         const res = await fetch(`/api/portfolio?${qs.toString()}`, {
           method: "GET",
@@ -442,40 +541,47 @@ export function createPortfolioSlice(
           return;
         }
 
+        const responseWalletId =
+          readNonEmptyString(data.walletId) ?? requestedWalletId ?? null;
+        const nextDefaultWalletId =
+          readNonEmptyString(data.user?.defaultWalletId) ??
+          (requestedWalletId ? null : responseWalletId) ??
+          currentState.defaultWalletId;
+        const stateWithDefault: TradeStoreState = {
+          ...currentState,
+          defaultWalletId: nextDefaultWalletId,
+        };
+        const isDefaultResponse =
+          responseWalletId === null || responseWalletId === nextDefaultWalletId;
+
         const hasServerActivity =
           data.entries.length > 0 ||
           Object.keys(data.holdings ?? {}).length > 0 ||
           roundToTen(data.cashBalance) !== initialCash;
 
         // Always trust PostgreSQL; for local file fallback, avoid wiping pre-existing local demo state when file is empty
-        if (data.source !== "postgres" && !hasServerActivity) {
+        if (isDefaultResponse && data.source !== "postgres" && !hasServerActivity) {
+          if (nextDefaultWalletId !== currentState.defaultWalletId) {
+            set({ defaultWalletId: nextDefaultWalletId });
+          }
           return;
         }
 
+        const previous = readWalletFields(stateWithDefault, responseWalletId);
         const nextCash = roundToTen(data.cashBalance);
-        const nextHoldings = data.holdings ?? {};
-        const nextTransactions = mapServerEntriesToTransactions(
-          data.entries ?? [],
-          currentState.players,
-          currentState.transactions,
-          nextCash
-        );
-        const nextAccounts = syncActiveUserToAccounts({
-          ...currentState,
-          cash: nextCash,
-          holdings: nextHoldings,
-          transactions: nextTransactions,
-        });
-
         set({
-          accounts: nextAccounts,
-          cash: nextCash,
-          holdings: nextHoldings,
-          transactions: nextTransactions,
-          user: {
-            ...currentState.user,
+          defaultWalletId: nextDefaultWalletId,
+          ...buildWalletPatch(stateWithDefault, responseWalletId, {
             cash: nextCash,
-          },
+            realizedPnL: previous?.realizedPnL ?? 0,
+            holdings: data.holdings ?? {},
+            transactions: mapServerEntriesToTransactions(
+              data.entries ?? [],
+              currentState.players,
+              previous?.transactions ?? [],
+              nextCash
+            ),
+          }),
         });
       } catch {
         // Non-fatal: keep local store state when offline
@@ -507,6 +613,7 @@ export function createPortfolioSlice(
         };
       }
       const requestUserKey = normalizeAccountKey(user.id);
+      const requestWalletId = get().activeWalletId;
       const isCurrentUserMatchingRequest = (): boolean => {
         const currentUser = get().user;
         return (
@@ -586,6 +693,7 @@ export function createPortfolioSlice(
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             userId: user.id,
+            ...(requestWalletId ? { walletId: requestWalletId } : {}),
             nickname: user.name,
             idempotencyKey,
             side,
@@ -608,7 +716,11 @@ export function createPortfolioSlice(
               data.code === "INSUFFICIENT_HOLDINGS") &&
             isCurrentUserMatchingRequest()
           ) {
-            void get().hydratePortfolioFromServer();
+            const staleWalletId = requestWalletId ?? get().defaultWalletId;
+            void get().hydratePortfolioFromServer(
+              undefined,
+              staleWalletId ? { walletId: staleWalletId } : undefined
+            );
           } else if (
             data.code === "PRICE_MISMATCH" &&
             typeof data.executedPrice === "number" &&
@@ -663,40 +775,49 @@ export function createPortfolioSlice(
           };
         }
 
+        const responseWalletId =
+          readNonEmptyString(data.portfolio.walletId) ??
+          requestWalletId ??
+          latestState.defaultWalletId;
+        const nextDefaultWalletId =
+          readNonEmptyString(data.portfolio.user?.defaultWalletId) ??
+          (requestWalletId ? null : responseWalletId) ??
+          latestState.defaultWalletId;
+        const stateWithDefault: TradeStoreState = {
+          ...latestState,
+          defaultWalletId: nextDefaultWalletId,
+        };
+        // PnL and trade history accumulate on the wallet that filled the order,
+        // read from its latest state (not the pre-request snapshot).
+        const previous = readWalletFields(stateWithDefault, responseWalletId);
+        const previousTransactions = previous?.transactions ?? [];
+        const previousRealizedPnL = previous?.realizedPnL ?? 0;
+
         const nextCash = roundToTen(data.portfolio.cashBalance);
-        const nextHoldings = data.portfolio.holdings ?? {};
         const isDuplicateSellEntry =
           Boolean(data.idempotentReplay) ||
           (typeof data.entry?.id === "string" &&
-            latestState.transactions.some((tx) => tx.id === data.entry?.id));
+            previousTransactions.some((tx) => tx.id === data.entry?.id));
         const nextRealizedPnL =
           side === "SELL" &&
           data.realizedPnL !== undefined &&
           !isDuplicateSellEntry
-            ? roundToTen(latestState.realizedPnL + data.realizedPnL)
-            : latestState.realizedPnL;
-
-        const nextTransactions = mapServerEntriesToTransactions(
-          data.portfolio.entries ?? [],
-          latestState.players,
-          latestState.transactions,
-          nextCash
-        );
-        const nextAccounts = syncActiveUserToAccounts({
-          ...latestState,
-          cash: nextCash,
-          realizedPnL: nextRealizedPnL,
-          holdings: nextHoldings,
-          transactions: nextTransactions,
-        });
+            ? roundToTen(previousRealizedPnL + data.realizedPnL)
+            : previousRealizedPnL;
 
         set({
-          accounts: nextAccounts,
-          cash: nextCash,
-          realizedPnL: nextRealizedPnL,
-          user: { ...latestState.user, cash: nextCash },
-          holdings: nextHoldings,
-          transactions: nextTransactions,
+          defaultWalletId: nextDefaultWalletId,
+          ...buildWalletPatch(stateWithDefault, responseWalletId, {
+            cash: nextCash,
+            realizedPnL: nextRealizedPnL,
+            holdings: data.portfolio.holdings ?? {},
+            transactions: mapServerEntriesToTransactions(
+              data.portfolio.entries ?? [],
+              latestState.players,
+              previousTransactions,
+              nextCash
+            ),
+          }),
         });
 
         void get().hydrateSquadFeedsFromServer();
@@ -721,21 +842,24 @@ export function createPortfolioSlice(
 
     addAdminCash: (amount = 1000000) => {
       const state = get();
-      const { user, cash } = state;
-      if (user?.role !== "admin" || process.env.NODE_ENV === "production") {
-        return { added: 0, nextCash: cash };
+      const { user } = state;
+      // Top-ups always go to the default wallet, matching `adjustCash` on the server.
+      const defaultFields = resolveDefaultWalletFields(state);
+      if (
+        user?.role !== "admin" ||
+        process.env.NODE_ENV === "production" ||
+        !defaultFields
+      ) {
+        return { added: 0, nextCash: defaultFields?.cash ?? state.cash };
       }
       const added = roundToTen(amount);
-      const nextCash = roundToTen(cash + added);
-      const nextAccounts = syncActiveUserToAccounts({
-        ...state,
-        cash: nextCash,
-      });
-      set({
-        accounts: nextAccounts,
-        cash: nextCash,
-        user: user ? { ...user, cash: nextCash } : null,
-      });
+      const nextCash = roundToTen(defaultFields.cash + added);
+      set(
+        buildWalletPatch(state, state.defaultWalletId, {
+          ...defaultFields,
+          cash: nextCash,
+        })
+      );
       if (typeof window !== "undefined" && typeof fetch === "function") {
         void fetch("/api/portfolio", {
           method: "POST",

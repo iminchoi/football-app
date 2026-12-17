@@ -3,18 +3,26 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { PitchTradeDb } from "../src/db/index.ts";
-import { holdings, ledgerEntries, users } from "../src/db/schema.ts";
+import {
+  holdings,
+  leagues,
+  ledgerEntries,
+  playerListings,
+  users,
+  wallets,
+} from "../src/db/schema.ts";
 import {
   FileLedgerRepository,
   INITIAL_SEED_CASH,
   PostgresLedgerRepository,
+  WalletAccessError,
   clearDefaultLedgerRepositoryForTesting,
   getDefaultLedgerRepository,
 } from "../src/lib/repositories/ledgerRepository.ts";
 import { SimulatedEventsProvider } from "../src/lib/providers/index.ts";
 import { WEIGHTS } from "../src/lib/weights.ts";
 import type { ActiveMatchContext } from "../src/types/index.ts";
+import { MemoryDrizzleDb, type MemoryRow } from "./support/memoryDrizzleDb.ts";
 
 const TEST_TRADE_LEDGER_PATH = path.join(
   os.tmpdir(),
@@ -472,364 +480,128 @@ test("5. Unset DATABASE_URL safely falls back to local file ledger without distu
   }
 });
 
-test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and rolls back atomically on orderGate/balance errors", async () => {
-  interface MockUserRow {
-    id: string;
-    email: string;
-    nickname: string;
-    cashBalance: number;
-    createdAt: Date;
-  }
-  interface MockHoldingRow {
-    id: number;
-    userId: string;
-    playerId: string;
-    quantity: number;
-    avgPrice: number;
-    matchContext: ActiveMatchContext | null;
-    updatedAt: Date;
-  }
-  interface MockEntryRow {
-    id: string;
-    userId: string;
-    playerId: string;
-    side: "BUY" | "SELL";
-    quantity: number;
-    unitPrice: number;
-    totalAmount: number;
-    idempotencyKey: string | null;
-    createdAt: Date;
-  }
 
-  let committedState = {
-    users: new Map<string, MockUserRow>(),
-    holdings: new Map<string, MockHoldingRow>(),
-    entries: [] as MockEntryRow[],
-  };
+const PG_LEDGER_TABLES = [users, leagues, wallets, holdings, ledgerEntries, playerListings];
+const SEED_LEAGUE_ID = "lg-test-1";
 
-  let txCount = 0;
-  let commitCount = 0;
-  let rollbackCount = 0;
-  let forUpdateLockCount = 0;
-  let nextHoldingId = 1;
-
-  // Minimal transactional mock Drizzle driver verifying exact table ops, FOR UPDATE locks, and rollback isolation
-  const mockDb = {
-    async transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
-      txCount += 1;
-      const working = {
-        users: new Map(
-          Array.from(committedState.users.entries()).map(([k, v]) => [
-            k,
-            { ...v },
-          ])
-        ),
-        holdings: new Map(
-          Array.from(committedState.holdings.entries()).map(([k, v]) => [
-            k,
-            { ...v },
-          ])
-        ),
-        entries: committedState.entries.map((e) => ({ ...e })),
-      };
-
-      const tx = {
-        insert(table: unknown) {
-          return {
-            values(val: Record<string, unknown>) {
-              const execInsert = async (mode: "plain" | "nothing" | "update", setObj?: Record<string, unknown>) => {
-                if (table === users) {
-                  const id = String(val.id);
-                  if (!working.users.has(id)) {
-                    working.users.set(id, {
-                      id,
-                      email: String(val.email),
-                      nickname: String(val.nickname),
-                      cashBalance: Number(val.cashBalance),
-                      createdAt: new Date(),
-                    });
-                  }
-                  return;
-                }
-                if (table === holdings) {
-                  const key = `${String(val.userId)}:${String(val.playerId)}`;
-                  const existing = working.holdings.get(key);
-                  if (existing && mode === "update" && setObj) {
-                    working.holdings.set(key, {
-                      ...existing,
-                      quantity: Number(setObj.quantity),
-                      avgPrice: Number(setObj.avgPrice),
-                      matchContext: (setObj.matchContext as ActiveMatchContext | null) ?? null,
-                      updatedAt: (setObj.updatedAt as Date) ?? new Date(),
-                    });
-                  } else if (!existing) {
-                    working.holdings.set(key, {
-                      id: nextHoldingId++,
-                      userId: String(val.userId),
-                      playerId: String(val.playerId),
-                      quantity: Number(val.quantity),
-                      avgPrice: Number(val.avgPrice),
-                      matchContext: (val.matchContext as ActiveMatchContext | null) ?? null,
-                      updatedAt: (val.updatedAt as Date) ?? new Date(),
-                    });
-                  }
-                  return;
-                }
-                if (table === ledgerEntries) {
-                  const incomingKey =
-                    typeof val.idempotencyKey === "string"
-                      ? val.idempotencyKey
-                      : null;
-                  if (
-                    incomingKey &&
-                    working.entries.some(
-                      (e) =>
-                        e.userId === String(val.userId) &&
-                        e.idempotencyKey === incomingKey
-                    )
-                  ) {
-                    throw new Error("duplicate key value violates unique constraint ledger_entries_user_idempotency_uidx");
-                  }
-                  working.entries.unshift({
-                    id: String(val.id),
-                    userId: String(val.userId),
-                    playerId: String(val.playerId),
-                    side: val.side as "BUY" | "SELL",
-                    quantity: Number(val.quantity),
-                    unitPrice: Number(val.unitPrice),
-                    totalAmount: Number(val.totalAmount),
-                    idempotencyKey: incomingKey,
-                    createdAt: (val.createdAt as Date) ?? new Date(),
-                  });
-                }
-              };
-
-              const builder = {
-                onConflictDoNothing: async () => execInsert("nothing"),
-                onConflictDoUpdate: async (cfg: { set: Record<string, unknown> }) =>
-                  execInsert("update", cfg.set),
-                then: (
-                  resolve: (v: unknown) => void,
-                  reject: (e: unknown) => void
-                ) => execInsert("plain").then(resolve, reject),
-              };
-              return builder;
-            },
-          };
-        },
-        select() {
-          return {
-            from(table: unknown) {
-              const extractParamValues = (expr: unknown, out: unknown[] = []): unknown[] => {
-                if (!expr || typeof expr !== "object") return out;
-                if ("value" in expr && !Array.isArray((expr as { value: unknown }).value)) {
-                  out.push((expr as { value: unknown }).value);
-                }
-                if ("queryChunks" in expr && Array.isArray((expr as { queryChunks: unknown[] }).queryChunks)) {
-                  for (const chunk of (expr as { queryChunks: unknown[] }).queryChunks) {
-                    extractParamValues(chunk, out);
-                  }
-                }
-                return out;
-              };
-              const runSelect = (whereExpr?: unknown) => {
-                if (table === users) return Array.from(working.users.values());
-                if (table === holdings) return Array.from(working.holdings.values());
-                if (table === ledgerEntries) {
-                  const params = extractParamValues(whereExpr);
-                  // Filter by (userId, idempotencyKey) when 2 string params are present
-                  if (params.length >= 2 && typeof params[1] === "string") {
-                    const userParam = String(params[0]);
-                    const keyParam = String(params[1]);
-                    return working.entries.filter(
-                      (e) => e.userId === userParam && e.idempotencyKey === keyParam
-                    );
-                  }
-                  return [...working.entries];
-                }
-                return [];
-              };
-              return {
-                where(whereExpr?: unknown) {
-                  return {
-                    for(mode: string) {
-                      if (mode === "update") forUpdateLockCount += 1;
-                      return Promise.resolve(runSelect(whereExpr));
-                    },
-                    orderBy() {
-                      return {
-                        limit: async (n: number) => runSelect(whereExpr).slice(0, n),
-                      };
-                    },
-                    limit: async (n: number) => runSelect(whereExpr).slice(0, n),
-                    then: (
-                      resolve: (v: unknown) => void,
-                      reject: (e: unknown) => void
-                    ) => Promise.resolve(runSelect(whereExpr)).then(resolve, reject),
-                  };
-                },
-              };
-            },
-          };
-        },
-        update(table: unknown) {
-          return {
-            set(setObj: Record<string, unknown>) {
-              return {
-                where() {
-                  return {
-                    returning: async () => {
-                      if (table === users) {
-                        const row = Array.from(working.users.values())[0];
-                        if (!row) return [];
-                        // Extract numeric delta from sql`${col} - ${n}` or `+` expression
-                        const expr = setObj.cashBalance as {
-                          queryChunks?: Array<{ value?: string[] } | number>;
-                        };
-                        if (typeof setObj.cashBalance === "number") {
-                          row.cashBalance = setObj.cashBalance;
-                        } else if (expr?.queryChunks) {
-                          const opChunk = expr.queryChunks.find(
-                            (c): c is { value: string[] } =>
-                              typeof c === "object" &&
-                              c !== null &&
-                              "value" in c &&
-                              Array.isArray(c.value) &&
-                              (c.value.join("").includes("-") ||
-                                c.value.join("").includes("+"))
-                          );
-                          const numChunk = expr.queryChunks.find(
-                            (c): c is number => typeof c === "number"
-                          );
-                          if (opChunk && numChunk !== undefined) {
-                            if (opChunk.value.join("").includes("-")) {
-                              if (row.cashBalance < numChunk) return [];
-                              row.cashBalance -= numChunk;
-                            } else {
-                              row.cashBalance += numChunk;
-                            }
-                          }
-                        }
-                        return [row];
-                      }
-                      if (table === holdings) {
-                        const row = Array.from(working.holdings.values())[0];
-                        if (!row) return [];
-                        const expr = setObj.quantity as {
-                          queryChunks?: Array<number>;
-                        };
-                        const numChunk = expr?.queryChunks?.find(
-                          (c): c is number => typeof c === "number"
-                        );
-                        if (numChunk !== undefined) {
-                          if (row.quantity < numChunk) return [];
-                          row.quantity -= numChunk;
-                        }
-                        return [row];
-                      }
-                      return [];
-                    },
-                  };
-                },
-              };
-            },
-          };
-        },
-        delete(table: unknown) {
-          return {
-            where() {
-              return {
-                returning: async () => {
-                  if (table === holdings) {
-                    const first = Array.from(working.holdings.entries())[0];
-                    if (!first) return [];
-                    working.holdings.delete(first[0]);
-                    return [first[1]];
-                  }
-                  return [];
-                },
-              };
-            },
-          };
-        },
-      };
-
-      try {
-        const res = await fn(tx);
-        committedState = working;
-        commitCount += 1;
-        return res;
-      } catch (err) {
-        rollbackCount += 1;
-        throw err;
-      }
+function seedLeague(mem: MemoryDrizzleDb, ownerId: string): void {
+  const startsAt = new Date("2026-12-01T00:00:00Z");
+  mem.seed(leagues, [
+    {
+      id: SEED_LEAGUE_ID,
+      name: "테스트 리그",
+      ownerId,
+      inviteCode: "ABC123",
+      visibility: "private",
+      startsAt,
+      joinDeadline: startsAt,
+      endsAt: new Date("2026-12-31T00:00:00Z"),
     },
-  } as unknown as PitchTradeDb;
+  ]);
+}
 
-  const pgRepo = new PostgresLedgerRepository(mockDb);
+function seedLeagueWallet(
+  mem: MemoryDrizzleDb,
+  userId: string,
+  walletId: string,
+  cashBalance = INITIAL_SEED_CASH
+): void {
+  mem.seed(wallets, [
+    { id: walletId, userId, type: "league", leagueId: SEED_LEAGUE_ID, cashBalance },
+  ]);
+}
 
-  // 1) Valid BUY commits inside transaction with FOR UPDATE locks on users & holdings
-  const okBuy = await pgRepo.executeOrder({
-    userId: "pg-trader",
-    nickname: "PG트레이더",
-    side: "BUY",
-    playerId: "af-p-1002",
-    playerName: "Bukayo Saka",
-    quantity: 3,
-    matchStatus: "LIVE",
+function pgWallet(mem: MemoryDrizzleDb, walletId: string): MemoryRow | undefined {
+  return mem.rows(wallets).find((w) => w.id === walletId);
+}
+
+function pgHoldingQty(
+  mem: MemoryDrizzleDb,
+  walletId: string,
+  playerId: string
+): number | undefined {
+  const row = mem
+    .rows(holdings)
+    .find((h) => h.walletId === walletId && h.playerId === playerId);
+  return row === undefined ? undefined : Number(row.quantity);
+}
+
+function liveBuy(
+  userId: string,
+  playerId: string,
+  quantity: number,
+  nowMs: number,
+  extra: { walletId?: string; idempotencyKey?: string; currentPrice?: number } = {}
+) {
+  return {
+    userId,
+    side: "BUY" as const,
+    playerId,
+    quantity,
+    matchStatus: "LIVE" as const,
     basePrice: 10_000,
-    currentPrice: 10_000,
-    nowMs: 1_760_000_600_000,
+    currentPrice: extra.currentPrice ?? 10_000,
+    nowMs,
+    ...(extra.walletId !== undefined ? { walletId: extra.walletId } : {}),
+    ...(extra.idempotencyKey !== undefined ? { idempotencyKey: extra.idempotencyKey } : {}),
+  };
+}
+
+test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and rolls back atomically on orderGate/balance errors", async () => {
+  const mem = new MemoryDrizzleDb(PG_LEDGER_TABLES);
+  const pgRepo = new PostgresLedgerRepository(mem.asDb());
+
+  const profile = await pgRepo.ensureUser({ userId: "pg-trader", nickname: "PG트레이더" });
+  const walletId = profile.defaultWalletId ?? "";
+  assert.ok(walletId);
+  assert.equal(profile.cashBalance, INITIAL_SEED_CASH);
+  const cash = () => Number(pgWallet(mem, walletId)?.cashBalance);
+  const qty = () => pgHoldingQty(mem, walletId, "af-p-1002");
+  const entryCount = () => mem.rows(ledgerEntries).length;
+
+  // 1) Valid BUY commits inside one transaction, locking wallet + holding + listing rows
+  const okBuy = await pgRepo.executeOrder({
+    ...liveBuy("pg-trader", "af-p-1002", 3, 1_760_000_600_000),
+    nickname: "PG트레이더",
+    playerName: "Bukayo Saka",
   });
 
   assert.equal(okBuy.success, true);
-  assert.equal(txCount, 1);
-  assert.equal(commitCount, 1);
-  assert.equal(rollbackCount, 0);
-  assert.equal(forUpdateLockCount, 3); // locked users + holdings + player_listings
-  assert.equal(committedState.users.get("pg-trader")?.cashBalance, 70_000);
-  assert.equal(committedState.holdings.get("pg-trader:af-p-1002")?.quantity, 3);
-  assert.equal(committedState.entries.length, 1);
+  assert.equal(mem.stats.transactions, 1);
+  assert.equal(mem.stats.commits, 1);
+  assert.equal(mem.stats.rollbacks, 0);
+  assert.deepEqual(mem.stats.forUpdate, ["wallets", "holdings", "player_listings"]);
+  assert.equal(cash(), 70_000);
+  assert.equal(qty(), 3);
+  assert.equal(entryCount(), 1);
+  assert.equal(okBuy.portfolio?.walletId, walletId);
+  assert.equal(okBuy.entry?.walletId, walletId);
+  // The legacy `users.cash_balance` column is never written by trades
+  assert.equal(mem.rows(users)[0].cashBalance, INITIAL_SEED_CASH);
 
-  // 2) Rejected BUY (+15% upper cap) throws inside tx -> triggers DB ROLLBACK with zero committed changes
-  const capFail = await pgRepo.executeOrder({
-    userId: "pg-trader",
-    side: "BUY",
-    playerId: "af-p-1002",
-    quantity: 1,
-    matchStatus: "LIVE",
-    basePrice: 10_000,
-    currentPrice: 11_500,
-    nowMs: 1_760_000_601_000,
-  });
-
+  // 2) Rejected BUY (+15% upper cap) throws inside tx -> ROLLBACK with zero committed changes
+  const capFail = await pgRepo.executeOrder(
+    liveBuy("pg-trader", "af-p-1002", 1, 1_760_000_601_000, { currentPrice: 11_500 })
+  );
   assert.equal(capFail.success, false);
   assert.equal(capFail.code, "ORDER_GATE_REJECTED");
-  assert.equal(rollbackCount, 1);
-  assert.equal(commitCount, 1);
-  assert.equal(committedState.users.get("pg-trader")?.cashBalance, 70_000);
-  assert.equal(committedState.holdings.get("pg-trader:af-p-1002")?.quantity, 3);
-  assert.equal(committedState.entries.length, 1);
+  assert.equal(mem.stats.rollbacks, 1);
+  assert.equal(mem.stats.commits, 1);
+  assert.equal(cash(), 70_000);
+  assert.equal(qty(), 3);
+  assert.equal(entryCount(), 1);
 
-  // 3) Rejected BUY (insufficient cash: 8 * 10,000 = 80,000 > 70,000) -> triggers DB ROLLBACK
-  const cashFail = await pgRepo.executeOrder({
-    userId: "pg-trader",
-    side: "BUY",
-    playerId: "af-p-1002",
-    quantity: 8,
-    matchStatus: "LIVE",
-    basePrice: 10_000,
-    currentPrice: 10_000,
-    nowMs: 1_760_000_602_000,
-  });
-
+  // 3) Rejected BUY (insufficient cash: 8 * 10,000 = 80,000 > 70,000) -> ROLLBACK
+  const cashFail = await pgRepo.executeOrder(
+    liveBuy("pg-trader", "af-p-1002", 8, 1_760_000_602_000)
+  );
   assert.equal(cashFail.success, false);
   assert.equal(cashFail.code, "INSUFFICIENT_FUNDS");
-  assert.equal(rollbackCount, 2);
-  assert.equal(committedState.users.get("pg-trader")?.cashBalance, 70_000);
-  assert.equal(committedState.entries.length, 1);
+  assert.equal(mem.stats.rollbacks, 2);
+  assert.equal(cash(), 70_000);
+  assert.equal(entryCount(), 1);
 
-  // 3b) Rejected SELL (insufficient holdings: selling 5 when only 3 owned) -> triggers DB ROLLBACK
+  // 3b) Rejected SELL (selling 5 when only 3 owned) -> ROLLBACK
   const oversellFail = await pgRepo.executeOrder({
     userId: "pg-trader",
     idempotencyKey: "pg-oversell-fail",
@@ -841,66 +613,391 @@ test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and
     currentPrice: 10_000,
     nowMs: 1_760_000_602_500,
   });
-
   assert.equal(oversellFail.success, false);
   assert.equal(oversellFail.code, "INSUFFICIENT_HOLDINGS");
-  assert.equal(rollbackCount, 3);
-  assert.equal(committedState.users.get("pg-trader")?.cashBalance, 70_000);
-  assert.equal(committedState.holdings.get("pg-trader:af-p-1002")?.quantity, 3);
-  assert.equal(committedState.entries.length, 1);
+  assert.equal(mem.stats.rollbacks, 3);
+  assert.equal(cash(), 70_000);
+  assert.equal(qty(), 3);
+  assert.equal(entryCount(), 1);
 
-  // 4) Full SELL (3 shares @ 11,000 P) with idempotencyKey commits once; replaying same key does NOT duplicate
-  const fullSell = await pgRepo.executeOrder({
+  // 4) Full SELL (3 shares @ 11,000 P) with idempotencyKey commits once
+  const fullSellInput = {
     userId: "pg-trader",
     idempotencyKey: "pg-full-sell-001",
-    side: "SELL",
+    side: "SELL" as const,
     playerId: "af-p-1002",
     quantity: 3,
-    matchStatus: "LIVE",
+    matchStatus: "LIVE" as const,
     basePrice: 10_000,
     currentPrice: 11_000,
     nowMs: 1_760_000_603_000,
-  });
-
+  };
+  const fullSell = await pgRepo.executeOrder(fullSellInput);
   assert.equal(fullSell.success, true);
   assert.equal(fullSell.realizedPnL, 3_000);
-  assert.equal(commitCount, 2);
-  assert.equal(committedState.users.get("pg-trader")?.cashBalance, 103_000);
-  assert.equal(committedState.holdings.size, 0);
-  assert.equal(committedState.entries.length, 2);
+  assert.equal(mem.stats.commits, 2);
+  assert.equal(cash(), 103_000);
+  assert.equal(qty(), undefined);
+  assert.equal(entryCount(), 2);
 
-  // 5) Replaying identical idempotencyKey returns existing entry with zero duplicate deduction/credit
-  const replaySell = await pgRepo.executeOrder({
-    userId: "pg-trader",
-    idempotencyKey: "pg-full-sell-001",
-    side: "SELL",
-    playerId: "af-p-1002",
-    quantity: 3,
-    matchStatus: "LIVE",
-    basePrice: 10_000,
-    currentPrice: 11_000,
-    nowMs: 1_760_000_604_000,
-  });
+  // 5) Replaying the identical idempotencyKey returns the existing entry with no duplicate credit
+  const replaySell = await pgRepo.executeOrder({ ...fullSellInput, nowMs: 1_760_000_604_000 });
   assert.equal(replaySell.success, true);
   assert.equal(replaySell.idempotentReplay, true);
   assert.equal(replaySell.entry?.id, fullSell.entry?.id);
-  assert.equal(committedState.users.get("pg-trader")?.cashBalance, 103_000);
-  assert.equal(committedState.entries.length, 2);
+  assert.equal(cash(), 103_000);
+  assert.equal(entryCount(), 2);
 
-  // 6) Reusing same idempotencyKey with mismatched payload rejects with CONFLICT & rolls back
-  const conflictIdem = await pgRepo.executeOrder({
-    userId: "pg-trader",
-    idempotencyKey: "pg-full-sell-001",
-    side: "BUY",
-    playerId: "af-p-1002",
-    quantity: 1,
-    matchStatus: "LIVE",
-    basePrice: 10_000,
-    currentPrice: 10_000,
-    nowMs: 1_760_000_605_000,
-  });
+  // 6) Reusing the same idempotencyKey with a different payload rejects with CONFLICT
+  const conflictIdem = await pgRepo.executeOrder(
+    liveBuy("pg-trader", "af-p-1002", 1, 1_760_000_605_000, {
+      idempotencyKey: "pg-full-sell-001",
+    })
+  );
   assert.equal(conflictIdem.success, false);
   assert.equal(conflictIdem.code, "CONFLICT");
-  assert.equal(committedState.users.get("pg-trader")?.cashBalance, 103_000);
-  assert.equal(committedState.entries.length, 2);
+  assert.equal(cash(), 103_000);
+  assert.equal(entryCount(), 2);
+});
+
+test("7. PostgresLedgerRepository keeps default and league wallets isolated and rejects foreign or missing wallets", async () => {
+  const mem = new MemoryDrizzleDb(PG_LEDGER_TABLES);
+  const pgRepo = new PostgresLedgerRepository(mem.asDb());
+
+  const alice = await pgRepo.ensureUser({ userId: "alice" });
+  await pgRepo.ensureUser({ userId: "bob" });
+  const aliceDefault = alice.defaultWalletId ?? "";
+  seedLeague(mem, "alice");
+  seedLeagueWallet(mem, "alice", "w-alice-league", 50_000);
+
+  // Repeated ensureUser keeps exactly one default wallet
+  const again = await pgRepo.ensureUser({ userId: "alice" });
+  assert.equal(again.defaultWalletId, aliceDefault);
+  assert.equal(
+    mem.rows(wallets).filter((w) => w.userId === "alice" && w.type === "default").length,
+    1
+  );
+
+  // League BUY moves only the league wallet; the profile still reports the default wallet
+  const leagueBuy = await pgRepo.executeOrder(
+    liveBuy("alice", "p-saka", 2, 1_760_001_000_000, { walletId: "w-alice-league" })
+  );
+  assert.equal(leagueBuy.success, true);
+  assert.equal(leagueBuy.portfolio?.walletId, "w-alice-league");
+  assert.equal(leagueBuy.portfolio?.cashBalance, 30_000);
+  assert.equal(leagueBuy.portfolio?.user.cashBalance, INITIAL_SEED_CASH);
+  assert.equal(leagueBuy.portfolio?.user.defaultWalletId, aliceDefault);
+  assert.equal(leagueBuy.entry?.walletId, "w-alice-league");
+  assert.equal(Number(pgWallet(mem, aliceDefault)?.cashBalance), INITIAL_SEED_CASH);
+  assert.deepEqual(mem.stats.forUpdate, ["wallets", "holdings", "player_listings"]);
+
+  // The same player bought in the default wallet is a separate (wallet, player) row
+  const defaultBuy = await pgRepo.executeOrder(liveBuy("alice", "p-saka", 1, 1_760_001_001_000));
+  assert.equal(defaultBuy.success, true);
+  assert.equal(pgHoldingQty(mem, "w-alice-league", "p-saka"), 2);
+  assert.equal(pgHoldingQty(mem, aliceDefault, "p-saka"), 1);
+  assert.equal(Number(pgWallet(mem, aliceDefault)?.cashBalance), 90_000);
+  assert.equal(Number(pgWallet(mem, "w-alice-league")?.cashBalance), 30_000);
+
+  const defaultView = await pgRepo.getPortfolio("alice");
+  assert.equal(defaultView?.walletId, aliceDefault);
+  assert.equal(defaultView?.holdings["p-saka"]?.quantity, 1);
+  assert.equal(defaultView?.entries.length, 1);
+  const leagueView = await pgRepo.getPortfolio("alice", { walletId: "w-alice-league" });
+  assert.equal(leagueView?.walletId, "w-alice-league");
+  assert.equal(leagueView?.cashBalance, 30_000);
+  assert.equal(leagueView?.user.cashBalance, 90_000);
+  assert.equal(leagueView?.holdings["p-saka"]?.quantity, 2);
+  assert.equal(leagueView?.entries.length, 1);
+  assert.equal(leagueView?.entries[0].walletId, "w-alice-league");
+
+  // Another user's wallet is FORBIDDEN and an unknown wallet is NOT_FOUND, with nothing committed
+  const before = { wallets: mem.rows(wallets), entries: mem.rows(ledgerEntries).length };
+  const foreign = await pgRepo.executeOrder(
+    liveBuy("bob", "p-saka", 1, 1_760_001_002_000, { walletId: "w-alice-league" })
+  );
+  assert.equal(foreign.success, false);
+  assert.equal(foreign.code, "FORBIDDEN");
+  const missing = await pgRepo.executeOrder(
+    liveBuy("bob", "p-saka", 1, 1_760_001_003_000, { walletId: "w-does-not-exist" })
+  );
+  assert.equal(missing.success, false);
+  assert.equal(missing.code, "NOT_FOUND");
+  assert.deepEqual(mem.rows(wallets), before.wallets);
+  assert.equal(mem.rows(ledgerEntries).length, before.entries);
+
+  await assert.rejects(
+    pgRepo.getPortfolio("bob", { walletId: "w-alice-league" }),
+    (err: unknown) => err instanceof WalletAccessError && err.code === "FORBIDDEN"
+  );
+  await assert.rejects(
+    pgRepo.getPortfolio("bob", { walletId: "w-does-not-exist" }),
+    (err: unknown) => err instanceof WalletAccessError && err.code === "NOT_FOUND"
+  );
+});
+
+test("8. PostgresLedgerRepository idempotency keys replay only on the wallet that used them", async () => {
+  const mem = new MemoryDrizzleDb(PG_LEDGER_TABLES);
+  const pgRepo = new PostgresLedgerRepository(mem.asDb());
+
+  const alice = await pgRepo.ensureUser({ userId: "alice" });
+  await pgRepo.ensureUser({ userId: "bob" });
+  const aliceDefault = alice.defaultWalletId ?? "";
+  seedLeague(mem, "alice");
+  seedLeagueWallet(mem, "alice", "w-alice-league");
+
+  const first = await pgRepo.executeOrder(
+    liveBuy("alice", "p-rice", 1, 1_760_002_000_000, { idempotencyKey: "k-1" })
+  );
+  assert.equal(first.success, true);
+  const lookup = { userId: "alice", idempotencyKey: "k-1", playerId: "p-rice", side: "BUY" as const, quantity: 1 };
+
+  // Omitted walletId and the explicit default wallet both replay
+  const omitted = await pgRepo.findOrderByIdempotencyKey(lookup);
+  assert.equal(omitted?.success, true);
+  assert.equal(omitted?.idempotentReplay, true);
+  assert.equal(omitted?.entry?.id, first.entry?.id);
+  const explicitDefault = await pgRepo.findOrderByIdempotencyKey({ ...lookup, walletId: aliceDefault });
+  assert.equal(explicitDefault?.success, true);
+  assert.equal(explicitDefault?.portfolio?.walletId, aliceDefault);
+
+  // The same key on another own wallet is a conflict; a foreign wallet is rejected first
+  const otherWallet = await pgRepo.findOrderByIdempotencyKey({ ...lookup, walletId: "w-alice-league" });
+  assert.equal(otherWallet?.success, false);
+  assert.equal(otherWallet?.code, "CONFLICT");
+  const foreign = await pgRepo.findOrderByIdempotencyKey({ ...lookup, userId: "bob", walletId: "w-alice-league" });
+  assert.equal(foreign?.code, "FORBIDDEN");
+  const missing = await pgRepo.findOrderByIdempotencyKey({ ...lookup, userId: "bob", walletId: "w-nope" });
+  assert.equal(missing?.code, "NOT_FOUND");
+  assert.equal(await pgRepo.findOrderByIdempotencyKey({ ...lookup, userId: "bob" }), null);
+
+  // executeOrder applies the same rule inside the locked transaction
+  const leagueReuse = await pgRepo.executeOrder(
+    liveBuy("alice", "p-rice", 1, 1_760_002_001_000, { idempotencyKey: "k-1", walletId: "w-alice-league" })
+  );
+  assert.equal(leagueReuse.success, false);
+  assert.equal(leagueReuse.code, "CONFLICT");
+  assert.equal(Number(pgWallet(mem, "w-alice-league")?.cashBalance), INITIAL_SEED_CASH);
+  const defaultReplay = await pgRepo.executeOrder(
+    liveBuy("alice", "p-rice", 1, 1_760_002_002_000, { idempotencyKey: "k-1", walletId: aliceDefault })
+  );
+  assert.equal(defaultReplay.success, true);
+  assert.equal(defaultReplay.idempotentReplay, true);
+  assert.equal(mem.rows(ledgerEntries).length, 1);
+  assert.equal(Number(pgWallet(mem, aliceDefault)?.cashBalance), 90_000);
+});
+
+test("9. PostgresLedgerRepository adjustCash and resetUser change the default wallet only", async () => {
+  const mem = new MemoryDrizzleDb(PG_LEDGER_TABLES);
+  const pgRepo = new PostgresLedgerRepository(mem.asDb());
+
+  const alice = await pgRepo.ensureUser({ userId: "alice" });
+  const aliceDefault = alice.defaultWalletId ?? "";
+  seedLeague(mem, "alice");
+  seedLeagueWallet(mem, "alice", "w-alice-league");
+  assert.equal((await pgRepo.executeOrder(liveBuy("alice", "p-odegaard", 2, 1_760_003_000_000))).success, true);
+  assert.equal(
+    (await pgRepo.executeOrder(
+      liveBuy("alice", "p-odegaard", 3, 1_760_003_001_000, { walletId: "w-alice-league" })
+    )).success,
+    true
+  );
+
+  const topped = await pgRepo.adjustCash({ userId: "alice", delta: 5_000 });
+  assert.equal(topped.cashBalance, 85_000);
+  assert.equal(topped.defaultWalletId, aliceDefault);
+  assert.equal(Number(pgWallet(mem, "w-alice-league")?.cashBalance), 70_000);
+
+  const reset = await pgRepo.resetUser({ userId: "alice" });
+  assert.equal(reset.walletId, aliceDefault);
+  assert.equal(reset.cashBalance, INITIAL_SEED_CASH);
+  assert.deepEqual(reset.holdings, {});
+  assert.equal(pgHoldingQty(mem, aliceDefault, "p-odegaard"), undefined);
+  assert.equal(pgHoldingQty(mem, "w-alice-league", "p-odegaard"), 3);
+  assert.equal(Number(pgWallet(mem, "w-alice-league")?.cashBalance), 70_000);
+  assert.deepEqual(
+    mem.rows(ledgerEntries).map((e) => e.walletId),
+    ["w-alice-league"]
+  );
+  // The legacy users.cash_balance column is left untouched by every operation
+  assert.equal(mem.rows(users)[0].cashBalance, INITIAL_SEED_CASH);
+});
+
+function seedFileLeagueWallet(filePath: string, userId: string, walletId: string, cashBalance: number): void {
+  const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as {
+    wallets: Record<string, unknown>;
+  };
+  raw.wallets[walletId] = {
+    id: walletId,
+    userId,
+    type: "league",
+    leagueId: SEED_LEAGUE_ID,
+    cashBalance,
+    createdAt: new Date().toISOString(),
+    holdings: {},
+    entries: [],
+  };
+  fs.writeFileSync(filePath, JSON.stringify(raw), "utf8");
+  FileLedgerRepository.clearMemoryForTesting(filePath);
+}
+
+test("10. FileLedgerRepository mirrors wallet isolation, ownership, idempotency, and default-only admin rules", async () => {
+  cleanupTestLedgerFile(TEST_TRADE_LEDGER_PATH);
+  try {
+    const repo = new FileLedgerRepository({ ledgerFilePath: TEST_TRADE_LEDGER_PATH });
+    const alice = await repo.ensureUser({ userId: "alice" });
+    await repo.ensureUser({ userId: "bob" });
+    const aliceDefault = alice.defaultWalletId ?? "";
+    assert.ok(aliceDefault);
+    seedFileLeagueWallet(TEST_TRADE_LEDGER_PATH, "alice", "w-alice-league", 50_000);
+
+    const leagueBuy = await repo.executeOrder(
+      liveBuy("alice", "p-saka", 2, 1_760_004_000_000, { walletId: "w-alice-league", idempotencyKey: "fk-1" })
+    );
+    assert.equal(leagueBuy.success, true);
+    assert.equal(leagueBuy.portfolio?.walletId, "w-alice-league");
+    assert.equal(leagueBuy.portfolio?.cashBalance, 30_000);
+    assert.equal(leagueBuy.portfolio?.user.cashBalance, INITIAL_SEED_CASH);
+    assert.equal(leagueBuy.entry?.walletId, "w-alice-league");
+
+    const defaultView = await repo.getPortfolio("alice");
+    assert.equal(defaultView?.walletId, aliceDefault);
+    assert.deepEqual(defaultView?.holdings, {});
+    assert.equal(defaultView?.cashBalance, INITIAL_SEED_CASH);
+
+    // Ownership and existence checks
+    const foreign = await repo.executeOrder(
+      liveBuy("bob", "p-saka", 1, 1_760_004_001_000, { walletId: "w-alice-league" })
+    );
+    assert.equal(foreign.code, "FORBIDDEN");
+    const missing = await repo.executeOrder(
+      liveBuy("bob", "p-saka", 1, 1_760_004_002_000, { walletId: "w-nope" })
+    );
+    assert.equal(missing.code, "NOT_FOUND");
+    await assert.rejects(
+      repo.getPortfolio("bob", { walletId: "w-alice-league" }),
+      (err: unknown) => err instanceof WalletAccessError && err.code === "FORBIDDEN"
+    );
+    await assert.rejects(
+      repo.getPortfolio("alice", { walletId: "w-nope" }),
+      (err: unknown) => err instanceof WalletAccessError && err.code === "NOT_FOUND"
+    );
+
+    // Idempotency: same wallet replays, another own wallet conflicts, a foreign wallet is rejected
+    const lookup = { userId: "alice", idempotencyKey: "fk-1", playerId: "p-saka", side: "BUY" as const, quantity: 2 };
+    const replay = await repo.findOrderByIdempotencyKey({ ...lookup, walletId: "w-alice-league" });
+    assert.equal(replay?.success, true);
+    assert.equal(replay?.idempotentReplay, true);
+    assert.equal((await repo.findOrderByIdempotencyKey(lookup))?.code, "CONFLICT");
+    assert.equal(
+      (await repo.findOrderByIdempotencyKey({ ...lookup, walletId: aliceDefault }))?.code,
+      "CONFLICT"
+    );
+    assert.equal(
+      (await repo.findOrderByIdempotencyKey({ ...lookup, userId: "bob", walletId: "w-alice-league" }))?.code,
+      "FORBIDDEN"
+    );
+    const defaultReuse = await repo.executeOrder(
+      liveBuy("alice", "p-saka", 2, 1_760_004_003_000, { idempotencyKey: "fk-1" })
+    );
+    assert.equal(defaultReuse.code, "CONFLICT");
+
+    // adjustCash and resetUser leave the league wallet alone
+    assert.equal((await repo.executeOrder(liveBuy("alice", "p-rice", 1, 1_760_004_004_000))).success, true);
+    const topped = await repo.adjustCash({ userId: "alice", delta: 5_000 });
+    assert.equal(topped.cashBalance, 95_000);
+    const reset = await repo.resetUser({ userId: "alice" });
+    assert.equal(reset.walletId, aliceDefault);
+    assert.equal(reset.cashBalance, INITIAL_SEED_CASH);
+    assert.deepEqual(reset.holdings, {});
+    const leagueAfter = await repo.getPortfolio("alice", { walletId: "w-alice-league" });
+    assert.equal(leagueAfter?.cashBalance, 30_000);
+    assert.equal(leagueAfter?.holdings["p-saka"]?.quantity, 2);
+    assert.equal(leagueAfter?.entries.length, 1);
+  } finally {
+    cleanupTestLedgerFile(TEST_TRADE_LEDGER_PATH);
+  }
+});
+
+test("11. FileLedgerRepository upgrades a version 1 ledger file into default wallets without losing data", async () => {
+  cleanupTestLedgerFile(TEST_TRADE_LEDGER_PATH);
+  try {
+    const legacyHolding = {
+      playerId: "p-kane",
+      quantity: 2,
+      avgBuyPrice: 12_000,
+      matchContext: SAMPLE_MATCH_CTX,
+    };
+    const legacyEntry = {
+      id: "le-1760000000000-abcd1234",
+      userId: "legacy-user",
+      playerId: "p-kane",
+      side: "BUY",
+      quantity: 2,
+      unitPrice: 12_000,
+      totalAmount: 24_000,
+      idempotencyKey: "legacy-key",
+      createdAt: "2025-10-09T08:53:20.000Z",
+      playerName: "Harry Kane",
+      balanceAfter: 76_000,
+    };
+    const v1 = {
+      version: 1,
+      entries: { "sim-1": { kept: true } },
+      tradeAccounts: {
+        "legacy-user": {
+          user: {
+            id: "legacy-user",
+            email: "legacy@example.com",
+            nickname: "레거시",
+            cashBalance: 76_000,
+            createdAt: "2025-10-01T00:00:00.000Z",
+          },
+          holdings: { "p-kane": legacyHolding },
+          entries: [legacyEntry],
+        },
+      },
+    };
+    fs.writeFileSync(TEST_TRADE_LEDGER_PATH, JSON.stringify(v1), "utf8");
+
+    const repo = new FileLedgerRepository({ ledgerFilePath: TEST_TRADE_LEDGER_PATH });
+    const portfolio = await repo.getPortfolio("legacy-user", { autoCreate: false });
+    assert.ok(portfolio);
+    const walletId = portfolio.walletId;
+    assert.match(walletId, /^w-/);
+    assert.equal(portfolio.user.defaultWalletId, walletId);
+    assert.equal(portfolio.user.email, "legacy@example.com");
+    assert.equal(portfolio.user.nickname, "레거시");
+    assert.equal(portfolio.user.createdAt, "2025-10-01T00:00:00.000Z");
+    assert.equal(portfolio.cashBalance, 76_000);
+    assert.equal(portfolio.user.cashBalance, 76_000);
+    assert.deepEqual(portfolio.holdings, { "p-kane": legacyHolding });
+    assert.deepEqual(portfolio.entries, [{ ...legacyEntry, walletId }]);
+
+    // The upgrade is written back once, keeping the account's user record and other top-level data
+    const disk = JSON.parse(fs.readFileSync(TEST_TRADE_LEDGER_PATH, "utf8"));
+    assert.equal(disk.version, 2);
+    assert.deepEqual(disk.entries, { "sim-1": { kept: true } });
+    assert.equal(disk.tradeAccounts["legacy-user"].user.email, "legacy@example.com");
+    assert.equal(disk.tradeAccounts["legacy-user"].defaultWalletId, walletId);
+    assert.equal(disk.wallets[walletId].cashBalance, 76_000);
+
+    // A cold restart reads the same wallet id, and the legacy idempotency key still replays
+    FileLedgerRepository.clearMemoryForTesting(TEST_TRADE_LEDGER_PATH);
+    const reader = new FileLedgerRepository({ ledgerFilePath: TEST_TRADE_LEDGER_PATH });
+    const reloaded = await reader.getPortfolio("legacy-user", { autoCreate: false });
+    assert.equal(reloaded?.walletId, walletId);
+    const replay = await reader.findOrderByIdempotencyKey({
+      userId: "legacy-user",
+      idempotencyKey: "legacy-key",
+      playerId: "p-kane",
+      side: "BUY",
+      quantity: 2,
+    });
+    assert.equal(replay?.success, true);
+    assert.equal(replay?.idempotentReplay, true);
+    assert.equal(replay?.entry?.walletId, walletId);
+  } finally {
+    cleanupTestLedgerFile(TEST_TRADE_LEDGER_PATH);
+  }
 });

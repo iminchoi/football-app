@@ -547,3 +547,193 @@ test("4. Unconfigured Supabase Auth safely preserves local/offline fallback comp
     cleanup();
   }
 });
+
+/** Add a league wallet to the on-disk v2 ledger and drop the in-memory mirror so the next read sees it. */
+function seedLeagueWalletOnDisk(userId: string, walletId: string, cashBalance: number): void {
+  const raw = JSON.parse(fs.readFileSync(TEST_AUTH_LEDGER, "utf8")) as {
+    wallets: Record<string, unknown>;
+  };
+  raw.wallets[walletId] = {
+    id: walletId,
+    userId,
+    type: "league",
+    leagueId: "lg-auth-test",
+    cashBalance,
+    createdAt: new Date().toISOString(),
+    holdings: {},
+    entries: [],
+  };
+  fs.writeFileSync(TEST_AUTH_LEDGER, JSON.stringify(raw), "utf8");
+  FileLedgerRepository.clearMemoryForTesting(TEST_AUTH_LEDGER);
+}
+
+function walletOrderBody(
+  idempotencyKey: string,
+  walletId: string | undefined,
+  extra: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    idempotencyKey,
+    ...(walletId !== undefined ? { walletId } : {}),
+    side: "BUY",
+    playerId: "p-fw-1",
+    playerName: "Bukayo Saka",
+    quantity: 2,
+    matchStatus: "LIVE",
+    basePrice: 10_000,
+    currentPrice: 10_000,
+    ...extra,
+  };
+}
+
+test("5. Wallet-scoped portfolio and order APIs serve only the actor's own wallets (401 -> 403 -> 400 -> wallet 403/404)", async () => {
+  cleanup();
+  try {
+    const ledgerRepo = new FileLedgerRepository({ ledgerFilePath: TEST_AUTH_LEDGER });
+    const sessionA = { authConfigured: true, sessionUser: USER_A };
+    const sessionB = { authConfigured: true, sessionUser: USER_B };
+    const LEAGUE_A = "w-alice-league";
+
+    // 5-a) Unauthenticated requests are 401 before any wallet or input check
+    const noSession = { authConfigured: true, sessionUser: null };
+    const tooLongWallet = `w-${"x".repeat(200)}`;
+    assert.equal(
+      (await handlePortfolioGet({ auth: noSession, repo: ledgerRepo, requestedWalletId: tooLongWallet })).status,
+      401
+    );
+    assert.equal(
+      (await handleOrdersGet({ auth: noSession, repo: ledgerRepo, requestedWalletId: LEAGUE_A })).status,
+      401
+    );
+    assert.equal(
+      (await handleOrdersPost({ auth: noSession, repo: ledgerRepo, body: walletOrderBody("w-unauth", LEAGUE_A) })).status,
+      401
+    );
+
+    // Default wallets are created on first read; then Alice joins a league wallet
+    const initA = await handlePortfolioGet({ auth: sessionA, repo: ledgerRepo });
+    assert.equal(initA.status, 200);
+    const defaultA = initA.body.walletId as string;
+    assert.ok(defaultA);
+    assert.equal((initA.body.user as { defaultWalletId?: string }).defaultWalletId, defaultA);
+    assert.equal((await handlePortfolioGet({ auth: sessionB, repo: ledgerRepo })).status, 200);
+    seedLeagueWalletOnDisk(USER_A.id, LEAGUE_A, 50_000);
+
+    // 5-b) Own league wallet -> 200 with that wallet's balance
+    const leagueView = await handlePortfolioGet({ auth: sessionA, repo: ledgerRepo, requestedWalletId: LEAGUE_A });
+    assert.equal(leagueView.status, 200);
+    assert.equal(leagueView.body.walletId, LEAGUE_A);
+    assert.equal(leagueView.body.cashBalance, 50_000);
+
+    // 5-c) Impersonation (403) wins over a malformed walletId (400), which wins over wallet ownership
+    const spoofed = await handlePortfolioGet({
+      auth: sessionA,
+      repo: ledgerRepo,
+      requestedUserId: USER_B.id,
+      requestedWalletId: tooLongWallet,
+    });
+    assert.equal(spoofed.status, 403);
+    const malformed = await handleOrdersGet({ auth: sessionA, repo: ledgerRepo, requestedWalletId: tooLongWallet });
+    assert.equal(malformed.status, 400);
+    assert.equal(malformed.body.code, "INVALID_INPUT");
+
+    // 5-d) Another user's wallet -> 403 and an unknown wallet -> 404, never an empty 200 list
+    const foreignPortfolio = await handlePortfolioGet({ auth: sessionB, repo: ledgerRepo, requestedWalletId: LEAGUE_A });
+    assert.equal(foreignPortfolio.status, 403);
+    assert.equal(foreignPortfolio.body.code, "FORBIDDEN");
+    const foreignOrders = await handleOrdersGet({ auth: sessionB, repo: ledgerRepo, requestedWalletId: LEAGUE_A });
+    assert.equal(foreignOrders.status, 403);
+    assert.equal(foreignOrders.body.entries, undefined);
+    const missingOrders = await handleOrdersGet({ auth: sessionA, repo: ledgerRepo, requestedWalletId: "w-missing" });
+    assert.equal(missingOrders.status, 404);
+    assert.equal(missingOrders.body.code, "NOT_FOUND");
+
+    // 5-e) Orders on the own league wallet move only that wallet
+    const leagueBuy = await handleOrdersPost({
+      auth: sessionA,
+      repo: ledgerRepo,
+      nowMs: 1_770_000_500_000,
+      body: walletOrderBody("wallet-k1", LEAGUE_A),
+    });
+    assert.equal(leagueBuy.status, 200);
+    assert.equal((leagueBuy.body.portfolio as { walletId: string }).walletId, LEAGUE_A);
+    const leagueOrders = await handleOrdersGet({ auth: sessionA, repo: ledgerRepo, requestedWalletId: LEAGUE_A });
+    assert.equal(leagueOrders.status, 200);
+    assert.equal(leagueOrders.body.walletId, LEAGUE_A);
+    assert.equal(leagueOrders.body.cashBalance, 30_000);
+    assert.equal((leagueOrders.body.entries as unknown[]).length, 1);
+    const defaultOrders = await handleOrdersGet({ auth: sessionA, repo: ledgerRepo });
+    assert.equal(defaultOrders.body.walletId, defaultA);
+    assert.equal(defaultOrders.body.cashBalance, INITIAL_SEED_CASH);
+    assert.equal((defaultOrders.body.entries as unknown[]).length, 0);
+
+    // 5-f) Orders against a foreign or unknown wallet -> 403 / 404 with nothing executed
+    const foreignBuy = await handleOrdersPost({
+      auth: sessionB,
+      repo: ledgerRepo,
+      nowMs: 1_770_000_501_000,
+      body: walletOrderBody("wallet-b-1", LEAGUE_A),
+    });
+    assert.equal(foreignBuy.status, 403);
+    assert.equal(foreignBuy.body.code, "FORBIDDEN");
+    const missingBuy = await handleOrdersPost({
+      auth: sessionB,
+      repo: ledgerRepo,
+      nowMs: 1_770_000_502_000,
+      body: walletOrderBody("wallet-b-2", "w-missing"),
+    });
+    assert.equal(missingBuy.status, 404);
+    assert.equal(missingBuy.body.code, "NOT_FOUND");
+
+    // 5-g) A used key replays on its own wallet and conflicts (409) on any other wallet
+    const replay = await handleOrdersPost({
+      auth: sessionA,
+      repo: ledgerRepo,
+      nowMs: 1_770_000_503_000,
+      body: walletOrderBody("wallet-k1", LEAGUE_A),
+    });
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.idempotentReplay, true);
+    for (const walletId of [defaultA, undefined]) {
+      const reused = await handleOrdersPost({
+        auth: sessionA,
+        repo: ledgerRepo,
+        nowMs: 1_770_000_504_000,
+        body: walletOrderBody("wallet-k1", walletId),
+      });
+      assert.equal(reused.status, 409, `reuse on ${walletId ?? "omitted wallet"}`);
+      assert.equal(reused.body.code, "CONFLICT");
+    }
+    const afterReplays = await ledgerRepo.getPortfolio(USER_A.id, { walletId: LEAGUE_A });
+    assert.equal(afterReplays?.cashBalance, 30_000);
+    assert.equal(afterReplays?.entries.length, 1);
+
+    // 5-h) Fallback mode (Supabase Auth unset) applies the same wallet ownership rules
+    const fallback = { authConfigured: false, sessionUser: null };
+    const fallbackOwn = await handlePortfolioGet({
+      auth: fallback,
+      repo: ledgerRepo,
+      requestedUserId: USER_A.id,
+      requestedWalletId: LEAGUE_A,
+    });
+    assert.equal(fallbackOwn.status, 200);
+    assert.equal(fallbackOwn.body.walletId, LEAGUE_A);
+    const fallbackForeign = await handleOrdersGet({
+      auth: fallback,
+      repo: ledgerRepo,
+      requestedUserId: "demo-bob",
+      requestedWalletId: LEAGUE_A,
+    });
+    assert.equal(fallbackForeign.status, 403);
+    const fallbackForeignBuy = await handleOrdersPost({
+      auth: fallback,
+      repo: ledgerRepo,
+      nowMs: 1_770_000_505_000,
+      body: walletOrderBody("fallback-wallet-1", LEAGUE_A, { userId: "demo-bob" }),
+    });
+    assert.equal(fallbackForeignBuy.status, 403);
+    assert.equal(fallbackForeignBuy.body.code, "FORBIDDEN");
+  } finally {
+    cleanup();
+  }
+});

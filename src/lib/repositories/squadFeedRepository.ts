@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, type SQL } from "drizzle-orm";
 import {
   getPositionLine,
   normalizeDetailedPosition,
@@ -17,6 +17,7 @@ import {
   squadPosts,
   squadSlots,
   users,
+  wallets,
 } from "../../db/schema.ts";
 import {
   MAX_SQUAD_COMMENT_LENGTH,
@@ -27,7 +28,6 @@ import {
   normalizeFormationChoice,
 } from "../squadFeed.ts";
 import {
-  INITIAL_SEED_CASH,
   getDefaultLedgerRepository,
   normalizeLedgerUserId,
   type LedgerRepository,
@@ -550,6 +550,21 @@ function mapDbHoldingsRecord(
 // 1. PostgreSQL + Drizzle ORM Repository
 // ---------------------------------------------------------------------------
 
+/**
+ * Holdings of the authors' default wallets only: squads are published from and
+ * badged against the default wallet, so league wallet positions never count.
+ */
+function selectDefaultWalletHoldings(
+  exec: Pick<PitchTradeDb, "select">,
+  authorCondition: SQL
+) {
+  return exec
+    .select(getTableColumns(holdings))
+    .from(holdings)
+    .innerJoin(wallets, eq(holdings.walletId, wallets.id))
+    .where(and(authorCondition, eq(wallets.type, "default")));
+}
+
 export class PostgresSquadFeedRepository implements SquadFeedRepository {
   readonly kind = "postgres" as const;
   private readonly db: PitchTradeDb;
@@ -596,10 +611,7 @@ export class PostgresSquadFeedRepository implements SquadFeedRepository {
         .from(squadComments)
         .where(inArray(squadComments.postId, postIds))
         .orderBy(asc(squadComments.createdAt)),
-      this.db
-        .select()
-        .from(holdings)
-        .where(inArray(holdings.userId, authorIds)),
+      selectDefaultWalletHoldings(this.db, inArray(holdings.userId, authorIds)),
     ]);
 
     const slotsByPostId = new Map<string, StoredSlotBase[]>();
@@ -670,10 +682,10 @@ export class PostgresSquadFeedRepository implements SquadFeedRepository {
         .from(squadComments)
         .where(eq(squadComments.postId, postRow.id))
         .orderBy(asc(squadComments.createdAt)),
-      this.db
-        .select()
-        .from(holdings)
-        .where(eq(holdings.userId, postRow.authorId)),
+      selectDefaultWalletHoldings(
+        this.db,
+        eq(holdings.userId, postRow.authorId)
+      ),
     ]);
 
     const authorHoldings = mapDbHoldingsRecord(holdingRows);
@@ -717,15 +729,14 @@ export class PostgresSquadFeedRepository implements SquadFeedRepository {
             id: normalizedAuthorId,
             email: defaultEmailForUser(normalizedAuthorId),
             nickname: authorName,
-            cashBalance: INITIAL_SEED_CASH,
           })
           .onConflictDoNothing({ target: users.id });
 
-        // Read authoritative current holdings for the author inside the transaction
-        const holdingRows = await tx
-          .select()
-          .from(holdings)
-          .where(eq(holdings.userId, normalizedAuthorId));
+        // Read authoritative current default-wallet holdings inside the transaction
+        const holdingRows = await selectDefaultWalletHoldings(
+          tx,
+          eq(holdings.userId, normalizedAuthorId)
+        );
 
         const authorHoldings = mapDbHoldingsRecord(holdingRows);
 
@@ -904,7 +915,6 @@ export class PostgresSquadFeedRepository implements SquadFeedRepository {
             id: normalizedAuthorId,
             email: defaultEmailForUser(normalizedAuthorId),
             nickname: authorName,
-            cashBalance: INITIAL_SEED_CASH,
           })
           .onConflictDoNothing({ target: users.id });
 

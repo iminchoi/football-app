@@ -12,6 +12,7 @@ import type {
   StoredUserAccount,
   UserRole,
   UserSession,
+  WalletPortfolioState,
 } from "../../types/index.ts";
 import type { SquadValidationErrorCode } from "../../lib/squadFeed.ts";
 import type {
@@ -136,18 +137,31 @@ export interface MarketSlice {
 }
 
 export interface PortfolioSlice {
+  /** Cash, positions, PnL, and trades of the active wallet (the default wallet unless `activeWalletId` names another). */
   cash: number;
   realizedPnL: number;
   holdings: Record<string, Holding>;
   transactions: PointTransaction[];
+  /** Wallet that orders target and the top-level fields mirror; `null` means the default wallet. */
+  activeWalletId: string | null;
+  /** Server id of the signed-in user's default wallet, once known. */
+  defaultWalletId: string | null;
+  /** Last known state of each wallet, keyed by wallet id. */
+  walletsById: Record<string, WalletPortfolioState>;
   watchlist: string[];
   toggleWatchlist: (playerId: string) => void;
+  /** Switch the active wallet (`null` = default); the current wallet is cached first and the target restored or fetched. */
+  setActiveWalletId: (walletId: string | null) => void;
   buyPlayer: (playerId: string, quantity: number) => TradeExecutionResult;
   sellPlayer: (playerId: string, quantity: number) => TradeExecutionResult;
-  hydratePortfolioFromServer: (userOverride?: {
-    id: string;
-    name?: string;
-  }) => Promise<void>;
+  hydratePortfolioFromServer: (
+    userOverride?: {
+      id: string;
+      name?: string;
+    },
+    /** `walletId` absent means the active wallet. */
+    options?: { walletId?: string }
+  ) => Promise<void>;
   submitOrder: (
     side: "BUY" | "SELL",
     playerId: string,

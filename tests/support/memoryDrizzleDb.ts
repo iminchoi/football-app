@@ -1,0 +1,584 @@
+/**
+ * In-memory stand-in for the Drizzle query builder, for repository unit tests.
+ *
+ * It evaluates the real Drizzle condition objects (`eq`, `gte`, `inArray`, `and`,
+ * `is null`, and literal comparisons in partial-index predicates) against stored
+ * rows instead of pattern-matching parameter order, and derives primary keys,
+ * unique indexes (including partial ones), defaults, and `ON DELETE CASCADE`
+ * from the schema via `getTableConfig`. Supported surface: `select` (with
+ * `innerJoin`, `where`, `orderBy`, `limit`, `for`), `insert` (with
+ * `onConflictDoNothing`, `onConflictDoUpdate`, `returning`), `update`, `delete`,
+ * and `transaction` (snapshot + restore on throw; transactions run one at a time).
+ * `OR` conditions and other SQL are rejected with an error rather than guessed.
+ */
+import {
+  Column,
+  getTableColumns,
+  getTableName,
+  is,
+  Param,
+  SQL,
+  StringChunk,
+  Table,
+} from "drizzle-orm";
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PitchTradeDb } from "../../src/db/index.ts";
+
+export type MemoryRow = Record<string, unknown>;
+
+interface UniqueSpec {
+  name: string;
+  keys: string[];
+  where?: SQL;
+}
+
+interface CascadeSpec {
+  childTable: PgTable;
+  childKeys: string[];
+  parentKeys: string[];
+}
+
+type RowContext = Map<Table, MemoryRow>;
+
+export interface MemoryDbStats {
+  transactions: number;
+  commits: number;
+  rollbacks: number;
+  /** Table name of every `SELECT ... FOR UPDATE`, in call order. */
+  forUpdate: string[];
+}
+
+class UniqueViolationError extends Error {
+  readonly code = "23505";
+  constructor(constraint: string) {
+    super(`duplicate key value violates unique constraint "${constraint}"`);
+  }
+}
+
+function flatten(chunks: readonly unknown[]): unknown[] {
+  const out: unknown[] = [];
+  for (const chunk of chunks) {
+    if (is(chunk, SQL)) out.push(...flatten(chunk.queryChunks));
+    else out.push(chunk);
+  }
+  return out;
+}
+
+function chunkText(chunk: unknown): string | null {
+  return is(chunk, StringChunk) ? chunk.value.join("") : null;
+}
+
+function compareValues(a: unknown, b: unknown): number {
+  const left = a instanceof Date ? a.getTime() : a;
+  const right = b instanceof Date ? b.getTime() : b;
+  if (typeof left === "number" && typeof right === "number") return left - right;
+  return String(left).localeCompare(String(right));
+}
+
+export class MemoryDrizzleDb {
+  readonly stats: MemoryDbStats = {
+    transactions: 0,
+    commits: 0,
+    rollbacks: 0,
+    forUpdate: [],
+  };
+
+  private readonly tables: PgTable[];
+  private data = new Map<PgTable, MemoryRow[]>();
+  private readonly serials = new Map<string, number>();
+  private readonly keyByColumn = new Map<Column, string>();
+  private readonly keyByQualifiedName = new Map<string, string>();
+  private readonly uniqueSpecs = new Map<PgTable, UniqueSpec[]>();
+  private readonly cascades = new Map<PgTable, CascadeSpec[]>();
+
+  constructor(tables: readonly PgTable[]) {
+    this.tables = [...tables];
+    for (const table of this.tables) {
+      this.data.set(table, []);
+      const columns = getTableColumns(table);
+      const keyByName = new Map<string, string>();
+      for (const [key, column] of Object.entries(columns)) {
+        this.keyByColumn.set(column, key);
+        this.keyByQualifiedName.set(`${getTableName(table)}.${column.name}`, key);
+        keyByName.set(column.name, key);
+      }
+      const config = getTableConfig(table);
+      const specs: UniqueSpec[] = [];
+      for (const [key, column] of Object.entries(columns)) {
+        if (column.primary) specs.push({ name: `${config.name}_pkey`, keys: [key] });
+        if (column.isUnique) specs.push({ name: `${config.name}_${column.name}_unique`, keys: [key] });
+      }
+      for (const index of config.indexes) {
+        if (!index.config.unique) continue;
+        const keys = index.config.columns.map((c) => {
+          const name = (c as { name?: string }).name ?? "";
+          const key = keyByName.get(name);
+          if (!key) throw new Error(`Unsupported index column in ${index.config.name}`);
+          return key;
+        });
+        specs.push({ name: index.config.name ?? "unique_index", keys, where: index.config.where });
+      }
+      this.uniqueSpecs.set(table, specs);
+    }
+    for (const child of this.tables) {
+      for (const fk of getTableConfig(child).foreignKeys) {
+        if (fk.onDelete !== "cascade") continue;
+        const ref = fk.reference();
+        const parent = this.tables.find((t) => t === ref.foreignTable);
+        if (!parent) continue;
+        const list = this.cascades.get(parent) ?? [];
+        list.push({
+          childTable: child,
+          childKeys: ref.columns.map((c) => this.keyOf(c)),
+          parentKeys: ref.foreignColumns.map((c) => this.keyOf(c)),
+        });
+        this.cascades.set(parent, list);
+      }
+    }
+  }
+
+  /** Typed handle for repository constructors. */
+  asDb(): PitchTradeDb {
+    return this as unknown as PitchTradeDb;
+  }
+
+  rows(table: PgTable): MemoryRow[] {
+    return this.tableRows(table).map((row) => ({ ...row }));
+  }
+
+  seed(table: PgTable, rows: readonly MemoryRow[]): void {
+    for (const row of rows) this.insertRow(table, row, { mode: "plain" });
+  }
+
+  private tableRows(table: PgTable): MemoryRow[] {
+    const rows = this.data.get(table);
+    if (!rows) throw new Error(`Table not registered in memory db: ${getTableName(table)}`);
+    return rows;
+  }
+
+  /**
+   * Property key of a column. Index predicates hold the separate column objects
+   * Drizzle builds for extra config, so those resolve by table and SQL name.
+   */
+  private keyOf(column: Column): string {
+    const key =
+      this.keyByColumn.get(column) ??
+      this.keyByQualifiedName.get(`${getTableName(column.table)}.${column.name}`);
+    if (!key) throw new Error(`Column not registered in memory db: ${column.name}`);
+    return key;
+  }
+
+  private columnValue(column: Column, ctx: RowContext): unknown {
+    const row =
+      ctx.get(column.table) ??
+      [...ctx].find(([table]) => getTableName(table) === getTableName(column.table))?.[1];
+    if (!row) throw new Error(`Column ${column.name} is not part of this query`);
+    return row[this.keyOf(column)];
+  }
+
+  private operandValue(operand: unknown, ctx: RowContext): unknown {
+    if (is(operand, Param)) return operand.value;
+    if (is(operand, Column)) return this.columnValue(operand, ctx);
+    if (Array.isArray(operand)) return operand.map((o) => this.operandValue(o, ctx));
+    return operand;
+  }
+
+  /** Evaluate a conjunction of `column <op> operand` comparisons. */
+  evaluate(condition: SQL | undefined, ctx: RowContext): boolean {
+    if (!condition) return true;
+    const tokens = flatten(condition.queryChunks);
+    let index = 0;
+    let result = true;
+    while (index < tokens.length) {
+      const token = tokens[index];
+      const text = chunkText(token);
+      if (text !== null) {
+        const trimmed = text.trim();
+        if (trimmed === "" || trimmed === "(" || trimmed === ")" || trimmed === "and") {
+          index += 1;
+          continue;
+        }
+        // `inArray(column, [])` renders as the literal `false`.
+        if (trimmed === "false" || trimmed === "true") {
+          result = result && trimmed === "true";
+          index += 1;
+          continue;
+        }
+        throw new Error(`Unsupported SQL in memory db condition: "${text}"`);
+      }
+      if (!is(token, Column)) throw new Error("Unsupported token in memory db condition");
+      const left = this.columnValue(token, ctx);
+      const opText = chunkText(tokens[index + 1]) ?? "";
+      const literal = /^\s*(=|<>|>=|<=|>|<)\s*'([^']*)'\s*$/.exec(opText);
+      if (literal) {
+        result = result && this.compare(left, literal[1], literal[2]);
+        index += 2;
+        continue;
+      }
+      const op = opText.trim();
+      if (op === "is null" || op === "is not null") {
+        const isNull = left === null || left === undefined;
+        result = result && (op === "is null" ? isNull : !isNull);
+        index += 2;
+        continue;
+      }
+      const right = this.operandValue(tokens[index + 2], ctx);
+      if (op === "in") {
+        result = result && Array.isArray(right) && right.some((v) => compareValues(left, v) === 0);
+      } else {
+        result = result && this.compare(left, op, right);
+      }
+      index += 3;
+    }
+    return result;
+  }
+
+  private compare(left: unknown, op: string, right: unknown): boolean {
+    if (left === null || left === undefined || right === null || right === undefined) {
+      return false;
+    }
+    const diff = compareValues(left, right);
+    switch (op) {
+      case "=":
+        return diff === 0;
+      case "<>":
+        return diff !== 0;
+      case ">=":
+        return diff >= 0;
+      case "<=":
+        return diff <= 0;
+      case ">":
+        return diff > 0;
+      case "<":
+        return diff < 0;
+      default:
+        throw new Error(`Unsupported operator in memory db condition: ${op}`);
+    }
+  }
+
+  /** Value of a `set` entry: a plain value or `sql\`${column} +/- ${n}\``. */
+  private resolveSetValue(value: unknown, table: PgTable, row: MemoryRow): unknown {
+    if (!is(value, SQL)) return value;
+    const tokens = flatten(value.queryChunks).filter(
+      (t) => chunkText(t) === null || (chunkText(t) ?? "").trim() !== ""
+    );
+    const [column, opChunk, amount] = tokens;
+    const op = chunkText(opChunk)?.trim();
+    if (!is(column, Column) || (op !== "+" && op !== "-") || typeof amount !== "number") {
+      throw new Error("Unsupported SQL expression in memory db update");
+    }
+    const ctx: RowContext = new Map([[table, row]]);
+    const current = Number(this.columnValue(column, ctx));
+    return op === "+" ? current + amount : current - amount;
+  }
+
+  private applyDefaults(table: PgTable, input: MemoryRow): MemoryRow {
+    const row: MemoryRow = {};
+    const tableName = getTableName(table);
+    for (const [key, column] of Object.entries(getTableColumns(table))) {
+      if (input[key] !== undefined) {
+        row[key] = input[key];
+        continue;
+      }
+      if (column.columnType === "PgSerial") {
+        const next = (this.serials.get(tableName) ?? 0) + 1;
+        this.serials.set(tableName, next);
+        row[key] = next;
+      } else if (column.defaultFn) {
+        row[key] = column.defaultFn();
+      } else if (column.default !== undefined) {
+        if (is(column.default, SQL)) {
+          const text = flatten(column.default.queryChunks)
+            .map((t) => chunkText(t) ?? "")
+            .join("");
+          if (text.includes("now()")) row[key] = new Date();
+          else if (text.includes("'[]'::jsonb")) row[key] = [];
+          else throw new Error(`Unsupported SQL default for ${tableName}.${key}`);
+        } else {
+          row[key] = structuredClone(column.default);
+        }
+      } else {
+        row[key] = null;
+      }
+    }
+    return row;
+  }
+
+  private findConflict(
+    table: PgTable,
+    row: MemoryRow,
+    specs: readonly UniqueSpec[],
+    ignore?: MemoryRow
+  ): { spec: UniqueSpec; existing: MemoryRow } | null {
+    for (const spec of specs) {
+      if (spec.keys.some((k) => row[k] === null || row[k] === undefined)) continue;
+      if (spec.where && !this.evaluate(spec.where, new Map([[table, row]]))) continue;
+      const existing = this.tableRows(table).find(
+        (other) =>
+          other !== ignore &&
+          spec.keys.every((k) => compareValues(other[k], row[k]) === 0) &&
+          (!spec.where || this.evaluate(spec.where, new Map([[table, other]])))
+      );
+      if (existing) return { spec, existing };
+    }
+    return null;
+  }
+
+  private insertRow(
+    table: PgTable,
+    input: MemoryRow,
+    conflict:
+      | { mode: "plain" }
+      | { mode: "nothing"; targetKeys?: string[] }
+      | { mode: "update"; targetKeys: string[]; set: MemoryRow }
+  ): MemoryRow | null {
+    const row = this.applyDefaults(table, input);
+    const allSpecs = this.uniqueSpecs.get(table) ?? [];
+    const found = this.findConflict(table, row, allSpecs);
+    if (found) {
+      const targetKeys = conflict.mode === "plain" ? undefined : conflict.targetKeys;
+      const matchesTarget =
+        conflict.mode !== "plain" &&
+        (!targetKeys ||
+          (targetKeys.length === found.spec.keys.length &&
+            targetKeys.every((k) => found.spec.keys.includes(k))));
+      if (!matchesTarget) throw new UniqueViolationError(found.spec.name);
+      if (conflict.mode === "nothing") return null;
+      if (conflict.mode === "update") {
+        for (const [key, value] of Object.entries(conflict.set)) {
+          found.existing[key] = this.resolveSetValue(value, table, found.existing);
+        }
+        return found.existing;
+      }
+    }
+    this.tableRows(table).push(row);
+    return row;
+  }
+
+  private deleteRows(table: PgTable, predicate: (row: MemoryRow) => boolean): MemoryRow[] {
+    const rows = this.tableRows(table);
+    const removed = rows.filter(predicate);
+    this.data.set(
+      table,
+      rows.filter((row) => !removed.includes(row))
+    );
+    for (const cascade of this.cascades.get(table) ?? []) {
+      this.deleteRows(cascade.childTable, (child) =>
+        removed.some((parent) =>
+          cascade.childKeys.every(
+            (k, i) => compareValues(child[k], parent[cascade.parentKeys[i]]) === 0
+          )
+        )
+      );
+    }
+    return removed;
+  }
+
+  select(fields?: Record<string, unknown>) {
+    return {
+      from: (from: PgTable) => {
+        const joins: Array<{ table: PgTable; on: SQL | undefined }> = [];
+        let where: SQL | undefined;
+        let order: Array<{ column: Column; desc: boolean }> = [];
+        let limit: number | undefined;
+        const run = (): unknown[] => {
+          let contexts: RowContext[] = this.tableRows(from).map(
+            (row) => new Map<Table, MemoryRow>([[from, row]])
+          );
+          for (const join of joins) {
+            contexts = contexts.flatMap((ctx) =>
+              this.tableRows(join.table)
+                .map((row) => new Map(ctx).set(join.table, row))
+                .filter((next) => this.evaluate(join.on, next))
+            );
+          }
+          contexts = contexts.filter((ctx) => this.evaluate(where, ctx));
+          if (order.length > 0) {
+            contexts.sort((a, b) => {
+              for (const o of order) {
+                const diff = compareValues(
+                  this.columnValue(o.column, a),
+                  this.columnValue(o.column, b)
+                );
+                if (diff !== 0) return o.desc ? -diff : diff;
+              }
+              return 0;
+            });
+          }
+          if (limit !== undefined) contexts = contexts.slice(0, limit);
+          return contexts.map((ctx) => {
+            if (fields) {
+              const out: MemoryRow = {};
+              for (const [key, column] of Object.entries(fields)) {
+                if (!is(column, Column)) throw new Error("Only column selections are supported");
+                out[key] = this.columnValue(column, ctx);
+              }
+              return out;
+            }
+            if (joins.length === 0) return { ...ctx.get(from) };
+            const out: MemoryRow = {};
+            for (const [table, row] of ctx) out[getTableName(table)] = { ...row };
+            return out;
+          });
+        };
+        const builder = {
+          innerJoin: (table: PgTable, on: SQL | undefined) => {
+            joins.push({ table, on });
+            return builder;
+          },
+          where: (condition: SQL | undefined) => {
+            where = condition;
+            return builder;
+          },
+          orderBy: (...columns: unknown[]) => {
+            order = columns.map((c) => {
+              if (is(c, Column)) return { column: c, desc: false };
+              if (is(c, SQL)) {
+                const tokens = flatten(c.queryChunks);
+                const column = tokens.find((t): t is Column => is(t, Column));
+                const text = tokens.map((t) => chunkText(t) ?? "").join("");
+                if (column) return { column, desc: text.includes("desc") };
+              }
+              throw new Error("Unsupported orderBy expression in memory db");
+            });
+            return builder;
+          },
+          limit: (n: number) => {
+            limit = n;
+            return builder;
+          },
+          for: (mode: string) => {
+            if (mode === "update") this.stats.forUpdate.push(getTableName(from));
+            return builder;
+          },
+          then: (resolve: (rows: unknown[]) => unknown, reject: (err: unknown) => unknown) => {
+            try {
+              return Promise.resolve(run()).then(resolve, reject);
+            } catch (err) {
+              return Promise.reject(err).then(resolve, reject);
+            }
+          },
+        };
+        return builder;
+      },
+    };
+  }
+
+  insert(table: PgTable) {
+    return {
+      values: (values: MemoryRow | MemoryRow[]) => {
+        const list = Array.isArray(values) ? values : [values];
+        const keysOf = (target: Column | Column[] | undefined): string[] | undefined =>
+          target === undefined
+            ? undefined
+            : (Array.isArray(target) ? target : [target]).map((c) => this.keyOf(c));
+        const execute = (
+          conflict:
+            | { mode: "plain" }
+            | { mode: "nothing"; targetKeys?: string[] }
+            | { mode: "update"; targetKeys: string[]; set: MemoryRow }
+        ): MemoryRow[] =>
+          list
+            .map((value) => this.insertRow(table, value, conflict))
+            .filter((row): row is MemoryRow => row !== null)
+            .map((row) => ({ ...row }));
+        const thenable = (conflict: Parameters<typeof execute>[0]) => ({
+          returning: async () => execute(conflict),
+          then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
+            try {
+              return Promise.resolve(execute(conflict)).then(() => resolve(undefined), reject);
+            } catch (err) {
+              return Promise.reject(err).then(resolve, reject);
+            }
+          },
+        });
+        return {
+          ...thenable({ mode: "plain" }),
+          onConflictDoNothing: (config?: { target?: Column | Column[] }) =>
+            thenable({ mode: "nothing", targetKeys: keysOf(config?.target) }),
+          onConflictDoUpdate: (config: { target: Column | Column[]; set: MemoryRow }) =>
+            thenable({
+              mode: "update",
+              targetKeys: keysOf(config.target) ?? [],
+              set: config.set,
+            }),
+        };
+      },
+    };
+  }
+
+  update(table: PgTable) {
+    return {
+      set: (values: MemoryRow) => ({
+        where: (condition: SQL | undefined) => {
+          const execute = (): MemoryRow[] => {
+            const matched = this.tableRows(table).filter((row) =>
+              this.evaluate(condition, new Map([[table, row]]))
+            );
+            for (const row of matched) {
+              const next: MemoryRow = { ...row };
+              for (const [key, value] of Object.entries(values)) {
+                next[key] = this.resolveSetValue(value, table, row);
+              }
+              const clash = this.findConflict(table, next, this.uniqueSpecs.get(table) ?? [], row);
+              if (clash) throw new UniqueViolationError(clash.spec.name);
+              Object.assign(row, next);
+            }
+            return matched.map((row) => ({ ...row }));
+          };
+          return {
+            returning: async () => execute(),
+            then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
+              try {
+                return Promise.resolve(execute()).then(() => resolve(undefined), reject);
+              } catch (err) {
+                return Promise.reject(err).then(resolve, reject);
+              }
+            },
+          };
+        },
+      }),
+    };
+  }
+
+  delete(table: PgTable) {
+    return {
+      where: (condition: SQL | undefined) => {
+        const execute = (): MemoryRow[] =>
+          this.deleteRows(table, (row) => this.evaluate(condition, new Map([[table, row]]))).map(
+            (row) => ({ ...row })
+          );
+        return {
+          returning: async () => execute(),
+          then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
+            try {
+              return Promise.resolve(execute()).then(() => resolve(undefined), reject);
+            } catch (err) {
+              return Promise.reject(err).then(resolve, reject);
+            }
+          },
+        };
+      },
+    };
+  }
+
+  async transaction<T>(fn: (tx: MemoryDrizzleDb) => Promise<T>): Promise<T> {
+    this.stats.transactions += 1;
+    const snapshot = new Map<PgTable, MemoryRow[]>();
+    for (const [table, rows] of this.data) {
+      snapshot.set(table, rows.map((row) => structuredClone(row)));
+    }
+    const serials = new Map(this.serials);
+    try {
+      const result = await fn(this);
+      this.stats.commits += 1;
+      return result;
+    } catch (err) {
+      this.data = snapshot;
+      this.serials.clear();
+      for (const [k, v] of serials) this.serials.set(k, v);
+      this.stats.rollbacks += 1;
+      throw err;
+    }
+  }
+}
