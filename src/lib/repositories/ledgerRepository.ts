@@ -29,6 +29,41 @@ const DEFAULT_ENTRIES_LIMIT = 40;
 const LISTING_PRICE_CHANGED_MESSAGE =
   "선수 기준가가 방금 확정되어 바뀌었습니다. 시세를 새로고침 후 다시 시도해주세요.";
 
+/**
+ * Email to store for an existing user, or `null` to keep the stored one.
+ * Only an explicitly provided, non-empty address that differs triggers a sync,
+ * so callers that omit `email` never overwrite it.
+ */
+function resolveEmailSyncTarget(
+  storedEmail: string,
+  requestedEmail: string | undefined
+): string | null {
+  const next = requestedEmail?.trim().toLowerCase();
+  if (!next || next === storedEmail) return null;
+  return next;
+}
+
+/**
+ * PostgreSQL `unique_violation` (SQLSTATE 23505). Drizzle may wrap the driver
+ * error, so the `cause` chain is checked as well.
+ */
+function isUniqueViolationError(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < 4 && current; depth += 1) {
+    if (
+      typeof current === "object" &&
+      (current as { code?: unknown }).code === "23505"
+    ) {
+      return true;
+    }
+    current =
+      typeof current === "object"
+        ? (current as { cause?: unknown }).cause
+        : undefined;
+  }
+  return false;
+}
+
 export interface LedgerUserProfile {
   id: string;
   email: string;
@@ -353,7 +388,21 @@ export class PostgresLedgerRepository implements LedgerRepository {
       .where(eq(users.id, normalizedId))
       .limit(1);
     if (existingRows[0]) {
-      return mapDbUserRow(existingRows[0]);
+      const existing = mapDbUserRow(existingRows[0]);
+      const nextEmail = resolveEmailSyncTarget(existing.email, input.email);
+      if (!nextEmail) return existing;
+      try {
+        await this.db
+          .update(users)
+          .set({ email: nextEmail })
+          .where(eq(users.id, normalizedId));
+        return { ...existing, email: nextEmail };
+      } catch (err: unknown) {
+        // Another row already owns that address (`users.email` is UNIQUE):
+        // keep the stored row instead of failing the session request.
+        if (isUniqueViolationError(err)) return existing;
+        throw err;
+      }
     }
 
     const nickname = input.nickname?.trim() || input.userId.trim();
@@ -1094,7 +1143,22 @@ export class FileLedgerRepository implements LedgerRepository {
     return this.withUserLock(normalizedId, () => {
       const store = this.readStore();
       const { account, created } = this.ensureAccountInStore(store, input);
-      if (created) {
+      let emailUpdated = false;
+      if (!created) {
+        const nextEmail = resolveEmailSyncTarget(account.user.email, input.email);
+        // Mirror the Postgres UNIQUE constraint: an address owned by another
+        // account is never copied over, and the stored row is kept as is.
+        const isOwnedByOther =
+          nextEmail !== null &&
+          Object.entries(store.tradeAccounts).some(
+            ([id, other]) => id !== normalizedId && other.user.email === nextEmail
+          );
+        if (nextEmail && !isOwnedByOther) {
+          account.user.email = nextEmail;
+          emailUpdated = true;
+        }
+      }
+      if (created || emailUpdated) {
         this.writeStore(store);
       }
       return structuredClone(account.user);

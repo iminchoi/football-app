@@ -448,7 +448,7 @@ export default function TopAssetHeader({
               <button
                 type="button"
                 onClick={onOpenAuthModal}
-                title="계정 전환 모달 열기"
+                title="계정 설정 및 프로필"
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-2.5 py-1.5 sm:py-2 text-[12px] sm:text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
               >
                 <User className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#00985F] shrink-0" />

@@ -22,6 +22,8 @@ export function createAuthSlice(
   return (set, get) => {
     let inFlightAuthSyncPromise: Promise<UserSession | null> | null = null;
     let authEpoch = 0;
+    // Bumped by every sync so a superseded (older) response never overwrites a newer one.
+    let authSyncSeq = 0;
 
     return {
     user: null,
@@ -245,28 +247,31 @@ export function createAuthSlice(
       };
     },
 
-    syncAuthSessionFromServer: async () => {
+    syncAuthSessionFromServer: async (options) => {
       if (typeof window === "undefined" || typeof fetch !== "function") {
         return get().user;
       }
-      if (inFlightAuthSyncPromise) {
+      if (inFlightAuthSyncPromise && !options?.force) {
         return inFlightAuthSyncPromise;
       }
       const syncEpoch = authEpoch;
+      authSyncSeq += 1;
+      const syncSeq = authSyncSeq;
+      const isStale = () => syncEpoch !== authEpoch || syncSeq !== authSyncSeq;
       const task = (async (): Promise<UserSession | null> => {
         try {
           const res = await fetch("/api/auth/me", {
             method: "GET",
             cache: "no-store",
           });
-          if (syncEpoch !== authEpoch) return get().user;
+          if (isStale()) return get().user;
           if (!res.ok) return get().user;
           const data = (await res.json()) as {
             success: boolean;
             authEnabled?: boolean;
             user?: UserSession | null;
           };
-          if (syncEpoch !== authEpoch) return get().user;
+          if (isStale()) return get().user;
           if (!data.authEnabled) {
             return get().user;
           }
@@ -312,7 +317,7 @@ export function createAuthSlice(
             id: nextUser.id,
             name: nextUser.name,
           });
-          if (syncEpoch !== authEpoch) return get().user;
+          if (isStale()) return get().user;
           void get().hydrateSquadFeedsFromServer();
           return nextUser;
         } catch {

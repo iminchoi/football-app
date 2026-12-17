@@ -56,7 +56,14 @@ export interface AuthSlice {
   accounts: Record<string, StoredUserAccount>;
   login: (id: string, password: string) => AuthActionResult;
   signup: (id: string, password: string, name?: string) => AuthActionResult;
-  syncAuthSessionFromServer: () => Promise<UserSession | null>;
+  /**
+   * Reload the server session into the store. `force` skips joining an
+   * in-flight sync (e.g. right after `USER_UPDATED`) so a request started
+   * before the change cannot leave stale profile fields behind.
+   */
+  syncAuthSessionFromServer: (options?: {
+    force?: boolean;
+  }) => Promise<UserSession | null>;
   signOutAll: () => Promise<void>;
 }
 
