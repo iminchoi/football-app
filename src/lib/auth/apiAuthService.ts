@@ -620,6 +620,7 @@ async function executeValidatedOrderPost(params: {
   let effectiveBasePrice = parsedOrder.basePrice;
   let effectiveCurrentPrice = parsedOrder.currentPrice;
   let effectiveLastMajorEventAt = parsedOrder.lastMajorEventAt;
+  let verifiedLeagueId: string | undefined;
   let priceSource: string | undefined;
 
   if (params.priceVerifier) {
@@ -655,6 +656,7 @@ async function executeValidatedOrderPost(params: {
     effectiveBasePrice = verification.basePrice;
     effectiveCurrentPrice = verification.currentPrice;
     effectiveLastMajorEventAt = verification.lastMajorEventAt;
+    verifiedLeagueId = verification.verifiedLeagueId;
     priceSource = verification.priceSource;
   }
 
@@ -702,6 +704,7 @@ async function executeValidatedOrderPost(params: {
     currentPrice: effectiveCurrentPrice,
     lastMajorEventAt: effectiveLastMajorEventAt,
     matchContext: parsedOrder.matchContext,
+    verifiedLeagueId,
     nowMs: serverNowMs,
   });
 

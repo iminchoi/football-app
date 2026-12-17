@@ -1,40 +1,13 @@
 import type { Match } from "../types/index.ts";
-import { normalizeFollowLeagueId } from "./follow.ts";
+import { isSupportedCompetitionId } from "./competitions.ts";
 
 /**
- * Which matches the app lists. Only the supported major competitions are shown
- * (top-five leagues, UCL, Eredivisie, Primeira Liga, Championship, and national
- * team competitions); providers label any other league `af-league-<id>`.
+ * Which matches the app lists. Only the 14 supported major competitions in
+ * `src/lib/competitions.ts` are shown; providers label any other league
+ * `af-league-<id>`.
  */
-const SUPPORTED_LEAGUE_IDS: ReadonlySet<string> = new Set([
-  "pl-2021",
-  "pd",
-  "bl1",
-  "sa",
-  "fl1",
-  "cl",
-  "ded",
-  "ppl",
-  "elc",
-  "wc",
-  "ec",
-  "nl",
-  "ca",
-  "amatch",
-]);
-
-/**
- * Aliases beyond `normalizeFollowLeagueId` (which already maps the demo ids
- * `epl`, `ucl`, `serie`): football-data.org labels the Nations League `UNL`.
- */
-const EXTRA_LEAGUE_ALIASES: Readonly<Record<string, string>> = {
-  unl: "nl",
-};
-
 export function isSupportedLeagueId(leagueId: string | undefined | null): boolean {
-  if (!leagueId) return false;
-  const normalized = normalizeFollowLeagueId(leagueId);
-  return SUPPORTED_LEAGUE_IDS.has(EXTRA_LEAGUE_ALIASES[normalized] ?? normalized);
+  return isSupportedCompetitionId(leagueId);
 }
 
 /**

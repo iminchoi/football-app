@@ -9,6 +9,7 @@ import {
   type Position,
   type TeamInfo,
 } from "../../types/index.ts";
+import { normalizeCompetitionId } from "../competitions.ts";
 import { getTierConfig } from "../../utils/tier.ts";
 import { buildTeamLineupForMatch } from "../lineupBuilder.ts";
 import { doesIdentityMatchPlayer } from "../lineupStatus.ts";
@@ -76,6 +77,8 @@ export interface VerifiedOrderQuote {
   basePrice: number;
   currentPrice: number;
   lastMajorEventAt?: number;
+  /** Canonical competition id derived strictly from the server-verified match (never client input). */
+  verifiedLeagueId?: string;
   priceSource:
     | "fixture_cache_deterministic"
     | "static_match_deterministic"
@@ -355,6 +358,13 @@ function deriveEventsFromServerMatch(params: {
     ),
     ...(latestMajorTs > 0 ? { lastMajorEventAt: latestMajorTs } : {}),
   };
+}
+
+function resolveVerifiedLeagueId(serverMatch: Match | null): string | undefined {
+  const raw = serverMatch?.leagueId?.trim();
+  if (!raw) return undefined;
+  const normalized = normalizeCompetitionId(raw);
+  return normalized || undefined;
 }
 
 /**
@@ -758,6 +768,8 @@ export function createOrderPriceVerifier(
         ? "UPCOMING"
         : req.matchStatus;
 
+      const verifiedLeagueId = resolveVerifiedLeagueId(serverMatch);
+
       // FT lock: forward authoritative FT status to orderGate (422 ORDER_GATE_REJECTED)
       if (authoritativeMatchStatus === "FT") {
         return {
@@ -766,10 +778,11 @@ export function createOrderPriceVerifier(
           basePrice: authoritativeBasePrice,
           currentPrice: authoritativeBasePrice,
           lastMajorEventAt: mergeLastMajorEventAt(
-          undefined,
-          req.lastMajorEventAt,
-          nowMs
-        ),
+            undefined,
+            req.lastMajorEventAt,
+            nowMs
+          ),
+          ...(verifiedLeagueId ? { verifiedLeagueId } : {}),
           priceSource: matchFromCache
             ? "fixture_cache_deterministic"
             : "static_match_deterministic",
@@ -810,6 +823,7 @@ export function createOrderPriceVerifier(
           matchStatus: "UPCOMING",
           basePrice: authoritativeBasePrice,
           currentPrice: authoritativeBasePrice,
+          ...(verifiedLeagueId ? { verifiedLeagueId } : {}),
           priceSource: "pre_match_pinned",
         };
       }
@@ -892,6 +906,7 @@ export function createOrderPriceVerifier(
             req.lastMajorEventAt,
             nowMs
           ),
+          ...(verifiedLeagueId ? { verifiedLeagueId } : {}),
           priceSource: matchFromCache
             ? "fixture_cache_deterministic"
             : "static_match_deterministic",
@@ -929,6 +944,7 @@ export function createOrderPriceVerifier(
           req.lastMajorEventAt,
           nowMs
         ),
+        ...(verifiedLeagueId ? { verifiedLeagueId } : {}),
         priceSource: "static_match_simulated_bounded",
       };
     },

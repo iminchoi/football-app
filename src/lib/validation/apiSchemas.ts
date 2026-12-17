@@ -12,6 +12,20 @@ import {
   SQUAD_FORMATIONS,
 } from "../squadFeed.ts";
 import {
+  isSupportedCompetitionId,
+  normalizeCompetitionId,
+} from "../competitions.ts";
+import {
+  DEFAULT_LEAGUE_MAX_MEMBERS,
+  MAX_LEAGUE_MAX_MEMBERS,
+  MAX_LEAGUE_NAME_LENGTH,
+  MIN_LEAGUE_MAX_MEMBERS,
+  isValidInviteCode,
+  normalizeInviteCode,
+  validateLeagueSchedule,
+  type LeagueVisibility,
+} from "../leagues.ts";
+import {
   MAX_FOLLOW_BATCH_SIZE,
   isFollowTargetType,
   isNotifyMinutesBefore,
@@ -728,7 +742,7 @@ export function parseSquadFeedGetQuery(input: {
 
 export function parseEntityIdParam(
   raw: unknown,
-  field: "postId" | "commentId"
+  field: "postId" | "commentId" | "leagueId"
 ): SchemaValidationResult<string> {
   if (typeof raw !== "string") {
     return fail("유효하지 않은 식별자입니다.", {
@@ -1462,4 +1476,358 @@ export function parsePushEndpointQuery(raw: {
     return fail("푸시 구독 주소 형식이 올바르지 않습니다.", fieldErrors);
   }
   return { ok: true, data: { endpoint } };
+}
+
+// ---------------------------------------------------------------------------
+// 5. Leagues API Schemas (`/api/leagues/**`)
+// ---------------------------------------------------------------------------
+
+export const MAX_LEAGUES_QUERY_LIMIT = 100;
+const MAX_COMPETITION_SCOPE_ITEMS = 30;
+const ISO_DATETIME_PATTERN =
+  /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/i;
+
+export interface ParsedCreateLeagueBody {
+  userId?: string;
+  nickname?: string;
+  email?: string;
+  name: string;
+  visibility: LeagueVisibility;
+  competitionScope: string[];
+  maxMembers: number;
+  startsAt: Date;
+  joinDeadline: Date;
+  endsAt: Date;
+}
+
+export interface ParsedJoinLeagueBody {
+  userId?: string;
+  nickname?: string;
+  email?: string;
+  inviteCode?: string;
+  leagueId?: string;
+}
+
+export interface ParsedKickMemberBody {
+  userId?: string;
+  targetUserId: string;
+}
+
+export interface ParsedLeaguesGetQuery {
+  mine: boolean;
+  userId?: string;
+  limit: number;
+}
+
+function readIsoDateTime(
+  raw: unknown,
+  field: string,
+  required: boolean,
+  fieldErrors: Record<string, string>
+): Date | undefined {
+  if (raw === undefined || raw === null) {
+    if (required) {
+      fieldErrors[field] = "유효한 ISO 시각(타임존 포함)이 필요합니다.";
+    }
+    return undefined;
+  }
+  if (typeof raw !== "string") {
+    fieldErrors[field] = "ISO 날짜/시각 문자열이어야 합니다.";
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  const match = ISO_DATETIME_PATTERN.exec(trimmed);
+  if (!match || !isRealCalendarDate(match[1])) {
+    fieldErrors[field] = "유효한 ISO 시각(타임존 포함)이어야 합니다.";
+    return undefined;
+  }
+  const ms = Date.parse(trimmed);
+  if (!Number.isFinite(ms)) {
+    fieldErrors[field] = "유효한 ISO 시각(타임존 포함)이어야 합니다.";
+    return undefined;
+  }
+  return new Date(ms);
+}
+
+export function parseCreateLeagueBody(
+  raw: unknown
+): SchemaValidationResult<ParsedCreateLeagueBody> {
+  if (!isPlainObject(raw)) {
+    return fail("리그 생성 요청 본문은 JSON 객체여야 합니다.", {
+      body: "JSON 객체 형식이 필요합니다.",
+    });
+  }
+
+  const fieldErrors: Record<string, string> = {};
+  const userId = readOptionalBoundedString(
+    raw.userId,
+    "userId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const nickname = readOptionalBoundedString(
+    raw.nickname,
+    "nickname",
+    MAX_NAME_LENGTH,
+    fieldErrors
+  );
+  const email = readOptionalBoundedString(
+    raw.email,
+    "email",
+    MAX_EMAIL_LENGTH,
+    fieldErrors
+  );
+
+  const name = readOptionalBoundedString(
+    raw.name,
+    "name",
+    MAX_LEAGUE_NAME_LENGTH,
+    fieldErrors
+  );
+  if (!name && !fieldErrors.name) {
+    fieldErrors.name = "리그 이름을 입력해주세요.";
+  }
+
+  let visibility: LeagueVisibility = "private";
+  if (raw.visibility !== undefined && raw.visibility !== null) {
+    if (raw.visibility !== "public" && raw.visibility !== "private") {
+      fieldErrors.visibility = "공개 설정은 public 또는 private여야 합니다.";
+    } else {
+      visibility = raw.visibility;
+    }
+  }
+
+  const competitionScope: string[] = [];
+  if (raw.competitionScope !== undefined && raw.competitionScope !== null) {
+    if (!Array.isArray(raw.competitionScope)) {
+      fieldErrors.competitionScope = "대회 범위는 배열이어야 합니다.";
+    } else if (raw.competitionScope.length > MAX_COMPETITION_SCOPE_ITEMS) {
+      fieldErrors.competitionScope = `대회 범위는 최대 ${MAX_COMPETITION_SCOPE_ITEMS}개까지 지정할 수 있습니다.`;
+    } else {
+      const seen = new Set<string>();
+      for (const entry of raw.competitionScope) {
+        if (typeof entry !== "string" || !isSupportedCompetitionId(entry)) {
+          fieldErrors.competitionScope = "지원하지 않는 대회가 포함되어 있습니다.";
+          break;
+        }
+        const normalized = normalizeCompetitionId(entry);
+        if (!seen.has(normalized)) {
+          seen.add(normalized);
+          competitionScope.push(normalized);
+        }
+      }
+    }
+  }
+
+  let maxMembers = DEFAULT_LEAGUE_MAX_MEMBERS;
+  if (raw.maxMembers !== undefined && raw.maxMembers !== null) {
+    if (
+      typeof raw.maxMembers !== "number" ||
+      !Number.isInteger(raw.maxMembers) ||
+      raw.maxMembers < MIN_LEAGUE_MAX_MEMBERS ||
+      raw.maxMembers > MAX_LEAGUE_MAX_MEMBERS
+    ) {
+      fieldErrors.maxMembers = `최대 인원은 ${MIN_LEAGUE_MAX_MEMBERS}명 이상 ${MAX_LEAGUE_MAX_MEMBERS}명 이하의 정수여야 합니다.`;
+    } else {
+      maxMembers = raw.maxMembers;
+    }
+  }
+
+  const startsAt = readIsoDateTime(raw.startsAt, "startsAt", true, fieldErrors);
+  const endsAt = readIsoDateTime(raw.endsAt, "endsAt", true, fieldErrors);
+  const joinDeadlineRaw = readIsoDateTime(
+    raw.joinDeadline,
+    "joinDeadline",
+    false,
+    fieldErrors
+  );
+
+  let resolvedJoinDeadline = joinDeadlineRaw ?? startsAt;
+  if (startsAt && endsAt && !fieldErrors.joinDeadline) {
+    const schedule = validateLeagueSchedule({
+      startsAtMs: startsAt.getTime(),
+      endsAtMs: endsAt.getTime(),
+      joinDeadlineMs: joinDeadlineRaw?.getTime(),
+    });
+    if (!schedule.ok) {
+      fieldErrors[schedule.field] = schedule.message;
+    } else {
+      resolvedJoinDeadline = new Date(schedule.joinDeadlineMs);
+    }
+  }
+
+  if (Object.keys(fieldErrors).length > 0 || !name || !startsAt || !endsAt || !resolvedJoinDeadline) {
+    const firstMessage =
+      fieldErrors.joinDeadline ??
+      fieldErrors.endsAt ??
+      fieldErrors.competitionScope ??
+      "리그 생성 입력 형식이 올바르지 않습니다.";
+    return fail(firstMessage, fieldErrors);
+  }
+
+  return {
+    ok: true,
+    data: {
+      userId,
+      nickname,
+      email,
+      name,
+      visibility,
+      competitionScope,
+      maxMembers,
+      startsAt,
+      joinDeadline: resolvedJoinDeadline,
+      endsAt,
+    },
+  };
+}
+
+export function parseJoinLeagueBody(
+  raw: unknown
+): SchemaValidationResult<ParsedJoinLeagueBody> {
+  if (!isPlainObject(raw)) {
+    return fail("리그 참여 요청 본문은 JSON 객체여야 합니다.", {
+      body: "JSON 객체 형식이 필요합니다.",
+    });
+  }
+
+  const fieldErrors: Record<string, string> = {};
+  const userId = readOptionalBoundedString(
+    raw.userId,
+    "userId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const nickname = readOptionalBoundedString(
+    raw.nickname,
+    "nickname",
+    MAX_NAME_LENGTH,
+    fieldErrors
+  );
+  const email = readOptionalBoundedString(
+    raw.email,
+    "email",
+    MAX_EMAIL_LENGTH,
+    fieldErrors
+  );
+  const leagueId = readOptionalBoundedString(
+    raw.leagueId,
+    "leagueId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+
+  let inviteCode: string | undefined;
+  if (raw.inviteCode !== undefined && raw.inviteCode !== null) {
+    if (typeof raw.inviteCode !== "string") {
+      fieldErrors.inviteCode = "초대 코드는 문자열이어야 합니다.";
+    } else if (raw.inviteCode.trim()) {
+      const normalized = normalizeInviteCode(raw.inviteCode);
+      if (!isValidInviteCode(normalized)) {
+        fieldErrors.inviteCode =
+          "초대 코드는 6자리 영문 대문자와 숫자 조합이어야 합니다.";
+      } else {
+        inviteCode = normalized;
+      }
+    }
+  }
+
+  if (!leagueId && !inviteCode && !fieldErrors.leagueId && !fieldErrors.inviteCode) {
+    fieldErrors.inviteCode = "초대 코드 또는 리그 ID가 필요합니다.";
+  }
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return fail("리그 참여 요청 형식이 올바르지 않습니다.", fieldErrors);
+  }
+
+  return {
+    ok: true,
+    data: { userId, nickname, email, leagueId, inviteCode },
+  };
+}
+
+export function parseKickMemberBody(
+  raw: unknown
+): SchemaValidationResult<ParsedKickMemberBody> {
+  if (!isPlainObject(raw)) {
+    return fail("멤버 강퇴 요청 본문은 JSON 객체여야 합니다.", {
+      body: "JSON 객체 형식이 필요합니다.",
+    });
+  }
+
+  const fieldErrors: Record<string, string> = {};
+  const userId = readOptionalBoundedString(
+    raw.userId,
+    "userId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const targetUserId = readOptionalBoundedString(
+    raw.targetUserId,
+    "targetUserId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  if (!targetUserId && !fieldErrors.targetUserId) {
+    fieldErrors.targetUserId = "강퇴할 사용자 ID가 필요합니다.";
+  }
+
+  if (Object.keys(fieldErrors).length > 0 || !targetUserId) {
+    return fail("멤버 강퇴 요청 형식이 올바르지 않습니다.", fieldErrors);
+  }
+
+  return {
+    ok: true,
+    data: { userId, targetUserId },
+  };
+}
+
+export function parseLeaguesGetQuery(input: {
+  mine?: string | null;
+  userId?: string | null;
+  limit?: string | number | null;
+}): SchemaValidationResult<ParsedLeaguesGetQuery> {
+  const fieldErrors: Record<string, string> = {};
+  const rawMine = (input.mine ?? "").trim().toLowerCase();
+  let mine = false;
+  if (rawMine === "1" || rawMine === "true") {
+    mine = true;
+  } else if (rawMine !== "" && rawMine !== "0" && rawMine !== "false") {
+    fieldErrors.mine = "mine 파라미터는 true, false, 1, 0 중 하나여야 합니다.";
+  }
+
+  const userId = readOptionalBoundedString(
+    input.userId,
+    "userId",
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const limit = parseQueryLimit(
+    input.limit,
+    50,
+    MAX_LEAGUES_QUERY_LIMIT,
+    fieldErrors
+  );
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return fail("리그 목록 조회 파라미터 형식이 올바르지 않습니다.", fieldErrors);
+  }
+  return { ok: true, data: { mine, userId, limit } };
+}
+
+export function parseInviteCodeParam(
+  raw: unknown
+): SchemaValidationResult<string> {
+  if (typeof raw !== "string") {
+    return fail("유효하지 않은 초대 코드 형식입니다.", {
+      code: "초대 코드는 문자열이어야 합니다.",
+    });
+  }
+  const normalized = normalizeInviteCode(raw);
+  if (!isValidInviteCode(normalized)) {
+    return fail("유효하지 않은 초대 코드 형식입니다.", {
+      code: "초대 코드는 6자리 영문 대문자와 숫자 조합이어야 합니다.",
+    });
+  }
+  return { ok: true, data: normalized };
 }

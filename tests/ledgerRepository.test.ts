@@ -5,12 +5,17 @@ import os from "node:os";
 import path from "node:path";
 import {
   holdings,
+  leagueMembers,
   leagues,
   ledgerEntries,
   playerListings,
   users,
   wallets,
 } from "../src/db/schema.ts";
+import {
+  clearFileLeagueStoreForTesting,
+  writeFileLeagueStore,
+} from "../src/lib/repositories/fileLeagueStore.ts";
 import {
   FileLedgerRepository,
   INITIAL_SEED_CASH,
@@ -43,12 +48,16 @@ const SAMPLE_MATCH_CTX: ActiveMatchContext = {
 
 function cleanupTestLedgerFile(filePath: string): void {
   FileLedgerRepository.clearMemoryForTesting(filePath);
-  try {
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
+  const leaguePath = `${filePath}.leagues.json`;
+  clearFileLeagueStoreForTesting(leaguePath);
+  for (const fp of [filePath, leaguePath]) {
+    try {
+      if (fs.existsSync(fp)) {
+        fs.unlinkSync(fp);
+      }
+    } catch {
+      // Ignore cleanup errors in read-only environments
     }
-  } catch {
-    // Ignore cleanup errors in read-only environments
   }
 }
 
@@ -481,17 +490,25 @@ test("5. Unset DATABASE_URL safely falls back to local file ledger without distu
 });
 
 
-const PG_LEDGER_TABLES = [users, leagues, wallets, holdings, ledgerEntries, playerListings];
+const PG_LEDGER_TABLES = [
+  users,
+  leagues,
+  wallets,
+  leagueMembers,
+  holdings,
+  ledgerEntries,
+  playerListings,
+];
 const SEED_LEAGUE_ID = "lg-test-1";
 
 function seedLeague(mem: MemoryDrizzleDb, ownerId: string): void {
-  const startsAt = new Date("2026-12-01T00:00:00Z");
+  const startsAt = new Date("2025-10-01T00:00:00Z");
   mem.seed(leagues, [
     {
       id: SEED_LEAGUE_ID,
       name: "테스트 리그",
       ownerId,
-      inviteCode: "ABC123",
+      inviteCode: "ABC234",
       visibility: "private",
       startsAt,
       joinDeadline: startsAt,
@@ -508,6 +525,9 @@ function seedLeagueWallet(
 ): void {
   mem.seed(wallets, [
     { id: walletId, userId, type: "league", leagueId: SEED_LEAGUE_ID, cashBalance },
+  ]);
+  mem.seed(leagueMembers, [
+    { leagueId: SEED_LEAGUE_ID, userId, walletId },
   ]);
 }
 
@@ -839,6 +859,42 @@ function seedFileLeagueWallet(filePath: string, userId: string, walletId: string
   };
   fs.writeFileSync(filePath, JSON.stringify(raw), "utf8");
   FileLedgerRepository.clearMemoryForTesting(filePath);
+  const leaguePath = `${filePath}.leagues.json`;
+  writeFileLeagueStore(leaguePath, {
+    version: 1,
+    nextMemberId: 2,
+    leagues: {
+      [SEED_LEAGUE_ID]: {
+        id: SEED_LEAGUE_ID,
+        name: "테스트 리그",
+        ownerId: userId,
+        inviteCode: "ABC234",
+        visibility: "private",
+        competitionScope: [],
+        startingBalance: INITIAL_SEED_CASH,
+        maxMembers: 50,
+        startsAt: "2025-10-01T00:00:00.000Z",
+        joinDeadline: "2025-10-01T00:00:00.000Z",
+        endsAt: "2026-12-31T00:00:00.000Z",
+        finalizedAt: null,
+        createdAt: "2025-10-01T00:00:00.000Z",
+      },
+    },
+    members: [
+      {
+        id: 1,
+        leagueId: SEED_LEAGUE_ID,
+        userId,
+        walletId,
+        joinedAt: "2025-10-01T00:00:00.000Z",
+        kickedAt: null,
+        firstFillAt: null,
+        finalRank: null,
+        finalTotalValue: null,
+        finalReturnPct: null,
+      },
+    ],
+  });
 }
 
 test("10. FileLedgerRepository mirrors wallet isolation, ownership, idempotency, and default-only admin rules", async () => {

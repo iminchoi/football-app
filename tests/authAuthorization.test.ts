@@ -25,6 +25,10 @@ import {
   INITIAL_SEED_CASH,
 } from "../src/lib/repositories/ledgerRepository.ts";
 import {
+  clearFileLeagueStoreForTesting,
+  writeFileLeagueStore,
+} from "../src/lib/repositories/fileLeagueStore.ts";
+import {
   FileSquadFeedRepository,
   type SquadSlotDraftInput,
 } from "../src/lib/repositories/squadFeedRepository.ts";
@@ -101,9 +105,11 @@ function buildDraftSlots(): SquadSlotDraftInput[] {
 }
 
 function cleanup(): void {
+  const leaguePath = `${TEST_AUTH_LEDGER}.leagues.json`;
   FileLedgerRepository.clearMemoryForTesting(TEST_AUTH_LEDGER);
+  clearFileLeagueStoreForTesting(leaguePath);
   FileSquadFeedRepository.clearMemoryForTesting(TEST_AUTH_SQUAD);
-  for (const fp of [TEST_AUTH_LEDGER, TEST_AUTH_SQUAD]) {
+  for (const fp of [TEST_AUTH_LEDGER, leaguePath, TEST_AUTH_SQUAD]) {
     try {
       if (fs.existsSync(fp)) fs.unlinkSync(fp);
     } catch {
@@ -565,6 +571,41 @@ function seedLeagueWalletOnDisk(userId: string, walletId: string, cashBalance: n
   };
   fs.writeFileSync(TEST_AUTH_LEDGER, JSON.stringify(raw), "utf8");
   FileLedgerRepository.clearMemoryForTesting(TEST_AUTH_LEDGER);
+  writeFileLeagueStore(`${TEST_AUTH_LEDGER}.leagues.json`, {
+    version: 1,
+    nextMemberId: 2,
+    leagues: {
+      "lg-auth-test": {
+        id: "lg-auth-test",
+        name: "인증 테스트 리그",
+        ownerId: userId,
+        inviteCode: "AUTH23",
+        visibility: "private",
+        competitionScope: [],
+        startingBalance: INITIAL_SEED_CASH,
+        maxMembers: 50,
+        startsAt: "2026-01-01T00:00:00.000Z",
+        joinDeadline: "2026-01-01T00:00:00.000Z",
+        endsAt: "2026-12-31T00:00:00.000Z",
+        finalizedAt: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    },
+    members: [
+      {
+        id: 1,
+        leagueId: "lg-auth-test",
+        userId,
+        walletId,
+        joinedAt: "2026-01-01T00:00:00.000Z",
+        kickedAt: null,
+        firstFillAt: null,
+        finalRank: null,
+        finalTotalValue: null,
+        finalReturnPct: null,
+      },
+    ],
+  });
 }
 
 function walletOrderBody(

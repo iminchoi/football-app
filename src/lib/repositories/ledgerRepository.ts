@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import type {
   ActiveMatchContext,
   Holding,
@@ -11,6 +11,8 @@ import type {
 import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import {
   holdings,
+  leagueMembers,
+  leagues,
   ledgerEntries,
   playerListings,
   users,
@@ -18,7 +20,13 @@ import {
   type DbWallet,
   type WalletType,
 } from "../../db/schema.ts";
+import { evaluateLeagueOrderGuard } from "../leagues.ts";
 import { validateTradeOrder } from "../orderGate.ts";
+import {
+  findFileLeagueOrderContext,
+  markFileLeagueFirstFillIfUnset,
+  resolveLeagueFilePathForLedger,
+} from "./fileLeagueStore.ts";
 import {
   checkListingForFill,
   getGlobalMemoryPlayerListingRepository,
@@ -147,6 +155,8 @@ export interface ExecuteOrderInput {
   currentPrice: number;
   lastMajorEventAt?: number;
   matchContext?: ActiveMatchContext | null;
+  /** Canonical competition id verified on the server (never copied from client input). */
+  verifiedLeagueId?: string | null;
   nowMs?: number;
 }
 
@@ -849,6 +859,48 @@ export class PostgresLedgerRepository implements LedgerRepository {
           }
         }
 
+        // 2c. League wallet order guards: membership/kick (403), active window/finalized (422), competition scope (422)
+        let leagueMemberForFill: { id: number; firstFillAt: Date | null } | null =
+          null;
+        if (lockedWallet.type === "league") {
+          const memberRows = await tx
+            .select()
+            .from(leagueMembers)
+            .where(eq(leagueMembers.walletId, lockedWallet.id))
+            .limit(1);
+          const rawMember = memberRows[0] ?? null;
+          const validMember =
+            rawMember &&
+            rawMember.userId === normalizedUserId &&
+            (lockedWallet.leagueId === null ||
+              rawMember.leagueId === lockedWallet.leagueId)
+              ? rawMember
+              : null;
+          const leagueRow = validMember
+            ? (
+                await tx
+                  .select()
+                  .from(leagues)
+                  .where(eq(leagues.id, validMember.leagueId))
+                  .limit(1)
+              )[0] ?? null
+            : null;
+
+          const leagueGuard = evaluateLeagueOrderGuard({
+            member: validMember,
+            league: leagueRow,
+            nowMs,
+            verifiedLeagueId: input.verifiedLeagueId,
+          });
+          if (!leagueGuard.allowed) {
+            throw new OrderRollbackError(leagueGuard.code, leagueGuard.message);
+          }
+          leagueMemberForFill = {
+            id: validMember!.id,
+            firstFillAt: validMember!.firstFillAt,
+          };
+        }
+
         // 3. Lock the wallet's holding row (`FOR UPDATE`) to prevent concurrent overselling
         const lockedHoldings = await tx
           .select()
@@ -1060,6 +1112,19 @@ export class PostgresLedgerRepository implements LedgerRepository {
           idempotencyKey: cleanIdempotencyKey ?? null,
           createdAt: nowDate,
         });
+
+        // 5b. Record the member's first filled order in this league atomically
+        if (leagueMemberForFill && leagueMemberForFill.firstFillAt === null) {
+          await tx
+            .update(leagueMembers)
+            .set({ firstFillAt: nowDate })
+            .where(
+              and(
+                eq(leagueMembers.id, leagueMemberForFill.id),
+                isNull(leagueMembers.firstFillAt)
+              )
+            );
+        }
 
         // 6. Read the wallet's holdings & recent ledger entries inside the same transaction
         const walletAfter: DbWallet = { ...lockedWallet, cashBalance: nextCash };
@@ -1388,34 +1453,58 @@ type FileWalletLookup =
   | { ok: true; wallet: FileLedgerWalletState }
   | { ok: false; code: WalletAccessErrorCode };
 
+interface GlobalFileLedgerState {
+  memoryStoreByPath: Map<string, FileLedgerDiskPayload>;
+  userLocks: Map<string, Promise<void>>;
+  defaultRepo: FileLedgerRepository | null;
+}
+
+const GLOBAL_FILE_LEDGER_STATE_SYMBOL = Symbol.for(
+  "pitchtrade.fileLedgerRepositoryState"
+);
+
+function getGlobalFileLedgerState(): GlobalFileLedgerState {
+  const g = globalThis as Record<symbol, GlobalFileLedgerState | undefined>;
+  if (!g[GLOBAL_FILE_LEDGER_STATE_SYMBOL]) {
+    g[GLOBAL_FILE_LEDGER_STATE_SYMBOL] = {
+      memoryStoreByPath: new Map<string, FileLedgerDiskPayload>(),
+      userLocks: new Map<string, Promise<void>>(),
+      defaultRepo: null,
+    };
+  }
+  return g[GLOBAL_FILE_LEDGER_STATE_SYMBOL]!;
+}
+
 /**
  * File-backed fallback trade ledger used automatically when `DATABASE_URL` is unset.
  * - Uses `.cache/trade-ledger.json` by default so `SimulatedEventsProvider`'s `.cache/ledger.json`
  *   event ledger remains 100% isolated and untouched.
  * - Mirrors `SimulatedEventsProvider`'s in-memory fallback for read-only sandboxes.
+ * - Stores its cache, per-user mutexes, and default singleton on `globalThis` via `Symbol.for`
+ *   so separate Next.js route bundles (`/api/leagues`, `/api/orders`, `/api/portfolio`) share state.
  * - Enforces per-user async serialization and snapshot rollback for atomic BUY/SELL semantics,
- *   with the same wallet ownership, idempotency, and default-wallet-only admin rules as Postgres.
+ *   with the same wallet ownership, idempotency, league order guards, and default-wallet-only admin rules as Postgres.
  */
 export class FileLedgerRepository implements LedgerRepository {
   readonly kind = "file" as const;
 
-  private static readonly memoryStoreByPath = new Map<
-    string,
-    FileLedgerDiskPayload
-  >();
-  private static readonly userLocks = new Map<string, Promise<void>>();
-
   private readonly ledgerFilePath: string;
+  private readonly leagueFilePath: string;
   private readonly playerListings: MemoryPlayerListingRepository;
 
   constructor(options?: {
     ledgerFilePath?: string;
+    /** Companion league store file; defaults to `.cache/leagues.json` for the default ledger. */
+    leagueFilePath?: string;
     /** Listings checked and frozen on fill; defaults to the shared memory repository. */
     playerListings?: MemoryPlayerListingRepository;
   }) {
     this.ledgerFilePath =
       options?.ledgerFilePath ??
       path.join(process.cwd(), ".cache", "trade-ledger.json");
+    this.leagueFilePath =
+      options?.leagueFilePath ??
+      resolveLeagueFilePathForLedger(this.ledgerFilePath);
     this.playerListings =
       options?.playerListings ?? getGlobalMemoryPlayerListingRepository();
   }
@@ -1424,32 +1513,93 @@ export class FileLedgerRepository implements LedgerRepository {
     return this.ledgerFilePath;
   }
 
+  getLeagueFilePath(): string {
+    return this.leagueFilePath;
+  }
+
   private async withUserLock<T>(
     normalizedUserId: string,
     fn: () => Promise<T> | T
   ): Promise<T> {
+    const userLocks = getGlobalFileLedgerState().userLocks;
     const lockKey = `${this.ledgerFilePath}::${normalizedUserId}`;
-    const prev = FileLedgerRepository.userLocks.get(lockKey) ?? Promise.resolve();
+    const prev = userLocks.get(lockKey) ?? Promise.resolve();
     let release!: () => void;
     const next = new Promise<void>((resolve) => {
       release = resolve;
     });
     const chained = prev.then(() => next);
-    FileLedgerRepository.userLocks.set(lockKey, chained);
+    userLocks.set(lockKey, chained);
 
     await prev;
     try {
       return await fn();
     } finally {
       release();
-      if (FileLedgerRepository.userLocks.get(lockKey) === chained) {
-        FileLedgerRepository.userLocks.delete(lockKey);
+      if (userLocks.get(lockKey) === chained) {
+        userLocks.delete(lockKey);
       }
     }
   }
 
+  /** Serialize wallet-level operations (such as kick vs concurrent order) on one user. */
+  withWalletLock<T>(userId: string, fn: () => Promise<T> | T): Promise<T> {
+    return this.withUserLock(normalizeLedgerUserId(userId), fn);
+  }
+
+  /** Create a league wallet in the shared file ledger inside the user's lock. */
+  async createLeagueWallet(input: {
+    userId: string;
+    nickname?: string;
+    email?: string;
+    leagueId: string;
+    cashBalance: number;
+    nowIso?: string;
+  }): Promise<{ walletId: string; user: LedgerUserProfile }> {
+    const normalizedId = normalizeLedgerUserId(input.userId);
+    return this.withUserLock(normalizedId, () => {
+      const store = this.readStore();
+      const { account, defaultWallet } = this.ensureAccountInStore(store, {
+        userId: input.userId,
+        nickname: input.nickname,
+        email: input.email,
+      });
+      const wallet: FileLedgerWalletState = {
+        id: generateWalletId(),
+        userId: normalizedId,
+        type: "league",
+        leagueId: input.leagueId,
+        cashBalance: roundTen(input.cashBalance),
+        createdAt: input.nowIso ?? new Date().toISOString(),
+        holdings: {},
+        entries: [],
+      };
+      store.wallets[wallet.id] = wallet;
+      this.writeStore(store);
+      return {
+        walletId: wallet.id,
+        user: FileLedgerRepository.toProfile(account, defaultWallet),
+      };
+    });
+  }
+
+  /** Read a wallet's current cash balance from the shared file store. */
+  getWalletCashBalance(walletId: string): number | null {
+    const store = this.readStore();
+    const wallet = store.wallets[walletId];
+    return wallet ? wallet.cashBalance : null;
+  }
+
+  /** Read a user's stored nickname from the shared file store. */
+  getUserNickname(userId: string): string | null {
+    const store = this.readStore();
+    const account = store.tradeAccounts[normalizeLedgerUserId(userId)];
+    return account ? account.user.nickname : null;
+  }
+
   private readStore(): FileLedgerDiskPayload {
-    const mem = FileLedgerRepository.memoryStoreByPath.get(this.ledgerFilePath);
+    const memoryStoreByPath = getGlobalFileLedgerState().memoryStoreByPath;
+    const mem = memoryStoreByPath.get(this.ledgerFilePath);
     if (mem) {
       return structuredClone(mem);
     }
@@ -1461,7 +1611,7 @@ export class FileLedgerRepository implements LedgerRepository {
         if (upgraded) {
           this.writeStore(payload);
         } else {
-          FileLedgerRepository.memoryStoreByPath.set(
+          memoryStoreByPath.set(
             this.ledgerFilePath,
             structuredClone(payload)
           );
@@ -1476,8 +1626,9 @@ export class FileLedgerRepository implements LedgerRepository {
   }
 
   private writeStore(payload: FileLedgerDiskPayload): void {
+    const memoryStoreByPath = getGlobalFileLedgerState().memoryStoreByPath;
     const snapshot = structuredClone(payload);
-    FileLedgerRepository.memoryStoreByPath.set(this.ledgerFilePath, snapshot);
+    memoryStoreByPath.set(this.ledgerFilePath, snapshot);
     try {
       const dir = path.dirname(this.ledgerFilePath);
       if (!fs.existsSync(dir)) {
@@ -1789,6 +1940,32 @@ export class FileLedgerRepository implements LedgerRepository {
         }
       }
 
+      // League wallet order guards (mirrors Postgres tx guards)
+      let shouldMarkFirstFill = false;
+      if (wallet.type === "league") {
+        const leagueCtx = findFileLeagueOrderContext(this.leagueFilePath, wallet.id);
+        const validMember =
+          leagueCtx &&
+          leagueCtx.member.userId === normalizedUserId &&
+          (wallet.leagueId === null || leagueCtx.member.leagueId === wallet.leagueId)
+            ? leagueCtx.member
+            : null;
+        const leagueGuard = evaluateLeagueOrderGuard({
+          member: validMember,
+          league: validMember ? leagueCtx!.league : null,
+          nowMs,
+          verifiedLeagueId: input.verifiedLeagueId,
+        });
+        if (!leagueGuard.allowed) {
+          return {
+            success: false,
+            code: leagueGuard.code,
+            message: leagueGuard.message,
+          };
+        }
+        shouldMarkFirstFill = validMember!.firstFillAt === null;
+      }
+
       const currentCash = wallet.cashBalance;
       const existingHolding = wallet.holdings[playerId];
       const currentQty = existingHolding?.quantity ?? 0;
@@ -1912,6 +2089,13 @@ export class FileLedgerRepository implements LedgerRepository {
       wallet.entries = [entry, ...wallet.entries];
       this.writeStore(store);
       this.playerListings.freezeListingSync(playerId);
+      if (wallet.type === "league" && shouldMarkFirstFill) {
+        markFileLeagueFirstFillIfUnset(
+          this.leagueFilePath,
+          wallet.id,
+          new Date(nowMs).toISOString()
+        );
+      }
 
       return {
         success: true,
@@ -1986,30 +2170,38 @@ export class FileLedgerRepository implements LedgerRepository {
   }
 
   static clearMemoryForTesting(filePath?: string): void {
+    const memoryStoreByPath = getGlobalFileLedgerState().memoryStoreByPath;
     if (filePath) {
-      FileLedgerRepository.memoryStoreByPath.delete(filePath);
+      memoryStoreByPath.delete(filePath);
     } else {
-      FileLedgerRepository.memoryStoreByPath.clear();
+      memoryStoreByPath.clear();
     }
   }
 }
 
-const defaultFileRepo = new FileLedgerRepository();
+export function getGlobalDefaultFileLedgerRepository(): FileLedgerRepository {
+  const state = getGlobalFileLedgerState();
+  if (!state.defaultRepo) {
+    state.defaultRepo = new FileLedgerRepository();
+  }
+  return state.defaultRepo;
+}
 
 /**
  * Factory returning `PostgresLedgerRepository` when `DATABASE_URL` is configured,
- * or safely falling back to `FileLedgerRepository` when unset.
+ * or safely falling back to the process-wide `FileLedgerRepository` when unset.
  */
 export function getDefaultLedgerRepository(
   rawUrl: string | undefined = process.env.DATABASE_URL
 ): LedgerRepository {
   const db = getDb(rawUrl);
   if (!db) {
-    return defaultFileRepo;
+    return getGlobalDefaultFileLedgerRepository();
   }
   return new PostgresLedgerRepository(db);
 }
 
 export function clearDefaultLedgerRepositoryForTesting(): void {
-  FileLedgerRepository.clearMemoryForTesting(defaultFileRepo.getFilePath());
+  const repo = getGlobalDefaultFileLedgerRepository();
+  FileLedgerRepository.clearMemoryForTesting(repo.getFilePath());
 }
