@@ -117,3 +117,7 @@
 - **[레이아웃/모달] `sticky`·`overflow-clip` 도킹 패널 내부에 전체화면 모달 직접 마운트 금지 (`createPortal` 필수)**
   - 원인/배경: `position: sticky` `<aside>`(`RightTradeDockPanel`, `FormationDockPanel`)가 독립 스태킹 컨텍스트(`z-index: auto`)를 생성해, 내부에 직접 렌더링한 `fixed inset-0 z-[80]` 모달(`PlayerDetailModal`, `FullScreenCandleChartModal`)이 형제 피치(`z-10`)·글로벌 헤더·스티키 날짜바·우측 퀵레일 아래에 깔리고 닫기(`X`) 버튼이 클릭 불가해짐.
   - 올바른 패턴: 뷰포트 전체를 덮는 모달·바텀시트는 항상 `createPortal(..., document.body)`(공용 `ModalPortal`)로 루트 바디에 마운트해 조상 `sticky`/`transform`/`overflow` 스태킹 컨텍스트에서 분리하고, 브라우저에서 `document.elementFromPoint()`로 닫기 버튼 가림 여부를 검증함.
+
+- **[시세/이벤트] 동결 `derivePlayerMarketData` 호출 전 동일 분 다중 이벤트 슬롯 충돌 해소 필수**
+  - 원인/배경: 동결 엔진(`priceEngine.ts`)의 `normalizeMatchEvents`와 `buildMinuteBarsFromEvents`가 `Map<number, MatchEvent>`(분 단일 키)로 이벤트를 매핑해, 같은 분에 `21' GOAL`과 `21' YELLOW_CARD`가 함께 들어오면 뒤의 경고가 득점을 덮어써 `⚽` 배지가 붙은 득점자가 하락(`-4.11%`)으로 계산됨.
+  - 올바른 패턴: 동결 엔진에 이벤트를 넘기기 전 영향 우선순위(`GOAL`·`RED_CARD` 우선)로 정렬해 주 이벤트에 원래 분을 부여하고, 충돌하는 보조 이벤트는 비어 있는 인접 분 슬롯(`assignDistinctEventMinutes`)으로 배정한 뒤 동일 분 충돌 양방향 테스트로 고정함.
