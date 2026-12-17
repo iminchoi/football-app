@@ -58,6 +58,7 @@ import {
 } from "@/components/market/LazyCharts";
 import PlayerAvatar from "@/components/PlayerAvatar";
 import ModalPortal from "@/components/ModalPortal";
+import OrderWalletSelector from "@/components/leagues/OrderWalletSelector";
 
 interface TradeBottomSheetProps {
   playerId: string | null;
@@ -786,6 +787,10 @@ function TradeBottomSheetInner({
             onSubmit={handleSubmit}
             className="shrink-0 border-t border-[#D5DDE5] bg-[#FFFFFF] px-5 pt-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-2"
           >
+            <OrderWalletSelector
+              matchLeagueId={playerMatch?.leagueId ?? null}
+              onWalletChanged={() => setFeedback(null)}
+            />
             {/* Market Supply & Remaining Shares Liquidity Progress Bar */}
             <div className="rounded-xl bg-[#EFF4F2] border border-[#D5DDE5] px-3 py-2 space-y-1.5">
               <div className="flex items-center justify-between gap-2 text-[12px]">

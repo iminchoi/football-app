@@ -1,4 +1,4 @@
-import { Search } from "lucide-react";
+import { Search, Trophy } from "lucide-react";
 import { INITIAL_MATCHES } from "@/data/dummyData";
 import {
   resolveFetchedMatchesForDate,
@@ -136,6 +136,15 @@ export default function HomePreview({ seed }: HomePreviewProps) {
             <MatchDateNavBar badge={badge} mainText={mainText} isLoading={false} />
 
             <div className="mx-4 mt-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-[12px] font-bold text-[#475569]">
+                  친구와 같은 포인트로 실시간 승부
+                </span>
+                <span className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#6EE7B7] bg-[#ECFDF5] px-3 text-[12px] font-extrabold text-[#007A4D]">
+                  <Trophy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>친구 리그</span>
+                </span>
+              </div>
               <MatchesGuideBanner
                 allFinished={allFinished}
                 allUpcoming={allUpcoming}

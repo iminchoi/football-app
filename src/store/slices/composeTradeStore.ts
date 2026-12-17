@@ -68,7 +68,10 @@ export function createTradeStoreCreator(
     initialPlayers: normalizedInitialPlayers,
     initialExpandedMatchIds: expandedIds,
   });
-  const portfolioSliceCreator = createPortfolioSlice({ initialCash });
+  const portfolioSliceCreator = createPortfolioSlice({
+    initialCash,
+    authEpochRef,
+  });
   const squadSliceCreator = createSquadSlice();
   const followSliceCreator = createFollowSlice({ authEpochRef });
 

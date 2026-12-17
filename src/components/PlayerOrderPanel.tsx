@@ -56,6 +56,7 @@ import {
   LazyPlayerDetailModal,
 } from "@/components/market/LazyCharts";
 import PlayerAvatar from "@/components/PlayerAvatar";
+import OrderWalletSelector from "@/components/leagues/OrderWalletSelector";
 
 export interface PlayerOrderPanelProps {
   /** Resolved player object to display and trade (canonical store player when available). */
@@ -463,6 +464,10 @@ export default function PlayerOrderPanel({
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] p-3 space-y-2.5">
         {/* 2. Instant Order Form */}
         <div className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] p-3 space-y-2">
+          <OrderWalletSelector
+            matchLeagueId={priceMatch?.leagueId ?? null}
+            onWalletChanged={() => setFeedback(null)}
+          />
           <div className="grid grid-cols-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-0.5 text-[13px] font-black">
             <button
               type="button"

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Users,
   Plus,
@@ -18,10 +19,13 @@ import {
   Sparkles,
   RotateCcw,
   X,
+  Trophy,
 } from "lucide-react";
 import {
   ActiveMatchContext,
+  Holding,
   Player,
+  PointTransaction,
   PositionLine,
   SquadFeedPlayerSnapshot,
   SquadFeedPost,
@@ -30,6 +34,7 @@ import {
 } from "@/types";
 import {
   normalizeAccountKey,
+  resolveDefaultWalletFields,
   roundToTen,
   useTradeStore,
 } from "@/store/useTradeStore";
@@ -150,15 +155,23 @@ function PitchFieldMarkings() {
   );
 }
 
+const EMPTY_DEFAULT_HOLDINGS: Record<string, Holding> = {};
+const EMPTY_DEFAULT_TRANSACTIONS: PointTransaction[] = [];
+
 export default function SquadFeedTabView({
   onSelectPlayerTrade,
   onOpenAuthModal,
 }: SquadFeedTabViewProps) {
   const user = useTradeStore((s) => s.user);
   const accounts = useTradeStore((s) => s.accounts);
-  const holdings = useTradeStore((s) => s.holdings);
+  const activeWalletId = useTradeStore((s) => s.activeWalletId);
+  const defaultWalletId = useTradeStore((s) => s.defaultWalletId);
+  const walletsById = useTradeStore((s) => s.walletsById);
+  const activeCash = useTradeStore((s) => s.cash);
+  const activeRealizedPnL = useTradeStore((s) => s.realizedPnL);
+  const activeHoldings = useTradeStore((s) => s.holdings);
   const players = useTradeStore((s) => s.players);
-  const transactions = useTradeStore((s) => s.transactions);
+  const activeTransactions = useTradeStore((s) => s.transactions);
   const playerPrices = useTradeStore((s) => s.playerPrices);
   const squadFeeds = useTradeStore((s) => s.squadFeeds);
   const setActiveTab = useTradeStore((s) => s.setActiveTab);
@@ -169,6 +182,31 @@ export default function SquadFeedTabView({
   const removeSquadFeedPost = useTradeStore((s) => s.removeSquadFeedPost);
   const submitSquadComment = useTradeStore((s) => s.submitSquadComment);
   const removeSquadComment = useTradeStore((s) => s.removeSquadComment);
+
+  // Squad feed always reads the default wallet's holdings & trades, even while a league wallet is active.
+  const defaultWallet = useMemo(
+    () =>
+      resolveDefaultWalletFields({
+        activeWalletId,
+        defaultWalletId,
+        walletsById,
+        cash: activeCash,
+        realizedPnL: activeRealizedPnL,
+        holdings: activeHoldings,
+        transactions: activeTransactions,
+      }),
+    [
+      activeWalletId,
+      defaultWalletId,
+      walletsById,
+      activeCash,
+      activeRealizedPnL,
+      activeHoldings,
+      activeTransactions,
+    ]
+  );
+  const holdings = defaultWallet?.holdings ?? EMPTY_DEFAULT_HOLDINGS;
+  const transactions = defaultWallet?.transactions ?? EMPTY_DEFAULT_TRANSACTIONS;
 
   const [subView, setSubView] = useState<SquadSubView>(() =>
     squadFeeds.length > 0 ? "FEED" : "MAKER"
@@ -861,33 +899,43 @@ export default function SquadFeedTabView({
           </p>
         </div>
 
-        <div className="grid grid-cols-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1 text-xs font-extrabold shrink-0">
-          <button
-            type="button"
-            onClick={() => setSubView("FEED")}
-            className={`rounded-lg px-3 py-2 transition whitespace-nowrap tabular-nums ${
-              subView === "FEED"
-                ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
-                : "text-[#475569] hover:text-[#0F172A]"
-            }`}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Link
+            href="/leagues"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#6EE7B7] bg-[#ECFDF5] px-3 py-2 text-[12px] font-extrabold text-[#007A4D] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
           >
-            커뮤니티 피드 ({squadFeeds.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMakerFeedback(null);
-              setSubView("MAKER");
-            }}
-            className={`inline-flex items-center justify-center gap-1 rounded-lg px-3 py-2 transition whitespace-nowrap ${
-              subView === "MAKER"
-                ? "bg-[#00985F] text-white shadow-sm"
-                : "text-[#475569] hover:text-[#0F172A]"
-            }`}
-          >
-            <PlusCircle className="h-3.5 w-3.5" />
-            스쿼드 메이커
-          </button>
+            <Trophy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>친구 리그</span>
+          </Link>
+
+          <div className="grid grid-cols-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1 text-xs font-extrabold shrink-0">
+            <button
+              type="button"
+              onClick={() => setSubView("FEED")}
+              className={`rounded-lg px-3 py-2 transition whitespace-nowrap tabular-nums ${
+                subView === "FEED"
+                  ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
+                  : "text-[#475569] hover:text-[#0F172A]"
+              }`}
+            >
+              커뮤니티 피드 ({squadFeeds.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMakerFeedback(null);
+                setSubView("MAKER");
+              }}
+              className={`inline-flex items-center justify-center gap-1 rounded-lg px-3 py-2 transition whitespace-nowrap ${
+                subView === "MAKER"
+                  ? "bg-[#00985F] text-white shadow-sm"
+                  : "text-[#475569] hover:text-[#0F172A]"
+              }`}
+            >
+              <PlusCircle className="h-3.5 w-3.5" />
+              스쿼드 메이커
+            </button>
+          </div>
         </div>
       </div>
 

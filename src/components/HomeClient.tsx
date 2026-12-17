@@ -12,6 +12,7 @@ import { hasLiveApiMatch } from "@/lib/matchSync";
 import { ActiveMatchContext, Player, TradeType } from "@/types";
 import type { TodayMatchesSeed } from "@/store/slices/types";
 import TopAssetHeader from "@/components/TopAssetHeader";
+import ActiveLeagueWalletBar from "@/components/leagues/ActiveLeagueWalletBar";
 import BottomTabBar from "@/components/BottomTabBar";
 import MatchesTabView from "@/components/matches/MatchesTabView";
 import PortfolioTabView from "@/components/portfolio/PortfolioTabView";
@@ -57,6 +58,9 @@ export default function HomeClient({
   const seedTodayMatches = useTradeStore((state) => state.seedTodayMatches);
   const hydratePortfolioFromServer = useTradeStore(
     (state) => state.hydratePortfolioFromServer
+  );
+  const hydrateMyLeaguesFromServer = useTradeStore(
+    (state) => state.hydrateMyLeaguesFromServer
   );
   const hydrateSquadFeedsFromServer = useTradeStore(
     (state) => state.hydrateSquadFeedsFromServer
@@ -176,7 +180,8 @@ export default function HomeClient({
   useEffect(() => {
     if (!mounted || !user?.id) return;
     void hydratePortfolioFromServer();
-  }, [mounted, user?.id, hydratePortfolioFromServer]);
+    void hydrateMyLeaguesFromServer();
+  }, [mounted, user?.id, hydratePortfolioFromServer, hydrateMyLeaguesFromServer]);
 
   const handleTrackRecentPlayer = useCallback((resolvedPlayerId: string) => {
     if (!resolvedPlayerId) return;
@@ -259,6 +264,9 @@ export default function HomeClient({
         onSelectSearchPlayer={handleSelectSearchPlayer}
         onOpenAuthModal={handleOpenAuthModal}
       />
+
+      {/* 1b. Non-sticky active league wallet bar (only when a league wallet is active) */}
+      <ActiveLeagueWalletBar />
 
       {authFeedback && (
         <div className="mx-auto w-full max-w-[1440px] px-4 pt-3 2xl:max-w-[1600px]">

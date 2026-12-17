@@ -20,7 +20,11 @@ import {
 
 export { roundToTen, clampToPriceLimit, calculateChangePercentFromOpen };
 
-export { normalizeAccountKey, hashPassword } from "./slices/authHelpers";
+export {
+  normalizeAccountKey,
+  hashPassword,
+  resolveDefaultWalletFields,
+} from "./slices/authHelpers";
 
 export {
   isNationalTeamInfo,

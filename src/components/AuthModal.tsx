@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   X,
   User,
@@ -20,12 +21,17 @@ import {
   KeyRound,
   Link2,
   ArrowLeft,
+  Trophy,
+  ChevronRight,
 } from "lucide-react";
 import type { UserIdentity } from "@supabase/supabase-js";
 import { useTradeStore } from "@/store/useTradeStore";
 import { isSupabaseAuthConfigured } from "@/lib/supabase/config";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
-import { translateSupabaseAuthError } from "@/lib/supabase/authHelpers";
+import {
+  buildAuthCallbackUrl as buildSafeAuthCallbackUrl,
+  translateSupabaseAuthError,
+} from "@/lib/supabase/authHelpers";
 import ModalPortal from "@/components/ModalPortal";
 import type { UserSession } from "@/types";
 
@@ -41,9 +47,9 @@ const PRIMARY_BUTTON_CLASS =
 const SECONDARY_BUTTON_CLASS =
   "flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#F6F8F7] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60";
 
-/** Absolute callback URL for Supabase redirects; `next` must be an internal path. */
+/** Absolute callback URL for Supabase redirects; sanitizes and URL-encodes `next`. */
 function buildAuthCallbackUrl(next: string): string {
-  return `${window.location.origin}/auth/callback?next=${next}`;
+  return buildSafeAuthCallbackUrl(window.location.origin, next);
 }
 
 function describeAuthError(err: unknown, fallback: string): string {
@@ -106,9 +112,16 @@ interface AuthModalProps {
   onClose: () => void;
   /** Why sign-in was requested (e.g. a guest tapped follow); shown above the form. */
   noticeMessage?: string | null;
+  /** Same-origin return path after OAuth or email confirmation (defaults to `"/"`). */
+  redirectPath?: string;
 }
 
-export default function AuthModal({ isOpen, onClose, noticeMessage }: AuthModalProps) {
+export default function AuthModal({
+  isOpen,
+  onClose,
+  noticeMessage,
+  redirectPath = "/",
+}: AuthModalProps) {
   const user = useTradeStore((s) => s.user);
   const login = useTradeStore((s) => s.login);
   const signup = useTradeStore((s) => s.signup);
@@ -195,7 +208,7 @@ export default function AuthModal({ isOpen, onClose, noticeMessage }: AuthModalP
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: buildAuthCallbackUrl("/") },
+        options: { redirectTo: buildAuthCallbackUrl(redirectPath) },
       });
       if (error) {
         setErrorMsg(translateSupabaseAuthError(error.message));
@@ -217,7 +230,7 @@ export default function AuthModal({ isOpen, onClose, noticeMessage }: AuthModalP
       const { error } = await supabase.auth.resend({
         type: "signup",
         email: unconfirmedEmail,
-        options: { emailRedirectTo: buildAuthCallbackUrl("/") },
+        options: { emailRedirectTo: buildAuthCallbackUrl(redirectPath) },
       });
       if (error) {
         setErrorMsg(translateSupabaseAuthError(error.message));
@@ -334,7 +347,7 @@ export default function AuthModal({ isOpen, onClose, noticeMessage }: AuthModalP
             password,
             options: {
               data: { nickname: resolvedNickname },
-              emailRedirectTo: buildAuthCallbackUrl("/"),
+              emailRedirectTo: buildAuthCallbackUrl(redirectPath),
             },
           });
           if (error) {
@@ -477,6 +490,7 @@ export default function AuthModal({ isOpen, onClose, noticeMessage }: AuthModalP
             {showAccountSettings && user ? (
               <AccountSettingsPanel
                 user={user}
+                onClose={handleClose}
                 onBusyChange={setIsAccountBusy}
                 onSignOut={async () => {
                   await signOutAll();
@@ -490,31 +504,45 @@ export default function AuthModal({ isOpen, onClose, noticeMessage }: AuthModalP
               <>
                 {/* Demo mode: account switching keeps the local session notice */}
                 {user && (
-                  <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#D5DDE5] bg-[#F6F8F7] px-3.5 py-2.5 text-xs">
-                    <div className="min-w-0">
-                      <span className="block text-[12px] font-medium text-[#475569]">
-                        현재 접속 중인 계정
-                      </span>
-                      <p className="mt-0.5 truncate font-extrabold text-[#0F172A]">
-                        {user.name}{" "}
-                        <span className="font-mono font-normal text-[#475569]">
-                          ({user.email ?? `@${user.id}`})
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#D5DDE5] bg-[#F6F8F7] px-3.5 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <span className="block text-[12px] font-medium text-[#475569]">
+                          현재 접속 중인 계정
                         </span>
-                      </p>
+                        <p className="mt-0.5 truncate font-extrabold text-[#0F172A]">
+                          {user.name}{" "}
+                          <span className="font-mono font-normal text-[#475569]">
+                            ({user.email ?? `@${user.id}`})
+                          </span>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void signOutAll().then(() => {
+                            resetFormState();
+                          });
+                        }}
+                        disabled={isSubmitting}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-2.5 py-1.5 text-[12px] font-bold text-[#475569] transition hover:border-[#FDA4AF] hover:bg-[#FFF1F2] hover:text-[#BE123C] active:scale-95"
+                      >
+                        <LogOut className="h-3 w-3" />
+                        <span>로그아웃</span>
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void signOutAll().then(() => {
-                          resetFormState();
-                        });
-                      }}
-                      disabled={isSubmitting}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-2.5 py-1.5 text-[12px] font-bold text-[#475569] transition hover:border-[#FDA4AF] hover:bg-[#FFF1F2] hover:text-[#BE123C] active:scale-95"
+
+                    <Link
+                      href="/leagues"
+                      onClick={handleClose}
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-2.5 text-[13px] font-extrabold text-[#007A4D] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
                     >
-                      <LogOut className="h-3 w-3" />
-                      <span>로그아웃</span>
-                    </button>
+                      <span className="flex items-center gap-2">
+                        <Trophy className="h-4 w-4 shrink-0" />
+                        <span>친구 리그 / 내 리그</span>
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0" />
+                    </Link>
                   </div>
                 )}
 
@@ -1009,6 +1037,7 @@ interface IdentityState {
 
 interface AccountSettingsPanelProps {
   user: UserSession;
+  onClose: () => void;
   onBusyChange: (busy: boolean) => void;
   onSignOut: () => Promise<void>;
   onSessionChanged: () => Promise<unknown>;
@@ -1021,6 +1050,7 @@ interface AccountSettingsPanelProps {
  */
 function AccountSettingsPanel({
   user,
+  onClose,
   onBusyChange,
   onSignOut,
   onSessionChanged,
@@ -1233,6 +1263,18 @@ function AccountSettingsPanel({
           <span>로그아웃</span>
         </button>
       </div>
+
+      <Link
+        href="/leagues"
+        onClick={onClose}
+        className="flex items-center justify-between gap-2 rounded-2xl border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-2.5 text-[13px] font-extrabold text-[#007A4D] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
+      >
+        <span className="flex items-center gap-2">
+          <Trophy className="h-4 w-4 shrink-0" />
+          <span>친구 리그 / 내 리그</span>
+        </span>
+        <ChevronRight className="h-4 w-4 shrink-0" />
+      </Link>
 
       {/* Email change */}
       <form

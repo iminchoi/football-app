@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   BellRing,
   ChevronLeft,
   ChevronRight,
+  Trophy,
 } from "lucide-react";
 import {
   useTradeStore,
@@ -511,13 +513,26 @@ export default function MatchesTabView({
 
       {/* API Data Source / Guide Banner */}
       <div className="mx-4 mt-3.5 space-y-2">
-        {isSignedIn && (
-          <MatchFollowFilterBar
-            value={followFilter}
-            followingCount={isLoading ? undefined : followedMatches.length}
-            onChange={setFollowFilter}
-          />
-        )}
+        <div className="flex items-center justify-between gap-2">
+          {isSignedIn ? (
+            <MatchFollowFilterBar
+              value={followFilter}
+              followingCount={isLoading ? undefined : followedMatches.length}
+              onChange={setFollowFilter}
+            />
+          ) : (
+            <span className="min-w-0 truncate text-[12px] font-bold text-[#475569]">
+              친구와 같은 포인트로 실시간 승부
+            </span>
+          )}
+          <Link
+            href="/leagues"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#6EE7B7] bg-[#ECFDF5] px-3 text-[12px] font-extrabold text-[#007A4D] transition hover:border-[#00985F] hover:bg-[#FFFFFF] active:scale-95"
+          >
+            <Trophy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>친구 리그</span>
+          </Link>
+        </div>
         <MatchesGuideBanner
           allFinished={allFinished}
           allUpcoming={allUpcoming}

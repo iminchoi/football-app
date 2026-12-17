@@ -30,11 +30,13 @@ export interface AuthSliceDeps {
 /** In-app notifications belong to one account; cleared whenever the signed-in account changes. */
 const CLEARED_NOTIFICATIONS = { notifications: [], unreadNotificationCount: 0 };
 
-/** Wallet ids and caches belong to one account; cleared whenever the signed-in account changes. */
+/** Wallet ids, caches, and joined leagues belong to one account; cleared whenever the signed-in account changes. */
 const CLEARED_WALLETS = {
   activeWalletId: null,
   defaultWalletId: null,
   walletsById: {},
+  myLeagues: [],
+  isLoadingMyLeagues: false,
 };
 
 export function createAuthSlice(
@@ -122,6 +124,7 @@ export function createAuthSlice(
             id: "Admin",
             name: "총괄관리자",
           });
+          void get().hydrateMyLeaguesFromServer();
           void get().syncFollowsWithServer();
           return {
             success: true,
@@ -185,6 +188,7 @@ export function createAuthSlice(
         id: targetAccount.id,
         name: targetAccount.name,
       });
+      void get().hydrateMyLeaguesFromServer();
       void get().syncFollowsWithServer();
       return {
         success: true,
@@ -284,6 +288,7 @@ export function createAuthSlice(
         id: trimmedId,
         name: displayName,
       });
+      void get().hydrateMyLeaguesFromServer();
       void get().syncFollowsWithServer();
 
       return {
@@ -381,6 +386,7 @@ export function createAuthSlice(
             name: nextUser.name,
           });
           if (isStale()) return get().user;
+          void get().hydrateMyLeaguesFromServer();
           void get().hydrateSquadFeedsFromServer();
           void get().syncFollowsWithServer();
           return nextUser;

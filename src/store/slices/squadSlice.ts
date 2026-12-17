@@ -14,7 +14,10 @@ import {
   validateSquadDraft,
   type SquadValidationErrorCode,
 } from "../../lib/squadFeed.ts";
-import { syncActiveUserToAccounts } from "./authHelpers.ts";
+import {
+  resolveDefaultWalletFields,
+  syncActiveUserToAccounts,
+} from "./authHelpers.ts";
 import type { SquadSlice, TradeStoreState } from "./types.ts";
 
 interface ServerSquadSlotPayload {
@@ -120,6 +123,8 @@ export function createSquadSlice(): StateCreator<
 
     publishSquadFeed: (input) => {
       const state = get();
+      // Squad feeds always read from the default wallet, never an active league wallet.
+      const defaultWallet = resolveDefaultWalletFields(state);
       const res = createSquadFeedPost({
         existingFeeds: state.squadFeeds,
         user: state.user,
@@ -128,9 +133,9 @@ export function createSquadSlice(): StateCreator<
         formation: input.formation,
         selectedPlayerIds: input.playerIds,
         slotAssignments: input.slotAssignments,
-        holdings: state.holdings,
+        holdings: defaultWallet?.holdings ?? {},
         players: state.players,
-        transactions: state.transactions,
+        transactions: defaultWallet?.transactions ?? [],
         playerPrices: state.playerPrices,
       });
       if (!res.success) {
@@ -239,15 +244,16 @@ export function createSquadSlice(): StateCreator<
         };
       }
 
+      const defaultWallet = resolveDefaultWalletFields(state);
       const draft = validateSquadDraft({
         title: input.title,
         description: input.description,
         formation: input.formation,
         selectedPlayerIds: input.playerIds,
         slotAssignments: input.slotAssignments,
-        holdings: state.holdings,
+        holdings: defaultWallet?.holdings ?? {},
         players: state.players,
-        transactions: state.transactions,
+        transactions: defaultWallet?.transactions ?? [],
         playerPrices: state.playerPrices,
       });
       if (!draft.valid) {

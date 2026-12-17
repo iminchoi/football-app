@@ -14,6 +14,8 @@ import { validateTradeOrder } from "../../lib/orderGate.ts";
 import { formatPlayerDisplayName } from "../../lib/playerDisplayName.ts";
 import { resolvePlayerQuote } from "../../lib/playerQuote.ts";
 import { roundToTen } from "../../lib/priceEngine.ts";
+import type { LeagueSummary } from "../../lib/leagues.ts";
+import type { AuthEpochRef } from "./authSlice.ts";
 import {
   normalizeAccountKey,
   resolveDefaultWalletFields,
@@ -196,31 +198,39 @@ function mapServerEntriesToTransactions(
 
 export interface PortfolioSliceDeps {
   initialCash: number;
+  authEpochRef?: AuthEpochRef;
 }
 
 export function createPortfolioSlice(
   deps: PortfolioSliceDeps
 ): StateCreator<TradeStoreState, [], [], PortfolioSlice> {
   const { initialCash } = deps;
+  const epochRef = deps.authEpochRef ?? { current: 0 };
 
-  return (set, get) => ({
-    cash: initialCash,
-    realizedPnL: 0,
-    holdings: {},
-    transactions: [],
-    activeWalletId: null,
-    defaultWalletId: null,
-    walletsById: {},
-    watchlist: [],
+  return (set, get) => {
+    let myLeaguesSeq = 0;
 
-    // A league wallet can be activated only once the default wallet id is known
-    // (set by the first portfolio sync), so the default wallet always has a cache key.
-    setActiveWalletId: (walletId) => {
+    /**
+     * Switch active wallet in local store state and cache the outgoing wallet.
+     * Returns the resolved target wallet key (or `null` when default id is unknown).
+     */
+    const applyLocalWalletSwitch = (
+      nextActive: string | null
+    ): { switched: boolean; targetKey: string | null } => {
       const state = get();
-      const nextActive =
-        walletId === null || walletId === state.defaultWalletId ? null : walletId;
-      if (nextActive === state.activeWalletId) return;
-      if (nextActive !== null && state.defaultWalletId === null) return;
+      const normalizedNext =
+        nextActive === null || nextActive === state.defaultWalletId
+          ? null
+          : nextActive;
+      if (normalizedNext === state.activeWalletId) {
+        return {
+          switched: false,
+          targetKey: normalizedNext ?? state.defaultWalletId,
+        };
+      }
+      if (normalizedNext !== null && state.defaultWalletId === null) {
+        return { switched: false, targetKey: null };
+      }
 
       const currentKey = resolveActiveWalletKey(state);
       const walletsById = currentKey
@@ -235,21 +245,157 @@ export function createPortfolioSlice(
             },
           }
         : state.walletsById;
-      const targetKey = nextActive ?? state.defaultWalletId;
+      const targetKey = normalizedNext ?? state.defaultWalletId;
       const cached = targetKey ? walletsById[targetKey] : undefined;
+      const fallbackLeagueCash =
+        normalizedNext !== null
+          ? state.myLeagues.find((l) => l.walletId === normalizedNext)
+              ?.walletCashBalance ?? 0
+          : 0;
 
       set({
-        activeWalletId: nextActive,
+        activeWalletId: normalizedNext,
         walletsById,
-        cash: cached?.cash ?? 0,
+        cash: cached?.cash ?? fallbackLeagueCash,
         realizedPnL: cached?.realizedPnL ?? 0,
         holdings: cached?.holdings ?? {},
         transactions: cached?.transactions ?? [],
       });
+      return { switched: true, targetKey };
+    };
+
+    const syncLeagueWalletBalance = (
+      myLeagues: LeagueSummary[],
+      walletId: string | null,
+      nextCash: number,
+      filledAtIso?: string
+    ): LeagueSummary[] => {
+      if (!walletId) return myLeagues;
+      let changed = false;
+      const next = myLeagues.map((league) => {
+        if (league.walletId !== walletId) return league;
+        const nextFirstFill =
+          league.firstFillAt ?? (filledAtIso ? filledAtIso : null);
+        if (
+          league.walletCashBalance === nextCash &&
+          league.firstFillAt === nextFirstFill
+        ) {
+          return league;
+        }
+        changed = true;
+        return {
+          ...league,
+          walletCashBalance: nextCash,
+          firstFillAt: nextFirstFill,
+        };
+      });
+      return changed ? next : myLeagues;
+    };
+
+    return {
+    cash: initialCash,
+    realizedPnL: 0,
+    holdings: {},
+    transactions: [],
+    activeWalletId: null,
+    defaultWalletId: null,
+    walletsById: {},
+    myLeagues: [],
+    isLoadingMyLeagues: false,
+    watchlist: [],
+
+    // A league wallet can be activated only once the default wallet id is known
+    // (set by the first portfolio sync), so the default wallet always has a cache key.
+    setActiveWalletId: (walletId) => {
+      const { switched, targetKey } = applyLocalWalletSwitch(walletId);
+      if (!switched) return;
       void get().hydratePortfolioFromServer(
         undefined,
         targetKey ? { walletId: targetKey } : undefined
       );
+    },
+
+    activateWallet: async (walletId) => {
+      const startUser = get().user;
+      if (!startUser?.id) return;
+      const startEpoch = epochRef.current;
+      const startUserKey = normalizeAccountKey(startUser.id);
+      const isSameSession = () => {
+        const cur = get().user;
+        return (
+          epochRef.current === startEpoch &&
+          Boolean(cur) &&
+          normalizeAccountKey(cur!.id) === startUserKey
+        );
+      };
+
+      if (walletId !== null && get().defaultWalletId === null) {
+        // Hydrate the default wallet first so switching directly from `/leagues` never drops it.
+        await get().hydratePortfolioFromServer({
+          id: startUser.id,
+          name: startUser.name,
+        });
+        if (!isSameSession() || get().defaultWalletId === null) return;
+      }
+
+      const { targetKey } = applyLocalWalletSwitch(walletId);
+      await get().hydratePortfolioFromServer(
+        undefined,
+        targetKey ? { walletId: targetKey } : undefined
+      );
+    },
+
+    hydrateMyLeaguesFromServer: async () => {
+      if (typeof window === "undefined" || typeof fetch !== "function") return;
+      const targetUser = get().user;
+      if (!targetUser?.id) {
+        set({ myLeagues: [], isLoadingMyLeagues: false });
+        return;
+      }
+      const startEpoch = epochRef.current;
+      const targetUserKey = normalizeAccountKey(targetUser.id);
+      myLeaguesSeq += 1;
+      const seq = myLeaguesSeq;
+      const isStale = () => {
+        const cur = get().user;
+        return (
+          epochRef.current !== startEpoch ||
+          seq !== myLeaguesSeq ||
+          !cur ||
+          normalizeAccountKey(cur.id) !== targetUserKey
+        );
+      };
+
+      set({ isLoadingMyLeagues: true });
+      try {
+        const qs = new URLSearchParams({
+          mine: "1",
+          userId: targetUser.id,
+        });
+        const res = await fetch(`/api/leagues?${qs.toString()}`, {
+          method: "GET",
+          cache: "no-store",
+        });
+        if (isStale()) return;
+        if (!res.ok) {
+          set({ isLoadingMyLeagues: false });
+          return;
+        }
+        const data = (await res.json()) as {
+          success?: boolean;
+          leagues?: LeagueSummary[];
+        };
+        if (isStale()) return;
+        if (!data.success || !Array.isArray(data.leagues)) {
+          set({ isLoadingMyLeagues: false });
+          return;
+        }
+        set({ myLeagues: data.leagues, isLoadingMyLeagues: false });
+      } catch {
+        if (!isStale()) {
+          set({ isLoadingMyLeagues: false });
+        }
+      }
     },
 
     // The watchlist star is the PLAYER follow; `toggleFollow` keeps both lists in sync.
@@ -515,6 +661,7 @@ export function createPortfolioSlice(
       if (typeof window === "undefined" || typeof fetch !== "function") return;
       const targetUser = userOverride ?? get().user;
       if (!targetUser?.id) return;
+      const startEpoch = epochRef.current;
       const requestedWalletId =
         options?.walletId ?? get().activeWalletId ?? undefined;
 
@@ -528,12 +675,67 @@ export function createPortfolioSlice(
           method: "GET",
           cache: "no-store",
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          // Recover cleanly if a cached/active league wallet was kicked, expired, or removed.
+          if (
+            (res.status === 403 || res.status === 404) &&
+            requestedWalletId
+          ) {
+            const currentState = get();
+            if (
+              epochRef.current !== startEpoch ||
+              !currentState.user ||
+              normalizeAccountKey(currentState.user.id) !==
+                normalizeAccountKey(targetUser.id)
+            ) {
+              return;
+            }
+            if (requestedWalletId !== currentState.defaultWalletId) {
+              const nextWallets = { ...currentState.walletsById };
+              delete nextWallets[requestedWalletId];
+              if (currentState.activeWalletId === requestedWalletId) {
+                const defaultFields = resolveDefaultWalletFields(currentState);
+                const accountFallback =
+                  currentState.accounts[
+                    normalizeAccountKey(currentState.user.id)
+                  ];
+                set({
+                  activeWalletId: null,
+                  walletsById: nextWallets,
+                  cash:
+                    defaultFields?.cash ??
+                    accountFallback?.cash ??
+                    initialCash,
+                  realizedPnL:
+                    defaultFields?.realizedPnL ??
+                    accountFallback?.realizedPnL ??
+                    0,
+                  holdings:
+                    defaultFields?.holdings ?? accountFallback?.holdings ?? {},
+                  transactions:
+                    defaultFields?.transactions ??
+                    accountFallback?.transactions ??
+                    [],
+                });
+                void get().hydratePortfolioFromServer(
+                  undefined,
+                  currentState.defaultWalletId
+                    ? { walletId: currentState.defaultWalletId }
+                    : undefined
+                );
+              } else {
+                set({ walletsById: nextWallets });
+              }
+            }
+          }
+          return;
+        }
         const data = (await res.json()) as ServerPortfolioPayload;
         if (!data.success) return;
 
         const currentState = get();
         if (
+          epochRef.current !== startEpoch ||
           !currentState.user ||
           normalizeAccountKey(currentState.user.id) !==
             normalizeAccountKey(targetUser.id)
@@ -582,6 +784,15 @@ export function createPortfolioSlice(
               nextCash
             ),
           }),
+          ...(!isDefaultResponse
+            ? {
+                myLeagues: syncLeagueWalletBalance(
+                  currentState.myLeagues,
+                  responseWalletId,
+                  nextCash
+                ),
+              }
+            : {}),
         });
       } catch {
         // Non-fatal: keep local store state when offline
@@ -818,6 +1029,16 @@ export function createPortfolioSlice(
               nextCash
             ),
           }),
+          ...(responseWalletId && responseWalletId !== nextDefaultWalletId
+            ? {
+                myLeagues: syncLeagueWalletBalance(
+                  latestState.myLeagues,
+                  responseWalletId,
+                  nextCash,
+                  data.entry?.createdAt ?? new Date().toISOString()
+                ),
+              }
+            : {}),
         });
 
         void get().hydrateSquadFeedsFromServer();
@@ -832,6 +1053,17 @@ export function createPortfolioSlice(
           return {
             success: false,
             message: "사용자 세션이 변경되어 주문을 취소했습니다.",
+          };
+        }
+        // Never execute a local fallback fill for league wallets or after switching wallets.
+        if (
+          requestWalletId !== null ||
+          get().activeWalletId !== requestWalletId
+        ) {
+          return {
+            success: false,
+            message:
+              "네트워크 오류로 주문을 처리하지 못했습니다. 다시 시도해주세요.",
           };
         }
         return side === "BUY"
@@ -874,5 +1106,6 @@ export function createPortfolioSlice(
       }
       return { added, nextCash };
     },
-  });
+  };
+  };
 }

@@ -33,6 +33,19 @@ export function sanitizeAuthRedirectPath(
 }
 
 /**
+ * Build the absolute `/auth/callback?next=...` URL for Supabase redirects.
+ * Always sanitizes `rawNext` to a same-origin path and URL-encodes it so query
+ * parameters or nested paths survive OAuth and email verification hops intact.
+ */
+export function buildAuthCallbackUrl(
+  origin: string,
+  rawNext: string | null | undefined = "/"
+): string {
+  const safeNext = sanitizeAuthRedirectPath(rawNext, "/");
+  return `${origin}/auth/callback?next=${encodeURIComponent(safeNext)}`;
+}
+
+/**
  * Translate a Supabase Auth error message (or error code) into Korean UI copy.
  * Specific patterns are checked before generic ones; unknown messages pass
  * through unchanged so no information is lost.

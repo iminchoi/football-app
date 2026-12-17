@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { normalizeCompetitionId } from "./competitions.ts";
 
 /**
@@ -130,9 +129,10 @@ export function deriveLeagueStatus(
   return "ENDED";
 }
 
-/** Generate a cryptographically uniform 6-character invite code. */
+/** Generate a cryptographically uniform 6-character invite code (Web Crypto, works on server and browser). */
 export function generateInviteCode(): string {
-  const bytes = crypto.randomBytes(INVITE_CODE_LENGTH);
+  const bytes = new Uint8Array(INVITE_CODE_LENGTH);
+  globalThis.crypto.getRandomValues(bytes);
   let code = "";
   for (let i = 0; i < INVITE_CODE_LENGTH; i += 1) {
     code += INVITE_CODE_ALPHABET[bytes[i] % INVITE_CODE_ALPHABET.length];

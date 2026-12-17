@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Briefcase,
   History,
@@ -14,6 +15,7 @@ import {
   ChevronRight,
   Lock,
   LogIn,
+  Trophy,
 } from "lucide-react";
 import {
   useTradeStore,
@@ -58,9 +60,20 @@ export default function PortfolioTabView({
   const playerPrices = useTradeStore((s) => s.playerPrices);
   const holdings = useTradeStore((s) => s.holdings);
   const transactions = useTradeStore((s) => s.transactions);
+  const activeWalletId = useTradeStore((s) => s.activeWalletId);
+  const myLeagues = useTradeStore((s) => s.myLeagues);
   const setActiveTab = useTradeStore((s) => s.setActiveTab);
   const resetAll = useTradeStore((s) => s.resetAll);
   const [subTab, setSubTab] = useState<"HOLDINGS" | "HISTORY">("HOLDINGS");
+
+  const activeLeague = useMemo(
+    () =>
+      activeWalletId
+        ? myLeagues.find((league) => league.walletId === activeWalletId) ?? null
+        : null,
+    [activeWalletId, myLeagues]
+  );
+  const isLeagueWalletActive = activeWalletId !== null;
 
   const handleResetPortfolio = () => {
     if (
@@ -187,15 +200,27 @@ export default function PortfolioTabView({
     <div className="px-4 pt-4 pb-8 space-y-4">
       {/* 1. 상단 총 자산 요약 대시보드 카드 */}
       <div className="rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] p-4 shadow-sm">
-        {/* Top Row: Title + Cumulative Realized PnL Badge */}
+        {/* Top Row: Title + Active League Badge + Cumulative Realized PnL Badge */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#ECFDF5] text-[#007A4D]">
-              <Wallet className="h-3.5 w-3.5" />
+              {isLeagueWalletActive ? (
+                <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
             </span>
             <span className="text-xs font-extrabold text-[#0F172A]">
               총 보유 자산 대시보드
             </span>
+            {isLeagueWalletActive && (
+              <Link
+                href={activeLeague ? `/leagues/${activeLeague.id}` : "/leagues"}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-2.5 py-0.5 text-[12px] font-extrabold text-[#007A4D] transition hover:border-[#00985F]"
+              >
+                <span>{activeLeague ? activeLeague.name : "리그 지갑"}</span>
+              </Link>
+            )}
           </div>
 
           {/* 누적 실현 손익(realizedPnL) 뱃지 */}
@@ -306,20 +331,22 @@ export default function PortfolioTabView({
           </div>
         </div>
 
-        {/* Reset Assets & History Button */}
-        <div className="mt-3 border-t border-[#EFF4F2] pt-2.5 flex items-center justify-between">
+        {/* Reset Assets & History Button (default wallet only) */}
+        <div className="mt-3 border-t border-[#EFF4F2] pt-2.5 flex items-center justify-between gap-2">
           <span className="text-xs text-[#475569]">
             종목 터치 시 즉시 <strong className="text-[#0F172A]">매도 창</strong>이
             열립니다
           </span>
-          <button
-            type="button"
-            onClick={handleResetPortfolio}
-            className="inline-flex items-center gap-1 rounded-xl border border-[#FDA4AF] bg-[#FFF1F2] px-2.5 py-1 text-xs font-bold text-[#BE123C] transition hover:bg-[#E11D48] hover:text-white active:scale-95"
-          >
-            <RotateCcw className="h-3 w-3" />
-            <span>초기화</span>
-          </button>
+          {!isLeagueWalletActive && (
+            <button
+              type="button"
+              onClick={handleResetPortfolio}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#FDA4AF] bg-[#FFF1F2] px-2.5 py-1 text-xs font-bold text-[#BE123C] transition hover:bg-[#E11D48] hover:text-white active:scale-95"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>초기화</span>
+            </button>
+          )}
         </div>
       </div>
 

@@ -21,6 +21,7 @@ import type {
   NotificationItem,
   NotifyMinutesBefore,
 } from "../../lib/follow.ts";
+import type { LeagueSummary } from "../../lib/leagues.ts";
 
 export interface AuthActionResult {
   success: boolean;
@@ -148,10 +149,16 @@ export interface PortfolioSlice {
   defaultWalletId: string | null;
   /** Last known state of each wallet, keyed by wallet id. */
   walletsById: Record<string, WalletPortfolioState>;
+  /** Signed-in user's active joined leagues (fetched from server, never persisted). */
+  myLeagues: LeagueSummary[];
+  isLoadingMyLeagues: boolean;
   watchlist: string[];
   toggleWatchlist: (playerId: string) => void;
   /** Switch the active wallet (`null` = default); the current wallet is cached first and the target restored or fetched. */
   setActiveWalletId: (walletId: string | null) => void;
+  /** Safely switch to a wallet even before `defaultWalletId` is hydrated (hydrates default first when needed). */
+  activateWallet: (walletId: string | null) => Promise<void>;
+  hydrateMyLeaguesFromServer: () => Promise<void>;
   buyPlayer: (playerId: string, quantity: number) => TradeExecutionResult;
   sellPlayer: (playerId: string, quantity: number) => TradeExecutionResult;
   hydratePortfolioFromServer: (
