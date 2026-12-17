@@ -7,6 +7,7 @@ import {
   normalizeAccountKey,
   syncActiveUserToAccounts,
 } from "./authHelpers.ts";
+import { unsubscribeBrowserPush } from "../../lib/push/browserPush.ts";
 import { reconcileForState } from "./followSlice.ts";
 import type { AuthSlice, TradeStoreState } from "./types.ts";
 
@@ -385,6 +386,10 @@ export function createAuthSlice(
     signOutAll: async () => {
       epochRef.current += 1;
       inFlightAuthSyncPromise = null;
+      if (typeof window !== "undefined") {
+        // Stop kickoff pushes for the signed-out account on this (possibly shared) browser.
+        void unsubscribeBrowserPush();
+      }
       if (typeof window !== "undefined" && signOutSupabase) {
         try {
           await signOutSupabase();

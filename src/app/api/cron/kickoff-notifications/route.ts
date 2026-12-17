@@ -1,0 +1,46 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getDefaultFixtureCacheRepository } from "../../../../lib/repositories/fixtureCacheRepository.ts";
+import { getDefaultFollowRepository } from "../../../../lib/repositories/followRepository.ts";
+import { getDefaultNotificationRepository } from "../../../../lib/repositories/notificationRepository.ts";
+import { getDefaultPushSubscriptionRepository } from "../../../../lib/repositories/pushSubscriptionRepository.ts";
+import { handleKickoffCronRequest } from "../../../../lib/push/pushApiService.ts";
+import { runKickoffNotificationDispatch } from "../../../../lib/push/kickoffNotificationService.ts";
+import { getWebPushConfig } from "../../../../lib/push/webPushService.ts";
+
+/**
+ * Kickoff reminder job, scheduled in `vercel.json`. Requires
+ * `Authorization: Bearer <CRON_SECRET>`; the clock is always the server's.
+ */
+async function handle(request: NextRequest) {
+  try {
+    const result = await handleKickoffCronRequest({
+      authorizationHeader: request.headers.get("authorization"),
+      cronSecret: process.env.CRON_SECRET,
+      run: () =>
+        runKickoffNotificationDispatch({
+          fixtureCache: getDefaultFixtureCacheRepository(),
+          follows: getDefaultFollowRepository(),
+          notifications: getDefaultNotificationRepository(),
+          pushSubscriptions: getDefaultPushSubscriptionRepository(),
+          webPushConfig: getWebPushConfig(),
+        }),
+    });
+    return NextResponse.json(result.body, {
+      status: result.status,
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch {
+    return NextResponse.json(
+      { success: false, message: "킥오프 알림 작업 중 오류가 발생했습니다." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function GET(request: NextRequest) {
+  return handle(request);
+}
+
+export async function POST(request: NextRequest) {
+  return handle(request);
+}

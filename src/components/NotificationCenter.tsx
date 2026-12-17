@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Bell, CheckCheck } from "lucide-react";
 import { useTradeStore } from "@/store/useTradeStore";
 import { NOTIFY_MINUTES_OPTIONS, type NotifyMinutesBefore } from "@/lib/follow";
+import PushNotificationToggle from "@/components/PushNotificationToggle";
 
 interface NotificationCenterProps {
   onOpenAuthModal: () => void;
@@ -156,6 +157,8 @@ export default function NotificationCenter({ onOpenAuthModal }: NotificationCent
                 : "리그·팀·선수를 팔로우하면 경기 시작 전에 알려드립니다."}
             </p>
           </div>
+
+          {user && <PushNotificationToggle userId={user.id} />}
 
           <div className="max-h-[min(60vh,360px)] overflow-y-auto">
             {!user ? (

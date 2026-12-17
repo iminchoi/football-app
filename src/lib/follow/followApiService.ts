@@ -28,7 +28,8 @@ import {
 /** Creates the `users` row a follow references (foreign key) when it does not exist yet. */
 export type EnsureFollowOwner = (actor: ApiActor) => Promise<void>;
 
-function resolveQueryActor(
+/** Actor for query-string requests (`GET`/`DELETE`); a missing demo user id is a 401. */
+export function resolveQueryActor(
   auth: AuthRequestContext,
   requestedUserId?: string | null
 ) {
@@ -40,7 +41,8 @@ function resolveQueryActor(
   });
 }
 
-function resolveBodyActor(auth: AuthRequestContext, body: unknown) {
+/** Actor for JSON-body requests; `null` when the body is not an object. */
+export function resolveBodyActor(auth: AuthRequestContext, body: unknown) {
   const hints = extractActorHintsFromBody(body, "userId");
   if (!hints.isObject) return null;
   return resolveApiActorFromContext({
@@ -53,7 +55,7 @@ function resolveBodyActor(auth: AuthRequestContext, body: unknown) {
   });
 }
 
-const NOT_AN_OBJECT_RESPONSE = toValidationErrorResponse({
+export const NOT_AN_OBJECT_RESPONSE = toValidationErrorResponse({
   code: "INVALID_INPUT",
   message: "요청 본문은 JSON 객체여야 합니다.",
   fieldErrors: { body: "JSON 객체 형식이 필요합니다." },

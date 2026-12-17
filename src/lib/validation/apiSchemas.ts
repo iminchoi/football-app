@@ -1294,3 +1294,145 @@ export function parseNotificationsPatchBody(
   }
   return { ok: true, data: { ids } };
 }
+
+// ---------------------------------------------------------------------------
+// Web Push subscription API Schemas (`/api/push/subscriptions`)
+// ---------------------------------------------------------------------------
+
+export const MAX_PUSH_ENDPOINT_LENGTH = 2048;
+const MAX_PUSH_KEY_LENGTH = 512;
+const MAX_PUSH_USER_AGENT_LENGTH = 512;
+const PUSH_KEY_PATTERN = /^[A-Za-z0-9_\-+/=]+$/;
+
+/**
+ * Hosts of the browser push services (Chrome/Android/Samsung: FCM, Firefox:
+ * Mozilla autopush, Safari: Apple, Edge: WNS). The cron job sends requests to
+ * stored endpoints, so any other host is rejected to keep the server from being
+ * pointed at arbitrary URLs.
+ */
+const PUSH_SERVICE_HOST_SUFFIXES = [
+  "fcm.googleapis.com",
+  "android.googleapis.com",
+  "push.services.mozilla.com",
+  "push.apple.com",
+  "notify.windows.com",
+] as const;
+
+export interface ParsedPushSubscriptionBody {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent: string | null;
+}
+
+export interface ParsedPushEndpointQuery {
+  endpoint: string;
+}
+
+const PUSH_ENDPOINT_ERROR =
+  "푸시 구독 주소는 브라우저 푸시 서비스의 https 주소여야 합니다.";
+
+function isPushServiceHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return PUSH_SERVICE_HOST_SUFFIXES.some(
+    (suffix) => host === suffix || host.endsWith(`.${suffix}`)
+  );
+}
+
+function readPushEndpoint(
+  raw: unknown,
+  fieldErrors: Record<string, string>
+): string | undefined {
+  if (typeof raw !== "string" || !raw.trim()) {
+    fieldErrors.endpoint = "푸시 구독 주소가 필요합니다.";
+    return undefined;
+  }
+  const endpoint = raw.trim();
+  if (endpoint.length > MAX_PUSH_ENDPOINT_LENGTH) {
+    fieldErrors.endpoint = `푸시 구독 주소는 ${MAX_PUSH_ENDPOINT_LENGTH}자 이하여야 합니다.`;
+    return undefined;
+  }
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    fieldErrors.endpoint = PUSH_ENDPOINT_ERROR;
+    return undefined;
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.port ||
+    !isPushServiceHost(url.hostname)
+  ) {
+    fieldErrors.endpoint = PUSH_ENDPOINT_ERROR;
+    return undefined;
+  }
+  return endpoint;
+}
+
+function readPushKey(
+  raw: unknown,
+  field: string,
+  fieldErrors: Record<string, string>
+): string | undefined {
+  if (
+    typeof raw !== "string" ||
+    !raw.trim() ||
+    raw.trim().length > MAX_PUSH_KEY_LENGTH ||
+    !PUSH_KEY_PATTERN.test(raw.trim())
+  ) {
+    fieldErrors[field] = "푸시 구독 키 형식이 올바르지 않습니다.";
+    return undefined;
+  }
+  return raw.trim();
+}
+
+/** Body of `POST /api/push/subscriptions`: `{ subscription: PushSubscription.toJSON(), userAgent? }`. */
+export function parsePushSubscriptionPostBody(
+  raw: unknown
+): SchemaValidationResult<ParsedPushSubscriptionBody> {
+  if (!isPlainObject(raw)) {
+    return fail("푸시 구독 요청 본문은 JSON 객체여야 합니다.", {
+      body: "JSON 객체 형식이 필요합니다.",
+    });
+  }
+  const fieldErrors: Record<string, string> = {};
+  const subscription = isPlainObject(raw.subscription) ? raw.subscription : null;
+  if (!subscription) {
+    return fail("푸시 구독 정보가 필요합니다.", {
+      subscription: "브라우저 구독 정보(endpoint, keys)가 필요합니다.",
+    });
+  }
+  const endpoint = readPushEndpoint(subscription.endpoint, fieldErrors);
+  const keys = isPlainObject(subscription.keys) ? subscription.keys : {};
+  const p256dh = readPushKey(keys.p256dh, "keys.p256dh", fieldErrors);
+  const auth = readPushKey(keys.auth, "keys.auth", fieldErrors);
+
+  let userAgent: string | null = null;
+  if (raw.userAgent !== undefined && raw.userAgent !== null) {
+    if (typeof raw.userAgent !== "string") {
+      fieldErrors.userAgent = "문자열 형식이어야 합니다.";
+    } else {
+      userAgent = raw.userAgent.trim().slice(0, MAX_PUSH_USER_AGENT_LENGTH) || null;
+    }
+  }
+
+  if (!endpoint || !p256dh || !auth || Object.keys(fieldErrors).length > 0) {
+    return fail("푸시 구독 정보 형식이 올바르지 않습니다.", fieldErrors);
+  }
+  return { ok: true, data: { endpoint, p256dh, auth, userAgent } };
+}
+
+/** `endpoint` query parameter of `GET`/`DELETE /api/push/subscriptions`. */
+export function parsePushEndpointQuery(raw: {
+  endpoint?: string | null;
+}): SchemaValidationResult<ParsedPushEndpointQuery> {
+  const fieldErrors: Record<string, string> = {};
+  const endpoint = readPushEndpoint(raw.endpoint, fieldErrors);
+  if (!endpoint) {
+    return fail("푸시 구독 주소 형식이 올바르지 않습니다.", fieldErrors);
+  }
+  return { ok: true, data: { endpoint } };
+}

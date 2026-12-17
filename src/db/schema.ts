@@ -316,6 +316,36 @@ export const notificationLogs = pgTable(
   ]
 );
 
+/**
+ * Browser Web Push subscriptions (`push_subscriptions`). A push endpoint
+ * identifies one browser profile, so `endpoint` is unique: when another account
+ * signs in on a shared device and subscribes, the row is re-assigned to that
+ * account instead of leaving the previous owner's reminders on the device.
+ */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: serial("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    userAgent: text("user_agent"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("push_subscriptions_endpoint_uidx").on(table.endpoint),
+    index("push_subscriptions_user_idx").on(table.userId),
+  ]
+);
+
 export type FixtureCacheRow = typeof fixturesCache.$inferSelect;
 export type NewFixtureCacheRow = typeof fixturesCache.$inferInsert;
 export type DbUser = typeof users.$inferSelect;
@@ -328,3 +358,4 @@ export type DbPlayerListing = typeof playerListings.$inferSelect;
 export type DbPlayerProfile = typeof playerProfiles.$inferSelect;
 export type DbUserFollow = typeof userFollows.$inferSelect;
 export type DbNotificationLog = typeof notificationLogs.$inferSelect;
+export type DbPushSubscription = typeof pushSubscriptions.$inferSelect;

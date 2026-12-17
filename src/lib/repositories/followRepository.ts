@@ -17,6 +17,11 @@ export interface FollowTargetRef {
   targetId: string;
 }
 
+/** A follow together with its owner, as read by the kickoff reminder job. */
+export interface DispatchFollowRecord extends FollowRecord {
+  userId: string;
+}
+
 /**
  * Per-user follow storage. Callers pass normalized target ids (`src/lib/follow.ts`);
  * user ids are normalized here the same way as `users.id`.
@@ -45,6 +50,8 @@ export interface FollowRepository {
   ): Promise<number>;
   /** Returns true when a follow was removed. */
   deleteFollow(userId: string, target: FollowTargetRef): Promise<boolean>;
+  /** Every follow of every user, for the kickoff reminder fan-out. */
+  listAllForDispatch(): Promise<DispatchFollowRecord[]>;
 }
 
 function toRecord(input: FollowInput, nowMs: number): FollowRecord {
@@ -136,6 +143,14 @@ export class MemoryFollowRepository implements FollowRepository {
     const bucket = this.byUser.get(normalizeLedgerUserId(userId));
     if (!bucket) return false;
     return bucket.delete(followKey(target.targetType, target.targetId));
+  }
+
+  async listAllForDispatch(): Promise<DispatchFollowRecord[]> {
+    const result: DispatchFollowRecord[] = [];
+    for (const [userId, bucket] of this.byUser) {
+      for (const follow of bucket.values()) result.push({ ...follow, userId });
+    }
+    return result;
   }
 
   clear(): void {
@@ -265,6 +280,14 @@ export class PostgresFollowRepository implements FollowRepository {
       )
       .returning({ id: userFollows.id });
     return rows.length > 0;
+  }
+
+  async listAllForDispatch(): Promise<DispatchFollowRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(userFollows)
+      .orderBy(asc(userFollows.userId), asc(userFollows.id));
+    return rows.map((row) => ({ ...mapDbUserFollowRow(row), userId: row.userId }));
   }
 }
 
