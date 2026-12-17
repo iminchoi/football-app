@@ -1,10 +1,68 @@
-import { desc, eq, inArray } from "drizzle-orm";
+import { desc, eq, inArray, lte } from "drizzle-orm";
 import type { Match } from "../../types/index.ts";
 import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import {
   fixturesCache,
+  type FixtureCacheKind,
   type FixtureCacheStatus,
 } from "../../db/schema.ts";
+
+/**
+ * Default cap on cache rows read for league valuation. Production held about
+ * 100 rows (9 date lists, 92 fixture details, ~0.7 MB stored) as of 2026-12-18,
+ * so this covers several weeks while bounding a single ranking read.
+ */
+export const DEFAULT_VALUATION_CACHE_ROW_LIMIT = 300;
+const MAX_VALUATION_CACHE_ROW_LIMIT = 2_000;
+
+export interface ListCachedMatchesForValuationOptions {
+  /** Inclusive upper bound on `match_date` (`YYYY-MM-DD`); rows without a date are skipped. */
+  maxDateStr?: string;
+  /** Most recent rows to read (by `match_date`, else `fetched_at`). */
+  limitRows?: number;
+}
+
+export interface ValuationCacheRow {
+  kind: FixtureCacheKind;
+  fetchedAtMs: number;
+  matches: readonly Match[];
+}
+
+function clampValuationRowLimit(limitRows: number | undefined): number {
+  if (limitRows === undefined || !Number.isFinite(limitRows)) {
+    return DEFAULT_VALUATION_CACHE_ROW_LIMIT;
+  }
+  return Math.max(1, Math.min(MAX_VALUATION_CACHE_ROW_LIMIT, Math.floor(limitRows)));
+}
+
+/**
+ * Merge cache rows into one match per `match.id`. A `FIXTURE_DETAIL` entry
+ * (lineups and events) always wins over a `DATE_LIST` entry, even a newer one,
+ * because date lists carry no events and would price every player at base.
+ * Within the same kind, the most recently fetched entry wins.
+ */
+export function mergeCachedMatchesForValuation(
+  rows: readonly ValuationCacheRow[]
+): Match[] {
+  const detailById = new Map<string, { match: Match; fetchedAtMs: number }>();
+  const listById = new Map<string, { match: Match; fetchedAtMs: number }>();
+  for (const row of rows) {
+    const target = row.kind === "FIXTURE_DETAIL" ? detailById : listById;
+    for (const match of row.matches) {
+      if (!match?.id) continue;
+      const existing = target.get(match.id);
+      if (!existing || row.fetchedAtMs > existing.fetchedAtMs) {
+        target.set(match.id, { match, fetchedAtMs: row.fetchedAtMs });
+      }
+    }
+  }
+  const out: Match[] = [];
+  for (const { match } of detailById.values()) out.push(match);
+  for (const [id, { match }] of listById) {
+    if (!detailById.has(id)) out.push(match);
+  }
+  return out;
+}
 
 export interface CachedMatchesByDateRecord {
   date: string;
@@ -58,6 +116,14 @@ export interface FixtureCacheRepository {
   }): Promise<void>;
   patchFixtureInCachedDates(match: Match): Promise<void>;
   listRecentCachedMatches?(limit?: number): Promise<Match[]>;
+  /**
+   * Cached matches for league valuation, merged per match id with fixture
+   * details ahead of date lists (`mergeCachedMatchesForValuation`). Reads the
+   * cache only; never calls the upstream API.
+   */
+  listCachedMatchesForValuation?(
+    options?: ListCachedMatchesForValuationOptions
+  ): Promise<Match[]>;
   clear?(): void;
 }
 
@@ -222,6 +288,36 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
       }
     }
     return out;
+  }
+
+  async listCachedMatchesForValuation(
+    options: ListCachedMatchesForValuationOptions = {}
+  ): Promise<Match[]> {
+    const limitRows = clampValuationRowLimit(options.limitRows);
+    const maxDateStr = options.maxDateStr?.trim();
+    const rows: Array<ValuationCacheRow & { matchDate: string | null }> = [
+      ...Array.from(this.byDate.values()).map((rec) => ({
+        kind: "DATE_LIST" as const,
+        matchDate: rec.date,
+        fetchedAtMs: rec.fetchedAtMs,
+        matches: rec.matches,
+      })),
+      ...Array.from(this.byFixture.values()).map((rec) => ({
+        kind: "FIXTURE_DETAIL" as const,
+        matchDate: rec.match.utcDate?.slice(0, 10) ?? null,
+        fetchedAtMs: rec.fetchedAtMs,
+        matches: [rec.match],
+      })),
+    ];
+    const selected = maxDateStr
+      ? rows
+          .filter(
+            (row): row is typeof row & { matchDate: string } =>
+              row.matchDate !== null && row.matchDate <= maxDateStr
+          )
+          .sort((a, b) => b.matchDate.localeCompare(a.matchDate))
+      : rows.sort((a, b) => b.fetchedAtMs - a.fetchedAtMs);
+    return mergeCachedMatchesForValuation(selected.slice(0, limitRows));
   }
 
   clear(): void {
@@ -478,6 +574,41 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
         }
       }
       return out;
+    } catch {
+      return [];
+    }
+  }
+
+  async listCachedMatchesForValuation(
+    options: ListCachedMatchesForValuationOptions = {}
+  ): Promise<Match[]> {
+    const limitRows = clampValuationRowLimit(options.limitRows);
+    const maxDateStr = options.maxDateStr?.trim();
+    try {
+      // `match_date <= max` also drops NULL dates, so DESC ordering never sees them.
+      const rows = maxDateStr
+        ? await this.db
+            .select()
+            .from(fixturesCache)
+            .where(lte(fixturesCache.matchDate, maxDateStr))
+            .orderBy(desc(fixturesCache.matchDate))
+            .limit(limitRows)
+        : await this.db
+            .select()
+            .from(fixturesCache)
+            .orderBy(desc(fixturesCache.fetchedAt))
+            .limit(limitRows);
+      return mergeCachedMatchesForValuation(
+        rows
+          .filter((row) => row && row.payload)
+          .map((row) => ({
+            kind: row.kind,
+            fetchedAtMs: row.fetchedAt.getTime(),
+            matches: Array.isArray(row.payload)
+              ? (row.payload as Match[])
+              : [row.payload as Match],
+          }))
+      );
     } catch {
       return [];
     }

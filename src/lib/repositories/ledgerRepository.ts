@@ -20,7 +20,7 @@ import {
   type DbWallet,
   type WalletType,
 } from "../../db/schema.ts";
-import { evaluateLeagueOrderGuard } from "../leagues.ts";
+import { evaluateLeagueOrderGuard, type LeagueWalletSnapshot } from "../leagues.ts";
 import { validateTradeOrder } from "../orderGate.ts";
 import {
   findFileLeagueOrderContext,
@@ -379,7 +379,8 @@ function mapDbUserRow(
   };
 }
 
-function mapDbHoldingRows(
+/** Map holding rows to positions keyed by player id, skipping empty positions. */
+export function mapDbHoldingRows(
   rows: readonly (typeof holdings.$inferSelect)[]
 ): Record<string, Holding> {
   const holdingsMap: Record<string, Holding> = {};
@@ -1588,6 +1589,32 @@ export class FileLedgerRepository implements LedgerRepository {
     const store = this.readStore();
     const wallet = store.wallets[walletId];
     return wallet ? wallet.cashBalance : null;
+  }
+
+  /**
+   * Cash and open positions of `walletIds` for league valuation, in input
+   * order; unknown wallet ids are skipped.
+   */
+  getWalletSnapshots(walletIds: readonly string[]): LeagueWalletSnapshot[] {
+    const store = this.readStore();
+    const out: LeagueWalletSnapshot[] = [];
+    for (const walletId of walletIds) {
+      const wallet = store.wallets[walletId];
+      if (!wallet) continue;
+      const openHoldings: Record<string, Holding> = {};
+      for (const [playerId, holding] of Object.entries(wallet.holdings)) {
+        if (holding && holding.quantity > 0) {
+          openHoldings[playerId] = structuredClone(holding);
+        }
+      }
+      out.push({
+        walletId: wallet.id,
+        userId: wallet.userId,
+        cashBalance: wallet.cashBalance,
+        holdings: openHoldings,
+      });
+    }
+    return out;
   }
 
   /** Read a user's stored nickname from the shared file store. */

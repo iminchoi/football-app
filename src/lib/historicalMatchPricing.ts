@@ -129,14 +129,25 @@ function isEventForOtherSide(
   return evKey !== "UNKNOWN" && evKey === otherKey;
 }
 
+interface CollectedMatchPlayerEvents {
+  basePrice: number;
+  tier: Player["tier"];
+  events: MatchEvent[];
+  subInMinute?: number;
+  subOutMinute?: number;
+}
+
 /**
- * Rebuilds a player's final close, change, chart, and events for a finished
- * fixture from `match.events` alone, with the same id / name / team matching
- * as `computeMatchPlayerSync` and `OrderPriceVerifier`, and the frozen
- * `derivePlayerMarketData` engine. Pure: neither argument is mutated, and the
- * player's stored events (which describe today's fixture) are ignored.
+ * Collects `player`'s pricing events from `match.events` with the same id /
+ * name / team matching as `computeMatchPlayerSync` and `OrderPriceVerifier`.
+ * `includeEvent` drops raw events before matching (for example, events after a
+ * cut-off minute), so substitutions past that point are ignored as well.
  */
-export function buildHistoricalPlayerSnapshot(match: Match, player: Player): Player {
+function collectMatchPlayerEvents(
+  match: Match,
+  player: Player,
+  includeEvent: (ev: ApiMatchEvent) => boolean = () => true
+): CollectedMatchPlayerEvents {
   const basePrice = roundToTen(
     player.basePrice ?? player.initialPrice ?? player.currentPrice ?? 10000
   );
@@ -175,6 +186,7 @@ export function buildHistoricalPlayerSnapshot(match: Match, player: Player): Pla
     if (typeof ev.minute !== "number" || !Number.isFinite(ev.minute) || ev.minute < 1) {
       continue;
     }
+    if (!includeEvent(ev)) continue;
     const isLineupEvent =
       ev.type === "SUB_IN" ||
       ev.type === "SUB_OUT" ||
@@ -234,17 +246,33 @@ export function buildHistoricalPlayerSnapshot(match: Match, player: Player): Pla
     candidates.push(nextEvent);
   }
 
-  const derived = derivePlayerMarketData({
-    playerId: player.id,
-    openPrice: basePrice,
+  return {
     basePrice,
+    tier: tierCfg.tier,
     events: normalizeMatchEvents(
       assignDistinctEventMinutes(candidates),
       player.id,
       player.position
     ),
-    currentMinute: 90,
-    matchStatus: "FT",
+    subInMinute,
+    subOutMinute,
+  };
+}
+
+function toMatchPlayerSnapshot(
+  match: Match,
+  player: Player,
+  collected: CollectedMatchPlayerEvents,
+  clock: { currentMinute: number; matchStatus: "LIVE" | "FT" }
+): Player {
+  const { basePrice } = collected;
+  const derived = derivePlayerMarketData({
+    playerId: player.id,
+    openPrice: basePrice,
+    basePrice,
+    events: collected.events,
+    currentMinute: clock.currentMinute,
+    matchStatus: clock.matchStatus,
   });
 
   return {
@@ -252,7 +280,7 @@ export function buildHistoricalPlayerSnapshot(match: Match, player: Player): Pla
     matchId: match.id,
     basePrice,
     initialPrice: player.initialPrice ?? basePrice,
-    tier: tierCfg.tier,
+    tier: collected.tier,
     openPrice: derived.openPrice,
     closePrice: derived.closePrice ?? derived.currentPrice,
     currentPrice: derived.currentPrice,
@@ -262,11 +290,59 @@ export function buildHistoricalPlayerSnapshot(match: Match, player: Player): Pla
     volume: derived.volume,
     events: derived.events,
     priceHistory: derived.priceHistory,
-    subInMinute,
-    subOutMinute,
-    // A finished fixture has no circuit-breaker window.
+    subInMinute: collected.subInMinute,
+    subOutMinute: collected.subOutMinute,
+    // Snapshots are valuation views; the circuit breaker stays on the live order path.
     lastMajorEventAt: undefined,
   };
+}
+
+/**
+ * Rebuilds a player's final close, change, chart, and events for a finished
+ * fixture from `match.events` alone, with the same id / name / team matching
+ * as `computeMatchPlayerSync` and `OrderPriceVerifier`, and the frozen
+ * `derivePlayerMarketData` engine. Pure: neither argument is mutated, and the
+ * player's stored events (which describe today's fixture) are ignored.
+ */
+export function buildHistoricalPlayerSnapshot(match: Match, player: Player): Player {
+  return toMatchPlayerSnapshot(match, player, collectMatchPlayerEvents(match, player), {
+    currentMinute: 90,
+    matchStatus: "FT",
+  });
+}
+
+/**
+ * Like `buildHistoricalPlayerSnapshot`, but priced as of `currentMinute` (and,
+ * when given, wall-clock `asOfMs`): used to value holdings at a league's
+ * `ends_at` while a fixture was still running. `derivePlayerMarketData` extends
+ * the chart to the latest event minute, so later events are removed first:
+ * events after `currentMinute`, and events whose `detectedAt` / `triggeredAt`
+ * is after `asOfMs` when both are known.
+ */
+export function buildMatchPlayerSnapshotAtMinute(
+  match: Match,
+  player: Player,
+  options: { currentMinute: number; matchStatus: "LIVE" | "FT"; asOfMs?: number }
+): Player {
+  const currentMinute = clampMatchEventMinute(options.currentMinute);
+  const asOfMs = options.asOfMs;
+  const collected = collectMatchPlayerEvents(match, player, (ev) => {
+    if (clampMatchEventMinute(ev.minute) > currentMinute) return false;
+    const ts = ev.detectedAt ?? ev.triggeredAt;
+    if (
+      asOfMs !== undefined &&
+      typeof ts === "number" &&
+      Number.isFinite(ts) &&
+      ts > asOfMs
+    ) {
+      return false;
+    }
+    return true;
+  });
+  return toMatchPlayerSnapshot(match, player, collected, {
+    currentMinute,
+    matchStatus: options.matchStatus,
+  });
 }
 
 /**

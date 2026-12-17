@@ -36,6 +36,10 @@ export interface PlayerListingRepository {
     candidates: readonly PlayerListingCandidate[]
   ): Promise<Map<string, PlayerListingRecord>>;
   getListing(playerId: string): Promise<PlayerListingRecord | null>;
+  /** Stored listings for `playerIds` (missing ids are absent); read-only, never creates rows. */
+  getListingsByIds(
+    playerIds: readonly string[]
+  ): Promise<Map<string, PlayerListingRecord>>;
 }
 
 function dedupeCandidates(
@@ -85,6 +89,17 @@ export class MemoryPlayerListingRepository implements PlayerListingRepository {
 
   async getListing(playerId: string): Promise<PlayerListingRecord | null> {
     return this.getListingSync(playerId);
+  }
+
+  async getListingsByIds(
+    playerIds: readonly string[]
+  ): Promise<Map<string, PlayerListingRecord>> {
+    const out = new Map<string, PlayerListingRecord>();
+    for (const playerId of new Set(playerIds)) {
+      const rec = this.records.get(playerId);
+      if (rec) out.set(playerId, { ...rec });
+    }
+    return out;
   }
 
   getListingSync(playerId: string): PlayerListingRecord | null {
@@ -214,6 +229,30 @@ export class PostgresPlayerListingRepository implements PlayerListingRepository 
     } catch {
       return null;
     }
+  }
+
+  async getListingsByIds(
+    playerIds: readonly string[]
+  ): Promise<Map<string, PlayerListingRecord>> {
+    const out = new Map<string, PlayerListingRecord>();
+    const unique = Array.from(new Set(playerIds.filter(Boolean)));
+    if (unique.length === 0) return out;
+    try {
+      for (let i = 0; i < unique.length; i += QUERY_CHUNK_SIZE) {
+        const ids = unique.slice(i, i + QUERY_CHUNK_SIZE);
+        const rows = await this.db
+          .select()
+          .from(playerListings)
+          .where(inArray(playerListings.playerId, ids));
+        for (const row of rows) {
+          const rec = mapDbPlayerListingRow(row);
+          out.set(rec.playerId, rec);
+        }
+      }
+    } catch {
+      return new Map();
+    }
+    return out;
   }
 }
 

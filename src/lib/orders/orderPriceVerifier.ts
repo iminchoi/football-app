@@ -146,7 +146,7 @@ function clampToCap(price: number, basePrice: number): number {
   return Math.max(minP, Math.min(maxP, roundToTen(price)));
 }
 
-function isInternationalMatch(match: Match): boolean {
+export function isInternationalMatch(match: Match): boolean {
   if (match.isInternational) return true;
   const lid = (match.leagueId || "").toLowerCase();
   return (
@@ -158,7 +158,7 @@ function isInternationalMatch(match: Match): boolean {
   );
 }
 
-function doesStaticPlayerBelongToTeam(
+export function doesStaticPlayerBelongToTeam(
   player: Player,
   team: TeamInfo,
   isAMatch: boolean
@@ -188,7 +188,7 @@ function doesStaticPlayerBelongToTeam(
   );
 }
 
-function doesStaticPlayerBelongToMatch(player: Player, match: Match): boolean {
+export function doesStaticPlayerBelongToMatch(player: Player, match: Match): boolean {
   if (player.matchId === match.id) return true;
   const isAMatch = isInternationalMatch(match);
   return (
@@ -197,14 +197,14 @@ function doesStaticPlayerBelongToMatch(player: Player, match: Match): boolean {
   );
 }
 
-interface MatchedLineupEntry {
+export interface MatchedLineupEntry {
   entry: ApiLineupPlayer;
   team: TeamInfo;
   canonicalId: string;
   position: Position;
 }
 
-function findPlayerInMatchRoster(
+export function findPlayerInMatchRoster(
   match: Match,
   targetPlayerId: string,
   staticPlayer: Player | undefined

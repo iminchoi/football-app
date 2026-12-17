@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getDefaultLeagueValuationService } from "../../../../lib/leagues/leagueValuationService.ts";
 import { getDefaultFixtureCacheRepository } from "../../../../lib/repositories/fixtureCacheRepository.ts";
 import { getDefaultFollowRepository } from "../../../../lib/repositories/followRepository.ts";
+import { getDefaultLeagueRepository } from "../../../../lib/repositories/leagueRepository.ts";
 import { getDefaultNotificationRepository } from "../../../../lib/repositories/notificationRepository.ts";
 import { getDefaultPushSubscriptionRepository } from "../../../../lib/repositories/pushSubscriptionRepository.ts";
 import { handleKickoffCronRequest } from "../../../../lib/push/pushApiService.ts";
@@ -8,8 +10,10 @@ import { runKickoffNotificationDispatch } from "../../../../lib/push/kickoffNoti
 import { getWebPushConfig } from "../../../../lib/push/webPushService.ts";
 
 /**
- * Kickoff reminder job, scheduled in `vercel.json`. Requires
- * `Authorization: Bearer <CRON_SECRET>`; the clock is always the server's.
+ * Scheduled job (`vercel.json`): kickoff reminders and league finalization
+ * (leagues past `ends_at`), each isolated so one failing never skips the
+ * other. Requires `Authorization: Bearer <CRON_SECRET>`; the clock is always
+ * the server's.
  */
 async function handle(request: NextRequest) {
   try {
@@ -24,6 +28,10 @@ async function handle(request: NextRequest) {
           pushSubscriptions: getDefaultPushSubscriptionRepository(),
           webPushConfig: getWebPushConfig(),
         }),
+      finalizeLeagues: () =>
+        getDefaultLeagueRepository().finalizeDueLeagues(
+          getDefaultLeagueValuationService()
+        ),
     });
     return NextResponse.json(result.body, {
       status: result.status,

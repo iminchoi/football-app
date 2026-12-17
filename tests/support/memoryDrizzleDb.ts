@@ -46,6 +46,8 @@ export interface MemoryDbStats {
   rollbacks: number;
   /** Table name of every `SELECT ... FOR UPDATE`, in call order. */
   forUpdate: string[];
+  /** Rows returned by every `SELECT ... FOR UPDATE` (their `id` values, in result order). */
+  lockedRows: Array<{ table: string; ids: unknown[] }>;
 }
 
 class UniqueViolationError extends Error {
@@ -81,6 +83,7 @@ export class MemoryDrizzleDb {
     commits: 0,
     rollbacks: 0,
     forUpdate: [],
+    lockedRows: [],
   };
 
   private readonly tables: PgTable[];
@@ -381,6 +384,7 @@ export class MemoryDrizzleDb {
         let where: SQL | undefined;
         let order: Array<{ column: Column; desc: boolean }> = [];
         let limit: number | undefined;
+        let lockForUpdate = false;
         const run = (): unknown[] => {
           let contexts: RowContext[] = this.tableRows(from).map(
             (row) => new Map<Table, MemoryRow>([[from, row]])
@@ -448,12 +452,22 @@ export class MemoryDrizzleDb {
             return builder;
           },
           for: (mode: string) => {
-            if (mode === "update") this.stats.forUpdate.push(getTableName(from));
+            if (mode === "update") {
+              this.stats.forUpdate.push(getTableName(from));
+              lockForUpdate = true;
+            }
             return builder;
           },
           then: (resolve: (rows: unknown[]) => unknown, reject: (err: unknown) => unknown) => {
             try {
-              return Promise.resolve(run()).then(resolve, reject);
+              const rows = run();
+              if (lockForUpdate) {
+                this.stats.lockedRows.push({
+                  table: getTableName(from),
+                  ids: rows.map((row) => (row as MemoryRow).id),
+                });
+              }
+              return Promise.resolve(rows).then(resolve, reject);
             } catch (err) {
               return Promise.reject(err).then(resolve, reject);
             }

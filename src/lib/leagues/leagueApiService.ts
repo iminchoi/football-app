@@ -16,6 +16,7 @@ import type {
   LeagueErrorCode,
   LeagueRepository,
 } from "../repositories/leagueRepository.ts";
+import type { LeagueWalletValuator } from "./leagueValuationService.ts";
 import {
   extractActorHintsFromBody,
   parseCreateLeagueBody,
@@ -367,11 +368,17 @@ export async function handleLeagueJoinPost(params: {
 // 4. GET /api/leagues/[id]
 // ---------------------------------------------------------------------------
 
+/**
+ * League detail with its ranking: live valuation while the league runs, stored
+ * final results once it has ended (finalizing first when the cron has not).
+ */
 export async function handleLeagueDetailGet(params: {
   auth: AuthRequestContext;
   repo: LeagueRepository;
   leagueId: string;
   requestedUserId?: string;
+  /** Ranking prices; the repository default is used when omitted. */
+  valuator?: LeagueWalletValuator;
   /** Internal clock override for deterministic tests; never wired from HTTP requests. */
   nowMs?: number;
 }): Promise<LeagueApiServiceResponse> {
@@ -390,7 +397,8 @@ export async function handleLeagueDetailGet(params: {
   const detail = await params.repo.getLeagueDetail(
     parsedId.data,
     viewer.viewerUserId,
-    serverNowMs
+    serverNowMs,
+    params.valuator
   );
   if (!detail.ok) {
     return {
@@ -541,6 +549,42 @@ export async function handleLeagueInvitePreviewGet(params: {
       success: true,
       source: params.repo.kind,
       league: preview.preview,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 7. GET /api/leagues/badges
+// ---------------------------------------------------------------------------
+
+/** The caller's top-3 league badges, newest first. Session check (401) runs before input. */
+export async function handleUserBadgesGet(params: {
+  auth: AuthRequestContext;
+  repo: LeagueRepository;
+  requestedUserId?: string;
+}): Promise<LeagueApiServiceResponse> {
+  const unauth = requireConfiguredSession(params.auth);
+  if (unauth) return unauth;
+
+  const resolved = resolveApiActorFromContext({
+    authConfigured: params.auth.authConfigured,
+    sessionUser: params.auth.sessionUser,
+    requestedUserId: params.requestedUserId,
+    missingFallbackStatus: 401,
+    missingFallbackMessage: "로그인이 필요한 서비스입니다.",
+  });
+  if (!resolved.ok) {
+    return toAuthErrorResponse(resolved);
+  }
+
+  const badges = await params.repo.listUserBadges(resolved.actor.id);
+  return {
+    status: 200,
+    body: {
+      success: true,
+      source: params.repo.kind,
+      authSource: resolved.actor.source,
+      badges,
     },
   };
 }

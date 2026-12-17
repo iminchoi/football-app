@@ -1,3 +1,4 @@
+import type { Holding } from "../types/index.ts";
 import { normalizeCompetitionId } from "./competitions.ts";
 
 /**
@@ -57,6 +58,87 @@ export interface LeagueSummary {
   walletCashBalance?: number;
   firstFillAt?: string | null;
   isOwner?: boolean;
+  /** Stored at finalization; null while the league runs or when not ranked. */
+  finalRank?: number | null;
+  finalTotalValue?: number | null;
+  finalReturnPct?: number | null;
+  /** Top-3 badge rank earned in this league, if any. */
+  badgeRank?: number | null;
+}
+
+/**
+ * One member row of a league ranking. Live rows value holdings at ranking
+ * prices (`leagueValuationService`); finalized rows come from the stored
+ * `final_*` columns, with `holdingsValue = totalValue - cashBalance`.
+ */
+export interface LeagueRankingEntry {
+  userId: string;
+  nickname: string;
+  walletId: string;
+  /** 1-based; null for members without a filled order ("거래 없음"). */
+  rank: number | null;
+  totalValue: number;
+  returnPct: number;
+  cashBalance: number;
+  holdingsValue: number;
+  firstFillAt: string | null;
+  joinedAt: string;
+  isOwner: boolean;
+  isSelf: boolean;
+  /** Granted top-3 badge rank; null until the league is finalized. */
+  badgeRank: number | null;
+}
+
+export interface LeagueRankingView {
+  /** Eligible members (`firstFillAt` set) in rank order. */
+  rankings: LeagueRankingEntry[];
+  /** Active members without a filled order, listed as "거래 없음". */
+  unrankedMembers: LeagueRankingEntry[];
+  /** A fixture that can move this ranking is live now (drives client polling). */
+  hasLiveMatch: boolean;
+  isFinalized: boolean;
+  /** Valuation time: request time while live, `endsAt` once finalized. */
+  rankingAsOf: string;
+}
+
+export interface UserBadgeItem {
+  id: number;
+  leagueId: string;
+  leagueName: string;
+  rank: number;
+  grantedAt: string;
+  endsAt: string;
+  finalTotalValue: number | null;
+  finalReturnPct: number | null;
+}
+
+/** Cash and open positions of one wallet, as read for valuation. */
+export interface LeagueWalletSnapshot {
+  walletId: string;
+  userId: string;
+  cashBalance: number;
+  holdings: Record<string, Holding>;
+}
+
+export type FinalizeLeagueResult =
+  | {
+      status: "finalized";
+      leagueId: string;
+      finalizedAt: string;
+      rankedCount: number;
+      badgeCount: number;
+    }
+  | { status: "already_finalized"; leagueId: string }
+  | { status: "not_ended"; leagueId: string }
+  | { status: "not_found"; leagueId: string };
+
+export interface LeagueFinalizationSummary {
+  /** Leagues found ended and not finalized at the start of the run. */
+  checked: number;
+  finalized: number;
+  /** Finalized meanwhile by a concurrent run (cron or lazy read). */
+  alreadyFinalized: number;
+  failed: number;
 }
 
 export interface LeagueMemberItem {
@@ -71,7 +153,11 @@ export interface LeagueMemberItem {
   finalReturnPct: number | null;
 }
 
-export interface LeagueDetail extends LeagueSummary {
+/**
+ * `GET /api/leagues/[id]` fills the ranking fields; create and join responses
+ * return empty ranking lists (clients read the detail route for rankings).
+ */
+export interface LeagueDetail extends LeagueSummary, LeagueRankingView {
   inviteCode: string;
   isOwner: boolean;
   isMember: boolean;
@@ -337,4 +423,169 @@ export function evaluateLeagueOrderGuard(
   }
 
   return { allowed: true };
+}
+
+/** Members ranked 1..3 at finalization earn a badge. */
+export const LEAGUE_BADGE_MAX_RANK = 3;
+
+export interface LeagueStandingsMemberInput {
+  userId: string;
+  nickname: string;
+  walletId: string;
+  joinedAt: string;
+  firstFillAt: string | null;
+  kickedAt: string | null;
+  isOwner: boolean;
+  isSelf: boolean;
+  cashBalance: number;
+  holdingsValue: number;
+}
+
+export interface LeagueStandings {
+  rankings: LeagueRankingEntry[];
+  unrankedMembers: LeagueRankingEntry[];
+  /** Ranked members eligible for a top-3 badge, in rank order. */
+  badgeWinners: Array<{ userId: string; walletId: string; rank: number }>;
+}
+
+/** Return vs `startingBalance` in percent, rounded to 2 decimals (0 when the start is not positive). */
+export function computeLeagueReturnPct(
+  totalValue: number,
+  startingBalance: number
+): number {
+  if (!(startingBalance > 0)) return 0;
+  return Number(
+    (((totalValue - startingBalance) / startingBalance) * 100).toFixed(2)
+  );
+}
+
+function compareIsoAsc(a: string, b: string): number {
+  return toEpochMs(a) - toEpochMs(b);
+}
+
+function compareUserIdAsc(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * League ranking (docs/superpowers/specs/2026-12-17-league-wallets-design.md,
+ * League lifecycle):
+ * - kicked members (`kickedAt` set) are left out entirely;
+ * - `totalValue = round(cash + holdingsValue)`;
+ * - members with `firstFillAt` are ranked by `totalValue` DESC, then earlier
+ *   `firstFillAt`, then `userId` ASC, so ranks 1..N are always distinct;
+ * - members without a fill are returned as unranked ("거래 없음") and never
+ *   earn badges.
+ * `badgeRank` stays null here; it is set only from granted badges.
+ */
+export function computeLeagueStandings(input: {
+  startingBalance: number;
+  members: readonly LeagueStandingsMemberInput[];
+}): LeagueStandings {
+  const toEntry = (m: LeagueStandingsMemberInput): LeagueRankingEntry => {
+    const totalValue = Math.round(m.cashBalance + m.holdingsValue);
+    return {
+      userId: m.userId,
+      nickname: m.nickname,
+      walletId: m.walletId,
+      rank: null,
+      totalValue,
+      returnPct: computeLeagueReturnPct(totalValue, input.startingBalance),
+      cashBalance: m.cashBalance,
+      holdingsValue: totalValue - m.cashBalance,
+      firstFillAt: m.firstFillAt,
+      joinedAt: m.joinedAt,
+      isOwner: m.isOwner,
+      isSelf: m.isSelf,
+      badgeRank: null,
+    };
+  };
+
+  const active = input.members.filter((m) => m.kickedAt === null);
+  const rankings = active
+    .filter((m) => m.firstFillAt !== null)
+    .map(toEntry)
+    .sort(
+      (a, b) =>
+        b.totalValue - a.totalValue ||
+        compareIsoAsc(a.firstFillAt!, b.firstFillAt!) ||
+        compareUserIdAsc(a.userId, b.userId)
+    )
+    .map((entry, idx) => ({ ...entry, rank: idx + 1 }));
+  const unrankedMembers = active
+    .filter((m) => m.firstFillAt === null)
+    .map(toEntry)
+    .sort(
+      (a, b) =>
+        compareIsoAsc(a.joinedAt, b.joinedAt) ||
+        compareUserIdAsc(a.userId, b.userId)
+    );
+
+  return {
+    rankings,
+    unrankedMembers,
+    badgeWinners: rankings
+      .filter((e) => e.rank !== null && e.rank <= LEAGUE_BADGE_MAX_RANK)
+      .map((e) => ({ userId: e.userId, walletId: e.walletId, rank: e.rank! })),
+  };
+}
+
+export interface FinalizedStandingsMemberInput {
+  userId: string;
+  nickname: string;
+  walletId: string;
+  joinedAt: string;
+  firstFillAt: string | null;
+  isOwner: boolean;
+  isSelf: boolean;
+  /** Wallet cash; league wallets cannot trade after `endsAt`, so this is the cash at `endsAt`. */
+  cashBalance: number;
+  finalRank: number | null;
+  finalTotalValue: number | null;
+  finalReturnPct: number | null;
+  badgeRank: number | null;
+}
+
+/**
+ * Ranking of a finalized league from stored `final_*` values only; never
+ * revalues holdings. Pass active (not kicked) members.
+ */
+export function buildFinalizedLeagueStandings(input: {
+  startingBalance: number;
+  members: readonly FinalizedStandingsMemberInput[];
+}): Pick<LeagueStandings, "rankings" | "unrankedMembers"> {
+  const toEntry = (m: FinalizedStandingsMemberInput): LeagueRankingEntry => {
+    const totalValue = m.finalTotalValue ?? Math.round(m.cashBalance);
+    return {
+      userId: m.userId,
+      nickname: m.nickname,
+      walletId: m.walletId,
+      rank: m.finalRank,
+      totalValue,
+      returnPct:
+        m.finalReturnPct ??
+        computeLeagueReturnPct(totalValue, input.startingBalance),
+      cashBalance: m.cashBalance,
+      holdingsValue: totalValue - m.cashBalance,
+      firstFillAt: m.firstFillAt,
+      joinedAt: m.joinedAt,
+      isOwner: m.isOwner,
+      isSelf: m.isSelf,
+      badgeRank: m.badgeRank,
+    };
+  };
+  return {
+    rankings: input.members
+      .filter((m) => m.finalRank !== null)
+      .map(toEntry)
+      .sort((a, b) => a.rank! - b.rank!),
+    unrankedMembers: input.members
+      .filter((m) => m.finalRank === null)
+      .map(toEntry)
+      .sort(
+        (a, b) =>
+          compareIsoAsc(a.joinedAt, b.joinedAt) ||
+          compareUserIdAsc(a.userId, b.userId)
+      ),
+  };
 }

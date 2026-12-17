@@ -1,9 +1,11 @@
 import crypto from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
 import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import {
+  holdings,
   leagueMembers,
   leagues,
+  userBadges,
   users,
   wallets,
   type DbLeague,
@@ -11,32 +13,45 @@ import {
 } from "../../db/schema.ts";
 import { normalizeCompetitionId } from "../competitions.ts";
 import {
+  getDefaultLeagueValuationService,
+  type LeagueWalletValuator,
+} from "../leagues/leagueValuationService.ts";
+import {
   LEAGUE_STARTING_BALANCE,
   MAX_JOINED_ACTIVE_LEAGUES,
   MAX_OWNED_ACTIVE_LEAGUES,
+  buildFinalizedLeagueStandings,
+  computeLeagueStandings,
   deriveLeagueStatus,
   generateInviteCode,
   isValidInviteCode,
   normalizeInviteCode,
   toEpochMs,
   validateLeagueSchedule,
+  type FinalizeLeagueResult,
   type LeagueDetail,
+  type LeagueFinalizationSummary,
   type LeagueInvitePreview,
   type LeagueMemberItem,
+  type LeagueRankingView,
   type LeagueSummary,
   type LeagueVisibility,
+  type LeagueWalletSnapshot,
+  type UserBadgeItem,
 } from "../leagues.ts";
 import {
   clearFileLeagueStoreForTesting,
   readFileLeagueStore,
   withFileLeagueLock,
   writeFileLeagueStore,
+  type FileLeagueDiskPayload,
   type FileLeagueMemberRow,
   type FileLeagueRow,
 } from "./fileLeagueStore.ts";
 import {
   FileLedgerRepository,
   getGlobalDefaultFileLedgerRepository,
+  mapDbHoldingRows,
   normalizeLedgerUserId,
 } from "./ledgerRepository.ts";
 
@@ -129,17 +144,68 @@ export interface LeagueRepository {
   kickMember(input: KickMemberInput): Promise<KickMemberResult>;
   listPublicLeagues(nowMs?: number, limit?: number): Promise<LeagueSummary[]>;
   listMyLeagues(userId: string, nowMs?: number): Promise<LeagueSummary[]>;
+  /**
+   * League detail with its ranking. Private-league access (401/403) is checked
+   * before anything else; an ended league that is not finalized yet is
+   * finalized first (fallback for a missed cron). Finalized leagues render
+   * from stored `final_*` values only. `valuator` defaults to
+   * `getDefaultLeagueValuationService()`.
+   */
   getLeagueDetail(
     leagueId: string,
     viewerUserId: string | null,
-    nowMs?: number
+    nowMs?: number,
+    valuator?: LeagueWalletValuator
   ): Promise<GetLeagueDetailResult>;
   getLeagueInvitePreview(
     inviteCode: string,
     viewerUserId: string | null,
     nowMs?: number
   ): Promise<GetLeagueInvitePreviewResult>;
+  /**
+   * Store final ranks valued as of `endsAt`, grant top-3 badges, and set
+   * `finalizedAt`, atomically. Idempotent: concurrent or repeated calls
+   * return `already_finalized`. Locks the league row, then member wallets in
+   * `wallets.id` ascending order.
+   */
+  finalizeLeague(
+    leagueId: string,
+    valuator: LeagueWalletValuator,
+    nowMs?: number
+  ): Promise<FinalizeLeagueResult>;
+  /** Finalize every ended, unfinalized league; one failure never blocks the rest. */
+  finalizeDueLeagues(
+    valuator: LeagueWalletValuator,
+    nowMs?: number
+  ): Promise<LeagueFinalizationSummary>;
+  /** Badges of `userId`, newest first. */
+  listUserBadges(userId: string): Promise<UserBadgeItem[]>;
 }
+
+/** Ranking fields of create/join responses, which skip valuation. */
+function unvaluedRankingView(nowMs: number): LeagueRankingView {
+  return {
+    rankings: [],
+    unrankedMembers: [],
+    hasLiveMatch: false,
+    isFinalized: false,
+    rankingAsOf: new Date(nowMs).toISOString(),
+  };
+}
+
+function nullableNumber(value: number | null | undefined): number | null {
+  return value === null || value === undefined ? null : Number(value);
+}
+
+function emptyFinalizationSummary(): LeagueFinalizationSummary {
+  return { checked: 0, finalized: 0, alreadyFinalized: 0, failed: 0 };
+}
+
+function compareIdAsc(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+type LeagueRankingMode = "none" | "stored" | { valuator: LeagueWalletValuator };
 
 function generateLeagueId(): string {
   return `lg-${crypto.randomUUID()}`;
@@ -197,6 +263,10 @@ function dbLeagueToSummary(params: {
     walletCashBalance: number;
     firstFillAt: Date | null;
     isOwner: boolean;
+    finalRank: number | null;
+    finalTotalValue: number | null;
+    finalReturnPct: number | null;
+    badgeRank: number | null;
   };
 }): LeagueSummary {
   const { row, memberCount, nowMs } = params;
@@ -227,6 +297,10 @@ function dbLeagueToSummary(params: {
             ? params.memberExtras.firstFillAt.toISOString()
             : null,
           isOwner: params.memberExtras.isOwner,
+          finalRank: params.memberExtras.finalRank,
+          finalTotalValue: params.memberExtras.finalTotalValue,
+          finalReturnPct: params.memberExtras.finalReturnPct,
+          badgeRank: params.memberExtras.badgeRank,
         }
       : {}),
   };
@@ -243,6 +317,10 @@ function fileLeagueToSummary(params: {
     walletCashBalance: number;
     firstFillAt: string | null;
     isOwner: boolean;
+    finalRank: number | null;
+    finalTotalValue: number | null;
+    finalReturnPct: number | null;
+    badgeRank: number | null;
   };
 }): LeagueSummary {
   const { row, memberCount, nowMs } = params;
@@ -269,6 +347,10 @@ function fileLeagueToSummary(params: {
           walletCashBalance: params.memberExtras.walletCashBalance,
           firstFillAt: params.memberExtras.firstFillAt,
           isOwner: params.memberExtras.isOwner,
+          finalRank: params.memberExtras.finalRank,
+          finalTotalValue: params.memberExtras.finalTotalValue,
+          finalReturnPct: params.memberExtras.finalReturnPct,
+          badgeRank: params.memberExtras.badgeRank,
         }
       : {}),
   };
@@ -372,12 +454,137 @@ export class PostgresLeagueRepository implements LeagueRepository {
     return map;
   }
 
+  private async selectActiveMembers(
+    exec: LeagueExecutor,
+    leagueId: string
+  ): Promise<DbLeagueMember[]> {
+    return exec
+      .select()
+      .from(leagueMembers)
+      .where(
+        and(eq(leagueMembers.leagueId, leagueId), isNull(leagueMembers.kickedAt))
+      )
+      .orderBy(asc(leagueMembers.joinedAt));
+  }
+
+  private async fetchBadgeRanksByUser(
+    exec: LeagueExecutor,
+    leagueId: string
+  ): Promise<Map<string, number>> {
+    const rows = await exec
+      .select({ userId: userBadges.userId, rank: userBadges.rank })
+      .from(userBadges)
+      .where(eq(userBadges.leagueId, leagueId));
+    return new Map(rows.map((row) => [row.userId, row.rank]));
+  }
+
+  /** Wallet snapshots for valuation, in `walletIds` order (missing wallets skipped). */
+  private async readWalletSnapshots(
+    exec: LeagueExecutor,
+    walletIds: readonly string[]
+  ): Promise<LeagueWalletSnapshot[]> {
+    if (walletIds.length === 0) return [];
+    const [walletRows, holdingRows] = await Promise.all([
+      exec
+        .select({
+          id: wallets.id,
+          userId: wallets.userId,
+          cashBalance: wallets.cashBalance,
+        })
+        .from(wallets)
+        .where(inArray(wallets.id, [...walletIds])),
+      exec.select().from(holdings).where(inArray(holdings.walletId, [...walletIds])),
+    ]);
+    const walletById = new Map(walletRows.map((w) => [w.id, w]));
+    const out: LeagueWalletSnapshot[] = [];
+    for (const walletId of walletIds) {
+      const wallet = walletById.get(walletId);
+      if (!wallet) continue;
+      out.push({
+        walletId,
+        userId: wallet.userId,
+        cashBalance: Number(wallet.cashBalance),
+        holdings: mapDbHoldingRows(holdingRows.filter((h) => h.walletId === walletId)),
+      });
+    }
+    return out;
+  }
+
+  private async buildRankingView(
+    exec: LeagueExecutor,
+    leagueRow: DbLeague,
+    sortedMembers: readonly DbLeagueMember[],
+    normalizedViewer: string | null,
+    nicknames: ReadonlyMap<string, string>,
+    mode: LeagueRankingMode,
+    nowMs: number
+  ): Promise<LeagueRankingView> {
+    if (mode === "none") return unvaluedRankingView(nowMs);
+    const startingBalance = Number(leagueRow.startingBalance);
+    const snapshots = await this.readWalletSnapshots(
+      exec,
+      sortedMembers.map((m) => m.walletId)
+    );
+    const cashByWallet = new Map(snapshots.map((w) => [w.walletId, w.cashBalance]));
+    const base = (m: DbLeagueMember) => ({
+      userId: m.userId,
+      nickname: nicknames.get(m.userId) ?? m.userId,
+      walletId: m.walletId,
+      joinedAt: m.joinedAt.toISOString(),
+      firstFillAt: m.firstFillAt ? m.firstFillAt.toISOString() : null,
+      isOwner: m.userId === leagueRow.ownerId,
+      isSelf: normalizedViewer !== null && m.userId === normalizedViewer,
+      cashBalance: cashByWallet.get(m.walletId) ?? startingBalance,
+    });
+
+    if (mode === "stored") {
+      const badgeRanks = await this.fetchBadgeRanksByUser(exec, leagueRow.id);
+      const standings = buildFinalizedLeagueStandings({
+        startingBalance,
+        members: sortedMembers.map((m) => ({
+          ...base(m),
+          finalRank: m.finalRank ?? null,
+          finalTotalValue: nullableNumber(m.finalTotalValue),
+          finalReturnPct: nullableNumber(m.finalReturnPct),
+          badgeRank: badgeRanks.get(m.userId) ?? null,
+        })),
+      });
+      return {
+        ...standings,
+        hasLiveMatch: false,
+        isFinalized: true,
+        rankingAsOf: leagueRow.endsAt.toISOString(),
+      };
+    }
+
+    const valuation = await mode.valuator.valueWalletsLive(nowMs, {
+      wallets: snapshots,
+      competitionScope: leagueRow.competitionScope,
+    });
+    const standings = computeLeagueStandings({
+      startingBalance,
+      members: sortedMembers.map((m) => ({
+        ...base(m),
+        kickedAt: null,
+        holdingsValue: valuation.holdingsValueByWalletId.get(m.walletId) ?? 0,
+      })),
+    });
+    return {
+      rankings: standings.rankings,
+      unrankedMembers: standings.unrankedMembers,
+      hasLiveMatch: valuation.hasLiveMatch,
+      isFinalized: false,
+      rankingAsOf: new Date(nowMs).toISOString(),
+    };
+  }
+
   private async buildLeagueDetail(
     exec: LeagueExecutor,
     leagueRow: DbLeague,
     activeMembers: readonly DbLeagueMember[],
     viewerUserId: string | null,
-    nowMs: number
+    nowMs: number,
+    rankingMode: LeagueRankingMode = "none"
   ): Promise<LeagueDetail> {
     const normalizedViewer = viewerUserId
       ? normalizeLedgerUserId(viewerUserId)
@@ -414,15 +621,23 @@ export class PostgresLeagueRepository implements LeagueRepository {
       isOwner: m.userId === leagueRow.ownerId,
       isSelf: normalizedViewer !== null && m.userId === normalizedViewer,
       finalRank: m.finalRank ?? null,
-      finalTotalValue:
-        m.finalTotalValue !== null && m.finalTotalValue !== undefined
-          ? Number(m.finalTotalValue)
-          : null,
-      finalReturnPct:
-        m.finalReturnPct !== null && m.finalReturnPct !== undefined
-          ? Number(m.finalReturnPct)
-          : null,
+      finalTotalValue: nullableNumber(m.finalTotalValue),
+      finalReturnPct: nullableNumber(m.finalReturnPct),
     }));
+
+    const rankingView = await this.buildRankingView(
+      exec,
+      leagueRow,
+      sortedMembers,
+      normalizedViewer,
+      nicknames,
+      rankingMode,
+      nowMs
+    );
+    const viewerBadgeRank =
+      [...rankingView.rankings, ...rankingView.unrankedMembers].find(
+        (e) => e.isSelf
+      )?.badgeRank ?? null;
 
     const summary = dbLeagueToSummary({
       row: leagueRow,
@@ -437,6 +652,10 @@ export class PostgresLeagueRepository implements LeagueRepository {
               walletCashBalance: viewerCashBalance,
               firstFillAt: viewerMember.firstFillAt,
               isOwner: viewerMember.userId === leagueRow.ownerId,
+              finalRank: viewerMember.finalRank ?? null,
+              finalTotalValue: nullableNumber(viewerMember.finalTotalValue),
+              finalReturnPct: nullableNumber(viewerMember.finalReturnPct),
+              badgeRank: viewerBadgeRank,
             },
           }
         : {}),
@@ -444,6 +663,7 @@ export class PostgresLeagueRepository implements LeagueRepository {
 
     return {
       ...summary,
+      ...rankingView,
       inviteCode: leagueRow.inviteCode,
       isOwner:
         normalizedViewer !== null && leagueRow.ownerId === normalizedViewer,
@@ -922,6 +1142,26 @@ export class PostgresLeagueRepository implements LeagueRepository {
         ),
     ]);
 
+    // Badges exist only for finalized leagues.
+    const finalizedLeagueIds = leagueRows
+      .filter((l) => l.finalizedAt !== null)
+      .map((l) => l.id);
+    const badgeRows =
+      finalizedLeagueIds.length > 0
+        ? await this.db
+            .select({ leagueId: userBadges.leagueId, rank: userBadges.rank })
+            .from(userBadges)
+            .where(
+              and(
+                eq(userBadges.userId, normalizedUserId),
+                inArray(userBadges.leagueId, finalizedLeagueIds)
+              )
+            )
+        : [];
+    const badgeRankByLeague = new Map(
+      badgeRows.map((row) => [row.leagueId, row.rank])
+    );
+
     const leagueById = new Map(leagueRows.map((l) => [l.id, l]));
     const walletCashById = new Map(
       walletRows.map((w) => [w.id, Number(w.cashBalance)])
@@ -952,6 +1192,10 @@ export class PostgresLeagueRepository implements LeagueRepository {
               walletCashById.get(member.walletId) ?? Number(league.startingBalance),
             firstFillAt: member.firstFillAt,
             isOwner: league.ownerId === normalizedUserId,
+            finalRank: member.finalRank ?? null,
+            finalTotalValue: nullableNumber(member.finalTotalValue),
+            finalReturnPct: nullableNumber(member.finalReturnPct),
+            badgeRank: badgeRankByLeague.get(league.id) ?? null,
           },
         })
       );
@@ -962,29 +1206,24 @@ export class PostgresLeagueRepository implements LeagueRepository {
   async getLeagueDetail(
     leagueId: string,
     viewerUserId: string | null,
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    valuator?: LeagueWalletValuator
   ): Promise<GetLeagueDetailResult> {
     const cleanId = leagueId.trim();
-    const leagueRows = await this.db
-      .select()
-      .from(leagues)
-      .where(eq(leagues.id, cleanId))
-      .limit(1);
-    const league = leagueRows[0];
+    const selectLeague = async () =>
+      (
+        await this.db
+          .select()
+          .from(leagues)
+          .where(eq(leagues.id, cleanId))
+          .limit(1)
+      )[0];
+    let league = await selectLeague();
     if (!league) {
       return { ok: false, code: "NOT_FOUND", message: "리그를 찾을 수 없습니다." };
     }
 
-    const activeMembers = await this.db
-      .select()
-      .from(leagueMembers)
-      .where(
-        and(
-          eq(leagueMembers.leagueId, league.id),
-          isNull(leagueMembers.kickedAt)
-        )
-      )
-      .orderBy(asc(leagueMembers.joinedAt));
+    let activeMembers = await this.selectActiveMembers(this.db, league.id);
 
     const normalizedViewer = viewerUserId
       ? normalizeLedgerUserId(viewerUserId)
@@ -993,6 +1232,7 @@ export class PostgresLeagueRepository implements LeagueRepository {
       normalizedViewer !== null &&
       activeMembers.some((m) => m.userId === normalizedViewer);
 
+    // Access first: a private league must not be finalized by an outsider's read.
     if (league.visibility === "private") {
       if (!normalizedViewer) {
         return {
@@ -1010,14 +1250,197 @@ export class PostgresLeagueRepository implements LeagueRepository {
       }
     }
 
+    const effectiveValuator = valuator ?? getDefaultLeagueValuationService();
+    if (league.finalizedAt === null && nowMs >= league.endsAt.getTime()) {
+      await this.finalizeLeague(league.id, effectiveValuator, nowMs);
+      league = await selectLeague();
+      if (!league) {
+        return { ok: false, code: "NOT_FOUND", message: "리그를 찾을 수 없습니다." };
+      }
+      activeMembers = await this.selectActiveMembers(this.db, league.id);
+    }
+
     const detail = await this.buildLeagueDetail(
       this.db,
       league,
       activeMembers,
       normalizedViewer,
-      nowMs
+      nowMs,
+      league.finalizedAt !== null ? "stored" : { valuator: effectiveValuator }
     );
     return { ok: true, league: detail };
+  }
+
+  async finalizeLeague(
+    leagueId: string,
+    valuator: LeagueWalletValuator,
+    nowMs: number = Date.now()
+  ): Promise<FinalizeLeagueResult> {
+    const cleanId = leagueId.trim();
+    const nowDate = new Date(nowMs);
+    return this.db.transaction(async (tx) => {
+      // 1. Lock the league row: serializes cron and lazy-read finalization.
+      const league = (
+        await tx.select().from(leagues).where(eq(leagues.id, cleanId)).for("update")
+      )[0];
+      if (!league) return { status: "not_found", leagueId: cleanId };
+      if (league.finalizedAt !== null) {
+        return { status: "already_finalized", leagueId: league.id };
+      }
+      const endsAtMs = league.endsAt.getTime();
+      if (nowMs < endsAtMs) return { status: "not_ended", leagueId: league.id };
+
+      // 2. Lock member wallets in `wallets.id` ASC order (same order for every multi-wallet lock).
+      const members = await tx
+        .select()
+        .from(leagueMembers)
+        .where(eq(leagueMembers.leagueId, league.id));
+      const activeMembers = members.filter((m) => m.kickedAt === null);
+      const walletIds = Array.from(
+        new Set(activeMembers.map((m) => m.walletId))
+      ).sort(compareIdAsc);
+      if (walletIds.length > 0) {
+        await tx
+          .select({ id: wallets.id })
+          .from(wallets)
+          .where(inArray(wallets.id, walletIds))
+          .orderBy(asc(wallets.id))
+          .for("update");
+      }
+
+      // 3. Value holdings as of `endsAt` from rows read under the locks.
+      const snapshots = await this.readWalletSnapshots(tx, walletIds);
+      const cashByWallet = new Map(snapshots.map((w) => [w.walletId, w.cashBalance]));
+      const valuation = await valuator.valueWalletsAt(endsAtMs, {
+        wallets: snapshots,
+        competitionScope: league.competitionScope,
+        nowMs,
+      });
+      const startingBalance = Number(league.startingBalance);
+      const standings = computeLeagueStandings({
+        startingBalance,
+        members: activeMembers.map((m) => ({
+          userId: m.userId,
+          nickname: m.userId,
+          walletId: m.walletId,
+          joinedAt: m.joinedAt.toISOString(),
+          firstFillAt: m.firstFillAt ? m.firstFillAt.toISOString() : null,
+          kickedAt: null,
+          isOwner: m.userId === league.ownerId,
+          isSelf: false,
+          cashBalance: cashByWallet.get(m.walletId) ?? startingBalance,
+          holdingsValue: valuation.holdingsValueByWalletId.get(m.walletId) ?? 0,
+        })),
+      });
+
+      // 4. Store final results; kicked members keep null finals.
+      const entryByUser = new Map(
+        [...standings.rankings, ...standings.unrankedMembers].map((e) => [e.userId, e])
+      );
+      for (const member of members) {
+        const entry = member.kickedAt === null ? entryByUser.get(member.userId) : undefined;
+        await tx
+          .update(leagueMembers)
+          .set({
+            finalRank: entry?.rank ?? null,
+            finalTotalValue: entry ? entry.totalValue : null,
+            finalReturnPct: entry ? entry.returnPct : null,
+          })
+          .where(eq(leagueMembers.id, member.id));
+      }
+
+      let badgeCount = 0;
+      if (standings.badgeWinners.length > 0) {
+        const inserted = await tx
+          .insert(userBadges)
+          .values(
+            standings.badgeWinners.map((w) => ({
+              userId: w.userId,
+              leagueId: league.id,
+              rank: w.rank,
+              grantedAt: nowDate,
+            }))
+          )
+          .onConflictDoNothing({ target: [userBadges.userId, userBadges.leagueId] })
+          .returning();
+        badgeCount = inserted.length;
+      }
+
+      await tx
+        .update(leagues)
+        .set({ finalizedAt: nowDate })
+        .where(and(eq(leagues.id, league.id), isNull(leagues.finalizedAt)));
+
+      return {
+        status: "finalized",
+        leagueId: league.id,
+        finalizedAt: nowDate.toISOString(),
+        rankedCount: standings.rankings.length,
+        badgeCount,
+      };
+    });
+  }
+
+  async finalizeDueLeagues(
+    valuator: LeagueWalletValuator,
+    nowMs: number = Date.now()
+  ): Promise<LeagueFinalizationSummary> {
+    const dueRows = await this.db
+      .select({ id: leagues.id })
+      .from(leagues)
+      .where(and(isNull(leagues.finalizedAt), lte(leagues.endsAt, new Date(nowMs))));
+    const summary = emptyFinalizationSummary();
+    summary.checked = dueRows.length;
+    for (const id of dueRows.map((r) => r.id).sort(compareIdAsc)) {
+      try {
+        const result = await this.finalizeLeague(id, valuator, nowMs);
+        if (result.status === "finalized") summary.finalized += 1;
+        else if (result.status === "already_finalized") summary.alreadyFinalized += 1;
+      } catch {
+        summary.failed += 1;
+      }
+    }
+    return summary;
+  }
+
+  async listUserBadges(userId: string): Promise<UserBadgeItem[]> {
+    const normalizedUserId = normalizeLedgerUserId(userId);
+    const rows = await this.db
+      .select({
+        id: userBadges.id,
+        leagueId: userBadges.leagueId,
+        rank: userBadges.rank,
+        grantedAt: userBadges.grantedAt,
+        leagueName: leagues.name,
+        endsAt: leagues.endsAt,
+        finalTotalValue: leagueMembers.finalTotalValue,
+        finalReturnPct: leagueMembers.finalReturnPct,
+      })
+      .from(userBadges)
+      .innerJoin(leagues, eq(userBadges.leagueId, leagues.id))
+      .innerJoin(
+        leagueMembers,
+        and(
+          eq(leagueMembers.leagueId, userBadges.leagueId),
+          eq(leagueMembers.userId, userBadges.userId)
+        )
+      )
+      .where(eq(userBadges.userId, normalizedUserId));
+    return rows
+      .map((row) => ({
+        id: row.id,
+        leagueId: row.leagueId,
+        leagueName: row.leagueName,
+        rank: row.rank,
+        grantedAt: row.grantedAt.toISOString(),
+        endsAt: row.endsAt.toISOString(),
+        finalTotalValue: nullableNumber(row.finalTotalValue),
+        finalReturnPct: nullableNumber(row.finalReturnPct),
+      }))
+      .sort(
+        (a, b) =>
+          Date.parse(b.grantedAt) - Date.parse(a.grantedAt) || b.id - a.id
+      );
   }
 
   async getLeagueInvitePreview(
@@ -1172,12 +1595,104 @@ export class FileLeagueRepository implements LeagueRepository {
     return count;
   }
 
-  private buildFileLeagueDetail(
+  /** Hold every member's wallet lock, taken one by one in `walletId` ASC order. */
+  private async withWalletLocksAscending<T>(
+    targets: ReadonlyArray<{ walletId: string; userId: string }>,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    const seenUsers = new Set<string>();
+    const ordered = [...targets]
+      .sort((a, b) => compareIdAsc(a.walletId, b.walletId))
+      .filter((t) => {
+        // File wallet locks are per user and not re-entrant.
+        if (seenUsers.has(t.userId)) return false;
+        seenUsers.add(t.userId);
+        return true;
+      });
+    const run = (idx: number): Promise<T> =>
+      idx >= ordered.length
+        ? fn()
+        : this.ledgerRepo.withWalletLock(ordered[idx].userId, () => run(idx + 1));
+    return run(0);
+  }
+
+  private async buildFileRankingView(
+    store: FileLeagueDiskPayload,
+    league: FileLeagueRow,
+    sortedMembers: readonly FileLeagueMemberRow[],
+    normalizedViewer: string | null,
+    mode: LeagueRankingMode,
+    nowMs: number
+  ): Promise<LeagueRankingView> {
+    if (mode === "none") return unvaluedRankingView(nowMs);
+    const snapshots = this.ledgerRepo.getWalletSnapshots(
+      sortedMembers.map((m) => m.walletId)
+    );
+    const cashByWallet = new Map(snapshots.map((w) => [w.walletId, w.cashBalance]));
+    const base = (m: FileLeagueMemberRow) => ({
+      userId: m.userId,
+      nickname: this.ledgerRepo.getUserNickname(m.userId) ?? m.userId,
+      walletId: m.walletId,
+      joinedAt: m.joinedAt,
+      firstFillAt: m.firstFillAt,
+      isOwner: m.userId === league.ownerId,
+      isSelf: normalizedViewer !== null && m.userId === normalizedViewer,
+      cashBalance: cashByWallet.get(m.walletId) ?? league.startingBalance,
+    });
+
+    if (mode === "stored") {
+      const badgeRanks = new Map(
+        store.badges
+          .filter((b) => b.leagueId === league.id)
+          .map((b) => [b.userId, b.rank])
+      );
+      const standings = buildFinalizedLeagueStandings({
+        startingBalance: league.startingBalance,
+        members: sortedMembers.map((m) => ({
+          ...base(m),
+          finalRank: m.finalRank,
+          finalTotalValue: m.finalTotalValue,
+          finalReturnPct: m.finalReturnPct,
+          badgeRank: badgeRanks.get(m.userId) ?? null,
+        })),
+      });
+      return {
+        ...standings,
+        hasLiveMatch: false,
+        isFinalized: true,
+        rankingAsOf: new Date(toEpochMs(league.endsAt)).toISOString(),
+      };
+    }
+
+    const valuation = await mode.valuator.valueWalletsLive(nowMs, {
+      wallets: snapshots,
+      competitionScope: league.competitionScope,
+    });
+    const standings = computeLeagueStandings({
+      startingBalance: league.startingBalance,
+      members: sortedMembers.map((m) => ({
+        ...base(m),
+        kickedAt: null,
+        holdingsValue: valuation.holdingsValueByWalletId.get(m.walletId) ?? 0,
+      })),
+    });
+    return {
+      rankings: standings.rankings,
+      unrankedMembers: standings.unrankedMembers,
+      hasLiveMatch: valuation.hasLiveMatch,
+      isFinalized: false,
+      rankingAsOf: new Date(nowMs).toISOString(),
+    };
+  }
+
+  private async buildFileLeagueDetail(
+    store: FileLeagueDiskPayload,
     league: FileLeagueRow,
     activeMembers: readonly FileLeagueMemberRow[],
     viewerUserId: string | null,
-    nowMs: number
-  ): LeagueDetail {
+    nowMs: number,
+    rankingMode: LeagueRankingMode = "none"
+  ): Promise<LeagueDetail> {
     const normalizedViewer = viewerUserId
       ? normalizeLedgerUserId(viewerUserId)
       : null;
@@ -1204,6 +1719,20 @@ export class FileLeagueRepository implements LeagueRepository {
       finalReturnPct: m.finalReturnPct,
     }));
 
+    const rankingView = await this.buildFileRankingView(
+      store,
+      league,
+      sortedMembers,
+      normalizedViewer,
+      rankingMode,
+      nowMs
+    );
+    const viewerBadgeRank = viewerMember
+      ? store.badges.find(
+          (b) => b.leagueId === league.id && b.userId === viewerMember.userId
+        )?.rank ?? null
+      : null;
+
     const ownerNickname =
       this.ledgerRepo.getUserNickname(league.ownerId) ?? undefined;
     const summary = fileLeagueToSummary({
@@ -1219,6 +1748,10 @@ export class FileLeagueRepository implements LeagueRepository {
               walletCashBalance: viewerCash,
               firstFillAt: viewerMember.firstFillAt,
               isOwner: viewerMember.userId === league.ownerId,
+              finalRank: viewerMember.finalRank,
+              finalTotalValue: viewerMember.finalTotalValue,
+              finalReturnPct: viewerMember.finalReturnPct,
+              badgeRank: viewerBadgeRank,
             },
           }
         : {}),
@@ -1226,6 +1759,7 @@ export class FileLeagueRepository implements LeagueRepository {
 
     return {
       ...summary,
+      ...rankingView,
       inviteCode: league.inviteCode,
       isOwner:
         normalizedViewer !== null && league.ownerId === normalizedViewer,
@@ -1344,7 +1878,8 @@ export class FileLeagueRepository implements LeagueRepository {
       store.members.push(member);
       writeFileLeagueStore(this.leagueFilePath, store);
 
-      const detail = this.buildFileLeagueDetail(
+      const detail = await this.buildFileLeagueDetail(
+        store,
         league,
         [member],
         normalizedOwnerId,
@@ -1489,7 +2024,8 @@ export class FileLeagueRepository implements LeagueRepository {
       store.members.push(member);
       writeFileLeagueStore(this.leagueFilePath, store);
 
-      const detail = this.buildFileLeagueDetail(
+      const detail = await this.buildFileLeagueDetail(
+        store,
         league,
         [...activeMembers, member],
         normalizedUserId,
@@ -1647,6 +2183,13 @@ export class FileLeagueRepository implements LeagueRepository {
             walletCashBalance,
             firstFillAt: member.firstFillAt,
             isOwner: league.ownerId === normalizedUserId,
+            finalRank: member.finalRank,
+            finalTotalValue: member.finalTotalValue,
+            finalReturnPct: member.finalReturnPct,
+            badgeRank:
+              store.badges.find(
+                (b) => b.leagueId === league.id && b.userId === normalizedUserId
+              )?.rank ?? null,
           },
         })
       );
@@ -1657,25 +2200,29 @@ export class FileLeagueRepository implements LeagueRepository {
   async getLeagueDetail(
     leagueId: string,
     viewerUserId: string | null,
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    valuator?: LeagueWalletValuator
   ): Promise<GetLeagueDetailResult> {
     const cleanId = leagueId.trim();
-    const store = readFileLeagueStore(this.leagueFilePath);
-    const league = store.leagues[cleanId];
+    let store = readFileLeagueStore(this.leagueFilePath);
+    let league = store.leagues[cleanId];
     if (!league) {
       return { ok: false, code: "NOT_FOUND", message: "리그를 찾을 수 없습니다." };
     }
 
-    const activeMembers = store.members.filter(
-      (m) => m.leagueId === league.id && m.kickedAt === null
-    );
     const normalizedViewer = viewerUserId
       ? normalizeLedgerUserId(viewerUserId)
       : null;
     const isActiveMember =
       normalizedViewer !== null &&
-      activeMembers.some((m) => m.userId === normalizedViewer);
+      store.members.some(
+        (m) =>
+          m.leagueId === league!.id &&
+          m.kickedAt === null &&
+          m.userId === normalizedViewer
+      );
 
+    // Access first: a private league must not be finalized by an outsider's read.
     if (league.visibility === "private") {
       if (!normalizedViewer) {
         return {
@@ -1693,15 +2240,178 @@ export class FileLeagueRepository implements LeagueRepository {
       }
     }
 
+    const effectiveValuator = valuator ?? getDefaultLeagueValuationService();
+    if (league.finalizedAt === null && nowMs >= toEpochMs(league.endsAt)) {
+      await this.finalizeLeague(league.id, effectiveValuator, nowMs);
+      store = readFileLeagueStore(this.leagueFilePath);
+      league = store.leagues[cleanId];
+      if (!league) {
+        return { ok: false, code: "NOT_FOUND", message: "리그를 찾을 수 없습니다." };
+      }
+    }
+
+    const activeMembers = store.members.filter(
+      (m) => m.leagueId === league!.id && m.kickedAt === null
+    );
     return {
       ok: true,
-      league: this.buildFileLeagueDetail(
+      league: await this.buildFileLeagueDetail(
+        store,
         league,
         activeMembers,
         normalizedViewer,
-        nowMs
+        nowMs,
+        league.finalizedAt !== null ? "stored" : { valuator: effectiveValuator }
       ),
     };
+  }
+
+  async finalizeLeague(
+    leagueId: string,
+    valuator: LeagueWalletValuator,
+    nowMs: number = Date.now()
+  ): Promise<FinalizeLeagueResult> {
+    const cleanId = leagueId.trim();
+    const nowIso = new Date(nowMs).toISOString();
+    // Lock order mirrors Postgres: league store, then member wallets by id ASC.
+    return withFileLeagueLock(this.leagueFilePath, async () => {
+      const store = readFileLeagueStore(this.leagueFilePath);
+      const league = store.leagues[cleanId];
+      if (!league) return { status: "not_found", leagueId: cleanId };
+      if (league.finalizedAt !== null) {
+        return { status: "already_finalized", leagueId: league.id };
+      }
+      const endsAtMs = toEpochMs(league.endsAt);
+      if (nowMs < endsAtMs) return { status: "not_ended", leagueId: league.id };
+
+      const lockTargets = store.members
+        .filter((m) => m.leagueId === league.id && m.kickedAt === null)
+        .map((m) => ({ walletId: m.walletId, userId: m.userId }));
+
+      return this.withWalletLocksAscending(lockTargets, async () => {
+        // Re-read under the wallet locks: an order may have set `firstFillAt` meanwhile.
+        const latest = readFileLeagueStore(this.leagueFilePath);
+        const latestLeague = latest.leagues[league.id];
+        if (!latestLeague) return { status: "not_found", leagueId: league.id };
+        const members = latest.members.filter((m) => m.leagueId === league.id);
+        const activeMembers = members.filter((m) => m.kickedAt === null);
+        const snapshots = this.ledgerRepo.getWalletSnapshots(
+          activeMembers.map((m) => m.walletId).sort(compareIdAsc)
+        );
+        const cashByWallet = new Map(
+          snapshots.map((w) => [w.walletId, w.cashBalance])
+        );
+        const valuation = await valuator.valueWalletsAt(endsAtMs, {
+          wallets: snapshots,
+          competitionScope: latestLeague.competitionScope,
+          nowMs,
+        });
+        const standings = computeLeagueStandings({
+          startingBalance: latestLeague.startingBalance,
+          members: activeMembers.map((m) => ({
+            userId: m.userId,
+            nickname: m.userId,
+            walletId: m.walletId,
+            joinedAt: m.joinedAt,
+            firstFillAt: m.firstFillAt,
+            kickedAt: null,
+            isOwner: m.userId === latestLeague.ownerId,
+            isSelf: false,
+            cashBalance: cashByWallet.get(m.walletId) ?? latestLeague.startingBalance,
+            holdingsValue: valuation.holdingsValueByWalletId.get(m.walletId) ?? 0,
+          })),
+        });
+
+        const entryByUser = new Map(
+          [...standings.rankings, ...standings.unrankedMembers].map((e) => [e.userId, e])
+        );
+        for (const member of members) {
+          const entry =
+            member.kickedAt === null ? entryByUser.get(member.userId) : undefined;
+          member.finalRank = entry?.rank ?? null;
+          member.finalTotalValue = entry ? entry.totalValue : null;
+          member.finalReturnPct = entry ? entry.returnPct : null;
+        }
+
+        let badgeCount = 0;
+        let nextBadgeId =
+          latest.badges.reduce((max, b) => Math.max(max, b.id), 0) + 1;
+        for (const winner of standings.badgeWinners) {
+          const exists = latest.badges.some(
+            (b) => b.userId === winner.userId && b.leagueId === latestLeague.id
+          );
+          if (exists) continue;
+          latest.badges.push({
+            id: nextBadgeId++,
+            userId: winner.userId,
+            leagueId: latestLeague.id,
+            rank: winner.rank,
+            grantedAt: nowIso,
+          });
+          badgeCount += 1;
+        }
+
+        latestLeague.finalizedAt = nowIso;
+        writeFileLeagueStore(this.leagueFilePath, latest);
+        return {
+          status: "finalized",
+          leagueId: latestLeague.id,
+          finalizedAt: nowIso,
+          rankedCount: standings.rankings.length,
+          badgeCount,
+        };
+      });
+    });
+  }
+
+  async finalizeDueLeagues(
+    valuator: LeagueWalletValuator,
+    nowMs: number = Date.now()
+  ): Promise<LeagueFinalizationSummary> {
+    const store = readFileLeagueStore(this.leagueFilePath);
+    const dueIds = Object.values(store.leagues)
+      .filter((l) => l.finalizedAt === null && toEpochMs(l.endsAt) <= nowMs)
+      .map((l) => l.id)
+      .sort(compareIdAsc);
+    const summary = emptyFinalizationSummary();
+    summary.checked = dueIds.length;
+    for (const id of dueIds) {
+      try {
+        const result = await this.finalizeLeague(id, valuator, nowMs);
+        if (result.status === "finalized") summary.finalized += 1;
+        else if (result.status === "already_finalized") summary.alreadyFinalized += 1;
+      } catch {
+        summary.failed += 1;
+      }
+    }
+    return summary;
+  }
+
+  async listUserBadges(userId: string): Promise<UserBadgeItem[]> {
+    const normalizedUserId = normalizeLedgerUserId(userId);
+    const store = readFileLeagueStore(this.leagueFilePath);
+    const out: UserBadgeItem[] = [];
+    for (const badge of store.badges) {
+      if (badge.userId !== normalizedUserId) continue;
+      const league = store.leagues[badge.leagueId];
+      const member = store.members.find(
+        (m) => m.leagueId === badge.leagueId && m.userId === normalizedUserId
+      );
+      if (!league || !member) continue;
+      out.push({
+        id: badge.id,
+        leagueId: badge.leagueId,
+        leagueName: league.name,
+        rank: badge.rank,
+        grantedAt: badge.grantedAt,
+        endsAt: league.endsAt,
+        finalTotalValue: member.finalTotalValue,
+        finalReturnPct: member.finalReturnPct,
+      });
+    }
+    return out.sort(
+      (a, b) => Date.parse(b.grantedAt) - Date.parse(a.grantedAt) || b.id - a.id
+    );
   }
 
   async getLeagueInvitePreview(

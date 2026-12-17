@@ -38,11 +38,22 @@ export interface FileLeagueMemberRow {
   finalReturnPct: number | null;
 }
 
+/** Top-3 finish badge; mirrors `user_badges` (one per user and league). */
+export interface FileUserBadgeRow {
+  id: number;
+  userId: string;
+  leagueId: string;
+  rank: number;
+  grantedAt: string;
+}
+
 export interface FileLeagueDiskPayload {
   version: 1;
   nextMemberId: number;
   leagues: Record<string, FileLeagueRow>;
   members: FileLeagueMemberRow[];
+  /** Absent in files written before badges existed; normalized to `[]`. */
+  badges: FileUserBadgeRow[];
 }
 
 export interface FileLeagueOrderContext {
@@ -94,6 +105,7 @@ function emptyPayload(): FileLeagueDiskPayload {
     nextMemberId: 1,
     leagues: {},
     members: [],
+    badges: [],
   };
 }
 
@@ -191,6 +203,32 @@ function normalizeFileLeaguePayload(raw: unknown): FileLeagueDiskPayload {
     }
   }
 
+  if (Array.isArray(raw.badges)) {
+    const seen = new Set<string>();
+    for (const entry of raw.badges) {
+      if (
+        !isPlainRecord(entry) ||
+        typeof entry.id !== "number" ||
+        typeof entry.userId !== "string" ||
+        typeof entry.leagueId !== "string" ||
+        typeof entry.rank !== "number" ||
+        typeof entry.grantedAt !== "string"
+      ) {
+        continue;
+      }
+      const key = `${entry.userId}::${entry.leagueId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.badges.push({
+        id: entry.id,
+        userId: entry.userId,
+        leagueId: entry.leagueId,
+        rank: entry.rank,
+        grantedAt: entry.grantedAt,
+      });
+    }
+  }
+
   return out;
 }
 
@@ -239,12 +277,20 @@ export function readFileLeagueStore(filePath: string): FileLeagueDiskPayload {
   return emptyPayload();
 }
 
+/** Payload accepted by `writeFileLeagueStore`; `badges` may be omitted (written as `[]`). */
+export type FileLeagueWritePayload = Omit<FileLeagueDiskPayload, "badges"> & {
+  badges?: FileUserBadgeRow[];
+};
+
 export function writeFileLeagueStore(
   filePath: string,
-  payload: FileLeagueDiskPayload
+  payload: FileLeagueWritePayload
 ): void {
   const registry = getGlobalFileLeagueRegistry();
-  const snapshot = structuredClone(payload);
+  const snapshot: FileLeagueDiskPayload = structuredClone({
+    ...payload,
+    badges: payload.badges ?? [],
+  });
   registry.memoryStoreByPath.set(filePath, snapshot);
   try {
     const dir = path.dirname(filePath);

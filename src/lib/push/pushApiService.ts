@@ -12,6 +12,7 @@ import {
   resolveBodyActor,
   resolveQueryActor,
 } from "../follow/followApiService.ts";
+import type { LeagueFinalizationSummary } from "../leagues.ts";
 import type { PushSubscriptionRepository } from "../repositories/pushSubscriptionRepository.ts";
 import {
   parsePushEndpointQuery,
@@ -149,10 +150,18 @@ export function isAuthorizedCronRequest(
   return timingSafeEqual(expected, received);
 }
 
+/**
+ * Cron entry point: kickoff reminders, plus league finalization when
+ * `finalizeLeagues` is given. With it, each job runs in its own try/catch so a
+ * failure in one never skips the other; the response is 500 when either job
+ * failed, and still reports the job that succeeded. Without it, the response
+ * is exactly the reminder summary.
+ */
 export async function handleKickoffCronRequest(params: {
   authorizationHeader: string | null | undefined;
   cronSecret: string | undefined;
   run: () => Promise<KickoffDispatchSummary>;
+  finalizeLeagues?: () => Promise<LeagueFinalizationSummary>;
 }): Promise<ApiServiceResponse> {
   const secret = (params.cronSecret ?? "").trim();
   if (!secret) {
@@ -175,6 +184,39 @@ export async function handleKickoffCronRequest(params: {
       },
     };
   }
-  const summary = await params.run();
-  return { status: 200, body: { success: true, ...summary } };
+  if (!params.finalizeLeagues) {
+    const summary = await params.run();
+    return { status: 200, body: { success: true, ...summary } };
+  }
+
+  const failedJobs: string[] = [];
+  let kickoffSummary: KickoffDispatchSummary | null = null;
+  try {
+    kickoffSummary = await params.run();
+  } catch {
+    failedJobs.push("kickoffNotifications");
+  }
+  let leagueFinalization: LeagueFinalizationSummary | null = null;
+  try {
+    leagueFinalization = await params.finalizeLeagues();
+  } catch {
+    failedJobs.push("leagueFinalization");
+  }
+
+  const success = failedJobs.length === 0;
+  return {
+    status: success ? 200 : 500,
+    body: {
+      success,
+      ...(kickoffSummary ?? {}),
+      leagueFinalization,
+      ...(success
+        ? {}
+        : {
+            code: "CRON_JOB_FAILED",
+            failedJobs,
+            message: "예약 작업 일부를 처리하지 못했습니다.",
+          }),
+    },
+  };
 }

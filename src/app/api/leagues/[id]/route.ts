@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthRequestContext } from "../../../../lib/supabase/server.ts";
 import { getDefaultLeagueRepository } from "../../../../lib/repositories/leagueRepository.ts";
 import { handleLeagueDetailGet } from "../../../../lib/leagues/leagueApiService.ts";
+import { getDefaultLeagueValuationService } from "../../../../lib/leagues/leagueValuationService.ts";
 
 export async function GET(
   request: NextRequest,
@@ -23,6 +24,7 @@ export async function GET(
       repo,
       leagueId: id,
       requestedUserId,
+      valuator: getDefaultLeagueValuationService(),
     });
 
     return NextResponse.json(result.body, {
