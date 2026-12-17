@@ -186,7 +186,14 @@ export interface MatchEvent {
   triggeredAt?: number; // Epoch ms when major event occurred (for 30s circuit breaker)
   source?: EventSource;
   estimated?: boolean;
-  metadata?: { estimated?: boolean };
+  metadata?: {
+    estimated?: boolean;
+    /**
+     * Provider minute of an event moved to a free minute because another
+     * event already held its own (see `assignDistinctEventMinutes`).
+     */
+    originalMinute?: number;
+  };
 }
 
 export interface ChartEventMarker {

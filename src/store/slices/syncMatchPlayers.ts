@@ -12,6 +12,10 @@ import {
   doesIdentityMatchPlayer,
   hasConflictingAuthoritativeIds,
 } from "../../lib/lineupStatus.ts";
+import {
+  assignDistinctEventMinutes,
+  eventOriginalMinute,
+} from "../../lib/marketPricingSpec.ts";
 import { sanitizeSimulatedTickEvents } from "../../lib/marketTick.ts";
 import {
   canonicalizeTeamKey,
@@ -337,7 +341,7 @@ export function computeMatchPlayerSync(
                   return !match.events!.some(
                     (me) =>
                       typeof me.minute === "number" &&
-                      clampMatchEventMinute(me.minute) === e.minute &&
+                      clampMatchEventMinute(me.minute) === eventOriginalMinute(e) &&
                       (me.type === e.type ||
                         normalizeMatchEventType(
                           me.type,
@@ -928,8 +932,9 @@ export function computeMatchPlayerSync(
             ? ev.type
             : normalizeMatchEventType(ev.type, 0, target.position);
         const existingEvents = target.events ?? [];
+        // Compare provider minutes: a stored event may sit on a moved minute.
         const alreadyApplied = existingEvents.some(
-          (e) => e.minute === minute && e.type === normalizedType
+          (e) => eventOriginalMinute(e) === minute && e.type === normalizedType
         );
         if (alreadyApplied) continue;
 
@@ -960,16 +965,12 @@ export function computeMatchPlayerSync(
           source: ev.source ?? "REAL",
         };
 
-        const nextEvents =
-          normalizedType === "YELLOW_CARD" || normalizedType === "RED_CARD"
-            ? [...existingEvents, newMatchEvent].sort(
-                (a, b) => a.minute - b.minute
-              )
-            : normalizeMatchEvents(
-                [...existingEvents, newMatchEvent],
-                target.id,
-                target.position
-              );
+        // One event per minute, or the engine keeps only the last of a minute.
+        const nextEvents = normalizeMatchEvents(
+          assignDistinctEventMinutes([...existingEvents, newMatchEvent]),
+          target.id,
+          target.position
+        );
         const derived = derivePlayerMarketData({
           playerId: target.id,
           openPrice,

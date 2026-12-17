@@ -12,7 +12,10 @@ import {
   findLineupEntryForPlayer,
   findStorePlayerIndex,
 } from "./lineupStatus.ts";
-import { MATCH_EVENT_PRICING_SPEC } from "./marketPricingSpec.ts";
+import {
+  assignDistinctEventMinutes,
+  MATCH_EVENT_PRICING_SPEC,
+} from "./marketPricingSpec.ts";
 import {
   canonicalizeTeamKey,
   isSameMatchFixture,
@@ -23,7 +26,7 @@ import { resolvePlayerQuote, type PlayerQuote } from "./playerQuote.ts";
 import {
   clampMatchEventMinute,
   derivePlayerMarketData,
-  MAX_MATCH_EVENT_MINUTE,
+  normalizeMatchEvents,
   normalizeMatchEventType,
   roundToTen,
 } from "./priceEngine.ts";
@@ -124,70 +127,6 @@ function isEventForOtherSide(
   if (ownKey === otherKey) return false;
   const evKey = canonicalizeTeamKey({ id: "", name: ev.teamName, shortName: "" });
   return evKey !== "UNKNOWN" && evKey === otherKey;
-}
-
-/** Lower rank keeps its minute when several events share one; others move. */
-const SAME_MINUTE_PRIORITY: Readonly<Record<string, number>> = {
-  GOAL: 0,
-  RED_CARD: 1,
-  ASSIST: 2,
-  YELLOW_CARD: 3,
-};
-const OTHER_EVENT_PRIORITY = 4;
-
-function sameMinutePriority(type: string): number {
-  return SAME_MINUTE_PRIORITY[type] ?? OTHER_EVENT_PRIORITY;
-}
-
-/**
- * Gives every event its own minute so the engine keeps them all:
- * `derivePlayerMarketData` keys events by minute, so a second event in the same
- * minute (e.g. a goal and a yellow card at 21') would replace the first.
- * The highest-impact event of each minute (GOAL > RED_CARD > ASSIST >
- * YELLOW_CARD > others) keeps that minute; each remaining event takes the
- * nearest free minute after it, or before it when none is left up to 95'.
- * Primaries are placed first so a moved event never displaces another
- * minute's primary. An event with no free minute left is dropped.
- */
-export function assignDistinctEventMinutes(events: readonly MatchEvent[]): MatchEvent[] {
-  const ranked = events
-    .map((event, index) => ({ event, index }))
-    .sort(
-      (a, b) =>
-        a.event.minute - b.event.minute ||
-        sameMinutePriority(a.event.type) - sameMinutePriority(b.event.type) ||
-        a.index - b.index
-    );
-
-  const occupied = new Set<number>();
-  const placed: MatchEvent[] = [];
-  const displaced: MatchEvent[] = [];
-  for (const { event } of ranked) {
-    if (occupied.has(event.minute)) {
-      displaced.push(event);
-    } else {
-      occupied.add(event.minute);
-      placed.push(event);
-    }
-  }
-
-  for (const event of displaced) {
-    let slot: number | null = null;
-    for (let m = event.minute + 1; m <= MAX_MATCH_EVENT_MINUTE; m += 1) {
-      if (!occupied.has(m)) {
-        slot = m;
-        break;
-      }
-    }
-    for (let m = event.minute - 1; slot === null && m >= 1; m -= 1) {
-      if (!occupied.has(m)) slot = m;
-    }
-    if (slot === null) continue;
-    occupied.add(slot);
-    placed.push({ ...event, minute: slot });
-  }
-
-  return placed.sort((a, b) => a.minute - b.minute);
 }
 
 /**
@@ -299,7 +238,11 @@ export function buildHistoricalPlayerSnapshot(match: Match, player: Player): Pla
     playerId: player.id,
     openPrice: basePrice,
     basePrice,
-    events: assignDistinctEventMinutes(candidates),
+    events: normalizeMatchEvents(
+      assignDistinctEventMinutes(candidates),
+      player.id,
+      player.position
+    ),
     currentMinute: 90,
     matchStatus: "FT",
   });

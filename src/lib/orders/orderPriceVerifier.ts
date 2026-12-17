@@ -13,7 +13,9 @@ import { getTierConfig } from "../../utils/tier.ts";
 import { buildTeamLineupForMatch } from "../lineupBuilder.ts";
 import { doesIdentityMatchPlayer } from "../lineupStatus.ts";
 import {
+  assignDistinctEventMinutes,
   computeAutoBasePrice,
+  eventOriginalMinute,
   MATCH_EVENT_PRICING_SPEC,
 } from "../marketPricingSpec.ts";
 import {
@@ -318,7 +320,7 @@ function deriveEventsFromServerMatch(params: {
         : normalizeMatchEventType(ev.type, 0, position);
 
     const alreadyApplied = events.some(
-      (e) => e.minute === minute && e.type === normalizedType
+      (e) => eventOriginalMinute(e) === minute && e.type === normalizedType
     );
     if (alreadyApplied) continue;
 
@@ -341,14 +343,16 @@ function deriveEventsFromServerMatch(params: {
       ...(Number.isFinite(evTs) && evTs > 0 ? { triggeredAt: evTs } : {}),
     };
 
-    events =
-      normalizedType === "YELLOW_CARD" || normalizedType === "RED_CARD"
-        ? [...events, nextEv].sort((a, b) => a.minute - b.minute)
-        : normalizeMatchEvents([...events, nextEv], playerId, position);
+    events = [...events, nextEv];
   }
 
   return {
-    events,
+    // Same one-event-per-minute layout as client sync, so both price alike.
+    events: normalizeMatchEvents(
+      assignDistinctEventMinutes(events),
+      playerId,
+      position
+    ),
     ...(latestMajorTs > 0 ? { lastMajorEventAt: latestMajorTs } : {}),
   };
 }

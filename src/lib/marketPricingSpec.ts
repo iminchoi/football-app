@@ -2,9 +2,10 @@ import {
   getPositionLine,
   type ChartEventType,
   type EventSentiment,
+  type MatchEvent,
   type Position,
 } from "../types/index.ts";
-import { roundToTen } from "./priceEngine.ts";
+import { MAX_MATCH_EVENT_MINUTE, roundToTen } from "./priceEngine.ts";
 
 export type PricedMatchEventType = Exclude<
   ChartEventType,
@@ -92,6 +93,92 @@ export const MATCH_EVENT_PRICING_SPEC: Record<
     bannerSuffix: "실경기 레드카드 퇴장",
   },
 };
+
+/** Lower rank keeps its minute when several events share one; others move. */
+const SAME_MINUTE_PRIORITY: Readonly<Record<string, number>> = {
+  GOAL: 0,
+  RED_CARD: 1,
+  ASSIST: 2,
+  YELLOW_CARD: 3,
+};
+const OTHER_EVENT_PRIORITY = 4;
+
+function sameMinutePriority(type: string): number {
+  return SAME_MINUTE_PRIORITY[type] ?? OTHER_EVENT_PRIORITY;
+}
+
+/** The provider minute of an event, before `assignDistinctEventMinutes` moved it. */
+export function eventOriginalMinute(event: Pick<MatchEvent, "minute" | "metadata">): number {
+  return event.metadata?.originalMinute ?? event.minute;
+}
+
+function placeEventAt(event: MatchEvent, originalMinute: number, minute: number): MatchEvent {
+  const metadata: NonNullable<MatchEvent["metadata"]> = { ...event.metadata };
+  delete metadata.originalMinute;
+  if (minute !== originalMinute) metadata.originalMinute = originalMinute;
+  const placed: MatchEvent = { ...event, minute };
+  if (Object.keys(metadata).length > 0) placed.metadata = metadata;
+  else delete placed.metadata;
+  return placed;
+}
+
+/**
+ * Gives every event its own minute so `derivePlayerMarketData` keeps them all:
+ * the engine keys events by minute, so a second event in the same minute (a
+ * goal and a yellow card at 21') would replace the first.
+ *
+ * Works from each event's provider minute (`eventOriginalMinute`), so running
+ * it again on its own output, or on stored events plus one new event, yields
+ * the same layout as one pass over all events. Client sync and the server
+ * order verifier therefore price the same timeline.
+ * - The highest-impact event of each minute (GOAL > RED_CARD > ASSIST >
+ *   YELLOW_CARD > others; ties by type, then id) keeps that minute.
+ * - Each remaining event, in that order, takes the nearest free minute after
+ *   its own up to 95', else the nearest before it, and records its provider
+ *   minute in `metadata.originalMinute`. An event with no free minute is dropped.
+ * Callers remove exact (minute, type) duplicates first.
+ */
+export function assignDistinctEventMinutes(events: readonly MatchEvent[]): MatchEvent[] {
+  const ranked = events
+    .map((event) => ({ event, original: eventOriginalMinute(event) }))
+    .sort(
+      (a, b) =>
+        a.original - b.original ||
+        sameMinutePriority(a.event.type) - sameMinutePriority(b.event.type) ||
+        a.event.type.localeCompare(b.event.type) ||
+        a.event.id.localeCompare(b.event.id)
+    );
+
+  const occupied = new Set<number>();
+  const placed: MatchEvent[] = [];
+  const displaced: typeof ranked = [];
+  for (const item of ranked) {
+    if (occupied.has(item.original)) {
+      displaced.push(item);
+    } else {
+      occupied.add(item.original);
+      placed.push(placeEventAt(item.event, item.original, item.original));
+    }
+  }
+
+  for (const { event, original } of displaced) {
+    let slot: number | null = null;
+    for (let m = original + 1; m <= MAX_MATCH_EVENT_MINUTE; m += 1) {
+      if (!occupied.has(m)) {
+        slot = m;
+        break;
+      }
+    }
+    for (let m = original - 1; slot === null && m >= 1; m -= 1) {
+      if (!occupied.has(m)) slot = m;
+    }
+    if (slot === null) continue;
+    occupied.add(slot);
+    placed.push(placeEventAt(event, original, slot));
+  }
+
+  return placed.sort((a, b) => a.minute - b.minute);
+}
 
 /**
  * League ids that earn the +1200 prestige bonus: Premier League and Champions
