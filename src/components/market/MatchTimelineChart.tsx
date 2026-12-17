@@ -55,6 +55,11 @@ interface MatchTimelineChartProps {
   onOpenFullScreenCandle?: () => void;
   /** Compact density for side-by-side formation dock so chart + order form fit above the fold on 13" laptops */
   compact?: boolean;
+  /**
+   * Fixture to chart instead of resolving one from today's pool, for a finished
+   * match outside the live market (`player` is then its display snapshot).
+   */
+  fixedMatch?: Match;
 }
 
 interface OverallPoint {
@@ -313,6 +318,7 @@ export default function MatchTimelineChart({
   footerAction,
   onOpenFullScreenCandle,
   compact = false,
+  fixedMatch,
 }: MatchTimelineChartProps) {
   const matches = useTradeStore((s) => s.matches);
   const todayMatches = useTradeStore((s) => s.todayMatches);
@@ -322,7 +328,8 @@ export default function MatchTimelineChart({
       resolveActiveTodayMatches(matches, todayMatches, hasFetchedTodayMatches),
     [matches, todayMatches, hasFetchedTodayMatches]
   );
-  const activeMatchContext = useTradeStore((s) => s.activeMatchContext);
+  const storeActiveMatchContext = useTradeStore((s) => s.activeMatchContext);
+  const activeMatchContext = fixedMatch ? null : storeActiveMatchContext;
 
   const [viewMode, setViewMode] = useState<ChartViewMode>("MATCH_TIMELINE");
   const [preMatchMode, setPreMatchMode] = useState<"PRE" | "LAST_FT">("PRE");
@@ -346,13 +353,14 @@ export default function MatchTimelineChart({
   // Resolve canonical live match from active today pool + activeMatchContext (single source of truth)
   const playerMatch: Match | undefined = useMemo(
     () =>
+      fixedMatch ??
       resolveMatchForPlayerView({
         player,
         storeMatches: activeTodayMatches,
         activeMatchContext,
         belongsToMatch: doesPlayerBelongToMatch,
       }),
-    [activeMatchContext, activeTodayMatches, player]
+    [fixedMatch, activeMatchContext, activeTodayMatches, player]
   );
 
   const matchClock = useMemo(

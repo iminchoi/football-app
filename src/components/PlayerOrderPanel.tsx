@@ -43,6 +43,10 @@ import {
   getPriceHeatmapStyles,
 } from "@/lib/positionLabel";
 import type { PlayerMatchLineupStatus } from "@/lib/lineupStatus";
+import {
+  resolveTodayTradableQuote,
+  type HistoricalMatchView,
+} from "@/lib/historicalMatchPricing";
 import { hasRealPlayerMatchStats } from "@/lib/playerMatchStats";
 import { WEIGHTS } from "@/lib/weights";
 import { getTierConfig } from "@/utils/tier";
@@ -78,6 +82,12 @@ export interface PlayerOrderPanelProps {
    * and active match context; returns the canonical player ID to submit.
    */
   onBeforeSubmitOrder?: () => string;
+  /**
+   * Finished past fixture being viewed: price, change, chart, and stats render
+   * from its display snapshot, and ordering stays closed. `player` remains the
+   * stored player, whose own fixture prices real orders.
+   */
+  historicalView?: HistoricalMatchView | null;
 }
 
 /**
@@ -87,7 +97,7 @@ export interface PlayerOrderPanelProps {
  * measured match stats, and detail trigger scroll inside a single container.
  */
 export default function PlayerOrderPanel({
-  player,
+  player: orderPlayer,
   displayPlayerId,
   canonicalPlayerId,
   matchContext,
@@ -99,7 +109,9 @@ export default function PlayerOrderPanel({
   onRequireAuth,
   onClose,
   onBeforeSubmitOrder,
+  historicalView = null,
 }: PlayerOrderPanelProps) {
+  const player = historicalView?.player ?? orderPlayer;
   const user = useTradeStore((s) => s.user);
   const cash = useTradeStore((s) => s.cash);
   const matches = useTradeStore((s) => s.matches);
@@ -121,7 +133,7 @@ export default function PlayerOrderPanel({
   const [isDetailModalOpen, setIsDetailModalOpen] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  const canonicalId = canonicalPlayerId || player.id;
+  const canonicalId = canonicalPlayerId || orderPlayer.id;
   const effectiveMatchContext =
     matchContext !== undefined ? matchContext : storeActiveMatchContext;
 
@@ -158,13 +170,29 @@ export default function PlayerOrderPanel({
 
   const priceMatch = useMemo(
     () =>
+      historicalView?.match ??
       resolveMatchForPlayerView({
         player,
         storeMatches: activeTodayMatches,
         activeMatchContext: effectiveMatchContext,
         belongsToMatch: doesPlayerBelongToMatch,
       }),
-    [player, activeTodayMatches, effectiveMatchContext]
+    [historicalView, player, activeTodayMatches, effectiveMatchContext]
+  );
+
+  // Orders always execute at the stored player's own fixture price, so a past
+  // match view names that price whenever it differs from the shown close.
+  const todayTradable = useMemo(
+    () =>
+      historicalView
+        ? resolveTodayTradableQuote({
+            storePlayer: orderPlayer,
+            historicalMatch: historicalView.match,
+            activeTodayMatches,
+            belongsToMatch: doesPlayerBelongToMatch,
+          })
+        : null,
+    [historicalView, orderPlayer, activeTodayMatches]
   );
 
   const priceStatus: MatchStatus = useMemo(() => {
@@ -182,6 +210,7 @@ export default function PlayerOrderPanel({
   }, [effectiveMatchContext, activeTodayMatches]);
 
   const otherPriceMatch =
+    !historicalView &&
     effectiveMatchContext &&
     priceMatch &&
     priceMatch.id !== viewedMatchId &&
@@ -408,6 +437,16 @@ export default function PlayerOrderPanel({
           )}
         </div>
 
+        {todayTradable && (
+          <p
+            data-testid="historical-today-price-note"
+            className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[12px] font-bold leading-snug text-amber-950"
+          >
+            이 화면은 지난 경기 최종 종가 기준입니다 · 실제 주문은 오늘 경기
+            시세({todayTradable.quote.currentPrice.toLocaleString()}P) 기준
+          </p>
+        )}
+
         {otherPriceMatch && (
           <p
             data-testid="dock-other-fixture-note"
@@ -625,6 +664,7 @@ export default function PlayerOrderPanel({
           player={player}
           compact
           onOpenFullScreenCandle={() => setIsCandleModalOpen(true)}
+          fixedMatch={historicalView?.match}
         />
 
         {/* 4. Measured Same-Day Match Stats (3-Cell Grid; Hidden in PRE or when no stats exist) */}
@@ -674,6 +714,7 @@ export default function PlayerOrderPanel({
 
       <LazyFullScreenCandleChartModal
         player={player}
+        fixedMatch={historicalView?.match}
         isOpen={isCandleModalOpen}
         onClose={() => setIsCandleModalOpen(false)}
         onSelectTrade={(_p, type) => {

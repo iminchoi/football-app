@@ -69,6 +69,8 @@ interface FullScreenCandleChartModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSelectTrade?: (player: Player, type: TradeType) => void;
+  /** Fixture to chart instead of today's pool (finished past match; `player` is its snapshot). */
+  fixedMatch?: Match;
 }
 
 const COLOR_SURFACE = "#FFFFFF";
@@ -233,6 +235,7 @@ export default function FullScreenCandleChartModal({
   isOpen,
   onClose,
   onSelectTrade,
+  fixedMatch,
 }: FullScreenCandleChartModalProps) {
   const players = useTradeStore((s) => s.players);
   const matches = useTradeStore((s) => s.matches);
@@ -243,18 +246,22 @@ export default function FullScreenCandleChartModal({
       resolveActiveTodayMatches(matches, todayMatches, hasFetchedTodayMatches),
     [matches, todayMatches, hasFetchedTodayMatches]
   );
-  const activeMatchContext = useTradeStore((s) => s.activeMatchContext);
+  const storeActiveMatchContext = useTradeStore((s) => s.activeMatchContext);
+  const activeMatchContext = fixedMatch ? null : storeActiveMatchContext;
   const watchlist = useTradeStore((s) => s.watchlist);
   const isSignedIn = useTradeStore((s) => s.user !== null);
   const toggleWatchlist = useTradeStore((s) => s.toggleWatchlist);
 
-  // Always subscribe to live player from store so ticks update candles in real time
+  // Always subscribe to live player from store so ticks update candles in real
+  // time; a fixed past fixture keeps its display snapshot instead.
   const player = useMemo(
     () =>
       initialPlayer
-        ? players.find((p) => p.id === initialPlayer.id) ?? initialPlayer
+        ? fixedMatch
+          ? initialPlayer
+          : players.find((p) => p.id === initialPlayer.id) ?? initialPlayer
         : null,
-    [players, initialPlayer]
+    [players, initialPlayer, fixedMatch]
   );
 
   const [timeframe, setTimeframe] = useState<CandleTimeframe>("3M");
@@ -312,13 +319,14 @@ export default function FullScreenCandleChartModal({
 
   const playerMatch: Match | undefined = useMemo(() => {
     if (!isOpen || !player) return undefined;
+    if (fixedMatch) return fixedMatch;
     return resolveMatchForPlayerView({
       player,
       storeMatches: activeTodayMatches,
       activeMatchContext,
       belongsToMatch: doesPlayerBelongToMatch,
     });
-  }, [isOpen, activeMatchContext, activeTodayMatches, player]);
+  }, [isOpen, fixedMatch, activeMatchContext, activeTodayMatches, player]);
 
   const matchClock = useMemo(
     () => resolveMatchClock(playerMatch, activeMatchContext),

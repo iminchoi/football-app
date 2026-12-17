@@ -27,10 +27,15 @@ import {
   getPriceHeatmapStyles,
 } from "@/lib/positionLabel";
 import {
+  resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchScore,
   resolveSyncedMatch,
 } from "@/lib/matchSync";
+import {
+  buildHistoricalSnapshotsForView,
+  type HistoricalMatchView,
+} from "@/lib/historicalMatchPricing";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import { followTeamIdForTeam, hasFollow } from "@/lib/follow";
 import { buildTeamLineupForMatch } from "@/lib/lineupBuilder";
@@ -53,7 +58,8 @@ interface MatchAccordionCardProps {
   onSelectPlayerTrade: (
     player: Player,
     type: TradeType,
-    matchContext?: ActiveMatchContext
+    matchContext?: ActiveMatchContext,
+    historicalView?: HistoricalMatchView | null
   ) => void;
   onTrackRecentPlayer?: (playerId: string) => void;
   onCloseGlobalTradeDock?: () => void;
@@ -76,6 +82,9 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
 }: MatchAccordionCardProps) {
   const user = useTradeStore((s) => s.user);
   const storeMatches = useTradeStore((s) => s.matches);
+  const storePlayers = useTradeStore((s) => s.players);
+  const todayMatches = useTradeStore((s) => s.todayMatches);
+  const hasFetchedTodayMatches = useTradeStore((s) => s.hasFetchedTodayMatches);
   const storeHoldings = useTradeStore((s) => s.holdings);
   const accounts = useTradeStore((s) => s.accounts);
   const watchlist = useTradeStore((s) => s.watchlist);
@@ -227,6 +236,23 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
   const activeKeyPlayers =
     selectedSide === "HOME" ? homeKeyPlayers : awayKeyPlayers;
 
+  // A finished fixture the live market no longer prices shows each key
+  // player's rebuilt close; the snapshots stay local and never enter the store.
+  const keyPlayerSnapshots = useMemo(
+    () =>
+      buildHistoricalSnapshotsForView({
+        match: syncedMatch,
+        viewPlayers: activeKeyPlayers,
+        storePlayers,
+        activeTodayMatches: resolveActiveTodayMatches(
+          storeMatches,
+          todayMatches,
+          hasFetchedTodayMatches
+        ),
+      }),
+    [syncedMatch, activeKeyPlayers, storePlayers, storeMatches, todayMatches, hasFetchedTodayMatches]
+  );
+
   const handleSelectTeam = (side: "HOME" | "AWAY") => {
     setSelectedSide(side);
   };
@@ -303,7 +329,13 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                   </div>
                 ) : (
                   activeKeyPlayers.slice(0, 3).map((player) => {
-                  const quote = resolvePlayerQuote(player, clock.status);
+                  const snapshot = keyPlayerSnapshots.get(player.id);
+                  const historicalView: HistoricalMatchView | null = snapshot
+                    ? { match: syncedMatch, player: snapshot }
+                    : null;
+                  const quote = snapshot
+                    ? resolvePlayerQuote(snapshot, "FT")
+                    : resolvePlayerQuote(player, clock.status);
                   const diff = quote.diff;
                   const changePct = quote.changePct.toFixed(2);
                   const isUp = diff > 0;
@@ -328,7 +360,9 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                   return (
                     <div
                       key={`${player.id}-${player.position}`}
-                      onClick={() => onSelectPlayerTrade(player, "BUY", matchCtx)}
+                      onClick={() =>
+                        onSelectPlayerTrade(player, "BUY", matchCtx, historicalView)
+                      }
                       className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3.5 py-2.5 transition hover:border-[#00985F] active:scale-[0.99]"
                     >
                       {/* Left: name on line 1, position + status badges on line 2 so badges never overlap the price */}

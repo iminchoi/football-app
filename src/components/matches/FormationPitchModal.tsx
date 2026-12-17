@@ -43,10 +43,15 @@ import {
   resolvePlayerDisplayName,
 } from "@/lib/playerDisplayName";
 import {
+  resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchForPlayerView,
   resolveSyncedMatch,
 } from "@/lib/matchSync";
+import {
+  buildHistoricalSnapshotsForView,
+  type HistoricalMatchView,
+} from "@/lib/historicalMatchPricing";
 import {
   buildFormationRows,
   buildTeamLineupForMatch,
@@ -155,8 +160,9 @@ function SubTimeBadge({
 }
 
 /**
- * Quote source for a player whose stored price follows another fixture than the
- * one shown (club and national team): the stored player and that fixture's status.
+ * Quote source that replaces a card's own player: the stored player of another
+ * fixture (club and national team share one price), or the rebuilt FT snapshot
+ * of a finished past fixture.
  */
 interface OtherFixturePriceSource {
   player: Player;
@@ -587,7 +593,9 @@ interface FormationDockPanelProps {
   teamStatusById: Record<string, PlayerMatchLineupStatus>;
   teamColor: string;
   matchStatus: MatchStatus;
-  otherFixturePriceById: Map<string, OtherFixturePriceSource>;
+  priceSourceById: Map<string, OtherFixturePriceSource>;
+  /** Display snapshot of the selected player when this is a finished past fixture. */
+  historicalView: HistoricalMatchView | null;
   isUpcoming: boolean;
   activeTab: FormationDockTab;
   onChangeTab: (tab: FormationDockTab) => void;
@@ -609,7 +617,8 @@ function FormationDockPanel({
   teamStatusById,
   teamColor,
   matchStatus,
-  otherFixturePriceById,
+  priceSourceById,
+  historicalView,
   isUpcoming,
   activeTab,
   onChangeTab,
@@ -641,7 +650,7 @@ function FormationDockPanel({
     return startingPlayers
       .map((p) => {
         const live = storeById.get(p.id) ?? p;
-        const other = otherFixturePriceById.get(p.id);
+        const other = priceSourceById.get(p.id);
         const quote = other
           ? resolvePlayerQuote(other.player, other.status)
           : resolvePlayerQuote(live, matchStatus);
@@ -661,7 +670,7 @@ function FormationDockPanel({
         }
         return b.player.stats.rating - a.player.stats.rating;
       });
-  }, [startingPlayers, storePlayers, matchStatus, otherFixturePriceById, teamStatusById, isUpcoming]);
+  }, [startingPlayers, storePlayers, matchStatus, priceSourceById, teamStatusById, isUpcoming]);
 
   const selectedStatus = selectedPlayer
     ? teamStatusById[selectedPlayer.id] ??
@@ -746,6 +755,7 @@ function FormationDockPanel({
             onChangeTradeType={setTradeType}
             onRequireAuth={handleRequireAuth}
             onBeforeSubmitOrder={handleBeforeSubmitOrder}
+            historicalView={historicalView}
           />
         ))}
 
@@ -888,7 +898,8 @@ export interface FormationPitchContentProps {
   onSelectPlayerTrade: (
     player: Player,
     type: TradeType,
-    matchContext?: ActiveMatchContext
+    matchContext?: ActiveMatchContext,
+    historicalView?: HistoricalMatchView | null
   ) => void;
   onTrackRecentPlayer?: (playerId: string) => void;
   onCloseGlobalTradeDock?: () => void;
@@ -1006,12 +1017,39 @@ export function FormationPitchContent({
   const showPriceLegend =
     !isUpcoming && !clock.isFinished && startingPlayers.length > 0;
 
+  const storePlayersForPrice = useTradeStore((s) => s.players);
+  const todayMatches = useTradeStore((s) => s.todayMatches);
+  const hasFetchedTodayMatches = useTradeStore((s) => s.hasFetchedTodayMatches);
+  const activeTodayMatches = useMemo(
+    () =>
+      resolveActiveTodayMatches(storeMatches, todayMatches, hasFetchedTodayMatches),
+    [storeMatches, todayMatches, hasFetchedTodayMatches]
+  );
+
+  // A finished fixture the live market no longer prices shows each player's
+  // rebuilt close; the snapshots stay local and never enter the store.
+  const historicalById = useMemo(
+    () =>
+      buildHistoricalSnapshotsForView({
+        match: syncedMatch,
+        viewPlayers: [...startingPlayers, ...benchPlayers],
+        storePlayers: storePlayersForPrice,
+        activeTodayMatches,
+      }),
+    [syncedMatch, startingPlayers, benchPlayers, storePlayersForPrice, activeTodayMatches]
+  );
+
   // Players listed in two fixtures trade on one stored price that follows the
   // stored player's own fixture; show that quote instead of this fixture's state.
-  const storePlayersForPrice = useTradeStore((s) => s.players);
-  const otherFixturePriceById = useMemo(() => {
+  // A historical FT snapshot takes precedence so today's quote never replaces it.
+  const priceSourceById = useMemo(() => {
     const result = new Map<string, OtherFixturePriceSource>();
     for (const p of [...startingPlayers, ...benchPlayers]) {
+      const snapshot = historicalById.get(p.id);
+      if (snapshot) {
+        result.set(p.id, { player: snapshot, status: "FT" });
+        continue;
+      }
       const idx = findStorePlayerIndex(storePlayersForPrice, p);
       if (idx === -1) continue;
       const stored = storePlayersForPrice[idx];
@@ -1031,7 +1069,15 @@ export function FormationPitchContent({
       });
     }
     return result;
-  }, [startingPlayers, benchPlayers, storePlayersForPrice, storeMatches, matchCtx, syncedMatch.id, match.id]);
+  }, [startingPlayers, benchPlayers, historicalById, storePlayersForPrice, storeMatches, matchCtx, syncedMatch.id, match.id]);
+
+  const historicalViewFor = useCallback(
+    (player: Player): HistoricalMatchView | null => {
+      const snapshot = historicalById.get(player.id);
+      return snapshot ? { match: syncedMatch, player: snapshot } : null;
+    },
+    [historicalById, syncedMatch]
+  );
 
   const allTeamPlayers = useMemo(
     () => [...startingPlayers, ...benchPlayers],
@@ -1044,14 +1090,17 @@ export function FormationPitchContent({
     let best = startingPlayers[0];
     let bestPct = -Infinity;
     for (const p of startingPlayers) {
-      const q = resolvePlayerQuote(p, clock.status);
+      const source = priceSourceById.get(p.id);
+      const q = source
+        ? resolvePlayerQuote(source.player, source.status)
+        : resolvePlayerQuote(p, clock.status);
       if (q.changePct > bestPct) {
         bestPct = q.changePct;
         best = p;
       }
     }
     return best;
-  }, [startingPlayers, clock.status]);
+  }, [startingPlayers, priceSourceById, clock.status]);
 
   const selectedDockPlayer = useMemo(() => {
     if (dockDisplayId) {
@@ -1060,6 +1109,11 @@ export function FormationPitchContent({
     }
     return defaultDockPlayer;
   }, [dockDisplayId, allTeamPlayers, defaultDockPlayer]);
+
+  const selectedHistoricalView = useMemo(
+    () => (selectedDockPlayer ? historicalViewFor(selectedDockPlayer) : null),
+    [selectedDockPlayer, historicalViewFor]
+  );
 
   // Sync selected/default docked player into store and retain canonical store ID
   useEffect(() => {
@@ -1075,7 +1129,7 @@ export function FormationPitchContent({
     (player: Player) => {
       setDockDisplayId(player.id);
       if (isMobileViewport()) {
-        onSelectPlayerTrade(player, "BUY", matchCtx);
+        onSelectPlayerTrade(player, "BUY", matchCtx, historicalViewFor(player));
         return;
       }
       onCloseGlobalTradeDock?.();
@@ -1084,14 +1138,14 @@ export function FormationPitchContent({
       onTrackRecentPlayer?.(resolvedId);
       setDockTab("ORDER");
     },
-    [selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer]
+    [selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer, historicalViewFor]
   );
 
   const handleSelectFromLineupList = useCallback(
     (player: Player, openOrderTab: boolean) => {
       setDockDisplayId(player.id);
       if (isMobileViewport() && openOrderTab) {
-        onSelectPlayerTrade(player, "BUY", matchCtx);
+        onSelectPlayerTrade(player, "BUY", matchCtx, historicalViewFor(player));
         return;
       }
       onCloseGlobalTradeDock?.();
@@ -1102,14 +1156,14 @@ export function FormationPitchContent({
         setDockTab("ORDER");
       }
     },
-    [selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer]
+    [selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer, historicalViewFor]
   );
 
   const handleSelectBenchPlayer = useCallback(
     (player: Player, type: TradeType) => {
       setDockDisplayId(player.id);
       if (isMobileViewport()) {
-        onSelectPlayerTrade(player, type, matchCtx);
+        onSelectPlayerTrade(player, type, matchCtx, historicalViewFor(player));
         return;
       }
       onCloseGlobalTradeDock?.();
@@ -1118,7 +1172,7 @@ export function FormationPitchContent({
       onTrackRecentPlayer?.(resolvedId);
       setDockTab("ORDER");
     },
-    [selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer]
+    [selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer, historicalViewFor]
   );
 
   const teamStatusById = useMemo(() => {
@@ -1377,7 +1431,7 @@ export function FormationPitchContent({
                             })
                           }
                           matchStatus={clock.status}
-                          priceSource={otherFixturePriceById.get(player.id)}
+                          priceSource={priceSourceById.get(player.id)}
                           isSelected={selectedDockPlayer?.id === player.id}
                           isDenseFiveCol={isDenseFiveCol}
                           onSelect={handleSelectPitchPlayer}
@@ -1442,7 +1496,7 @@ export function FormationPitchContent({
                           })
                         }
                         isUpcoming={isUpcoming}
-                        priceSource={otherFixturePriceById.get(sub.id)}
+                        priceSource={priceSourceById.get(sub.id)}
                         isSelected={selectedDockPlayer?.id === sub.id}
                         onSelect={handleSelectBenchPlayer}
                       />
@@ -1550,7 +1604,8 @@ export function FormationPitchContent({
             teamStatusById={teamStatusById}
             teamColor={activeTeamColor}
             matchStatus={clock.status}
-            otherFixturePriceById={otherFixturePriceById}
+            priceSourceById={priceSourceById}
+            historicalView={selectedHistoricalView}
             isUpcoming={isUpcoming}
             activeTab={dockTab}
             onChangeTab={setDockTab}

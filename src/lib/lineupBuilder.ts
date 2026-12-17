@@ -796,6 +796,22 @@ function hashSeed(str: string): number {
   return Math.abs(h);
 }
 
+/**
+ * Base price for a lineup entry with no store player: the server's stored
+ * listing price (`player_listings`, attached as `entry.basePrice`) when valid,
+ * otherwise the position pool seed.
+ */
+function resolveLineupEntryBasePrice(
+  entry: ApiLineupPlayer,
+  seedPrice: number
+): number {
+  return typeof entry.basePrice === "number" &&
+    Number.isFinite(entry.basePrice) &&
+    entry.basePrice > 0
+    ? roundToTen(entry.basePrice)
+    : roundToTen(seedPrice);
+}
+
 function defaultIsNationalTeamMatch(match: Match): boolean {
   if (typeof match.isInternational === "boolean") return match.isInternational;
   const lid = (match.leagueId || "").trim().toLowerCase();
@@ -1002,7 +1018,8 @@ export function buildTeamLineupForMatch(
     if (entry && entry.name) {
       const normalizedPos = normalizeDetailedPosition(entry.position);
       const pool = FALLBACK_POOL_BY_POSITION[normalizedPos];
-      const basePrice = roundToTen(
+      const basePrice = resolveLineupEntryBasePrice(
+        entry,
         pool.basePriceSeed + ((teamSeed + idx * 17) % 8) * 100
       );
       const tierCfg = getTierConfig(basePrice);
@@ -1340,7 +1357,8 @@ export function buildTeamLineupForMatch(
     if (entry && entry.name) {
       const normalizedPos = normalizeDetailedPosition(entry.position);
       const pool = FALLBACK_POOL_BY_POSITION[normalizedPos];
-      const basePrice = roundToTen(
+      const basePrice = resolveLineupEntryBasePrice(
+        entry,
         pool.basePriceSeed + ((teamSeed + (idx + 12) * 17) % 8) * 100
       );
       const tierCfg = getTierConfig(basePrice);

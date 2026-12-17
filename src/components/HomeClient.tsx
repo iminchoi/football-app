@@ -18,6 +18,7 @@ import PortfolioTabView from "@/components/portfolio/PortfolioTabView";
 import MarketChartTabView from "@/components/market/MarketChartTabView";
 import SquadFeedTabView from "@/components/squad/SquadFeedTabView";
 import TradeBottomSheet from "@/components/TradeBottomSheet";
+import type { HistoricalMatchView } from "@/lib/historicalMatchPricing";
 import RightTradeDockPanel from "@/components/RightTradeDockPanel";
 import RightQuickRail from "@/components/RightQuickRail";
 import AuthModal from "@/components/AuthModal";
@@ -76,6 +77,9 @@ export default function HomeClient({
   // Fixture the trade sheet was opened from (selectPlayer stores the pricing fixture instead).
   const [viewedMatchContext, setViewedMatchContext] =
     useState<ActiveMatchContext | null>(null);
+  // Finished past fixture the trade panel was opened from; display only.
+  const [historicalView, setHistoricalView] =
+    useState<HistoricalMatchView | null>(null);
   const [recentPlayerIds, setRecentPlayerIds] = useState<string[]>([]);
   const [authFeedback, setAuthFeedback] = useState<AuthFeedbackBanner | null>(
     null
@@ -188,11 +192,13 @@ export default function HomeClient({
     (
       player: Player,
       type: TradeType = "BUY",
-      matchContext?: ActiveMatchContext | null
+      matchContext?: ActiveMatchContext | null,
+      nextHistoricalView?: HistoricalMatchView | null
     ) => {
       const resolvedPlayerId = selectPlayer(player, matchContext ?? null);
       setSelectedPlayerId(resolvedPlayerId);
       setViewedMatchContext(matchContext ?? null);
+      setHistoricalView(nextHistoricalView ?? null);
       setModalTradeType(type);
       handleTrackRecentPlayer(resolvedPlayerId);
     },
@@ -202,6 +208,7 @@ export default function HomeClient({
   const handleCloseTradeSheet = useCallback(() => {
     setSelectedPlayerId(null);
     setViewedMatchContext(null);
+    setHistoricalView(null);
   }, []);
 
   const handleOpenAuthModal = useCallback(() => {
@@ -324,6 +331,7 @@ export default function HomeClient({
             onChangeTradeType={setModalTradeType}
             onClose={handleCloseTradeSheet}
             onRequireAuth={handleOpenAuthModal}
+            historicalView={historicalView}
           />
         )}
 
@@ -345,6 +353,7 @@ export default function HomeClient({
             onRequireAuth={handleOpenAuthModal}
             viewedMatchContext={viewedMatchContext}
             isAuthModalOpen={isAuthModalOpen}
+            historicalView={historicalView}
           />
         </div>
       )}

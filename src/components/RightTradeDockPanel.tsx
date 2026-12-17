@@ -3,6 +3,7 @@
 import React from "react";
 import { useTradeStore } from "@/store/useTradeStore";
 import { TradeType } from "@/types";
+import type { HistoricalMatchView } from "@/lib/historicalMatchPricing";
 import PlayerOrderPanel from "@/components/PlayerOrderPanel";
 
 interface RightTradeDockPanelProps {
@@ -11,6 +12,8 @@ interface RightTradeDockPanelProps {
   onChangeTradeType: (type: TradeType) => void;
   onClose: () => void;
   onRequireAuth: () => void;
+  /** Finished past fixture the panel was opened from (display snapshot only). */
+  historicalView?: HistoricalMatchView | null;
 }
 
 export default function RightTradeDockPanel({
@@ -19,6 +22,7 @@ export default function RightTradeDockPanel({
   onChangeTradeType,
   onClose,
   onRequireAuth,
+  historicalView = null,
 }: RightTradeDockPanelProps) {
   const player = useTradeStore((s) =>
     playerId ? s.players.find((p) => p.id === playerId) ?? null : null
@@ -35,6 +39,7 @@ export default function RightTradeDockPanel({
         onChangeTradeType={onChangeTradeType}
         onRequireAuth={onRequireAuth}
         onClose={onClose}
+        historicalView={historicalView}
       />
     </aside>
   );

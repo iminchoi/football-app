@@ -32,6 +32,7 @@ import {
   TradeType,
 } from "@/types";
 import type { TodayMatchesFetchResult } from "@/store/slices/types";
+import type { HistoricalMatchView } from "@/lib/historicalMatchPricing";
 import MatchAccordionCard from "./MatchAccordionCard";
 import {
   LeagueGroupHeader,
@@ -51,7 +52,8 @@ interface MatchesTabViewProps {
   onSelectPlayerTrade: (
     player: Player,
     type: TradeType,
-    matchContext?: ActiveMatchContext
+    matchContext?: ActiveMatchContext,
+    historicalView?: HistoricalMatchView | null
   ) => void;
   onTrackRecentPlayer?: (playerId: string) => void;
   onCloseGlobalTradeDock?: () => void;

@@ -28,6 +28,10 @@ import {
 } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
+  resolveTodayTradableQuote,
+  type HistoricalMatchView,
+} from "@/lib/historicalMatchPricing";
+import {
   buildRealMatchStatRows,
   hasRealPlayerMatchStats,
   type RealMatchStatRow,
@@ -64,6 +68,11 @@ interface TradeBottomSheetProps {
   viewedMatchContext?: ActiveMatchContext | null;
   /** While the AuthModal is open, Escape belongs to it and must not close the sheet. */
   isAuthModalOpen?: boolean;
+  /**
+   * Finished past fixture the sheet was opened from: price, change, chart, and
+   * stats render from its display snapshot, and ordering stays closed.
+   */
+  historicalView?: HistoricalMatchView | null;
 }
 
 interface ToastNotificationState {
@@ -88,10 +97,20 @@ function TradeBottomSheetInner({
   onRequireAuth,
   viewedMatchContext,
   isAuthModalOpen = false,
+  historicalView = null,
 }: Omit<TradeBottomSheetProps, "playerId"> & { playerId: string }) {
   const user = useTradeStore((state) => state.user);
-  const player = useTradeStore(
+  const storePlayer = useTradeStore(
     (state) => state.players.find((p) => p.id === playerId) ?? null
+  );
+  // The snapshot takes the stored id so holdings, watchlist, and orders keep
+  // pointing at the listed player.
+  const player = useMemo(
+    () =>
+      storePlayer && historicalView
+        ? { ...historicalView.player, id: storePlayer.id }
+        : storePlayer,
+    [storePlayer, historicalView]
   );
   const matches = useTradeStore((state) => state.matches);
   const todayMatches = useTradeStore((state) => state.todayMatches);
@@ -183,20 +202,36 @@ function TradeBottomSheetInner({
 
   const playerMatch = useMemo(
     () =>
-      player
+      historicalView?.match ??
+      (player
         ? resolveMatchForPlayerView({
             player,
             storeMatches: activeTodayMatches,
             activeMatchContext,
             belongsToMatch: doesPlayerBelongToMatch,
           })
-        : undefined,
-    [player, activeTodayMatches, activeMatchContext]
+        : undefined),
+    [historicalView, player, activeTodayMatches, activeMatchContext]
   );
 
   const matchClock = useMemo(
-    () => resolveMatchClock(playerMatch, activeMatchContext),
-    [playerMatch, activeMatchContext]
+    () => resolveMatchClock(playerMatch, historicalView ? null : activeMatchContext),
+    [playerMatch, historicalView, activeMatchContext]
+  );
+
+  // Orders execute at the stored player's own fixture price; a past match view
+  // names that price whenever the player also has an open fixture today.
+  const todayTradable = useMemo(
+    () =>
+      historicalView && storePlayer
+        ? resolveTodayTradableQuote({
+            storePlayer,
+            historicalMatch: historicalView.match,
+            activeTodayMatches,
+            belongsToMatch: doesPlayerBelongToMatch,
+          })
+        : null,
+    [historicalView, storePlayer, activeTodayMatches]
   );
   const effectiveStatus = matchClock.status;
   const effectiveMinute = matchClock.minute;
@@ -215,6 +250,7 @@ function TradeBottomSheetInner({
   // Multi-fixture players (e.g. club + national team on the same day) may be
   // priced by a fixture other than the one being viewed.
   const otherPriceMatch =
+    !historicalView &&
     viewedContext &&
     playerMatch &&
     playerMatch.id !== viewedMatchId &&
@@ -655,6 +691,16 @@ function TradeBottomSheetInner({
               </div>
             </div>
 
+            {todayTradable && (
+              <p
+                data-testid="historical-today-price-note"
+                className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[12px] font-bold leading-snug text-amber-950"
+              >
+                이 화면은 지난 경기 최종 종가 기준입니다 · 실제 주문은 오늘 경기
+                시세({todayTradable.quote.currentPrice.toLocaleString()}P) 기준
+              </p>
+            )}
+
             {otherPriceMatch && (
               <p
                 data-testid="dock-other-fixture-note"
@@ -673,6 +719,7 @@ function TradeBottomSheetInner({
             <LazyMatchTimelineChart
               player={player}
               onOpenFullScreenCandle={() => setIsCandleModalOpen(true)}
+              fixedMatch={historicalView?.match}
             />
 
             {/* B. Real per-match stats (API-Football); no estimated values */}
@@ -681,7 +728,8 @@ function TradeBottomSheetInner({
                 <div className="flex items-center gap-1.5">
                   <BarChart3 className="h-4 w-4 text-[#00985F]" />
                   <span className="text-[13px] font-extrabold text-[#0F172A]">
-                    오늘 경기 핵심 스탯 ({getPositionCode(player.position)})
+                    {historicalView ? "이 경기" : "오늘 경기"} 핵심 스탯 (
+                    {getPositionCode(player.position)})
                   </span>
                 </div>
                 {hasRealMatchStats && (
@@ -1000,6 +1048,7 @@ function TradeBottomSheetInner({
         {/* Fullscreen Candlestick Chart Modal (Zoom & Pan Supported) */}
         <LazyFullScreenCandleChartModal
           player={player}
+          fixedMatch={historicalView?.match}
           isOpen={isCandleModalOpen}
           onClose={() => setIsCandleModalOpen(false)}
           onSelectTrade={(_p, nextType) => {
