@@ -24,19 +24,33 @@ import {
 import LeaguePageShell, {
   useLeagueShellAuth,
 } from "@/components/leagues/LeaguePageShell";
+import LeagueLeaderboard from "@/components/leagues/LeagueLeaderboard";
+import LeagueResultCard from "@/components/leagues/LeagueResultCard";
 import {
   copyTextToClipboard,
   formatCompetitionLabels,
   formatLeagueDateTime,
   getLeagueStatusMeta,
+  shouldPollLeagueDetail,
 } from "@/components/leagues/leagueUiHelpers";
 import { useTradeStore } from "@/store/useTradeStore";
-import { deriveLeagueStatus, type LeagueDetail } from "@/lib/leagues";
+import {
+  LIVE_SCORE_REFRESH_MS,
+  deriveLeagueStatus,
+  type LeagueDetail,
+} from "@/lib/leagues";
 
 interface DetailErrorState {
   status: number;
   message: string;
 }
+
+/** Delay after `endsAt` before re-reading an open page, so the server finalizes first. */
+const END_REFRESH_GRACE_MS = 2_000;
+/** Largest delay `setTimeout` accepts (2^31 - 1 ms, about 24.8 days). */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+const REFRESH_ERROR_MESSAGE =
+  "순위를 갱신하지 못했습니다. 잠시 후 다시 시도해주세요.";
 
 function LeagueDetailContent({ leagueId }: { leagueId: string }) {
   const router = useRouter();
@@ -54,6 +68,14 @@ function LeagueDetailContent({ leagueId }: { leagueId: string }) {
   const [league, setLeague] = useState<LeagueDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorState, setErrorState] = useState<DetailErrorState | null>(null);
+
+  // Silent refresh (polling, manual refresh) keeps the current view on screen.
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [isDocumentVisible, setIsDocumentVisible] = useState(true);
+  const requestSeqRef = useRef(0);
+  const silentInFlightRef = useRef(false);
+  const lastLoadedAtRef = useRef(0);
 
   const [actionFeedback, setActionFeedback] = useState<{
     tone: "success" | "error";
@@ -84,10 +106,23 @@ function LeagueDetailContent({ leagueId }: { leagueId: string }) {
     };
   }, []);
 
-  const loadDetail = useCallback(async () => {
+  /**
+   * Load the league detail. A silent load keeps the current view (no spinner,
+   * no error page) and only the latest request may apply its response.
+   */
+  const loadDetail = useCallback(async (options?: { silent?: boolean }) => {
     if (!leagueId) return;
-    setIsLoading(true);
-    setErrorState(null);
+    const silent = options?.silent === true;
+    if (silent) {
+      if (silentInFlightRef.current) return;
+      silentInFlightRef.current = true;
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+      setErrorState(null);
+    }
+    requestSeqRef.current += 1;
+    const seq = requestSeqRef.current;
     try {
       const query = user?.id
         ? `?userId=${encodeURIComponent(user.id)}`
@@ -101,8 +136,13 @@ function LeagueDetailContent({ leagueId }: { leagueId: string }) {
         league?: LeagueDetail;
         message?: string;
       } | null;
+      if (seq !== requestSeqRef.current) return;
 
       if (!res.ok || !data?.success || !data.league) {
+        if (silent) {
+          setRefreshError(REFRESH_ERROR_MESSAGE);
+          return;
+        }
         setLeague(null);
         setErrorState({
           status: res.status,
@@ -118,21 +158,81 @@ function LeagueDetailContent({ leagueId }: { leagueId: string }) {
         });
         return;
       }
+      lastLoadedAtRef.current = Date.now();
+      setRefreshError(null);
       setLeague(data.league);
     } catch {
+      if (seq !== requestSeqRef.current) return;
+      if (silent) {
+        setRefreshError(REFRESH_ERROR_MESSAGE);
+        return;
+      }
       setLeague(null);
       setErrorState({
         status: 0,
         message: "네트워크 오류로 리그 정보를 불러오지 못했습니다.",
       });
     } finally {
-      setIsLoading(false);
+      if (silent) silentInFlightRef.current = false;
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [leagueId, user?.id]);
 
+  // Wait for mount: the hydration render reads the store's server snapshot
+  // (no user yet), which would request a private league anonymously (401).
   useEffect(() => {
+    if (!mounted) return;
     void loadDetail();
-  }, [loadDetail]);
+  }, [mounted, loadDetail]);
+
+  useEffect(() => {
+    const updateVisibility = () =>
+      setIsDocumentVisible(document.visibilityState === "visible");
+    updateVisibility();
+    document.addEventListener("visibilitychange", updateVisibility);
+    return () =>
+      document.removeEventListener("visibilitychange", updateVisibility);
+  }, []);
+
+  // Live ranking: poll while a fixture is live and the tab is visible. The
+  // server's `status` is used so a poll after `endsAt` returns the finalized view.
+  const isPolling =
+    league !== null &&
+    shouldPollLeagueDetail({
+      status: league.status,
+      isFinalized: league.isFinalized,
+      hasLiveMatch: league.hasLiveMatch,
+      isDocumentVisible,
+    });
+
+  useEffect(() => {
+    if (!isPolling) return;
+    // Returning to a visible tab after a full interval refreshes right away.
+    if (Date.now() - lastLoadedAtRef.current >= LIVE_SCORE_REFRESH_MS) {
+      void loadDetail({ silent: true });
+    }
+    const timer = window.setInterval(() => {
+      void loadDetail({ silent: true });
+    }, LIVE_SCORE_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [isPolling, loadDetail]);
+
+  // A page left open across `endsAt` re-reads once, which finalizes the league
+  // (lazy fallback) and swaps in the stored final ranking and result card.
+  const isFinalized = league?.isFinalized ?? true;
+  const endsAtMs = league ? Date.parse(league.endsAt) : Number.NaN;
+  useEffect(() => {
+    if (isFinalized || !Number.isFinite(endsAtMs)) return;
+    const delay = Math.max(endsAtMs - Date.now() + END_REFRESH_GRACE_MS, 0);
+    if (delay > MAX_TIMEOUT_MS) return;
+    const timer = window.setTimeout(() => {
+      void loadDetail({ silent: true });
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [isFinalized, endsAtMs, loadDetail]);
 
   const handleCopy = async (target: "code" | "link", value: string) => {
     const ok = await copyTextToClipboard(value);
@@ -327,7 +427,12 @@ function LeagueDetailContent({ leagueId }: { leagueId: string }) {
   }
 
   const nowMs = mounted ? Date.now() : 0;
-  const status = nowMs ? deriveLeagueStatus(league, nowMs) : league.status;
+  const status = league.isFinalized
+    ? "ENDED"
+    : nowMs
+    ? deriveLeagueStatus(league, nowMs)
+    : league.status;
+  const isEnded = league.isFinalized || status === "ENDED";
   const statusMeta = getLeagueStatusMeta(status);
   const compLabels = formatCompetitionLabels(league.competitionScope);
   const invitePath = `/leagues/join/${league.inviteCode}`;
@@ -399,7 +504,16 @@ function LeagueDetailContent({ leagueId }: { leagueId: string }) {
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {league.isMember && league.myWalletId ? (
+            {isEnded ? (
+              <span className="inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-xl border border-[#CBD5E1] bg-[#F6F8F7] px-4 text-[13px] font-extrabold text-[#475569]">
+                <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {league.isFinalized
+                    ? "종료된 리그 · 최종 순위 확정"
+                    : "종료된 리그 · 최종 순위 집계 중"}
+                </span>
+              </span>
+            ) : league.isMember && league.myWalletId ? (
               <button
                 type="button"
                 disabled={isActivating}
@@ -427,9 +541,7 @@ function LeagueDetailContent({ leagueId }: { leagueId: string }) {
               </button>
             ) : (
               <span className="inline-flex h-11 items-center rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-4 text-[13px] font-extrabold text-[#475569]">
-                {status === "ENDED"
-                  ? "종료된 리그입니다"
-                  : league.memberCount >= league.maxMembers
+                {league.memberCount >= league.maxMembers
                   ? "정원이 마감되었습니다"
                   : "참여 마감 시각이 지났습니다"}
               </span>
@@ -519,6 +631,17 @@ function LeagueDetailContent({ leagueId }: { leagueId: string }) {
           </div>
         </div>
       </section>
+
+      {league.isFinalized && <LeagueResultCard detail={league} />}
+
+      <LeagueLeaderboard
+        league={league}
+        status={status}
+        isPolling={isPolling}
+        isRefreshing={isRefreshing}
+        refreshError={refreshError}
+        onRefresh={() => void loadDetail({ silent: true })}
+      />
 
       {/* Invite Share Card */}
       {league.inviteCode && (
@@ -614,7 +737,7 @@ function LeagueDetailContent({ leagueId }: { leagueId: string }) {
         <ul className="divide-y divide-[#EFF4F2]">
           {league.members.map((member) => {
             const canKick =
-              league.isOwner && !member.isSelf && !member.isOwner;
+              !isEnded && league.isOwner && !member.isSelf && !member.isOwner;
             const isConfirming = confirmKickUserId === member.userId;
             const isKicking = kickingUserId === member.userId;
 

@@ -21,9 +21,15 @@ import LeaguePageShell, {
   useLeagueShellAuth,
 } from "@/components/leagues/LeaguePageShell";
 import CreateLeagueModal from "@/components/leagues/CreateLeagueModal";
+import LeagueBadgePill, {
+  LeagueBadgeStrip,
+} from "@/components/leagues/LeagueBadgePill";
+import { useUserLeagueBadges } from "@/components/leagues/useUserLeagueBadges";
 import {
   formatCompetitionLabels,
   formatLeagueDateTime,
+  formatLeagueReturnPct,
+  getLeagueReturnToneClass,
   getLeagueStatusMeta,
 } from "@/components/leagues/leagueUiHelpers";
 import { useTradeStore } from "@/store/useTradeStore";
@@ -63,6 +69,8 @@ function LeaguesHubContent() {
     null
   );
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const badges = useUserLeagueBadges(mounted ? user?.id : null);
 
   const fetchPublicLeagues = useCallback(async () => {
     setIsLoadingPublic(true);
@@ -259,6 +267,19 @@ function LeaguesHubContent() {
         )}
       </section>
 
+      {/* Earned top-3 badges */}
+      {mounted && user && badges.length > 0 && (
+        <section className="space-y-3" aria-labelledby="league-badges-title">
+          <h2
+            id="league-badges-title"
+            className="text-[16px] font-black tracking-[-0.02em] text-[#0F172A]"
+          >
+            획득한 리그 배지 ({badges.length})
+          </h2>
+          <LeagueBadgeStrip badges={badges} />
+        </section>
+      )}
+
       {/* My Leagues section */}
       {mounted && user && (
         <section className="space-y-3">
@@ -300,6 +321,7 @@ function LeaguesHubContent() {
                   ? deriveLeagueStatus(league, nowMs)
                   : league.status;
                 const statusMeta = getLeagueStatusMeta(status);
+                const isEnded = status === "ENDED";
                 const compLabels = formatCompetitionLabels(
                   league.competitionScope
                 );
@@ -377,15 +399,52 @@ function LeaguesHubContent() {
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2">
-                        <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#475569]">
-                          <Coins className="h-3.5 w-3.5 text-[#00985F]" aria-hidden="true" />
-                          <span>지갑 잔액</span>
+                      {isEnded ? (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2">
+                          <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#475569]">
+                            <Trophy className="h-3.5 w-3.5 text-[#00985F]" aria-hidden="true" />
+                            <span>최종 결과</span>
+                          </div>
+                          {league.finalizedAt === null ? (
+                            <span className="text-[12px] font-bold text-[#475569]">
+                              결과 집계 중
+                            </span>
+                          ) : league.finalRank == null ? (
+                            <span className="text-[12px] font-bold text-[#475569]">
+                              거래 없음
+                            </span>
+                          ) : (
+                            <span className="flex items-center gap-1.5">
+                              {league.finalRank <= 3 ? (
+                                <LeagueBadgePill
+                                  rank={league.badgeRank ?? league.finalRank}
+                                />
+                              ) : (
+                                <span className="font-mono text-[14px] font-black text-[#0F172A] tabular-nums">
+                                  {league.finalRank}위
+                                </span>
+                              )}
+                              {league.finalReturnPct != null && (
+                                <span
+                                  className={`whitespace-nowrap font-mono text-[13px] font-black tabular-nums ${getLeagueReturnToneClass(league.finalReturnPct)}`}
+                                >
+                                  {formatLeagueReturnPct(league.finalReturnPct)}
+                                </span>
+                              )}
+                            </span>
+                          )}
                         </div>
-                        <span className="font-mono text-[14px] font-black text-[#0F172A] tabular-nums">
-                          {cashBalance.toLocaleString()} P
-                        </span>
-                      </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2">
+                          <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#475569]">
+                            <Coins className="h-3.5 w-3.5 text-[#00985F]" aria-hidden="true" />
+                            <span>지갑 잔액</span>
+                          </div>
+                          <span className="font-mono text-[14px] font-black text-[#0F172A] tabular-nums">
+                            {cashBalance.toLocaleString()} P
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between gap-2 border-t border-[#EFF4F2] pt-3">
@@ -396,13 +455,23 @@ function LeaguesHubContent() {
                       </span>
 
                       <div className="flex items-center gap-1.5">
-                        <Link
-                          href={`/leagues/${league.id}`}
-                          className="inline-flex h-9 items-center justify-center rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] px-3 text-[12px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:text-[#007A4D]"
-                        >
-                          상세
-                        </Link>
-                        {league.walletId && (
+                        {isEnded ? (
+                          <Link
+                            href={`/leagues/${league.id}`}
+                            className="inline-flex h-9 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-[#00985F] px-3 text-[12px] font-extrabold text-white transition hover:bg-[#007A4D]"
+                          >
+                            <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>결과 보기</span>
+                          </Link>
+                        ) : (
+                          <Link
+                            href={`/leagues/${league.id}`}
+                            className="inline-flex h-9 items-center justify-center rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] px-3 text-[12px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:text-[#007A4D]"
+                          >
+                            상세
+                          </Link>
+                        )}
+                        {!isEnded && league.walletId && (
                           <button
                             type="button"
                             disabled={activatingWalletId === league.walletId}
@@ -570,7 +639,7 @@ function LeaguesHubContent() {
                       상세 보기
                     </Link>
 
-                    {myEntry?.walletId ? (
+                    {myEntry?.walletId && status !== "ENDED" ? (
                       <button
                         type="button"
                         disabled={activatingWalletId === myEntry.walletId}

@@ -15,6 +15,12 @@ export const MAX_JOINED_ACTIVE_LEAGUES = 10;
 export const MAX_LEAGUE_NAME_LENGTH = 50;
 export const INVITE_CODE_LENGTH = 6;
 
+/**
+ * Client refresh interval while a real match is live. The home match list and
+ * live league rankings (`/leagues/[id]`) poll at this same cadence.
+ */
+export const LIVE_SCORE_REFRESH_MS = 60_000;
+
 /** Excludes visually ambiguous characters (`0`, `O`, `1`, `I`). Length 32 divides 256 evenly. */
 export const INVITE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 

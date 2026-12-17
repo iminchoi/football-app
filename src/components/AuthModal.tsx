@@ -33,6 +33,8 @@ import {
   translateSupabaseAuthError,
 } from "@/lib/supabase/authHelpers";
 import ModalPortal from "@/components/ModalPortal";
+import { LeagueBadgeSummary } from "@/components/leagues/LeagueBadgePill";
+import { useUserLeagueBadges } from "@/components/leagues/useUserLeagueBadges";
 import type { UserSession } from "@/types";
 
 type AuthMode = "LOGIN" | "SIGNUP" | "FORGOT_PASSWORD";
@@ -104,6 +106,36 @@ function GoogleButton({
       </span>
       <span>Google로 계속하기</span>
     </button>
+  );
+}
+
+/**
+ * Account-panel link to `/leagues` with a compact top-3 badge summary. It
+ * mounts only while the modal is open, so closing the modal aborts the fetch.
+ */
+function LeagueLinkCard({
+  userId,
+  onNavigate,
+}: {
+  userId: string;
+  onNavigate: () => void;
+}) {
+  const badges = useUserLeagueBadges(userId);
+  return (
+    <Link
+      href="/leagues"
+      onClick={onNavigate}
+      className="flex flex-col gap-2 rounded-2xl border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-2.5 text-[13px] font-extrabold text-[#007A4D] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
+    >
+      <span className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-2">
+          <Trophy className="h-4 w-4 shrink-0" />
+          <span>친구 리그 / 내 리그</span>
+        </span>
+        <ChevronRight className="h-4 w-4 shrink-0" />
+      </span>
+      {badges.length > 0 && <LeagueBadgeSummary badges={badges} />}
+    </Link>
   );
 }
 
@@ -532,17 +564,7 @@ export default function AuthModal({
                       </button>
                     </div>
 
-                    <Link
-                      href="/leagues"
-                      onClick={handleClose}
-                      className="flex items-center justify-between gap-2 rounded-2xl border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-2.5 text-[13px] font-extrabold text-[#007A4D] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Trophy className="h-4 w-4 shrink-0" />
-                        <span>친구 리그 / 내 리그</span>
-                      </span>
-                      <ChevronRight className="h-4 w-4 shrink-0" />
-                    </Link>
+                    <LeagueLinkCard userId={user.id} onNavigate={handleClose} />
                   </div>
                 )}
 
@@ -1264,17 +1286,7 @@ function AccountSettingsPanel({
         </button>
       </div>
 
-      <Link
-        href="/leagues"
-        onClick={onClose}
-        className="flex items-center justify-between gap-2 rounded-2xl border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-2.5 text-[13px] font-extrabold text-[#007A4D] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
-      >
-        <span className="flex items-center gap-2">
-          <Trophy className="h-4 w-4 shrink-0" />
-          <span>친구 리그 / 내 리그</span>
-        </span>
-        <ChevronRight className="h-4 w-4 shrink-0" />
-      </Link>
+      <LeagueLinkCard userId={user.id} onNavigate={onClose} />
 
       {/* Email change */}
       <form

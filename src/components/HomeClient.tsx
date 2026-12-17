@@ -9,6 +9,7 @@ import {
   resolveAuthNoticeMessage,
 } from "@/lib/supabase/authHelpers";
 import { hasLiveApiMatch } from "@/lib/matchSync";
+import { LIVE_SCORE_REFRESH_MS } from "@/lib/leagues";
 import { ActiveMatchContext, Player, TradeType } from "@/types";
 import type { TodayMatchesSeed } from "@/store/slices/types";
 import TopAssetHeader from "@/components/TopAssetHeader";
@@ -36,9 +37,6 @@ interface AuthFeedbackBanner {
   tone: "notice" | "error";
   message: string;
 }
-
-/** How often the client re-requests today's matches while a real match is live. */
-const LIVE_SCORE_REFRESH_MS = 60_000;
 
 interface HomeClientProps {
   /** Today's list loaded on the server; null when the server load failed. */
