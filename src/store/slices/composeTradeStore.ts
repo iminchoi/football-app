@@ -10,8 +10,13 @@ import type {
 } from "../../types/index.ts";
 import { roundToTen } from "../../lib/priceEngine.ts";
 import { sanitizePersistedSquadFeeds } from "../../lib/squadFeed.ts";
+import {
+  isNotifyMinutesBefore,
+  sanitizeFollowRecords,
+} from "../../lib/follow.ts";
 import { syncActiveUserToAccounts } from "./authHelpers.ts";
-import { createAuthSlice } from "./authSlice.ts";
+import { createAuthSlice, type AuthEpochRef } from "./authSlice.ts";
+import { createFollowSlice, reconcileForState } from "./followSlice.ts";
 import {
   applyPersistedPrices,
   normalizeInitialPlayers,
@@ -51,7 +56,12 @@ export function createTradeStoreCreator(
   );
   const expandedIds = [...(initialExpandedMatchIds ?? DEFAULT_EXPANDED_MATCH_IDS)];
 
-  const authSliceCreator = createAuthSlice({ initialCash, signOutSupabase });
+  const authEpochRef: AuthEpochRef = { current: 0 };
+  const authSliceCreator = createAuthSlice({
+    initialCash,
+    signOutSupabase,
+    authEpochRef,
+  });
   const marketSliceCreator = createMarketSlice({
     initialMatches,
     initialPlayers: normalizedInitialPlayers,
@@ -59,12 +69,14 @@ export function createTradeStoreCreator(
   });
   const portfolioSliceCreator = createPortfolioSlice({ initialCash });
   const squadSliceCreator = createSquadSlice();
+  const followSliceCreator = createFollowSlice({ authEpochRef });
 
   return (set, get, api) => ({
     ...authSliceCreator(set, get, api),
     ...marketSliceCreator(set, get, api),
     ...portfolioSliceCreator(set, get, api),
     ...squadSliceCreator(set, get, api),
+    ...followSliceCreator(set, get, api),
 
     resetAll: () => {
       const state = get();
@@ -81,6 +93,7 @@ export function createTradeStoreCreator(
         holdings: {},
         transactions: [],
         watchlist: [],
+        follows: [],
       });
       set({
         accounts: nextAccounts,
@@ -95,6 +108,9 @@ export function createTradeStoreCreator(
         holdings: {},
         transactions: [],
         watchlist: [],
+        follows: [],
+        notifications: [],
+        unreadNotificationCount: 0,
         squadFeeds: [],
         expandedMatchIds: [...expandedIds],
         activeMatchContext: null,
@@ -128,6 +144,8 @@ export function partializeTradeStoreState(state: TradeStoreState) {
     user: state.user,
     accounts: state.accounts,
     watchlist: state.watchlist,
+    follows: state.follows,
+    defaultNotifyMinutes: state.defaultNotifyMinutes,
     playerPrices: state.playerPrices,
     squadFeeds: state.squadFeeds,
   };
@@ -182,7 +200,7 @@ function sanitizePersistedUser(
 }
 
 /**
- * Rehydrate only the 9 whitelisted persisted fields onto normalized initial
+ * Rehydrate only the 11 whitelisted persisted fields onto normalized initial
  * store state so corrupted localStorage payloads cannot crash selectors or
  * overwrite slice actions / master fixtures.
  */
@@ -224,13 +242,26 @@ export function mergePersistedTradeStoreState(
     : currentState.watchlist;
   const squadFeeds = sanitizePersistedSquadFeeds(persisted.squadFeeds);
   const user = sanitizePersistedUser(persisted.user, cash);
+  const defaultNotifyMinutes = isNotifyMinutesBefore(
+    persisted.defaultNotifyMinutes
+  )
+    ? persisted.defaultNotifyMinutes
+    : currentState.defaultNotifyMinutes;
+  // Storage written before follows existed has only `watchlist`; rebuild the PLAYER follows from it.
+  const followState = reconcileForState(
+    { players: currentState.players, defaultNotifyMinutes },
+    watchlist,
+    sanitizeFollowRecords(persisted.follows)
+  );
 
   return {
     ...currentState,
     accounts,
     holdings,
     transactions,
-    watchlist,
+    watchlist: followState.watchlist,
+    follows: followState.follows,
+    defaultNotifyMinutes,
     squadFeeds,
     cash,
     realizedPnL,

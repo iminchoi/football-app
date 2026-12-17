@@ -126,7 +126,7 @@ export function resolveApiActorFromContext(params: {
   };
 }
 
-function toAuthErrorResponse(
+export function toAuthErrorResponse(
   resolved: Extract<ResolveApiActorResult, { ok: false }>
 ): ApiServiceResponse {
   return {
@@ -139,7 +139,7 @@ function toAuthErrorResponse(
   };
 }
 
-function requireConfiguredSession(
+export function requireConfiguredSession(
   auth: AuthRequestContext
 ): ApiServiceResponse | null {
   if (auth.authConfigured && !auth.sessionUser) {
@@ -155,7 +155,7 @@ function requireConfiguredSession(
   return null;
 }
 
-function toValidationErrorResponse(error: {
+export function toValidationErrorResponse(error: {
   code: "INVALID_INPUT";
   message: string;
   fieldErrors: Record<string, string>;

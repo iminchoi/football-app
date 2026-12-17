@@ -19,6 +19,7 @@ import {
   syncActiveUserToAccounts,
 } from "./authHelpers.ts";
 import { doesPlayerBelongToMatch } from "./marketHelpers.ts";
+import { resolvePlayerFollowName } from "./followSlice.ts";
 import type { PortfolioSlice, TradeStoreState } from "./types.ts";
 
 interface ServerLedgerEntryPayload {
@@ -141,17 +142,13 @@ export function createPortfolioSlice(
     transactions: [],
     watchlist: [],
 
+    // The watchlist star is the PLAYER follow; `toggleFollow` keeps both lists in sync.
     toggleWatchlist: (playerId) => {
-      const state = get();
-      const { watchlist } = state;
-      const nextWatchlist = watchlist.includes(playerId)
-        ? watchlist.filter((id) => id !== playerId)
-        : [...watchlist, playerId];
-      const nextAccounts = syncActiveUserToAccounts({
-        ...state,
-        watchlist: nextWatchlist,
+      get().toggleFollow({
+        targetType: "PLAYER",
+        targetId: playerId,
+        targetName: resolvePlayerFollowName(get().players, playerId),
       });
-      set({ watchlist: nextWatchlist, accounts: nextAccounts });
     },
 
     buyPlayer: (playerId, quantity) => {

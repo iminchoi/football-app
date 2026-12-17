@@ -14,6 +14,12 @@ import type {
   UserSession,
 } from "../../types/index.ts";
 import type { SquadValidationErrorCode } from "../../lib/squadFeed.ts";
+import type {
+  FollowRecord,
+  FollowTargetType,
+  NotificationItem,
+  NotifyMinutesBefore,
+} from "../../lib/follow.ts";
 
 export interface AuthActionResult {
   success: boolean;
@@ -171,9 +177,34 @@ export interface SquadSlice {
   ) => Promise<SquadActionResult>;
 }
 
+export interface FollowToggleInput {
+  targetType: FollowTargetType;
+  /** Raw id; league ids are normalized (`epl` -> `pl-2021`) before storing. */
+  targetId: string;
+  targetName: string;
+}
+
+export interface FollowSlice {
+  /** League, team, and player follows; `PLAYER` entries always mirror `watchlist`. */
+  follows: FollowRecord[];
+  /** Reminder lead time applied to new follows and set on all follows from the notification center. */
+  defaultNotifyMinutes: NotifyMinutesBefore;
+  /** Latest in-app notifications of the signed-in user (not persisted). */
+  notifications: NotificationItem[];
+  unreadNotificationCount: number;
+  /** Follow or unfollow; returns true when the target is followed afterwards. */
+  toggleFollow: (input: FollowToggleInput) => boolean;
+  setDefaultNotifyMinutes: (minutes: NotifyMinutesBefore) => void;
+  /** Merge this device's follows and watchlist into the signed-in account, then load the server list. */
+  syncFollowsWithServer: () => Promise<void>;
+  hydrateNotificationsFromServer: () => Promise<void>;
+  markNotificationsRead: (ids: number[] | "ALL") => Promise<void>;
+}
+
 export type TradeStoreState = AuthSlice &
   MarketSlice &
   PortfolioSlice &
-  SquadSlice & {
+  SquadSlice &
+  FollowSlice & {
     resetAll: () => void;
   };

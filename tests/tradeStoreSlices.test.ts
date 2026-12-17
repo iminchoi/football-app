@@ -537,6 +537,8 @@ describe("P2 TradeStore domain slices", () => {
       [
         "accounts",
         "cash",
+        "defaultNotifyMinutes",
+        "follows",
         "holdings",
         "playerPrices",
         "realizedPnL",

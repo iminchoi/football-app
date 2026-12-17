@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BellRing,
   ChevronLeft,
   ChevronRight,
   Calendar as CalendarIcon,
@@ -18,6 +19,11 @@ import {
   toLocalDateStr,
 } from "@/lib/matchSync";
 import {
+  doesMatchMatchFollows,
+  followKey,
+  normalizeFollowLeagueId,
+} from "@/lib/follow";
+import {
   ActiveMatchContext,
   Holding,
   Match,
@@ -29,12 +35,14 @@ import MatchAccordionCard from "./MatchAccordionCard";
 import {
   LeagueGroupHeader,
   MatchDateNavBar,
+  MatchFollowFilterBar,
   MatchesGuideBanner,
   MatchesStatusMessage,
   WEEKDAYS_KO,
   formatKoreanDateLabel,
   groupMatchesByLeague,
   parseDateStr,
+  type MatchFollowFilter,
 } from "./MatchListParts";
 
 interface MatchesTabViewProps {
@@ -97,6 +105,9 @@ export default function MatchesTabView({
   const syncPlayersFromMatches = useTradeStore((s) => s.syncPlayersFromMatches);
   const setTodayMatches = useTradeStore((s) => s.setTodayMatches);
   const fetchTodayMatches = useTradeStore((s) => s.fetchTodayMatches);
+  const follows = useTradeStore((s) => s.follows);
+  const toggleFollow = useTradeStore((s) => s.toggleFollow);
+  const [followFilter, setFollowFilter] = useState<MatchFollowFilter>("ALL");
 
   const visibleHoldings = user ? holdings : EMPTY_HOLDINGS;
 
@@ -300,9 +311,22 @@ export default function MatchesTabView({
     [apiMatches, storeMockMatches, todayStr]
   );
 
+  const followedMatches = useMemo(
+    () =>
+      resolvedMatches.filter((m) => doesMatchMatchFollows(m, follows, players)),
+    [resolvedMatches, follows, players]
+  );
+  const followKeySet = useMemo(
+    () => new Set(follows.map((f) => followKey(f.targetType, f.targetId))),
+    [follows]
+  );
+
   const leagueGroups = useMemo(
-    () => groupMatchesByLeague(resolvedMatches),
-    [resolvedMatches]
+    () =>
+      groupMatchesByLeague(
+        followFilter === "FOLLOWING" ? followedMatches : resolvedMatches
+      ),
+    [followFilter, followedMatches, resolvedMatches]
   );
 
   const playersByMatchId = useMemo(() => {
@@ -470,6 +494,11 @@ export default function MatchesTabView({
 
       {/* API Data Source / Guide Banner */}
       <div className="mx-4 mt-3.5 space-y-2">
+        <MatchFollowFilterBar
+          value={followFilter}
+          followingCount={isLoading ? undefined : followedMatches.length}
+          onChange={setFollowFilter}
+        />
         <MatchesGuideBanner
           allFinished={allFinished}
           allUpcoming={allUpcoming}
@@ -538,11 +567,44 @@ export default function MatchesTabView({
             </button>
           </div>
         </div>
+      ) : followFilter === "FOLLOWING" && followedMatches.length === 0 ? (
+        <div className="mx-4 mt-4 rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] py-10 px-5 text-center shadow-sm">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#ECFDF5] text-[#007A4D]">
+            <BellRing className="h-6 w-6" />
+          </div>
+          <p className="text-[15px] font-extrabold text-[#0F172A] leading-relaxed">
+            {follows.length === 0
+              ? "아직 팔로우한 리그·팀·선수가 없습니다."
+              : "이 날짜에는 팔로우한 리그·팀·선수의 경기가 없습니다."}
+          </p>
+          <p className="mt-1.5 text-[13px] font-semibold text-[#475569] leading-relaxed">
+            리그 이름 옆 팔로우 버튼, 경기 카드의 종 아이콘, 선수 별표로 팔로우할 수 있습니다.
+          </p>
+          <button
+            type="button"
+            onClick={() => setFollowFilter("ALL")}
+            className="mt-5 rounded-xl bg-[#00985F] px-4 py-2.5 text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#007A4D]"
+          >
+            전체 경기 보기
+          </button>
+        </div>
       ) : (
         <div className="mt-4 space-y-6 px-4">
           {leagueGroups.map((group) => (
             <section key={group.leagueId} className="space-y-3">
-              <LeagueGroupHeader group={group} />
+              <LeagueGroupHeader
+                group={group}
+                isFollowed={followKeySet.has(
+                  followKey("LEAGUE", normalizeFollowLeagueId(group.leagueId))
+                )}
+                onToggleFollow={() =>
+                  toggleFollow({
+                    targetType: "LEAGUE",
+                    targetId: group.leagueId,
+                    targetName: group.leagueName,
+                  })
+                }
+              />
 
               {/* Widescreen 2-Column Match Grid; Expanded cards span full 2 columns for A+E+G Formation Workspace */}
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">

@@ -678,6 +678,7 @@ export default function PlayerOrderPanel({
         player={player}
         isOpen={isDetailModalOpen}
         onClose={() => setIsDetailModalOpen(false)}
+        followPlayerId={canonicalId}
       />
     </>
   );

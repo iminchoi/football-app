@@ -31,6 +31,7 @@ import {
   resolveSyncedMatch,
 } from "@/lib/matchSync";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
+import { followTeamIdForTeam, hasFollow } from "@/lib/follow";
 import { buildTeamLineupForMatch } from "@/lib/lineupBuilder";
 import { FormationPitchContent } from "./FormationPitchModal";
 import {
@@ -78,6 +79,8 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
   const accounts = useTradeStore((s) => s.accounts);
   const watchlist = useTradeStore((s) => s.watchlist);
   const toggleWatchlist = useTradeStore((s) => s.toggleWatchlist);
+  const follows = useTradeStore((s) => s.follows);
+  const toggleFollow = useTradeStore((s) => s.toggleFollow);
   const [selectedSide, setSelectedSide] = useState<"HOME" | "AWAY">("HOME");
   const [isInlinePitchOpen, setIsInlinePitchOpen] = useState<boolean>(
     match.id === "m-new-ars"
@@ -94,6 +97,24 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
     [syncedMatch]
   );
   const isUpcoming = clock.isUpcoming;
+
+  const homeFollowId = followTeamIdForTeam(syncedMatch.homeTeam);
+  const awayFollowId = followTeamIdForTeam(syncedMatch.awayTeam);
+  const teamFollow = useMemo(
+    () => ({
+      homeFollowed: hasFollow(follows, "TEAM", homeFollowId),
+      awayFollowed: hasFollow(follows, "TEAM", awayFollowId),
+      onToggle: (side: "HOME" | "AWAY") => {
+        const team = side === "HOME" ? syncedMatch.homeTeam : syncedMatch.awayTeam;
+        toggleFollow({
+          targetType: "TEAM",
+          targetId: side === "HOME" ? homeFollowId : awayFollowId,
+          targetName: team.name,
+        });
+      },
+    }),
+    [follows, homeFollowId, awayFollowId, syncedMatch.homeTeam, syncedMatch.awayTeam, toggleFollow]
+  );
 
   const handleOpenPitch = () => {
     if (!isExpanded) onToggleExpand(match.id);
@@ -213,6 +234,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
           clock={clock}
           score={score}
           isExpanded={isExpanded}
+          teamFollow={teamFollow}
         />
       </div>
 

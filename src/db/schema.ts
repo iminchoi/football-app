@@ -16,6 +16,7 @@ import type {
   Position,
   TradeType,
 } from "../types/index.ts";
+import type { FollowTargetType } from "../lib/follow.ts";
 
 export type FixtureCacheKind = "DATE_LIST" | "FIXTURE_DETAIL";
 export type FixtureCacheStatus = "PRE" | "LIVE" | "FT";
@@ -252,6 +253,69 @@ export const playerProfiles = pgTable(
   (table) => [index("player_profiles_fetched_at_idx").on(table.fetchedAt)]
 );
 
+/**
+ * League, team, and player follows (`user_follows`); rules in `src/lib/follow.ts`.
+ * `target_id` holds the normalized id (canonical league id, name-based team key, or
+ * store player id), so one follow exists per `(user_id, target_type, target_id)`.
+ */
+export const userFollows = pgTable(
+  "user_follows",
+  {
+    id: serial("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    targetType: text("target_type").$type<FollowTargetType>().notNull(),
+    targetId: text("target_id").notNull(),
+    targetName: text("target_name").notNull(),
+    /** Reminder lead time in minutes: 10, 30, or 60. */
+    notifyMinutesBefore: integer("notify_minutes_before").notNull().default(30),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("user_follows_user_target_uidx").on(
+      table.userId,
+      table.targetType,
+      table.targetId
+    ),
+    index("user_follows_target_idx").on(table.targetType, table.targetId),
+  ]
+);
+
+/**
+ * In-app notification inbox (`notification_logs`). The unique index on
+ * `(user_id, fixture_id, trigger_type)` makes each reminder fire at most once per
+ * user and fixture even when several follows match it.
+ */
+export const notificationLogs = pgTable(
+  "notification_logs",
+  {
+    id: serial("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    fixtureId: text("fixture_id").notNull(),
+    triggerType: text("trigger_type").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    targetUrl: text("target_url").notNull().default("/"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    sentAt: timestamp("sent_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("notification_logs_user_fixture_trigger_uidx").on(
+      table.userId,
+      table.fixtureId,
+      table.triggerType
+    ),
+    index("notification_logs_user_sent_idx").on(table.userId, table.sentAt),
+  ]
+);
+
 export type FixtureCacheRow = typeof fixturesCache.$inferSelect;
 export type NewFixtureCacheRow = typeof fixturesCache.$inferInsert;
 export type DbUser = typeof users.$inferSelect;
@@ -262,3 +326,5 @@ export type DbSquadSlot = typeof squadSlots.$inferSelect;
 export type DbSquadComment = typeof squadComments.$inferSelect;
 export type DbPlayerListing = typeof playerListings.$inferSelect;
 export type DbPlayerProfile = typeof playerProfiles.$inferSelect;
+export type DbUserFollow = typeof userFollows.$inferSelect;
+export type DbNotificationLog = typeof notificationLogs.$inferSelect;

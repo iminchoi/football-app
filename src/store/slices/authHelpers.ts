@@ -35,6 +35,7 @@ export function syncActiveUserToAccounts(
     | "holdings"
     | "transactions"
     | "watchlist"
+    | "follows"
   >
 ): Record<string, StoredUserAccount> {
   const nextAccounts = { ...(state.accounts ?? {}) };
@@ -56,6 +57,7 @@ export function syncActiveUserToAccounts(
     holdings: state.holdings ?? {},
     transactions: state.transactions ?? [],
     watchlist: state.watchlist ?? existing?.watchlist ?? [],
+    follows: state.follows ?? existing?.follows ?? [],
     createdAt: existing?.createdAt ?? new Date().toISOString(),
   };
 

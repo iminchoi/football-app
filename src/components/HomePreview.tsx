@@ -14,6 +14,7 @@ import {
   MATCH_CARD_SUMMARY_CLASS,
   MatchCardHeader,
   MatchDateNavBar,
+  MatchFollowFilterBar,
   MatchesGuideBanner,
   MatchesStatusMessage,
   formatKoreanDateLabel,
@@ -114,7 +115,7 @@ export default function HomePreview({ seed }: HomePreviewProps) {
               ))}
             </nav>
           </div>
-          <div className="relative hidden sm:block w-44 md:w-52 lg:w-44 xl:w-56 2xl:w-64">
+          <div className="relative hidden sm:block w-44 md:w-52 lg:w-36 xl:w-52 2xl:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#475569]" />
             <div className="flex h-9 xl:h-10 w-full items-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] pl-9 text-[13px] font-semibold text-[#475569]">
               선수명, 구단명 검색
@@ -129,6 +130,7 @@ export default function HomePreview({ seed }: HomePreviewProps) {
             <MatchDateNavBar badge={badge} mainText={mainText} isLoading={false} />
 
             <div className="mx-4 mt-3.5 space-y-2">
+              <MatchFollowFilterBar value="ALL" />
               <MatchesGuideBanner
                 allFinished={allFinished}
                 allUpcoming={allUpcoming}

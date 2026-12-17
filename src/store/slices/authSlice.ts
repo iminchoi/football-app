@@ -7,21 +7,36 @@ import {
   normalizeAccountKey,
   syncActiveUserToAccounts,
 } from "./authHelpers.ts";
+import { reconcileForState } from "./followSlice.ts";
 import type { AuthSlice, TradeStoreState } from "./types.ts";
+
+/**
+ * Login generation counter. Every login, signup, and sign-out bumps it; async
+ * actions compare it before applying a response so a reply started under an
+ * earlier session is discarded.
+ */
+export interface AuthEpochRef {
+  current: number;
+}
 
 export interface AuthSliceDeps {
   initialCash: number;
   signOutSupabase?: () => Promise<void>;
+  /** Shared with slices that guard their own async responses; a private counter is used when omitted. */
+  authEpochRef?: AuthEpochRef;
 }
+
+/** In-app notifications belong to one account; cleared whenever the signed-in account changes. */
+const CLEARED_NOTIFICATIONS = { notifications: [], unreadNotificationCount: 0 };
 
 export function createAuthSlice(
   deps: AuthSliceDeps
 ): StateCreator<TradeStoreState, [], [], AuthSlice> {
   const { initialCash, signOutSupabase } = deps;
+  const epochRef = deps.authEpochRef ?? { current: 0 };
 
   return (set, get) => {
     let inFlightAuthSyncPromise: Promise<UserSession | null> | null = null;
-    let authEpoch = 0;
     // Bumped by every sync so a superseded (older) response never overwrites a newer one.
     let authSyncSeq = 0;
 
@@ -52,7 +67,12 @@ export function createAuthSlice(
           );
           const adminHoldings = existingAdmin?.holdings ?? {};
           const adminTransactions = existingAdmin?.transactions ?? [];
-          const adminWatchlist = existingAdmin?.watchlist ?? [];
+          const adminFollowState = reconcileForState(
+            state,
+            existingAdmin?.watchlist ?? [],
+            existingAdmin?.follows ?? []
+          );
+          const adminWatchlist = adminFollowState.watchlist;
 
           const adminAccount: StoredUserAccount = {
             id: "Admin",
@@ -64,10 +84,11 @@ export function createAuthSlice(
             holdings: adminHoldings,
             transactions: adminTransactions,
             watchlist: adminWatchlist,
+            follows: adminFollowState.follows,
             createdAt: existingAdmin?.createdAt ?? new Date().toISOString(),
           };
 
-          authEpoch += 1;
+          epochRef.current += 1;
           inFlightAuthSyncPromise = null;
           set({
             accounts: {
@@ -79,6 +100,8 @@ export function createAuthSlice(
             holdings: adminHoldings,
             transactions: adminTransactions,
             watchlist: adminWatchlist,
+            follows: adminFollowState.follows,
+            ...CLEARED_NOTIFICATIONS,
             user: {
               id: "Admin",
               name: "총괄관리자",
@@ -90,6 +113,7 @@ export function createAuthSlice(
             id: "Admin",
             name: "총괄관리자",
           });
+          void get().syncFollowsWithServer();
           return {
             success: true,
             message: "총괄관리자(Admin) 계정으로 로그인되었습니다.",
@@ -123,9 +147,13 @@ export function createAuthSlice(
       const restoredRealizedPnL = roundToTen(targetAccount.realizedPnL ?? 0);
       const restoredHoldings = targetAccount.holdings ?? {};
       const restoredTransactions = targetAccount.transactions ?? [];
-      const restoredWatchlist = targetAccount.watchlist ?? [];
+      const restoredFollowState = reconcileForState(
+        state,
+        targetAccount.watchlist ?? [],
+        targetAccount.follows ?? []
+      );
 
-      authEpoch += 1;
+      epochRef.current += 1;
       inFlightAuthSyncPromise = null;
       set({
         accounts: nextAccounts,
@@ -133,7 +161,9 @@ export function createAuthSlice(
         realizedPnL: restoredRealizedPnL,
         holdings: restoredHoldings,
         transactions: restoredTransactions,
-        watchlist: restoredWatchlist,
+        watchlist: restoredFollowState.watchlist,
+        follows: restoredFollowState.follows,
+        ...CLEARED_NOTIFICATIONS,
         user: {
           id: targetAccount.id,
           name: targetAccount.name,
@@ -145,6 +175,7 @@ export function createAuthSlice(
         id: targetAccount.id,
         name: targetAccount.name,
       });
+      void get().syncFollowsWithServer();
       return {
         success: true,
         message: `${targetAccount.name}님 환영합니다!`,
@@ -212,10 +243,11 @@ export function createAuthSlice(
         holdings: {},
         transactions: [],
         watchlist: [],
+        follows: [],
         createdAt: new Date().toISOString(),
       };
 
-      authEpoch += 1;
+      epochRef.current += 1;
       inFlightAuthSyncPromise = null;
       set({
         accounts: {
@@ -226,6 +258,8 @@ export function createAuthSlice(
         holdings: {},
         transactions: [],
         watchlist: [],
+        follows: [],
+        ...CLEARED_NOTIFICATIONS,
         realizedPnL: 0,
         user: {
           id: trimmedId,
@@ -239,6 +273,7 @@ export function createAuthSlice(
         id: trimmedId,
         name: displayName,
       });
+      void get().syncFollowsWithServer();
 
       return {
         success: true,
@@ -254,10 +289,11 @@ export function createAuthSlice(
       if (inFlightAuthSyncPromise && !options?.force) {
         return inFlightAuthSyncPromise;
       }
-      const syncEpoch = authEpoch;
+      const syncEpoch = epochRef.current;
       authSyncSeq += 1;
       const syncSeq = authSyncSeq;
-      const isStale = () => syncEpoch !== authEpoch || syncSeq !== authSyncSeq;
+      const isStale = () =>
+        syncEpoch !== epochRef.current || syncSeq !== authSyncSeq;
       const task = (async (): Promise<UserSession | null> => {
         try {
           const res = await fetch("/api/auth/me", {
@@ -286,6 +322,8 @@ export function createAuthSlice(
                 holdings: {},
                 transactions: [],
                 watchlist: [],
+                follows: [],
+                ...CLEARED_NOTIFICATIONS,
               });
             }
             return null;
@@ -305,11 +343,19 @@ export function createAuthSlice(
             normalizeAccountKey(prevUser.id) !==
               normalizeAccountKey(nextUser.id);
 
+          // A guest's follows carry over into the first login (merged by
+          // `syncFollowsWithServer`); switching from another account drops them.
           set({
             user: nextUser,
             cash: nextUser.cash,
             ...(isDifferentUser
-              ? { holdings: {}, transactions: [], realizedPnL: 0 }
+              ? {
+                  holdings: {},
+                  transactions: [],
+                  realizedPnL: 0,
+                  ...CLEARED_NOTIFICATIONS,
+                  ...(prevUser ? { watchlist: [], follows: [] } : {}),
+                }
               : {}),
           });
 
@@ -319,6 +365,7 @@ export function createAuthSlice(
           });
           if (isStale()) return get().user;
           void get().hydrateSquadFeedsFromServer();
+          void get().syncFollowsWithServer();
           return nextUser;
         } catch {
           return get().user;
@@ -336,7 +383,7 @@ export function createAuthSlice(
     },
 
     signOutAll: async () => {
-      authEpoch += 1;
+      epochRef.current += 1;
       inFlightAuthSyncPromise = null;
       if (typeof window !== "undefined" && signOutSupabase) {
         try {
@@ -355,6 +402,8 @@ export function createAuthSlice(
         holdings: {},
         transactions: [],
         watchlist: [],
+        follows: [],
+        ...CLEARED_NOTIFICATIONS,
       });
     },
   };

@@ -1,5 +1,7 @@
 import type { ReactNode, Ref } from "react";
 import {
+  BellPlus,
+  BellRing,
   Calendar as CalendarIcon,
   ChevronDown,
   ChevronLeft,
@@ -206,10 +208,138 @@ export function groupMatchesByLeague(matches: Match[]): LeagueGroup[] {
     .map(({ firstIndex: _firstIndex, order: _order, ...group }) => group);
 }
 
-export function LeagueGroupHeader({ group }: { group: LeagueGroup }) {
+/**
+ * `전체 | 내 팔로우` switch under the date bar. The server preview draws it
+ * without handlers, with "전체" selected.
+ */
+export type MatchFollowFilter = "ALL" | "FOLLOWING";
+
+interface MatchFollowFilterBarProps {
+  value: MatchFollowFilter;
+  /** Matches on the selected date that involve a follow; hidden when omitted. */
+  followingCount?: number;
+  onChange?: (value: MatchFollowFilter) => void;
+}
+
+const FOLLOW_FILTER_OPTIONS: { value: MatchFollowFilter; label: string }[] = [
+  { value: "ALL", label: "전체" },
+  { value: "FOLLOWING", label: "내 팔로우" },
+];
+
+export function MatchFollowFilterBar({
+  value,
+  followingCount,
+  onChange,
+}: MatchFollowFilterBarProps) {
   return (
-    <div className="flex items-center justify-between px-1">
-      <div className="flex items-center gap-2.5">
+    <div
+      role="group"
+      aria-label="경기 목록 필터"
+      className="inline-flex rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1 text-[13px] font-extrabold"
+    >
+      {FOLLOW_FILTER_OPTIONS.map((option) => {
+        const isActive = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={isActive}
+            onClick={onChange ? () => onChange(option.value) : undefined}
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 transition ${
+              isActive
+                ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
+                : "text-[#475569] hover:text-[#0F172A]"
+            }`}
+          >
+            {option.label}
+            {option.value === "FOLLOWING" && followingCount !== undefined && (
+              <span className="rounded-md bg-[#ECFDF5] border border-[#6EE7B7] px-1.5 text-[12px] font-black text-[#007A4D] tabular-nums">
+                {followingCount}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+interface FollowToggleButtonProps {
+  targetLabel: string;
+  isFollowed: boolean;
+  onToggle: () => void;
+}
+
+/** Bell follow toggle for league headers; icon-only below `sm` so long league names keep their room. */
+function FollowPillButton({ targetLabel, isFollowed, onToggle }: FollowToggleButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={isFollowed}
+      aria-label={`${targetLabel} ${isFollowed ? "팔로우 해제" : "팔로우"}`}
+      title={isFollowed ? "팔로우 해제" : "팔로우하고 경기 알림 받기"}
+      className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[12px] font-extrabold transition active:scale-95 ${
+        isFollowed
+          ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
+          : "border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] hover:border-[#00985F] hover:text-[#007A4D]"
+      }`}
+    >
+      {isFollowed ? (
+        <BellRing className="h-3.5 w-3.5" />
+      ) : (
+        <BellPlus className="h-3.5 w-3.5" />
+      )}
+      <span className="hidden sm:inline">{isFollowed ? "팔로잉" : "팔로우"}</span>
+    </button>
+  );
+}
+
+/**
+ * Icon-only follow toggle placed inline next to a team code. It sits inside the
+ * clickable card summary, so the click does not reach the card.
+ */
+function TeamFollowIconButton({ targetLabel, isFollowed, onToggle }: FollowToggleButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+      aria-pressed={isFollowed}
+      aria-label={`${targetLabel} ${isFollowed ? "팔로우 해제" : "팔로우"}`}
+      title={isFollowed ? `${targetLabel} 팔로우 해제` : `${targetLabel} 팔로우`}
+      className={`-my-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md align-middle transition active:scale-90 ${
+        isFollowed
+          ? "bg-[#ECFDF5] text-[#007A4D]"
+          : "text-[#475569] hover:bg-[#EFF4F2] hover:text-[#007A4D]"
+      }`}
+    >
+      {isFollowed ? (
+        <BellRing className="h-3.5 w-3.5" />
+      ) : (
+        <BellPlus className="h-3.5 w-3.5" />
+      )}
+    </button>
+  );
+}
+
+interface LeagueGroupHeaderProps {
+  group: LeagueGroup;
+  /** Follow controls render only when `onToggleFollow` is given (not in the server preview). */
+  isFollowed?: boolean;
+  onToggleFollow?: () => void;
+}
+
+export function LeagueGroupHeader({
+  group,
+  isFollowed = false,
+  onToggleFollow,
+}: LeagueGroupHeaderProps) {
+  return (
+    <div className="flex items-center justify-between gap-2 px-1">
+      <div className="flex min-w-0 items-center gap-2.5">
         {group.leagueEmblem ? (
           <img
             src={group.leagueEmblem}
@@ -230,9 +360,18 @@ export function LeagueGroupHeader({ group }: { group: LeagueGroup }) {
           </h2>
         </div>
       </div>
-      <span className="rounded-lg bg-[#EFF4F2] border border-[#D5DDE5] px-2.5 py-0.5 text-[12px] font-extrabold text-[#475569] tabular-nums">
-        {group.items.length}경기
-      </span>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {onToggleFollow && (
+          <FollowPillButton
+            targetLabel={group.leagueName}
+            isFollowed={isFollowed}
+            onToggle={onToggleFollow}
+          />
+        )}
+        <span className="whitespace-nowrap rounded-lg bg-[#EFF4F2] border border-[#D5DDE5] px-2.5 py-0.5 text-[12px] font-extrabold text-[#475569] tabular-nums">
+          {group.items.length}경기
+        </span>
+      </div>
     </div>
   );
 }
@@ -290,6 +429,12 @@ interface MatchCardHeaderProps {
   clock: ReturnType<typeof resolveMatchClock>;
   score: ReturnType<typeof resolveMatchScore>;
   isExpanded: boolean;
+  /** Team follow toggles next to each team code; omitted in the server preview. */
+  teamFollow?: {
+    homeFollowed: boolean;
+    awayFollowed: boolean;
+    onToggle: (side: "HOME" | "AWAY") => void;
+  };
 }
 
 /** Status pill row and scoreboard of a match card (the always-visible part). */
@@ -298,6 +443,7 @@ export function MatchCardHeader({
   clock,
   score,
   isExpanded,
+  teamFollow,
 }: MatchCardHeaderProps) {
   const teamColors = resolveMatchTeamColors(match.homeTeam, match.awayTeam);
   const homeBadgeStyle = getTeamBadgeStyle(teamColors.homeColor);
@@ -353,6 +499,15 @@ export function MatchCardHeader({
             <p className="text-[15px] font-black text-[#0F172A] leading-tight truncate">
               {match.homeTeam.name}
             </p>
+            {teamFollow && (
+              <span className="mr-0.5">
+                <TeamFollowIconButton
+                  targetLabel={match.homeTeam.name}
+                  isFollowed={teamFollow.homeFollowed}
+                  onToggle={() => teamFollow.onToggle("HOME")}
+                />
+              </span>
+            )}
             <span className="text-[12px] font-bold text-[#475569]">
               {match.homeTeam.shortName}
             </span>
@@ -416,6 +571,15 @@ export function MatchCardHeader({
             <span className="text-[12px] font-bold text-[#475569]">
               {match.awayTeam.shortName}
             </span>
+            {teamFollow && (
+              <span className="ml-0.5">
+                <TeamFollowIconButton
+                  targetLabel={match.awayTeam.name}
+                  isFollowed={teamFollow.awayFollowed}
+                  onToggle={() => teamFollow.onToggle("AWAY")}
+                />
+              </span>
+            )}
           </div>
         </div>
       </div>

@@ -11,6 +11,15 @@ import {
   MAX_SQUAD_TITLE_LENGTH,
   SQUAD_FORMATIONS,
 } from "../squadFeed.ts";
+import {
+  MAX_FOLLOW_BATCH_SIZE,
+  isFollowTargetType,
+  isNotifyMinutesBefore,
+  normalizeFollowTargetId,
+  type FollowInput,
+  type FollowTargetType,
+  type NotifyMinutesBefore,
+} from "../follow.ts";
 
 export interface SchemaValidationSuccess<T> {
   ok: true;
@@ -1051,4 +1060,237 @@ export function parseMatchesGetQuery(input: {
       numericFixtureId,
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Follows & Notifications API Schemas (`/api/follows`, `/api/notifications`)
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_NOTIFICATION_LIMIT = 30;
+export const MAX_NOTIFICATION_LIMIT = 100;
+/** Ids accepted by one `PATCH /api/notifications` read request. */
+export const MAX_NOTIFICATION_READ_IDS = 100;
+
+export interface ParsedFollowsPostBody {
+  /** True when the body carried a `follows` array (login merge) rather than one follow. */
+  isBatch: boolean;
+  follows: FollowInput[];
+}
+
+export interface ParsedFollowsPatchBody {
+  notifyMinutesBefore: NotifyMinutesBefore;
+  /** Present to change one follow; absent to change every follow of the user. */
+  target?: { targetType: FollowTargetType; targetId: string };
+}
+
+export interface ParsedFollowTargetQuery {
+  targetType: FollowTargetType;
+  targetId: string;
+}
+
+export interface ParsedNotificationsGetQuery {
+  limit: number;
+}
+
+export interface ParsedNotificationsPatchBody {
+  ids: number[] | "ALL";
+}
+
+const NOTIFY_MINUTES_ERROR = "알림 시점은 10, 30, 60분 중 하나여야 합니다.";
+
+function readFollowTarget(
+  rawType: unknown,
+  rawId: unknown,
+  prefix: string,
+  fieldErrors: Record<string, string>
+): { targetType: FollowTargetType; targetId: string } | undefined {
+  if (!isFollowTargetType(rawType)) {
+    fieldErrors[`${prefix}targetType`] =
+      "팔로우 대상은 LEAGUE, TEAM, PLAYER 중 하나여야 합니다.";
+    return undefined;
+  }
+  const rawTargetId = readOptionalBoundedString(
+    rawId,
+    `${prefix}targetId`,
+    MAX_ID_LENGTH,
+    fieldErrors
+  );
+  const targetId = rawTargetId
+    ? normalizeFollowTargetId(rawType, rawTargetId)
+    : "";
+  if (!targetId) {
+    if (!fieldErrors[`${prefix}targetId`]) {
+      fieldErrors[`${prefix}targetId`] = "팔로우 대상 ID가 필요합니다.";
+    }
+    return undefined;
+  }
+  return { targetType: rawType, targetId };
+}
+
+function readFollowInput(
+  raw: unknown,
+  prefix: string,
+  fieldErrors: Record<string, string>
+): FollowInput | undefined {
+  if (!isPlainObject(raw)) {
+    fieldErrors[prefix || "body"] = "팔로우 항목은 객체여야 합니다.";
+    return undefined;
+  }
+  const target = readFollowTarget(raw.targetType, raw.targetId, prefix, fieldErrors);
+  const targetName = readOptionalBoundedString(
+    raw.targetName,
+    `${prefix}targetName`,
+    MAX_NAME_LENGTH,
+    fieldErrors
+  );
+  let notifyMinutesBefore: NotifyMinutesBefore | undefined;
+  if (raw.notifyMinutesBefore !== undefined && raw.notifyMinutesBefore !== null) {
+    if (isNotifyMinutesBefore(raw.notifyMinutesBefore)) {
+      notifyMinutesBefore = raw.notifyMinutesBefore;
+    } else {
+      fieldErrors[`${prefix}notifyMinutesBefore`] = NOTIFY_MINUTES_ERROR;
+    }
+  }
+  if (!target) return undefined;
+  return {
+    targetType: target.targetType,
+    targetId: target.targetId,
+    targetName: targetName ?? target.targetId,
+    ...(notifyMinutesBefore !== undefined ? { notifyMinutesBefore } : {}),
+  };
+}
+
+/** One follow (`{ targetType, targetId, targetName }`) or a merge batch (`{ follows: [...] }`). */
+export function parseFollowsPostBody(
+  raw: unknown
+): SchemaValidationResult<ParsedFollowsPostBody> {
+  if (!isPlainObject(raw)) {
+    return fail("팔로우 요청 본문은 JSON 객체여야 합니다.", {
+      body: "JSON 객체 형식이 필요합니다.",
+    });
+  }
+  const fieldErrors: Record<string, string> = {};
+
+  if (raw.follows !== undefined) {
+    if (!Array.isArray(raw.follows)) {
+      return fail("팔로우 목록 형식이 올바르지 않습니다.", {
+        follows: "배열이어야 합니다.",
+      });
+    }
+    if (raw.follows.length > MAX_FOLLOW_BATCH_SIZE) {
+      return fail("팔로우 목록 형식이 올바르지 않습니다.", {
+        follows: `최대 ${MAX_FOLLOW_BATCH_SIZE}개까지 보낼 수 있습니다.`,
+      });
+    }
+    const seen = new Set<string>();
+    const follows: FollowInput[] = [];
+    raw.follows.forEach((entry, index) => {
+      const parsed = readFollowInput(entry, `follows.${index}.`, fieldErrors);
+      if (!parsed) return;
+      const key = `${parsed.targetType}:${parsed.targetId}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      follows.push(parsed);
+    });
+    if (Object.keys(fieldErrors).length > 0) {
+      return fail("팔로우 목록 형식이 올바르지 않습니다.", fieldErrors);
+    }
+    return { ok: true, data: { isBatch: true, follows } };
+  }
+
+  const follow = readFollowInput(raw, "", fieldErrors);
+  if (!follow || Object.keys(fieldErrors).length > 0) {
+    return fail("팔로우 요청 형식이 올바르지 않습니다.", fieldErrors);
+  }
+  return { ok: true, data: { isBatch: false, follows: [follow] } };
+}
+
+export function parseFollowsPatchBody(
+  raw: unknown
+): SchemaValidationResult<ParsedFollowsPatchBody> {
+  if (!isPlainObject(raw)) {
+    return fail("알림 설정 요청 본문은 JSON 객체여야 합니다.", {
+      body: "JSON 객체 형식이 필요합니다.",
+    });
+  }
+  const fieldErrors: Record<string, string> = {};
+  if (!isNotifyMinutesBefore(raw.notifyMinutesBefore)) {
+    fieldErrors.notifyMinutesBefore = NOTIFY_MINUTES_ERROR;
+  }
+  let target: ParsedFollowsPatchBody["target"];
+  if (raw.targetType !== undefined || raw.targetId !== undefined) {
+    target = readFollowTarget(raw.targetType, raw.targetId, "", fieldErrors);
+  }
+  if (Object.keys(fieldErrors).length > 0) {
+    return fail("알림 설정 형식이 올바르지 않습니다.", fieldErrors);
+  }
+  return {
+    ok: true,
+    data: {
+      notifyMinutesBefore: raw.notifyMinutesBefore as NotifyMinutesBefore,
+      ...(target ? { target } : {}),
+    },
+  };
+}
+
+export function parseFollowTargetQuery(input: {
+  targetType?: string | null;
+  targetId?: string | null;
+}): SchemaValidationResult<ParsedFollowTargetQuery> {
+  const fieldErrors: Record<string, string> = {};
+  const target = readFollowTarget(input.targetType, input.targetId, "", fieldErrors);
+  if (!target || Object.keys(fieldErrors).length > 0) {
+    return fail("팔로우 해제 대상이 올바르지 않습니다.", fieldErrors);
+  }
+  return { ok: true, data: target };
+}
+
+export function parseNotificationsGetQuery(input: {
+  limit?: string | number | null;
+}): SchemaValidationResult<ParsedNotificationsGetQuery> {
+  const fieldErrors: Record<string, string> = {};
+  const limit = parseQueryLimit(
+    input.limit,
+    DEFAULT_NOTIFICATION_LIMIT,
+    MAX_NOTIFICATION_LIMIT,
+    fieldErrors
+  );
+  if (Object.keys(fieldErrors).length > 0) {
+    return fail("알림 조회 파라미터 형식이 올바르지 않습니다.", fieldErrors);
+  }
+  return { ok: true, data: { limit } };
+}
+
+/** `{ all: true }` marks every notification read; `{ ids: [...] }` marks the listed ones. */
+export function parseNotificationsPatchBody(
+  raw: unknown
+): SchemaValidationResult<ParsedNotificationsPatchBody> {
+  if (!isPlainObject(raw)) {
+    return fail("알림 읽음 요청 본문은 JSON 객체여야 합니다.", {
+      body: "JSON 객체 형식이 필요합니다.",
+    });
+  }
+  if (raw.all === true) {
+    return { ok: true, data: { ids: "ALL" } };
+  }
+  const rawIds = raw.ids;
+  if (
+    !Array.isArray(rawIds) ||
+    rawIds.length === 0 ||
+    rawIds.length > MAX_NOTIFICATION_READ_IDS
+  ) {
+    return fail("알림 읽음 요청 형식이 올바르지 않습니다.", {
+      ids: `ids는 1개 이상 ${MAX_NOTIFICATION_READ_IDS}개 이하의 배열이거나 all: true가 필요합니다.`,
+    });
+  }
+  const ids: number[] = [];
+  for (const id of rawIds) {
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+      return fail("알림 읽음 요청 형식이 올바르지 않습니다.", {
+        ids: "알림 ID는 양의 정수여야 합니다.",
+      });
+    }
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return { ok: true, data: { ids } };
 }

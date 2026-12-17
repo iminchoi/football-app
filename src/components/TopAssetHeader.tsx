@@ -36,6 +36,7 @@ import {
   getPriceHeatmapStyles,
 } from "@/lib/positionLabel";
 import { AdminDebugMenu } from "@/components/AdminPanel";
+import NotificationCenter from "@/components/NotificationCenter";
 import { BottomTab, Player } from "@/types";
 
 interface TopAssetHeaderProps {
@@ -318,7 +319,7 @@ export default function TopAssetHeader({
           {/* Global Search Input (width budgeted per breakpoint to prevent overflow) */}
           <div
             ref={searchBoxRef}
-            className="relative hidden sm:block w-44 md:w-52 lg:w-44 xl:w-56 2xl:w-64"
+            className="relative hidden sm:block w-44 md:w-52 lg:w-36 xl:w-52 2xl:w-64"
           >
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#475569]" />
             <input
@@ -441,6 +442,8 @@ export default function TopAssetHeader({
               </span>
             </button>
           )}
+
+          <NotificationCenter onOpenAuthModal={onOpenAuthModal} />
 
           {/* Auth / Profile + Header-Docked Admin Tools Dropdown */}
           {user ? (

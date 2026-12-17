@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  BellPlus,
+  BellRing,
   ChevronDown,
   ChevronUp,
   Users,
@@ -53,6 +55,7 @@ import {
   resolvePitchFormationLabel,
 } from "@/lib/lineupBuilder";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
+import { followTeamIdForTeam, hasFollow } from "@/lib/follow";
 import { getTierConfig } from "@/utils/tier";
 import {
   getPositionCode,
@@ -920,6 +923,8 @@ export function FormationPitchContent({
 }: FormationPitchContentProps) {
   const storeMatches = useTradeStore((s) => s.matches);
   const selectPlayer = useTradeStore((s) => s.selectPlayer);
+  const follows = useTradeStore((s) => s.follows);
+  const toggleFollow = useTradeStore((s) => s.toggleFollow);
   const syncedMatch = useMemo(
     () => resolveSyncedMatch(match, storeMatches),
     [match, storeMatches]
@@ -966,6 +971,8 @@ export function FormationPitchContent({
 
   const activeTeam =
     selectedSide === "HOME" ? syncedMatch.homeTeam : syncedMatch.awayTeam;
+  const activeTeamFollowId = followTeamIdForTeam(activeTeam);
+  const isActiveTeamFollowed = hasFollow(follows, "TEAM", activeTeamFollowId);
 
   const handleSelectTeam = useCallback((side: "HOME" | "AWAY") => {
     setSelectedSide(side);
@@ -1227,6 +1234,39 @@ export function FormationPitchContent({
         </div>
 
         <div className="flex items-center gap-2">
+          {activeTeamFollowId && (
+            <button
+              type="button"
+              onClick={() =>
+                toggleFollow({
+                  targetType: "TEAM",
+                  targetId: activeTeamFollowId,
+                  targetName: activeTeam.name,
+                })
+              }
+              aria-pressed={isActiveTeamFollowed}
+              aria-label={`${activeTeam.name} ${isActiveTeamFollowed ? "팔로우 해제" : "팔로우"}`}
+              title={
+                isActiveTeamFollowed
+                  ? `${activeTeam.name} 팔로우 해제`
+                  : `${activeTeam.name} 팔로우하고 경기 알림 받기`
+              }
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-3 py-1.5 text-[12px] font-extrabold transition active:scale-95 ${
+                isActiveTeamFollowed
+                  ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
+                  : "border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] hover:border-[#00985F] hover:text-[#007A4D]"
+              }`}
+            >
+              {isActiveTeamFollowed ? (
+                <BellRing className="h-3.5 w-3.5" />
+              ) : (
+                <BellPlus className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {activeTeam.shortName} {isActiveTeamFollowed ? "팔로잉" : "팔로우"}
+              </span>
+            </button>
+          )}
           {/* Price-change legend; hidden before kickoff because every card is neutral then */}
           <div
             className={`hidden items-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-1.5 text-[12px] font-extrabold text-[#475569] ${

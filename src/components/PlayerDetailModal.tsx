@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { X, Trophy, Sparkles } from "lucide-react";
+import { X, Trophy, Sparkles, Star } from "lucide-react";
 import { Player, normalizeDetailedPosition } from "@/types";
 import { resolvePlayerDisplayName } from "@/lib/playerDisplayName";
 import {
@@ -19,11 +19,14 @@ import {
 import type { PlayerProfileSuccessBody } from "@/lib/playerProfileService";
 import PlayerAvatar from "@/components/PlayerAvatar";
 import ModalPortal from "@/components/ModalPortal";
+import { useTradeStore } from "@/store/useTradeStore";
 
 interface PlayerDetailModalProps {
   player: Player | null;
   isOpen: boolean;
   onClose: () => void;
+  /** Store id used for the follow star when it differs from `player.id` (lineup display ids). */
+  followPlayerId?: string;
 }
 
 /** One bio fact; `null` means no data source provides it yet. */
@@ -125,18 +128,29 @@ export default function PlayerDetailModal({
   player,
   isOpen,
   onClose,
+  followPlayerId,
 }: PlayerDetailModalProps) {
   if (!isOpen || !player) return null;
-  return <PlayerDetailModalContent player={player} onClose={onClose} />;
+  return (
+    <PlayerDetailModalContent
+      player={player}
+      onClose={onClose}
+      followPlayerId={followPlayerId ?? player.id}
+    />
+  );
 }
 
 function PlayerDetailModalContent({
   player,
   onClose,
+  followPlayerId,
 }: {
   player: Player;
   onClose: () => void;
+  followPlayerId: string;
 }) {
+  const isFollowed = useTradeStore((s) => s.watchlist.includes(followPlayerId));
+  const toggleWatchlist = useTradeStore((s) => s.toggleWatchlist);
   const displayName = useMemo(() => resolvePlayerDisplayName(player), [player]);
   const primaryRoleLabel = normalizeDetailedPosition(player.position);
   const primaryCoords = getRolePitchCoords(primaryRoleLabel);
@@ -202,14 +216,30 @@ function PlayerDetailModalContent({
               </h2>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="shrink-0 rounded-full bg-[#EFF4F2] p-2 text-[#475569] transition hover:bg-[#D5DDE5] hover:text-[#0F172A] active:scale-95"
-              aria-label="선수 상세 모달 닫기"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => toggleWatchlist(followPlayerId)}
+                aria-pressed={isFollowed}
+                aria-label={isFollowed ? "선수 팔로우 해제" : "선수 팔로우"}
+                title={isFollowed ? "선수 팔로우 해제" : "선수 팔로우 (관심선수 등록)"}
+                className={`rounded-full border p-2 transition active:scale-90 ${
+                  isFollowed
+                    ? "border-amber-300 bg-amber-50 text-amber-500"
+                    : "border-[#D5DDE5] bg-[#EFF4F2] text-[#475569] hover:text-[#0F172A]"
+                }`}
+              >
+                <Star className={`h-4 w-4 ${isFollowed ? "fill-amber-400" : ""}`} />
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="shrink-0 rounded-full bg-[#EFF4F2] p-2 text-[#475569] transition hover:bg-[#D5DDE5] hover:text-[#0F172A] active:scale-95"
+                aria-label="선수 상세 모달 닫기"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
           {/* Scrollable Content Body */}

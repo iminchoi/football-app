@@ -1,3 +1,5 @@
+import type { FollowRecord } from "../lib/follow.ts";
+
 export type DetailedPosition =
   | "GK"
   | "LB"
@@ -144,6 +146,8 @@ export interface StoredUserAccount {
   holdings: Record<string, Holding>;
   transactions: PointTransaction[];
   watchlist?: string[];
+  /** League, team, and player follows; `PLAYER` entries mirror `watchlist`. */
+  follows?: FollowRecord[];
   createdAt: string;
 }
 
