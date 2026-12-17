@@ -1143,6 +1143,11 @@ const MAJOR_CIRCUIT_BREAKER_EVENT_TYPES = new Set<string>([
   "PENALTY",
 ]);
 
+/** Fixture-detail cache entries always come from a per-fixture detail response. */
+function markDetailFetched(match: Match): Match {
+  return match.detailFetched ? match : { ...match, detailFetched: true };
+}
+
 function stampDetectedAtOnMatchEvents(
   nextMatch: Match,
   prevMatch: Match | null | undefined,
@@ -1453,12 +1458,15 @@ export class ApiFootballProvider implements MatchDataProvider {
       });
     }
 
-    const rawNormalized = normalizeApiFootballFixture({
-      ...item,
-      ...(lineups.length > 0 ? { lineups } : {}),
-      ...(events && events.length > 0 ? { events } : {}),
-      ...(players && players.length > 0 ? { players } : {}),
-    });
+    const rawNormalized: Match = {
+      ...normalizeApiFootballFixture({
+        ...item,
+        ...(lineups.length > 0 ? { lineups } : {}),
+        ...(events && events.length > 0 ? { events } : {}),
+        ...(players && players.length > 0 ? { players } : {}),
+      }),
+      detailFetched: true,
+    };
 
     const prevCachedMatch =
       ApiFootballProvider.fixtureDetailCache.get(fId)?.value ?? null;
@@ -1527,7 +1535,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     const now = this.nowFn();
     const cached = ApiFootballProvider.fixtureDetailCache.get(fixtureId);
     if (cached && now < cached.expiresAt) {
-      return { match: cached.value, fromCache: true };
+      return { match: markDetailFetched(cached.value), fromCache: true };
     }
 
     const dbCached = await this.cacheRepo.getFixtureDetail(fixtureId, now);
@@ -1537,15 +1545,18 @@ export class ApiFootballProvider implements MatchDataProvider {
         expiresAt:
           dbCached.expiresAtMs ?? now + CACHE_TTL_MS.LOCKED_LINEUPS_OR_FT_EVENTS,
       });
-      return { match: dbCached.match, fromCache: true };
+      return { match: markDetailFetched(dbCached.match), fromCache: true };
     }
 
     if (!ApiFootballProvider.isConfigured(this.apiKey)) {
       if (cached) {
-        return { match: cached.value, fromCache: true };
+        return { match: markDetailFetched(cached.value), fromCache: true };
       }
       const staleDb = await this.cacheRepo.getStaleFixtureDetail(fixtureId);
-      return { match: staleDb?.match ?? null, fromCache: Boolean(staleDb) };
+      return {
+          match: staleDb ? markDetailFetched(staleDb.match) : null,
+          fromCache: Boolean(staleDb),
+        };
     }
 
     try {
@@ -1555,10 +1566,13 @@ export class ApiFootballProvider implements MatchDataProvider {
       const raw = items[0];
       if (!raw) {
         if (cached) {
-          return { match: cached.value, fromCache: true };
+          return { match: markDetailFetched(cached.value), fromCache: true };
         }
         const staleDb = await this.cacheRepo.getStaleFixtureDetail(fixtureId);
-        return { match: staleDb?.match ?? null, fromCache: Boolean(staleDb) };
+        return {
+          match: staleDb ? markDetailFetched(staleDb.match) : null,
+          fromCache: Boolean(staleDb),
+        };
       }
       const stored = this.storeFixtureDetailCaches(raw);
       if (stored) {
@@ -1572,11 +1586,11 @@ export class ApiFootballProvider implements MatchDataProvider {
       return { match: stored?.normalized ?? null, fromCache: false };
     } catch (err) {
       if (cached) {
-        return { match: cached.value, fromCache: true };
+        return { match: markDetailFetched(cached.value), fromCache: true };
       }
       const staleDb = await this.cacheRepo.getStaleFixtureDetail(fixtureId);
       if (staleDb) {
-        return { match: staleDb.match, fromCache: true };
+        return { match: markDetailFetched(staleDb.match), fromCache: true };
       }
       throw err;
     }
@@ -1857,8 +1871,9 @@ export class ApiFootballProvider implements MatchDataProvider {
         const lid = item.league?.id;
         return lid !== undefined && MAJOR_LEAGUE_ID_MAP[lid] !== undefined;
       });
-      const selectedRaw =
-        majorFiltered.length > 0 ? majorFiltered : rawItems.slice(0, 20);
+      // Only supported major competitions are collected; a date without any is
+      // cached as an empty list so it is not re-requested before the TTL ends.
+      const selectedRaw = majorFiltered;
 
       selectedRaw.sort((a, b) => {
         const orderA = MAJOR_LEAGUE_ID_MAP[a.league?.id ?? 0]?.order ?? 99;
@@ -1976,7 +1991,8 @@ export class ApiFootballProvider implements MatchDataProvider {
       for (const item of selectedRaw) {
         const fId = item.fixture?.id;
         if (fId && dbReusedDetails.has(fId)) {
-          normalized.push(dbReusedDetails.get(fId)!);
+          // Stored fixture details come from a detail fetch for this same status.
+          normalized.push({ ...dbReusedDetails.get(fId)!, detailFetched: true });
           continue;
         }
 
@@ -2018,12 +2034,15 @@ export class ApiFootballProvider implements MatchDataProvider {
           }
         }
 
-        const rawNormalizedMatch = normalizeApiFootballFixture({
-          ...item,
-          ...(lineups && lineups.length > 0 ? { lineups } : {}),
-          ...(events && events.length > 0 ? { events } : {}),
-          ...(players && players.length > 0 ? { players } : {}),
-        });
+        const rawNormalizedMatch: Match = {
+          ...normalizeApiFootballFixture({
+            ...item,
+            ...(lineups && lineups.length > 0 ? { lineups } : {}),
+            ...(events && events.length > 0 ? { events } : {}),
+            ...(players && players.length > 0 ? { players } : {}),
+          }),
+          ...(fId && fetchedDetailsMap.has(fId) ? { detailFetched: true } : {}),
+        };
         const prevFixtureSnap =
           (fId ? ApiFootballProvider.fixtureDetailCache.get(fId)?.value : undefined) ??
           cached?.value.find((m) => m.id === rawNormalizedMatch.id) ??

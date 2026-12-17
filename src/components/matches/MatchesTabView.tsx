@@ -5,13 +5,13 @@ import {
   BellRing,
   ChevronLeft,
   ChevronRight,
-  Calendar as CalendarIcon,
 } from "lucide-react";
 import {
   useTradeStore,
   filterPlayersForMatch,
 } from "@/store/useTradeStore";
 import { requestLogin } from "@/lib/auth/loginRequest";
+import { filterDisplayableMatches, isDisplayableMatch } from "@/lib/matchDisplayFilter";
 import { INITIAL_MATCHES } from "@/data/dummyData";
 import {
   resolveFetchedMatchesForDate,
@@ -37,6 +37,7 @@ import {
   LeagueGroupHeader,
   MatchDateNavBar,
   MatchFollowFilterBar,
+  NoMatchesForDateState,
   MatchesGuideBanner,
   MatchesStatusMessage,
   WEEKDAYS_KO,
@@ -256,6 +257,8 @@ export default function MatchesTabView({
   const requestMatchDetail = useCallback(
     async (match: Match) => {
       if (!match.id.startsWith("af-") || !match.usesDummyLineup) return;
+      // A fetched detail without lineups is final; asking again cannot add them.
+      if (match.detailFetched === true) return;
       if (requestedDetailIdsRef.current.has(match.id)) return;
       requestedDetailIdsRef.current.add(match.id);
       setLoadingDetailIds((prev) =>
@@ -270,6 +273,10 @@ export default function MatchesTabView({
         const data = await res.json();
         const detailedMatch = data?.match as Match | null | undefined;
         if (!detailedMatch || detailedMatch.id !== match.id) return;
+        if (!isDisplayableMatch(detailedMatch)) {
+          setApiMatches((prev) => prev.filter((m) => m.id !== detailedMatch.id));
+          return;
+        }
 
         setApiMatches((prev) =>
           prev.map((m) => (m.id === detailedMatch.id ? detailedMatch : m))
@@ -301,6 +308,7 @@ export default function MatchesTabView({
         expandedMatchIds.includes(m.id) &&
         m.id.startsWith("af-") &&
         m.usesDummyLineup &&
+        m.detailFetched !== true &&
         !requestedDetailIdsRef.current.has(m.id)
       ) {
         void requestMatchDetail(m);
@@ -312,8 +320,8 @@ export default function MatchesTabView({
   // finished matches keep their FT state so a past date never shows LIVE.
   const resolvedMatches = useMemo(
     () =>
-      apiMatches.map((m) =>
-        resolveSyncedMatch(m, storeMockMatches, todayStr)
+      filterDisplayableMatches(
+        apiMatches.map((m) => resolveSyncedMatch(m, storeMockMatches, todayStr))
       ),
     [apiMatches, storeMockMatches, todayStr]
   );
@@ -534,48 +542,16 @@ export default function MatchesTabView({
             </div>
           ))}
         </div>
-      ) : apiMatches.length === 0 ? (
-        <div className="mx-4 mt-4 rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] py-12 px-5 text-center shadow-sm">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EFF4F2] text-[#475569]">
-            <CalendarIcon className="h-6 w-6" />
-          </div>
-          <p className="text-[15px] font-extrabold text-[#0F172A] leading-relaxed">
-            선택한 날짜에 예정된 주요 리그 경기가 없습니다.
-            <br />
-            다른 날짜나 주말을 선택해주세요.
-          </p>
-          <p className="mt-1.5 text-[13px] font-semibold text-[#475569]">
-            조회 기준일: <span className="font-mono font-bold text-[#0F172A] tabular-nums">{selectedDateStr}</span> (PL, PD, BL1, SA, FL1, CL, WC, EC)
-          </p>
-
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                setSelectedDateStr((prev) => shiftDateStr(prev, -1))
-              }
-              className="rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-4 py-2.5 text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
-            >
-              ← 이전 날 보기
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setSelectedDateStr(getNearestSaturdayStr(selectedDateStr))
-              }
-              className="rounded-xl bg-[#00985F] px-4 py-2.5 text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#007A4D]"
-            >
-              다가오는 주말 경기 보기
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsCalendarOpen(true)}
-              className="rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-4 py-2.5 text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"
-            >
-              달력에서 날짜 선택
-            </button>
-          </div>
-        </div>
+      ) : resolvedMatches.length === 0 ? (
+        <NoMatchesForDateState
+          dateStr={selectedDateStr}
+          onPrevDay={() => setSelectedDateStr((prev) => shiftDateStr(prev, -1))}
+          onNextDay={() => setSelectedDateStr((prev) => shiftDateStr(prev, 1))}
+          onNearestWeekend={() =>
+            setSelectedDateStr(getNearestSaturdayStr(selectedDateStr))
+          }
+          onOpenCalendar={() => setIsCalendarOpen(true)}
+        />
       ) : isSignedIn && followFilter === "FOLLOWING" && followedMatches.length === 0 ? (
         <div className="mx-4 mt-4 rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] py-10 px-5 text-center shadow-sm">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#ECFDF5] text-[#007A4D]">

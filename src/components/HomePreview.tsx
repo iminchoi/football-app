@@ -10,6 +10,7 @@ import { DEFAULT_EXPANDED_MATCH_IDS } from "@/store/slices/marketSlice";
 import type { TodayMatchesSeed } from "@/store/slices/types";
 import {
   LeagueGroupHeader,
+  NoMatchesForDateState,
   MATCH_CARD_EXPANDED_BODY_CLASS,
   MATCH_CARD_SUMMARY_CLASS,
   MatchCardHeader,
@@ -20,6 +21,7 @@ import {
   groupMatchesByLeague,
   matchCardFrameClass,
 } from "@/components/matches/MatchListParts";
+import { filterDisplayableMatches } from "@/lib/matchDisplayFilter";
 
 /**
  * Read-only first screen drawn on the server from today's seed: header shell,
@@ -60,12 +62,17 @@ export default function HomePreview({ seed }: HomePreviewProps) {
     requestedDateStr: seed.date,
     todayStr: seed.date,
   }).map((m) => resolveSyncedMatch(m, INITIAL_MATCHES, seed.date));
+  const displayableMatches = filterDisplayableMatches(matches);
 
-  const clocks = new Map(matches.map((m) => [m.id, resolveMatchClock(m)]));
+  const clocks = new Map(
+    displayableMatches.map((m) => [m.id, resolveMatchClock(m)])
+  );
   const allFinished =
-    matches.length > 0 && matches.every((m) => clocks.get(m.id)?.isFinished);
+    displayableMatches.length > 0 &&
+    displayableMatches.every((m) => clocks.get(m.id)?.isFinished);
   const allUpcoming =
-    matches.length > 0 && matches.every((m) => clocks.get(m.id)?.isUpcoming);
+    displayableMatches.length > 0 &&
+    displayableMatches.every((m) => clocks.get(m.id)?.isUpcoming);
   const statusMessage =
     seed.source === "FOOTBALL_DATA_API" || seed.source === "API_FOOTBALL"
       ? null
@@ -137,8 +144,9 @@ export default function HomePreview({ seed }: HomePreviewProps) {
               {statusMessage && <MatchesStatusMessage message={statusMessage} />}
             </div>
 
+            {displayableMatches.length === 0 && <NoMatchesForDateState dateStr={seed.date} />}
             <div className="mt-4 space-y-6 px-4">
-              {groupMatchesByLeague(matches).map((group) => (
+              {groupMatchesByLeague(displayableMatches).map((group) => (
                 <section key={group.leagueId} className="space-y-3">
                   <LeagueGroupHeader group={group} />
                   <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">

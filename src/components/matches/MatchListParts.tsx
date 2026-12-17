@@ -369,6 +369,79 @@ export function LeagueGroupHeader({
   );
 }
 
+interface NoMatchesForDateStateProps {
+  /** `YYYY-MM-DD` being viewed. */
+  dateStr: string;
+  onPrevDay?: () => void;
+  onNextDay?: () => void;
+  onNearestWeekend?: () => void;
+  onOpenCalendar?: () => void;
+}
+
+const EMPTY_STATE_SECONDARY_BUTTON_CLASS =
+  "rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-4 py-2.5 text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF]";
+
+/**
+ * Shown when a date has no supported-league match. Handlers are optional so the
+ * server-rendered preview can draw the same layout without interactivity.
+ */
+export function NoMatchesForDateState({
+  dateStr,
+  onPrevDay,
+  onNextDay,
+  onNearestWeekend,
+  onOpenCalendar,
+}: NoMatchesForDateStateProps) {
+  return (
+    <div className="mx-4 mt-4 rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] py-12 px-5 text-center shadow-sm">
+      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EFF4F2] text-[#475569]">
+        <CalendarIcon className="h-6 w-6" />
+      </div>
+      <p className="text-[15px] font-extrabold text-[#0F172A] leading-relaxed">
+        이 날짜에는 예정된 주요 리그 경기가 없습니다.
+        <br />
+        이전·다음 날짜나 다가오는 주말 경기를 확인해 보세요.
+      </p>
+      <p className="mt-1.5 text-[13px] font-semibold text-[#475569]">
+        조회 기준일:{" "}
+        <span className="font-mono font-bold text-[#0F172A] tabular-nums">{dateStr}</span>{" "}
+        (5대 리그 · 챔피언스리그 · 에레디비시 · 프리메이라리가 · 챔피언십 · A매치)
+      </p>
+
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+        <button
+          type="button"
+          onClick={onPrevDay}
+          className={EMPTY_STATE_SECONDARY_BUTTON_CLASS}
+        >
+          ← 이전 날 보기
+        </button>
+        <button
+          type="button"
+          onClick={onNextDay}
+          className={EMPTY_STATE_SECONDARY_BUTTON_CLASS}
+        >
+          다음 날 보기 →
+        </button>
+        <button
+          type="button"
+          onClick={onNearestWeekend}
+          className="rounded-xl bg-[#00985F] px-4 py-2.5 text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#007A4D]"
+        >
+          다가오는 주말 경기 보기
+        </button>
+        <button
+          type="button"
+          onClick={onOpenCalendar}
+          className={EMPTY_STATE_SECONDARY_BUTTON_CLASS}
+        >
+          달력에서 날짜 선택
+        </button>
+      </div>
+    </div>
+  );
+}
+
 interface MatchesGuideBannerProps {
   allFinished: boolean;
   allUpcoming: boolean;

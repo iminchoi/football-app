@@ -394,6 +394,12 @@ export interface Match {
   events?: ApiMatchEvent[];
   providerMode?: ProviderMode;
   usesDummyLineup?: boolean;
+  /**
+   * True once the provider's per-fixture detail (`/fixtures?id=` or `?ids=`) was
+   * merged for the match's current status; an empty lineup is then final rather
+   * than not yet loaded.
+   */
+  detailFetched?: boolean;
 }
 
 export interface Holding {

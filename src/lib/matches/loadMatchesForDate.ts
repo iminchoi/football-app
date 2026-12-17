@@ -7,12 +7,12 @@
  * Server-only: reads secret environment variables.
  */
 import {
-  ApiLineupPlayer,
-  ApiMatchEvent,
-  Match,
-  MatchStatus,
-  Position,
   normalizeDetailedPosition,
+  type ApiLineupPlayer,
+  type ApiMatchEvent,
+  type Match,
+  type MatchStatus,
+  type Position,
 } from "../../types/index.ts";
 import {
   INITIAL_MATCHES,
@@ -30,6 +30,7 @@ import {
   ApiFootballProvider,
   getActiveMatchDataProvider,
 } from "../providers/index.ts";
+import { filterDisplayableMatches } from "../matchDisplayFilter.ts";
 import { applyPlayerListings } from "../repositories/playerListingRepository.ts";
 import { resolveMatchTeamColors } from "../teamColors.ts";
 
@@ -652,7 +653,13 @@ export async function loadMatchesForDate(
   options?: LoadMatchesForDateOptions
 ): Promise<MatchesForDatePayload> {
   const payload = await loadUnlistedMatchesForDate(targetDate, options);
-  return { ...payload, matches: await applyPlayerListings(payload.matches) };
+  // Also drops minor-league rows already stored in `fixtures_cache` by older code.
+  const displayable = filterDisplayableMatches(payload.matches);
+  return {
+    ...payload,
+    ...(payload.count !== undefined ? { count: displayable.length } : {}),
+    matches: await applyPlayerListings(displayable),
+  };
 }
 
 async function loadUnlistedMatchesForDate(
@@ -834,8 +841,8 @@ async function loadUnlistedMatchesForDate(
       );
     });
 
-    const finalRawMatches =
-      majorLeagueMatches.length > 0 ? majorLeagueMatches : dateMatched;
+    // Unsupported competitions are never shown, even when no major match exists that day.
+    const finalRawMatches = majorLeagueMatches;
 
     // Sort so A-Match (order 0) and Premier League (PL / 2021, order 1) appear at the top
     finalRawMatches.sort((a, b) => {
