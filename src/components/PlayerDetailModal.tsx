@@ -178,7 +178,7 @@ function PlayerDetailModalContent({
   return (
     <ModalPortal onClose={onClose}>
       <div
-        className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 animate-fade-in"
+        className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 animate-fadeIn"
         onClick={onClose}
       >
         {/* Fullscreen Bottom Sheet Container */}

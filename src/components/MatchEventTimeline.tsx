@@ -59,14 +59,14 @@ const MatchEventTimeline = React.memo(function MatchEventTimeline({
             {title}
           </span>
           {sortedAsc.length > 0 && (
-            <span className="rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 font-sans tabular-nums text-[11px] font-extrabold text-[#007A4D]">
+            <span className="rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-1.5 py-0.5 font-sans tabular-nums text-[12px] font-extrabold text-[#007A4D]">
               {sortedAsc.length}건
             </span>
           )}
         </div>
         {resolvedSubtitle !== "" && (
           <span
-            className={`text-[11px] font-semibold ${
+            className={`text-[12px] font-semibold ${
               isDark ? "text-slate-400" : "text-[#475569]"
             }`}
           >
@@ -107,13 +107,13 @@ const MatchEventTimeline = React.memo(function MatchEventTimeline({
                         : `${cfg.chipBg} ${cfg.chipText} ${cfg.chipBorder} hover:opacity-90`
                     }`}
                   >
-                    <span className="font-sans tabular-nums text-[11px] opacity-90">
+                    <span className="font-sans tabular-nums text-[12px] opacity-90">
                       {formatMinuteLabel(ev.minute)}
                     </span>
                     <span>{cfg.icon}</span>
                     <span>{cfg.shortTitle}</span>
                     <span
-                      className={`font-sans tabular-nums text-[11px] font-extrabold ${
+                      className={`font-sans tabular-nums text-[12px] font-extrabold ${
                         isSelected
                           ? "text-white"
                           : isDark

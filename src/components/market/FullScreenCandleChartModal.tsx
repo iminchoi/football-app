@@ -884,7 +884,7 @@ export default function FullScreenCandleChartModal({
   return (
     <ModalPortal onClose={onClose}>
       <div
-        className="fixed inset-0 z-[85] flex flex-col bg-[#F6F8F7] animate-fade-in"
+        className="fixed inset-0 z-[85] flex flex-col bg-[#F6F8F7] animate-fadeIn"
         onClick={(e) => {
           // Clicks on the canvas beside the centered 480px column close the modal.
           if (e.target === e.currentTarget) onClose();
