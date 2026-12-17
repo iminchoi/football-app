@@ -211,6 +211,36 @@ test("2. Input validation rejects unsupported competitions, past-midpoint joinDe
     });
     assert.equal(badMax.status, 400);
 
+    // Already-ended league (endsAt <= nowMs) -> 400 INVALID_INPUT
+    const pastEnded = await handleLeaguesPost({
+      auth: sessionA,
+      repo: leagueRepo,
+      body: validCreatePayload({
+        startsAt: "2026-12-10T00:00:00.000Z",
+        joinDeadline: "2026-12-10T00:00:00.000Z",
+        endsAt: "2026-12-18T00:00:00.000Z", // equals BASE_NOW
+      }),
+      rateLimiter: limiter,
+      nowMs: BASE_NOW,
+    });
+    assert.equal(pastEnded.status, 400);
+    assert.equal(pastEnded.body.code, "INVALID_INPUT");
+
+    // League starting immediately (startsAt < nowMs < endsAt) is still allowed
+    const immediateStart = await handleLeaguesPost({
+      auth: sessionA,
+      repo: leagueRepo,
+      body: validCreatePayload({
+        name: "즉시 시작 리그",
+        startsAt: "2026-12-17T23:00:00.000Z",
+        joinDeadline: "2026-12-17T23:00:00.000Z",
+        endsAt: END_ISO,
+      }),
+      rateLimiter: limiter,
+      nowMs: BASE_NOW,
+    });
+    assert.equal(immediateStart.status, 201);
+
     // Join missing both inviteCode and leagueId
     const emptyJoin = await handleLeagueJoinPost({
       auth: sessionA,
@@ -221,14 +251,39 @@ test("2. Input validation rejects unsupported competitions, past-midpoint joinDe
     });
     assert.equal(emptyJoin.status, 400);
 
-    // Invalid invite code preview (contains ambiguous 'O' or wrong length)
-    const badCodePreview = await handleLeagueInvitePreviewGet({
-      auth: { authConfigured: true, sessionUser: null },
-      repo: leagueRepo,
-      inviteCode: "ABC0EF",
-      nowMs: BASE_NOW,
-    });
-    assert.equal(badCodePreview.status, 400);
+    // Structurally malformed invite code (wrong length / symbols) -> 400 INVALID_INPUT
+    for (const malformed of ["SHORT", "ABCDEFG", "AB!@#$"]) {
+      const badPreview = await handleLeagueInvitePreviewGet({
+        auth: { authConfigured: true, sessionUser: null },
+        repo: leagueRepo,
+        inviteCode: malformed,
+        nowMs: BASE_NOW,
+      });
+      assert.equal(badPreview.status, 400, malformed);
+    }
+
+    // 6-char alphanumeric codes containing excluded chars (NOPE00) and nonexistent valid codes (ZZZZ99)
+    // both return 404 NOT_FOUND consistently on preview and join
+    for (const missingCode of ["NOPE00", "ABC0EF", "ZZZZ99"]) {
+      const missingPreview = await handleLeagueInvitePreviewGet({
+        auth: { authConfigured: true, sessionUser: null },
+        repo: leagueRepo,
+        inviteCode: missingCode,
+        nowMs: BASE_NOW,
+      });
+      assert.equal(missingPreview.status, 404, `preview ${missingCode}`);
+      assert.equal(missingPreview.body.code, "NOT_FOUND");
+
+      const missingJoin = await handleLeagueJoinPost({
+        auth: sessionA,
+        repo: leagueRepo,
+        body: { inviteCode: missingCode },
+        rateLimiter: limiter,
+        nowMs: BASE_NOW,
+      });
+      assert.equal(missingJoin.status, 404, `join ${missingCode}`);
+      assert.equal(missingJoin.body.code, "NOT_FOUND");
+    }
   } finally {
     cleanup();
   }

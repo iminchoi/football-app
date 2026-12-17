@@ -20,7 +20,7 @@ import {
   MAX_LEAGUE_MAX_MEMBERS,
   MAX_LEAGUE_NAME_LENGTH,
   MIN_LEAGUE_MAX_MEMBERS,
-  isValidInviteCode,
+  isInviteCodeFormat,
   normalizeInviteCode,
   validateLeagueSchedule,
   type LeagueVisibility,
@@ -1550,7 +1550,8 @@ function readIsoDateTime(
 }
 
 export function parseCreateLeagueBody(
-  raw: unknown
+  raw: unknown,
+  options?: { nowMs?: number }
 ): SchemaValidationResult<ParsedCreateLeagueBody> {
   if (!isPlainObject(raw)) {
     return fail("리그 생성 요청 본문은 JSON 객체여야 합니다.", {
@@ -1648,6 +1649,7 @@ export function parseCreateLeagueBody(
       startsAtMs: startsAt.getTime(),
       endsAtMs: endsAt.getTime(),
       joinDeadlineMs: joinDeadlineRaw?.getTime(),
+      nowMs: options?.nowMs,
     });
     if (!schedule.ok) {
       fieldErrors[schedule.field] = schedule.message;
@@ -1723,7 +1725,7 @@ export function parseJoinLeagueBody(
       fieldErrors.inviteCode = "초대 코드는 문자열이어야 합니다.";
     } else if (raw.inviteCode.trim()) {
       const normalized = normalizeInviteCode(raw.inviteCode);
-      if (!isValidInviteCode(normalized)) {
+      if (!isInviteCodeFormat(normalized)) {
         fieldErrors.inviteCode =
           "초대 코드는 6자리 영문 대문자와 숫자 조합이어야 합니다.";
       } else {
@@ -1824,7 +1826,7 @@ export function parseInviteCodeParam(
     });
   }
   const normalized = normalizeInviteCode(raw);
-  if (!isValidInviteCode(normalized)) {
+  if (!isInviteCodeFormat(normalized)) {
     return fail("유효하지 않은 초대 코드 형식입니다.", {
       code: "초대 코드는 6자리 영문 대문자와 숫자 조합이어야 합니다.",
     });

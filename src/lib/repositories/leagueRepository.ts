@@ -16,6 +16,7 @@ import {
   MAX_OWNED_ACTIVE_LEAGUES,
   deriveLeagueStatus,
   generateInviteCode,
+  isValidInviteCode,
   normalizeInviteCode,
   toEpochMs,
   validateLeagueSchedule,
@@ -457,16 +458,17 @@ export class PostgresLeagueRepository implements LeagueRepository {
   }
 
   async createLeague(input: CreateLeagueInput): Promise<CreateLeagueResult> {
+    const nowMs = input.nowMs ?? Date.now();
     const schedule = validateLeagueSchedule({
       startsAtMs: input.startsAt.getTime(),
       endsAtMs: input.endsAt.getTime(),
       joinDeadlineMs: input.joinDeadline.getTime(),
+      nowMs,
     });
     if (!schedule.ok) {
       return { ok: false, code: "INVALID_INPUT", message: schedule.message };
     }
 
-    const nowMs = input.nowMs ?? Date.now();
     const nowDate = new Date(nowMs);
     const scope = normalizeScope(input.competitionScope);
 
@@ -588,6 +590,9 @@ export class PostgresLeagueRepository implements LeagueRepository {
         code: "INVALID_INPUT",
         message: "초대 코드 또는 리그 ID가 필요합니다.",
       };
+    }
+    if (!cleanLeagueId && cleanInviteCode && !isValidInviteCode(cleanInviteCode)) {
+      return { ok: false, code: "NOT_FOUND", message: "리그를 찾을 수 없습니다." };
     }
 
     const nowMs = input.nowMs ?? Date.now();
@@ -1021,6 +1026,13 @@ export class PostgresLeagueRepository implements LeagueRepository {
     nowMs: number = Date.now()
   ): Promise<GetLeagueInvitePreviewResult> {
     const normalizedCode = normalizeInviteCode(inviteCode);
+    if (!isValidInviteCode(normalizedCode)) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        message: "유효하지 않은 초대 코드입니다.",
+      };
+    }
     const leagueRows = await this.db
       .select()
       .from(leagues)
@@ -1226,16 +1238,17 @@ export class FileLeagueRepository implements LeagueRepository {
   }
 
   async createLeague(input: CreateLeagueInput): Promise<CreateLeagueResult> {
+    const nowMs = input.nowMs ?? Date.now();
     const schedule = validateLeagueSchedule({
       startsAtMs: input.startsAt.getTime(),
       endsAtMs: input.endsAt.getTime(),
       joinDeadlineMs: input.joinDeadline.getTime(),
+      nowMs,
     });
     if (!schedule.ok) {
       return { ok: false, code: "INVALID_INPUT", message: schedule.message };
     }
 
-    const nowMs = input.nowMs ?? Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const normalizedOwnerId = normalizeLedgerUserId(input.ownerId);
     const scope = normalizeScope(input.competitionScope);
@@ -1352,6 +1365,9 @@ export class FileLeagueRepository implements LeagueRepository {
         code: "INVALID_INPUT",
         message: "초대 코드 또는 리그 ID가 필요합니다.",
       };
+    }
+    if (!cleanLeagueId && cleanInviteCode && !isValidInviteCode(cleanInviteCode)) {
+      return { ok: false, code: "NOT_FOUND", message: "리그를 찾을 수 없습니다." };
     }
 
     const nowMs = input.nowMs ?? Date.now();
@@ -1694,6 +1710,13 @@ export class FileLeagueRepository implements LeagueRepository {
     nowMs: number = Date.now()
   ): Promise<GetLeagueInvitePreviewResult> {
     const normalizedCode = normalizeInviteCode(inviteCode);
+    if (!isValidInviteCode(normalizedCode)) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        message: "유효하지 않은 초대 코드입니다.",
+      };
+    }
     const store = readFileLeagueStore(this.leagueFilePath);
     const league = Object.values(store.leagues).find(
       (l) => l.inviteCode === normalizedCode

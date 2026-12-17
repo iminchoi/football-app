@@ -203,12 +203,12 @@ export async function handleLeaguesPost(params: {
     return toAuthErrorResponse(resolved);
   }
 
-  const parsedBody = parseCreateLeagueBody(params.body);
+  const serverNowMs = params.nowMs ?? Date.now();
+  const parsedBody = parseCreateLeagueBody(params.body, { nowMs: serverNowMs });
   if (!parsedBody.ok) {
     return toValidationErrorResponse(parsedBody);
   }
 
-  const serverNowMs = params.nowMs ?? Date.now();
   const limiter = params.rateLimiter ?? getDefaultRateLimiter();
   const limitDecision = limiter.consume(
     LEAGUE_CREATE_RATE_LIMIT,

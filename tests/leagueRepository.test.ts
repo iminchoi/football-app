@@ -175,6 +175,14 @@ test("1. Competition catalog, invite code alphabet, lifecycle derivation, and jo
   const inverted = validateLeagueSchedule({ startsAtMs: END_MS, endsAtMs: START_MS });
   assert.equal(inverted.ok, false);
   if (!inverted.ok) assert.equal(inverted.field, "endsAt");
+
+  const alreadyEnded = validateLeagueSchedule({
+    startsAtMs: START_MS,
+    endsAtMs: END_MS,
+    nowMs: END_MS,
+  });
+  assert.equal(alreadyEnded.ok, false);
+  if (!alreadyEnded.ok) assert.equal(alreadyEnded.field, "endsAt");
 });
 
 test("2. createLeague auto-joins owner with 100,000 PT wallet and retries invite-code collisions up to 5 times", async () => {
@@ -216,6 +224,21 @@ test("2. createLeague auto-joins owner with 100,000 PT wallet and retries invite
       assert.equal(first.league.members[0].nickname, "방장");
       assert.equal(first.league.members[0].isOwner, true);
       assert.equal("email" in first.league.members[0], false);
+
+      // Creating an already-ended league (endsAt <= nowMs) is rejected directly by both repos
+      const alreadyEndedCreate = await h.repo.createLeague({
+        ownerId: "owner-1",
+        name: "이미 종료된 리그",
+        visibility: "public",
+        competitionScope: [],
+        maxMembers: 5,
+        startsAt: new Date(BASE_NOW - 10_000),
+        joinDeadline: new Date(BASE_NOW - 10_000),
+        endsAt: new Date(BASE_NOW),
+        nowMs: BASE_NOW,
+      });
+      assert.equal(alreadyEndedCreate.ok, false, h.label);
+      if (!alreadyEndedCreate.ok) assert.equal(alreadyEndedCreate.code, "INVALID_INPUT");
 
       // Second creation hits DUP234 twice then succeeds on OK5678 without aborting tx
       const second = await h.repo.createLeague({
@@ -633,6 +656,13 @@ test("5. Public/private listing, detail access control (no email leakage), and i
         assert.equal(kickedPreview.preview.isMember, false);
         assert.equal(kickedPreview.preview.isKicked, true);
         assert.equal(kickedPreview.preview.canJoin, false);
+      }
+
+      // Ambiguous-alphabet code (NOPE00) and nonexistent valid code (ZZZZ99) both return NOT_FOUND
+      for (const badCode of ["NOPE00", "ZZZZ99"]) {
+        const res = await h.repo.getLeagueInvitePreview(badCode, null, BASE_NOW + 700);
+        assert.equal(res.ok, false, `${h.label} preview ${badCode}`);
+        if (!res.ok) assert.equal(res.code, "NOT_FOUND");
       }
     }
   } finally {

@@ -21,6 +21,10 @@ export const INVITE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const INVITE_CODE_PATTERN = new RegExp(
   `^[${INVITE_CODE_ALPHABET}]{${INVITE_CODE_LENGTH}}$`
 );
+/** Syntactic 6-character alphanumeric code accepted on lookup routes before alphabet short-circuit. */
+const INVITE_CODE_FORMAT_PATTERN = new RegExp(
+  `^[A-Z0-9]{${INVITE_CODE_LENGTH}}$`
+);
 
 export type LeagueStatus = "RECRUITING" | "ACTIVE" | "ENDED";
 export type LeagueVisibility = "public" | "private";
@@ -146,6 +150,11 @@ export function isValidInviteCode(code: string): boolean {
   return INVITE_CODE_PATTERN.test(code);
 }
 
+/** True when `code` is a 6-character uppercase ASCII alphanumeric string (including `0/O/1/I`). */
+export function isInviteCodeFormat(code: string): boolean {
+  return INVITE_CODE_FORMAT_PATTERN.test(code);
+}
+
 /** Latest allowed `joinDeadline`: midpoint of `startsAt..endsAt`. */
 export function computeMaxJoinDeadlineMs(
   startsAtMs: number,
@@ -170,6 +179,7 @@ export type LeagueScheduleValidationResult =
 /**
  * Enforce league period rules:
  * - `startsAt < endsAt`
+ * - when `nowMs` is supplied, `endsAt > nowMs` (never create already-ended leagues)
  * - `joinDeadline` defaults to `startsAt`
  * - `startsAt <= joinDeadline <= startsAt + Math.floor((endsAt - startsAt) / 2)`
  */
@@ -177,6 +187,7 @@ export function validateLeagueSchedule(input: {
   startsAtMs: number;
   endsAtMs: number;
   joinDeadlineMs?: number;
+  nowMs?: number;
 }): LeagueScheduleValidationResult {
   const { startsAtMs, endsAtMs } = input;
   if (!Number.isFinite(startsAtMs)) {
@@ -198,6 +209,17 @@ export function validateLeagueSchedule(input: {
       ok: false,
       field: "endsAt",
       message: "리그 종료 시각은 시작 시각보다 늦어야 합니다.",
+    };
+  }
+  if (
+    input.nowMs !== undefined &&
+    Number.isFinite(input.nowMs) &&
+    endsAtMs <= input.nowMs
+  ) {
+    return {
+      ok: false,
+      field: "endsAt",
+      message: "리그 종료 시각은 현재 시각보다 늦어야 합니다.",
     };
   }
 
