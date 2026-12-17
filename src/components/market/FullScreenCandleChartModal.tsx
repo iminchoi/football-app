@@ -32,6 +32,7 @@ import {
   roundToTen,
   doesPlayerBelongToMatch,
 } from "@/store/useTradeStore";
+import { requestLogin } from "@/lib/auth/loginRequest";
 import {
   calculateChangePercentFromOpen,
   calculateDiffFromOpen,
@@ -244,6 +245,7 @@ export default function FullScreenCandleChartModal({
   );
   const activeMatchContext = useTradeStore((s) => s.activeMatchContext);
   const watchlist = useTradeStore((s) => s.watchlist);
+  const isSignedIn = useTradeStore((s) => s.user !== null);
   const toggleWatchlist = useTradeStore((s) => s.toggleWatchlist);
 
   // Always subscribe to live player from store so ticks update candles in real time
@@ -821,7 +823,7 @@ export default function FullScreenCandleChartModal({
 
   if (!isOpen || !player || !ssotMetrics) return null;
 
-  const isWatched = watchlist.includes(player.id);
+  const isWatched = isSignedIn && watchlist.includes(player.id);
   const allHigh =
     isViewingLastMatch && lastMatchReview
       ? timeframe !== "1D"
@@ -918,7 +920,13 @@ export default function FullScreenCandleChartModal({
 
             <button
               type="button"
-              onClick={() => toggleWatchlist(player.id)}
+              onClick={() => {
+                if (!isSignedIn) {
+                  requestLogin();
+                  return;
+                }
+                toggleWatchlist(player.id);
+              }}
               aria-label={isWatched ? "관심선수 해제" : "관심선수 등록"}
               className={`flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition active:scale-95 ${
                 isWatched

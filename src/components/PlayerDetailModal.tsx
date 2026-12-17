@@ -20,6 +20,7 @@ import type { PlayerProfileSuccessBody } from "@/lib/playerProfileService";
 import PlayerAvatar from "@/components/PlayerAvatar";
 import ModalPortal from "@/components/ModalPortal";
 import { useTradeStore } from "@/store/useTradeStore";
+import { requestLogin } from "@/lib/auth/loginRequest";
 
 interface PlayerDetailModalProps {
   player: Player | null;
@@ -149,7 +150,10 @@ function PlayerDetailModalContent({
   onClose: () => void;
   followPlayerId: string;
 }) {
-  const isFollowed = useTradeStore((s) => s.watchlist.includes(followPlayerId));
+  const isSignedIn = useTradeStore((s) => s.user !== null);
+  const isFollowed = useTradeStore(
+    (s) => s.user !== null && s.watchlist.includes(followPlayerId)
+  );
   const toggleWatchlist = useTradeStore((s) => s.toggleWatchlist);
   const displayName = useMemo(() => resolvePlayerDisplayName(player), [player]);
   const primaryRoleLabel = normalizeDetailedPosition(player.position);
@@ -219,7 +223,13 @@ function PlayerDetailModalContent({
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => toggleWatchlist(followPlayerId)}
+                onClick={() => {
+                  if (!isSignedIn) {
+                    requestLogin();
+                    return;
+                  }
+                  toggleWatchlist(followPlayerId);
+                }}
                 aria-pressed={isFollowed}
                 aria-label={isFollowed ? "선수 팔로우 해제" : "선수 팔로우"}
                 title={isFollowed ? "선수 팔로우 해제" : "선수 팔로우 (관심선수 등록)"}

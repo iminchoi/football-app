@@ -21,6 +21,10 @@ import TradeBottomSheet from "@/components/TradeBottomSheet";
 import RightTradeDockPanel from "@/components/RightTradeDockPanel";
 import RightQuickRail from "@/components/RightQuickRail";
 import AuthModal from "@/components/AuthModal";
+import {
+  LOGIN_REQUEST_EVENT,
+  type LoginRequestDetail,
+} from "@/lib/auth/loginRequest";
 
 /** Query keys the auth callback uses to report a whitelisted feedback code. */
 const AUTH_NOTICE_PARAM = "authNotice";
@@ -63,6 +67,7 @@ export default function HomeClient({
   const [mounted, setMounted] = useState(false);
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   // Selected player for Right Docked Trading Panel (PC lg:) & Bottom Sheet (Mobile < lg)
@@ -200,11 +205,24 @@ export default function HomeClient({
   }, []);
 
   const handleOpenAuthModal = useCallback(() => {
+    setAuthNotice(null);
     setIsAuthModalOpen(true);
   }, []);
 
   const handleCloseAuthModal = useCallback(() => {
     setIsAuthModalOpen(false);
+    setAuthNotice(null);
+  }, []);
+
+  // Guest actions anywhere (including nested modals) ask for sign-in through `requestLogin`.
+  useEffect(() => {
+    const handleLoginRequest = (event: Event) => {
+      const { message } = (event as CustomEvent<LoginRequestDetail>).detail;
+      setAuthNotice(message);
+      setIsAuthModalOpen(true);
+    };
+    window.addEventListener(LOGIN_REQUEST_EVENT, handleLoginRequest);
+    return () => window.removeEventListener(LOGIN_REQUEST_EVENT, handleLoginRequest);
   }, []);
 
   const handleSelectSearchPlayer = useCallback(
@@ -335,6 +353,7 @@ export default function HomeClient({
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={handleCloseAuthModal}
+        noticeMessage={authNotice}
       />
 
       {/* 5. Mobile (< lg) Fixed Bottom Navigation Bar */}

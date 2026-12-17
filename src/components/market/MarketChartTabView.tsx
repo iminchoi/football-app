@@ -14,6 +14,7 @@ import {
   doesPlayerBelongToMatch,
   isNationalTeamMatch,
 } from "@/store/useTradeStore";
+import { requestLogin } from "@/lib/auth/loginRequest";
 import {
   Player,
   PricePoint,
@@ -93,6 +94,7 @@ export default function MarketChartTabView({
   const hasFetchedTodayMatches = useTradeStore((s) => s.hasFetchedTodayMatches);
   const fetchTodayMatches = useTradeStore((s) => s.fetchTodayMatches);
   const watchlist = useTradeStore((s) => s.watchlist);
+  const isSignedIn = useTradeStore((s) => s.user !== null);
   const holdings = useTradeStore((s) => s.holdings);
   const toggleWatchlist = useTradeStore((s) => s.toggleWatchlist);
   const setActiveTab = useTradeStore((s) => s.setActiveTab);
@@ -588,7 +590,7 @@ export default function MarketChartTabView({
               const pct = quote.changePct;
               const isUp = diff > 0;
               const isDown = diff < 0;
-              const isWatched = watchlistSet.has(p.id);
+              const isWatched = isSignedIn && watchlistSet.has(p.id);
               const isSelected = selectedPlayerId === p.id;
               const sparkColor = isUp
                 ? "#00985F"
@@ -613,6 +615,10 @@ export default function MarketChartTabView({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (!isSignedIn) {
+                          requestLogin();
+                          return;
+                        }
                         toggleWatchlist(p.id);
                       }}
                       title={isWatched ? "관심선수 해제" : "관심선수 등록"}

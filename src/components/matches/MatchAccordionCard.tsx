@@ -16,6 +16,7 @@ import {
   isNationalTeamMatch,
   normalizeAccountKey,
 } from "@/store/useTradeStore";
+import { requestLogin } from "@/lib/auth/loginRequest";
 import { getAvailableShares } from "@/utils/tier";
 import { resolvePlayerMatchStatus } from "@/lib/lineupStatus";
 import { formatMinuteLabel } from "@/lib/priceEngine";
@@ -81,6 +82,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
   const toggleWatchlist = useTradeStore((s) => s.toggleWatchlist);
   const follows = useTradeStore((s) => s.follows);
   const toggleFollow = useTradeStore((s) => s.toggleFollow);
+  const isSignedIn = user !== null;
   const [selectedSide, setSelectedSide] = useState<"HOME" | "AWAY">("HOME");
   const [isInlinePitchOpen, setIsInlinePitchOpen] = useState<boolean>(
     match.id === "m-new-ars"
@@ -102,9 +104,13 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
   const awayFollowId = followTeamIdForTeam(syncedMatch.awayTeam);
   const teamFollow = useMemo(
     () => ({
-      homeFollowed: hasFollow(follows, "TEAM", homeFollowId),
-      awayFollowed: hasFollow(follows, "TEAM", awayFollowId),
+      homeFollowed: isSignedIn && hasFollow(follows, "TEAM", homeFollowId),
+      awayFollowed: isSignedIn && hasFollow(follows, "TEAM", awayFollowId),
       onToggle: (side: "HOME" | "AWAY") => {
+        if (!isSignedIn) {
+          requestLogin();
+          return;
+        }
         const team = side === "HOME" ? syncedMatch.homeTeam : syncedMatch.awayTeam;
         toggleFollow({
           targetType: "TEAM",
@@ -113,7 +119,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
         });
       },
     }),
-    [follows, homeFollowId, awayFollowId, syncedMatch.homeTeam, syncedMatch.awayTeam, toggleFollow]
+    [isSignedIn, follows, homeFollowId, awayFollowId, syncedMatch.homeTeam, syncedMatch.awayTeam, toggleFollow]
   );
 
   const handleOpenPitch = () => {
@@ -285,10 +291,6 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                     {syncedMatch.awayTeam.shortName} 주요 선수 ({awayKeyPlayers.length})
                   </button>
                 </div>
-
-                <span className="text-[12px] font-bold text-[#475569]">
-                  핵심 에이스 요약
-                </span>
               </div>
 
               {/* Compact Key Player Rows */}
@@ -307,7 +309,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                   const isUp = diff > 0;
                   const heat = getPriceHeatmapStyles(quote.changePct);
                   const holding = holdings[player.id];
-                  const isWatched = watchlist.includes(player.id);
+                  const isWatched = isSignedIn && watchlist.includes(player.id);
                   const availableShares = getAvailableShares(
                     player,
                     storeHoldings,
@@ -335,6 +337,10 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (!isSignedIn) {
+                              requestLogin();
+                              return;
+                            }
                             toggleWatchlist(player.id);
                           }}
                           title={isWatched ? "관심선수 해제" : "관심선수 등록"}

@@ -11,6 +11,7 @@ import {
   useTradeStore,
   filterPlayersForMatch,
 } from "@/store/useTradeStore";
+import { requestLogin } from "@/lib/auth/loginRequest";
 import { INITIAL_MATCHES } from "@/data/dummyData";
 import {
   resolveFetchedMatchesForDate,
@@ -108,6 +109,12 @@ export default function MatchesTabView({
   const follows = useTradeStore((s) => s.follows);
   const toggleFollow = useTradeStore((s) => s.toggleFollow);
   const [followFilter, setFollowFilter] = useState<MatchFollowFilter>("ALL");
+  const isSignedIn = user !== null;
+
+  // The follow filter exists only for signed-in users; signing out returns to every match.
+  useEffect(() => {
+    if (!isSignedIn) setFollowFilter("ALL");
+  }, [isSignedIn]);
 
   const visibleHoldings = user ? holdings : EMPTY_HOLDINGS;
 
@@ -324,9 +331,9 @@ export default function MatchesTabView({
   const leagueGroups = useMemo(
     () =>
       groupMatchesByLeague(
-        followFilter === "FOLLOWING" ? followedMatches : resolvedMatches
+        isSignedIn && followFilter === "FOLLOWING" ? followedMatches : resolvedMatches
       ),
-    [followFilter, followedMatches, resolvedMatches]
+    [isSignedIn, followFilter, followedMatches, resolvedMatches]
   );
 
   const playersByMatchId = useMemo(() => {
@@ -494,11 +501,13 @@ export default function MatchesTabView({
 
       {/* API Data Source / Guide Banner */}
       <div className="mx-4 mt-3.5 space-y-2">
-        <MatchFollowFilterBar
-          value={followFilter}
-          followingCount={isLoading ? undefined : followedMatches.length}
-          onChange={setFollowFilter}
-        />
+        {isSignedIn && (
+          <MatchFollowFilterBar
+            value={followFilter}
+            followingCount={isLoading ? undefined : followedMatches.length}
+            onChange={setFollowFilter}
+          />
+        )}
         <MatchesGuideBanner
           allFinished={allFinished}
           allUpcoming={allUpcoming}
@@ -567,7 +576,7 @@ export default function MatchesTabView({
             </button>
           </div>
         </div>
-      ) : followFilter === "FOLLOWING" && followedMatches.length === 0 ? (
+      ) : isSignedIn && followFilter === "FOLLOWING" && followedMatches.length === 0 ? (
         <div className="mx-4 mt-4 rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] py-10 px-5 text-center shadow-sm">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#ECFDF5] text-[#007A4D]">
             <BellRing className="h-6 w-6" />
@@ -594,16 +603,23 @@ export default function MatchesTabView({
             <section key={group.leagueId} className="space-y-3">
               <LeagueGroupHeader
                 group={group}
-                isFollowed={followKeySet.has(
-                  followKey("LEAGUE", normalizeFollowLeagueId(group.leagueId))
-                )}
-                onToggleFollow={() =>
+                isFollowed={
+                  isSignedIn &&
+                  followKeySet.has(
+                    followKey("LEAGUE", normalizeFollowLeagueId(group.leagueId))
+                  )
+                }
+                onToggleFollow={() => {
+                  if (!isSignedIn) {
+                    requestLogin();
+                    return;
+                  }
                   toggleFollow({
                     targetType: "LEAGUE",
                     targetId: group.leagueId,
                     targetName: group.leagueName,
-                  })
-                }
+                  });
+                }}
               />
 
               {/* Widescreen 2-Column Match Grid; Expanded cards span full 2 columns for A+E+G Formation Workspace */}

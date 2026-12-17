@@ -104,9 +104,11 @@ function GoogleButton({
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Why sign-in was requested (e.g. a guest tapped follow); shown above the form. */
+  noticeMessage?: string | null;
 }
 
-export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
+export default function AuthModal({ isOpen, onClose, noticeMessage }: AuthModalProps) {
   const user = useTradeStore((s) => s.user);
   const login = useTradeStore((s) => s.login);
   const signup = useTradeStore((s) => s.signup);
@@ -409,7 +411,7 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-modal-title"
-        className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 px-4"
+        className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 px-4"
         onMouseDown={(e) => {
           backdropPressRef.current = e.target === e.currentTarget;
         }}
@@ -463,6 +465,15 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
 
           {/* Body */}
           <div className="space-y-4 px-6 pt-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+            {noticeMessage && !user && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-2xl border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-2.5 text-[13px] font-bold leading-relaxed text-[#007A4D]"
+              >
+                <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                <span className="min-w-0">{noticeMessage}</span>
+              </div>
+            )}
             {showAccountSettings && user ? (
               <AccountSettingsPanel
                 user={user}

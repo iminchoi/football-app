@@ -25,6 +25,7 @@ import {
   roundToTen,
   doesPlayerBelongToMatch,
 } from "@/store/useTradeStore";
+import { requestLogin } from "@/lib/auth/loginRequest";
 import { getCircuitBreakerRemainingSec } from "@/lib/orderGate";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
@@ -201,9 +202,10 @@ export default function PlayerOrderPanel({
     : 0;
 
   const isWatched =
-    watchlist.includes(canonicalId) ||
-    (displayPlayerId ? watchlist.includes(displayPlayerId) : false) ||
-    watchlist.includes(player.id);
+    user !== null &&
+    (watchlist.includes(canonicalId) ||
+      (displayPlayerId ? watchlist.includes(displayPlayerId) : false) ||
+      watchlist.includes(player.id));
 
   const basePrice = roundToTen(
     player.basePrice ?? player.initialPrice ?? player.currentPrice
@@ -345,7 +347,13 @@ export default function PlayerOrderPanel({
           <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
-              onClick={() => toggleWatchlist(canonicalId)}
+              onClick={() => {
+                if (!user) {
+                  requestLogin();
+                  return;
+                }
+                toggleWatchlist(canonicalId);
+              }}
               aria-label={isWatched ? "관심선수 해제" : "관심선수 등록"}
               title={isWatched ? "관심선수 해제" : "관심선수 등록"}
               className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] p-1.5 text-[#475569] transition hover:border-[#00985F] hover:bg-[#FFFFFF]"

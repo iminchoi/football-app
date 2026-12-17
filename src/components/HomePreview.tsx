@@ -14,7 +14,6 @@ import {
   MATCH_CARD_SUMMARY_CLASS,
   MatchCardHeader,
   MatchDateNavBar,
-  MatchFollowFilterBar,
   MatchesGuideBanner,
   MatchesStatusMessage,
   formatKoreanDateLabel,
@@ -130,7 +129,6 @@ export default function HomePreview({ seed }: HomePreviewProps) {
             <MatchDateNavBar badge={badge} mainText={mainText} isLoading={false} />
 
             <div className="mx-4 mt-3.5 space-y-2">
-              <MatchFollowFilterBar value="ALL" />
               <MatchesGuideBanner
                 allFinished={allFinished}
                 allUpcoming={allUpcoming}

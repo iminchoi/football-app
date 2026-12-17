@@ -21,6 +21,7 @@ import {
   doesPlayerBelongToMatch,
   normalizeAccountKey,
 } from "@/store/useTradeStore";
+import { requestLogin } from "@/lib/auth/loginRequest";
 import {
   derivePlayerMarketData,
   extractInitialMatchEvents,
@@ -106,7 +107,9 @@ function TradeBottomSheetInner({
   const cash = useTradeStore((state) => state.cash);
   const holdings = useTradeStore((state) => state.holdings);
   const accounts = useTradeStore((state) => state.accounts);
-  const isWatched = useTradeStore((state) => state.watchlist.includes(playerId));
+  const isWatched = useTradeStore(
+    (state) => state.user !== null && state.watchlist.includes(playerId)
+  );
   const toggleWatchlist = useTradeStore((state) => state.toggleWatchlist);
   const submitOrder = useTradeStore((state) => state.submitOrder);
 
@@ -538,7 +541,13 @@ function TradeBottomSheetInner({
                 {/* One-Touch Watchlist Star Toggle */}
                 <button
                   type="button"
-                  onClick={() => toggleWatchlist(player.id)}
+                  onClick={() => {
+                    if (!user) {
+                      requestLogin();
+                      return;
+                    }
+                    toggleWatchlist(player.id);
+                  }}
                   aria-label={isWatched ? "관심선수 해제" : "관심선수 등록"}
                   title={isWatched ? "관심선수 해제" : "관심선수 등록"}
                   className={`rounded-full p-2 border transition active:scale-90 ${

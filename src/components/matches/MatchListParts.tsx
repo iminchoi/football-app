@@ -338,29 +338,25 @@ export function LeagueGroupHeader({
   onToggleFollow,
 }: LeagueGroupHeaderProps) {
   return (
-    <div className="flex items-center justify-between gap-2 px-1">
-      <div className="flex min-w-0 items-center gap-2.5">
-        {group.leagueEmblem ? (
-          <img
-            src={group.leagueEmblem}
-            alt={group.leagueName}
-            className="h-7 w-7 rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] p-0.5 object-contain shadow-sm"
-          />
-        ) : (
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] shadow-sm text-[#00985F]">
-            <Trophy className="h-4 w-4" />
-          </div>
-        )}
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="shrink-0 whitespace-nowrap rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-[12px] font-bold text-[#475569]">
-            {group.leagueCountry}
-          </span>
-          <h2 className="truncate text-[15px] font-black text-[#0F172A]">
-            {group.leagueName}
-          </h2>
+    <div className="flex min-w-0 items-center gap-2.5 px-1">
+      {group.leagueEmblem ? (
+        <img
+          src={group.leagueEmblem}
+          alt={group.leagueName}
+          className="h-7 w-7 shrink-0 rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] p-0.5 object-contain shadow-sm"
+        />
+      ) : (
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#FFFFFF] border border-[#D5DDE5] shadow-sm text-[#00985F]">
+          <Trophy className="h-4 w-4" />
         </div>
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+      )}
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="shrink-0 whitespace-nowrap rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-[12px] font-bold text-[#475569]">
+          {group.leagueCountry}
+        </span>
+        <h2 className="min-w-0 truncate text-[15px] font-black text-[#0F172A]">
+          {group.leagueName}
+        </h2>
         {onToggleFollow && (
           <FollowPillButton
             targetLabel={group.leagueName}
@@ -368,9 +364,6 @@ export function LeagueGroupHeader({
             onToggle={onToggleFollow}
           />
         )}
-        <span className="whitespace-nowrap rounded-lg bg-[#EFF4F2] border border-[#D5DDE5] px-2.5 py-0.5 text-[12px] font-extrabold text-[#475569] tabular-nums">
-          {group.items.length}경기
-        </span>
       </div>
     </div>
   );
