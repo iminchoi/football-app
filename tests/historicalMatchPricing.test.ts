@@ -379,3 +379,58 @@ describe("store isolation", () => {
     );
   });
 });
+
+describe("same-minute events", () => {
+  const MCBURNIE: ApiLineupPlayer = { id: 7001, name: "O. McBurnie", position: "ST", grid: "4:1", basePrice: 10000 };
+  const ev = (id: string, minute: number, type: ApiMatchEvent["type"]): ApiMatchEvent => ({
+    id,
+    minute,
+    type,
+    playerId: "7001",
+    playerName: "O. McBurnie",
+    teamName: "Arsenal",
+    source: "REAL",
+  });
+  const snapshotFor = (events: ApiMatchEvent[]): Player => {
+    const match = fixture({
+      id: "af-700002",
+      status: "FT",
+      minute: 90,
+      homeTeam: team("t-ars", "Arsenal", [MCBURNIE]),
+      events,
+    });
+    return buildHistoricalPlayerSnapshot(match, byName(lineupPlayers(match, []), "O. McBurnie"));
+  };
+  const typesAt = (player: Player) => player.events?.map((e) => [e.type, e.minute]);
+
+  it("keeps a goal and a yellow card in the same minute, in either input order", () => {
+    for (const order of [
+      [ev("g", 21, "GOAL"), ev("y", 21, "YELLOW_CARD")],
+      [ev("y", 21, "YELLOW_CARD"), ev("g", 21, "GOAL")],
+    ]) {
+      const snap = snapshotFor(order);
+      assert.deepEqual(typesAt(snap), [["GOAL", 21], ["YELLOW_CARD", 22]]);
+      assert.ok(snap.closePrice! > snap.basePrice!, `close ${snap.closePrice}`);
+      assert.ok(changePct(snap) > 0);
+    }
+  });
+
+  it("moves the secondary event down at the 95' cap", () => {
+    const snap = snapshotFor([ev("y", 95, "YELLOW_CARD"), ev("g", 95, "GOAL")]);
+    assert.deepEqual(typesAt(snap), [["YELLOW_CARD", 94], ["GOAL", 95]]);
+  });
+
+  it("never displaces another minute's primary event", () => {
+    const snap = snapshotFor([
+      ev("g", 21, "GOAL"),
+      ev("y", 21, "YELLOW_CARD"),
+      ev("a", 22, "ASSIST"),
+    ]);
+    assert.deepEqual(typesAt(snap), [["GOAL", 21], ["ASSIST", 22], ["YELLOW_CARD", 23]]);
+  });
+
+  it("still drops an exact (minute, type) duplicate", () => {
+    const snap = snapshotFor([ev("g1", 21, "GOAL"), ev("g2", 21, "GOAL")]);
+    assert.deepEqual(typesAt(snap), [["GOAL", 21]]);
+  });
+});

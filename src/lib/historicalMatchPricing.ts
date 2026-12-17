@@ -23,8 +23,8 @@ import { resolvePlayerQuote, type PlayerQuote } from "./playerQuote.ts";
 import {
   clampMatchEventMinute,
   derivePlayerMarketData,
+  MAX_MATCH_EVENT_MINUTE,
   normalizeMatchEventType,
-  normalizeMatchEvents,
   roundToTen,
 } from "./priceEngine.ts";
 
@@ -126,6 +126,70 @@ function isEventForOtherSide(
   return evKey !== "UNKNOWN" && evKey === otherKey;
 }
 
+/** Lower rank keeps its minute when several events share one; others move. */
+const SAME_MINUTE_PRIORITY: Readonly<Record<string, number>> = {
+  GOAL: 0,
+  RED_CARD: 1,
+  ASSIST: 2,
+  YELLOW_CARD: 3,
+};
+const OTHER_EVENT_PRIORITY = 4;
+
+function sameMinutePriority(type: string): number {
+  return SAME_MINUTE_PRIORITY[type] ?? OTHER_EVENT_PRIORITY;
+}
+
+/**
+ * Gives every event its own minute so the engine keeps them all:
+ * `derivePlayerMarketData` keys events by minute, so a second event in the same
+ * minute (e.g. a goal and a yellow card at 21') would replace the first.
+ * The highest-impact event of each minute (GOAL > RED_CARD > ASSIST >
+ * YELLOW_CARD > others) keeps that minute; each remaining event takes the
+ * nearest free minute after it, or before it when none is left up to 95'.
+ * Primaries are placed first so a moved event never displaces another
+ * minute's primary. An event with no free minute left is dropped.
+ */
+export function assignDistinctEventMinutes(events: readonly MatchEvent[]): MatchEvent[] {
+  const ranked = events
+    .map((event, index) => ({ event, index }))
+    .sort(
+      (a, b) =>
+        a.event.minute - b.event.minute ||
+        sameMinutePriority(a.event.type) - sameMinutePriority(b.event.type) ||
+        a.index - b.index
+    );
+
+  const occupied = new Set<number>();
+  const placed: MatchEvent[] = [];
+  const displaced: MatchEvent[] = [];
+  for (const { event } of ranked) {
+    if (occupied.has(event.minute)) {
+      displaced.push(event);
+    } else {
+      occupied.add(event.minute);
+      placed.push(event);
+    }
+  }
+
+  for (const event of displaced) {
+    let slot: number | null = null;
+    for (let m = event.minute + 1; m <= MAX_MATCH_EVENT_MINUTE; m += 1) {
+      if (!occupied.has(m)) {
+        slot = m;
+        break;
+      }
+    }
+    for (let m = event.minute - 1; slot === null && m >= 1; m -= 1) {
+      if (!occupied.has(m)) slot = m;
+    }
+    if (slot === null) continue;
+    occupied.add(slot);
+    placed.push({ ...event, minute: slot });
+  }
+
+  return placed.sort((a, b) => a.minute - b.minute);
+}
+
 /**
  * Rebuilds a player's final close, change, chart, and events for a finished
  * fixture from `match.events` alone, with the same id / name / team matching
@@ -163,7 +227,8 @@ export function buildHistoricalPlayerSnapshot(match: Match, player: Player): Pla
   const allowLineupEvents =
     match.providerMode !== "SCORE_ONLY" && !match.usesDummyLineup;
 
-  let events: MatchEvent[] = [];
+  const candidates: MatchEvent[] = [];
+  const seenKeys = new Set<string>();
   let subInMinute = player.subInMinute;
   let subOutMinute = player.subOutMinute;
 
@@ -206,7 +271,11 @@ export function buildHistoricalPlayerSnapshot(match: Match, player: Player): Pla
       ev.type === "YELLOW_CARD" || ev.type === "RED_CARD"
         ? ev.type
         : normalizeMatchEventType(ev.type, 0, player.position);
-    if (events.some((e) => e.minute === minute && e.type === normalizedType)) continue;
+    // Only an exact (minute, type) repeat is a duplicate; distinct events in
+    // the same minute are kept and spread by `assignDistinctEventMinutes`.
+    const key = `${minute}:${normalizedType}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
 
     const spec =
       MATCH_EVENT_PRICING_SPEC[
@@ -223,17 +292,14 @@ export function buildHistoricalPlayerSnapshot(match: Match, player: Player): Pla
       ),
       source: ev.source ?? "REAL",
     };
-    events =
-      normalizedType === "YELLOW_CARD" || normalizedType === "RED_CARD"
-        ? [...events, nextEvent].sort((a, b) => a.minute - b.minute)
-        : normalizeMatchEvents([...events, nextEvent], player.id, player.position);
+    candidates.push(nextEvent);
   }
 
   const derived = derivePlayerMarketData({
     playerId: player.id,
     openPrice: basePrice,
     basePrice,
-    events,
+    events: assignDistinctEventMinutes(candidates),
     currentMinute: 90,
     matchStatus: "FT",
   });
