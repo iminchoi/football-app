@@ -36,8 +36,16 @@ interface MemoryNotificationRow extends NotificationItem {
 }
 
 function toItem(row: MemoryNotificationRow): NotificationItem {
-  const { userId: _userId, ...item } = row;
-  return { ...item };
+  return {
+    id: row.id,
+    fixtureId: row.fixtureId,
+    triggerType: row.triggerType,
+    title: row.title,
+    body: row.body,
+    targetUrl: row.targetUrl,
+    readAt: row.readAt,
+    sentAt: row.sentAt,
+  };
 }
 
 /**
