@@ -26,7 +26,10 @@ import {
   syncActiveMatchContext,
   toLocalDateStr,
 } from "../../lib/matchSync.ts";
-import { canonicalizeIncomingPlayerNames } from "../../lib/playerDisplayName.ts";
+import {
+  canonicalizeIncomingPlayerNames,
+  collectPlayerIdentityKeys,
+} from "../../lib/playerDisplayName.ts";
 import {
   buildCanonicalLineupPlayerId,
   isListablePlayerId,
@@ -91,12 +94,84 @@ export function computeMatchPlayerSync(
     ...input.playerPrices,
   };
   const playerIndexById = new Map<string, number>();
+  // Reverse index for the roster identity lookup. Each player is filed under every
+  // value that can make that lookup's predicate true: its id, trimmed name,
+  // trimmed-lowercase name/englishName, and normalized identity keys. The lowest
+  // passing index among the looked-up buckets therefore equals the first match of
+  // a full scan. Keys are only ever added; a stale key yields a candidate that
+  // fails the predicate.
+  const playerIndicesByKey = new Map<string, number[]>();
+  const addIndexKey = (key: string, index: number) => {
+    const bucket = playerIndicesByKey.get(key);
+    if (bucket) bucket.push(index);
+    else playerIndicesByKey.set(key, [index]);
+  };
+  const indexPlayerIdentity = (p: Player, index: number) => {
+    if (p.id.startsWith("pitch-")) return;
+    const trimmedName = (p.name || "").trim();
+    addIndexKey(`id:${p.id}`, index);
+    addIndexKey(`nm:${trimmedName}`, index);
+    addIndexKey(`lc:${trimmedName.toLowerCase()}`, index);
+    if (p.englishName) {
+      addIndexKey(`lc:${p.englishName.trim().toLowerCase()}`, index);
+    }
+    for (const key of collectPlayerIdentityKeys(p)) {
+      addIndexKey(`nk:${key}`, index);
+    }
+  };
   for (let i = 0; i < nextPlayers.length; i++) {
     const p = nextPlayers[i];
     if (!p.id.startsWith("pitch-") && !playerIndexById.has(p.id)) {
       playerIndexById.set(p.id, i);
     }
+    indexPlayerIdentity(p, i);
   }
+  /**
+   * Lowest index whose player passes `isMatch`, among players that could match
+   * `doesIdentityMatchPlayer(p, incomingId, rawName)` or `p.name.trim() === canonicalName`
+   * (mirrors the id prefix and name rules in `src/lib/lineupStatus.ts`).
+   */
+  const findLowestIdentityMatchIndex = (
+    incomingId: string | undefined,
+    rawName: string,
+    canonicalName: string,
+    isMatch: (p: Player) => boolean
+  ): number => {
+    const keys = [`nm:${canonicalName}`];
+    if (incomingId) {
+      keys.push(
+        `id:${incomingId}`,
+        `id:api-p-${incomingId}`,
+        `id:af-p-${incomingId}`
+      );
+      if (incomingId.startsWith("api-p-")) {
+        keys.push(`id:${incomingId.slice("api-p-".length)}`);
+      }
+      if (incomingId.startsWith("af-p-")) {
+        keys.push(`id:${incomingId.slice("af-p-".length)}`);
+      }
+    }
+    const nameLower = rawName.trim().toLowerCase();
+    if (nameLower) {
+      keys.push(`lc:${nameLower}`);
+      // The candidate's own keys plus its dictionary entry's keys cover both
+      // branches of `doesPlayerNameMatch`.
+      for (const key of collectPlayerIdentityKeys({ name: rawName })) {
+        keys.push(`nk:${key}`);
+      }
+    }
+    let lowest = -1;
+    for (const key of keys) {
+      const bucket = playerIndicesByKey.get(key);
+      if (!bucket) continue;
+      for (const i of bucket) {
+        if ((lowest === -1 || i < lowest) && isMatch(nextPlayers[i])) {
+          lowest = i;
+        }
+      }
+    }
+    return lowest;
+  };
   let playersChanged = false;
 
   const normalizeRole = (rawPos?: string): Position => {
@@ -172,14 +247,19 @@ export function computeMatchPlayerSync(
           }
         }
         if (existingIdx === -1) {
-          existingIdx = nextPlayers.findIndex((p) => {
-            if (!isEligibleMatch(p)) return false;
-            if (doesIdentityMatchPlayer(p, incomingId, rawName)) {
-              return true;
+          existingIdx = findLowestIdentityMatchIndex(
+            incomingId,
+            rawName,
+            canonicalNames.name,
+            (p) => {
+              if (!isEligibleMatch(p)) return false;
+              if (doesIdentityMatchPlayer(p, incomingId, rawName)) {
+                return true;
+              }
+              if (p.name.trim() === canonicalNames.name) return true;
+              return false;
             }
-            if (p.name.trim() === canonicalNames.name) return true;
-            return false;
-          });
+          );
         }
 
         const resolvedNat = isAMatch
@@ -499,6 +579,12 @@ export function computeMatchPlayerSync(
 
           if (updated !== existing) {
             nextPlayers[existingIdx] = updated;
+            if (
+              updated.name !== existing.name ||
+              updated.englishName !== existing.englishName
+            ) {
+              indexPlayerIdentity(updated, existingIdx);
+            }
             playersChanged = true;
           }
           return;
@@ -678,6 +764,7 @@ export function computeMatchPlayerSync(
 
         playerIndexById.set(newId, nextPlayers.length);
         matchedRosterPlayerIndices.add(nextPlayers.length);
+        indexPlayerIdentity(newListedPlayer, nextPlayers.length);
         nextPlayers.push(newListedPlayer);
         nextPlayerPrices[newId] = toPersistedPlayerPrice(derived);
         playersChanged = true;

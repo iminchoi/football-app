@@ -1365,6 +1365,8 @@ export function findKnownPlayerNameEntry(params: {
     const byName = ENTRY_BY_KEY.get(nameKey);
     if (byName) return byName;
   }
+  // Same string as `name` normalizes to the same key, which already missed.
+  if (params.englishName === params.name) return undefined;
   const enKey = normalizePlayerNameKey(params.englishName);
   if (enKey) {
     const byEn = ENTRY_BY_KEY.get(enKey);
