@@ -7,6 +7,7 @@
 - Live-API player base prices are stored once in `player_listings` (`src/lib/playerListing.ts`, 2,499 rows as of 2026-12-16; prestige +1200 only for exact `pl-2021`/`cl`, demo `epl`/`ucl`; unmapped `af-league-*` get +400).
 
 ## Recent Changes
+- Workflow documentation: added `docs/WORKFLOW.md` summarizing the agent collaboration rules, core docs, and standard verification/commit workflow.
 - Season stats & 6-axis radar R1 (`0963467`): updated `docs/RADAR_PERCENTILE_RULES.md` (verified season `passes.accuracy` is integer `%`, added FT lineup collection, per-player storage, atomic commit, 1,000 quota floor, hourly cron); added `src/lib/radarPercentile.ts`, `src/lib/radarRefreshService.ts`, `src/lib/repositories/playerSeasonStatsRepository.ts`, `ApiFootballProvider` league/players/FT-lineup fetchers, `src/db/schema.ts` + `scripts/migrations/2026-12-22-player-season-stats.sql` (applied to Supabase), `/api/cron/radar-refresh` + `vercel.json` (`0 * * * *`), `scripts/refreshRadarStats.ts`, and 56 unit tests; loaded & verified EPL 2026/27 (556 players, 160 FT lineups, 38 calls).
 - Pre-launch polish (`24d496e`) & DB/security hardening (`5fa5226`): removed unconditional `DEMO` badge, sanitized fallback/500 errors, added `Cache-Control: no-store` to private/league GET APIs, raised `CrosshairHud` to `12px`, wrapped mobile OHLCV row, resolved 8 ESLint warnings, dropped `users.cash_balance`, revoked all `anon`/`authenticated` grants.
 

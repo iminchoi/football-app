@@ -1,0 +1,40 @@
+# PitchTrade 작업 방식 가이드
+
+현재 프로젝트에서 에이전트와 협업할 때 사용하는 핵심 문서, 규칙, 검증 절차를 정리한 문서입니다.
+
+---
+
+## 1. 핵심 문서 구조
+
+| 문서 | 역할 | 관리 규칙 |
+| --- | --- | --- |
+| `AGENTS.md` (`agents.md`) | 전역 작업 규칙 (한국어 답변, 자동 커밋, `STATUS.md` 갱신, 엄격 TS, 라이트 테마 토큰, 보안/의존성 검증 등) | 모든 작업의 기본 헌법 |
+| `CLAUDE.md` | 세션 진입점 및 실무 치트시트 (명령어, 데모 모드, v2.5 동결 엔진 보호, `src/lib/` import 규칙, UI 검증 기준) | `@agents.md` 포함, 세션 시작 시 로드 |
+| `STATUS.md` | 프로젝트 현재 상태, 최근 변경, 남은 할 일·알려진 이슈 스냅샷 (~30줄 이내) | 코드 수정 작업 완료 시마다 최신 상태로 덮어쓰기 |
+| `docs/MISTAKES.md` | QA 검증 세션에서 발견된 반복 방지 오답노트 | **절대 임의 수정·삭제·스테이징 금지**. 모든 코드 작업 전 선확인, 완료 보고 시 충돌 없음 1줄 확인 필수 |
+| `.agents/skills/` | 로컬 에이전트 스킬 (`modern-web-guidance`, `frontend-design`) | HTML/CSS/클라이언트 JS 및 UI 디자인 작업 시 우선 참조 |
+| `docs/superpowers/specs/` | 대규모 기능 설계 스펙 (예: `2026-12-17-league-wallets-design.md`) | 아키텍처·기능 구현 전 설계 기준서 |
+| 기타 도메인/디자인 문서 | `docs/RADAR_PERCENTILE_RULES.md`, `docs/redesign-proposals.md` | 해당 도메인 작업 시 참고 |
+
+---
+
+## 2. 표준 작업 흐름
+
+1. **세션 시작 & 사전 확인**
+   - `AGENTS.md`, `CLAUDE.md`, `STATUS.md`, `docs/MISTAKES.md`를 먼저 읽어 현재 상태와 금지 패턴을 파악합니다.
+   - 다수 파일 수정이나 핵심 구조 변경 전에는 짧은 구현 계획을 먼저 제시합니다.
+2. **구현 규칙**
+   - **언어**: 사고·코드·문서(일반)는 영어, 사용자 답변·UI 문구·커밋 메시지는 한국어.
+   - **TypeScript 엄격 모드**: `any`, `@ts-ignore`, `eslint-disable` 금지.
+   - **동결 엔진(v2.5) 보호**: `weights.ts`, `priceEngine.ts`(v2.5 상수), `orderGate.ts`, `marketTick.ts`, `SimulatedEventsProvider.ts`는 명시적 요청 없이 수정 금지. 시세 계산은 `resolvePlayerQuote` 단일 경로 사용.
+   - **공용 모듈(`src/lib/`)**: API 라우트와 Node 테스트 공용이므로 내부 import는 상대 경로 + `.ts` 확장자 명시.
+   - **디자인 시스템**: PitchTrade 단일 라이트 테마(`--pt-*` 토큰) 준수, 팀 색상은 `teamColors.ts`, 포지션 라벨은 `positionLabel.ts` 단일 소스 사용.
+   - **의존성/보안**: 시크릿 하드코딩 금지, 새 패키지 설치 전 보안·유지보수 검토 후 승인 필수.
+3. **검증**
+   - 타입 체크: `npx tsc --noEmit --incremental false`
+   - 테스트: `node --experimental-strip-types --test tests/*.test.ts`
+   - UI 변경 시: 데모 모드(`API_FOOTBALL_KEY= FOOTBALL_DATA_API_KEY= npm run dev`)에서 브라우저 `375x812`, `1440x900` 렌더링 및 콘솔 에러 0건 확인 (`npm run dev` 실행 중 `npm run build` 동시 실행 금지).
+4. **마무리 & 자동 커밋**
+   - `STATUS.md`를 최신 스냅샷으로 갱신합니다.
+   - `docs/MISTAKES.md`는 건드리지 않고, 변경 사항을 스테이징 후 한국어 1~2줄 평어체 커밋 메시지로 자동 커밋합니다.
+   - 완료 보고에 변경 사항, 검증 결과, 미검증 항목과 함께 **`docs/MISTAKES.md` 충돌 없음 확인 1줄**을 포함합니다.
