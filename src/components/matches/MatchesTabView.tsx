@@ -36,6 +36,7 @@ import {
 import type { TodayMatchesFetchResult } from "@/store/slices/types";
 import type { HistoricalMatchView } from "@/lib/historicalMatchPricing";
 import MatchAccordionCard from "./MatchAccordionCard";
+import { TeamNameFitGroup } from "./TeamNameFit";
 import {
   LeagueGroupHeader,
   MatchDateNavBar,
@@ -591,59 +592,61 @@ export default function MatchesTabView({
           </button>
         </div>
       ) : (
-        <div className="mt-4 space-y-6 px-4">
-          {leagueGroups.map((group) => (
-            <section key={group.leagueId} className="space-y-3">
-              <LeagueGroupHeader
-                group={group}
-                isFollowed={
-                  isSignedIn &&
-                  followKeySet.has(
-                    followKey("LEAGUE", normalizeFollowLeagueId(group.leagueId))
-                  )
-                }
-                onToggleFollow={() => {
-                  if (!isSignedIn) {
-                    requestLogin();
-                    return;
+        <TeamNameFitGroup>
+          <div className="mt-4 space-y-6 px-4">
+            {leagueGroups.map((group) => (
+              <section key={group.leagueId} className="space-y-3">
+                <LeagueGroupHeader
+                  group={group}
+                  isFollowed={
+                    isSignedIn &&
+                    followKeySet.has(
+                      followKey("LEAGUE", normalizeFollowLeagueId(group.leagueId))
+                    )
                   }
-                  toggleFollow({
-                    targetType: "LEAGUE",
-                    targetId: group.leagueId,
-                    targetName: group.leagueName,
-                  });
-                }}
-              />
+                  onToggleFollow={() => {
+                    if (!isSignedIn) {
+                      requestLogin();
+                      return;
+                    }
+                    toggleFollow({
+                      targetType: "LEAGUE",
+                      targetId: group.leagueId,
+                      targetName: group.leagueName,
+                    });
+                  }}
+                />
 
-              {/* Widescreen 2-Column Match Grid; Expanded cards span full 2 columns for A+E+G Formation Workspace */}
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
-                {group.items.map((match) => {
-                  const isMatchExpanded = expandedMatchIdSet.has(match.id);
-                  return (
-                    <div
-                      key={match.id}
-                      className={isMatchExpanded ? "xl:col-span-2" : ""}
-                    >
-                      <MatchAccordionCard
-                        match={match}
-                        players={playersByMatchId.get(match.id) ?? []}
-                        holdings={visibleHoldings}
-                        isExpanded={isMatchExpanded}
-                        isLoadingDetail={loadingDetailIdSet.has(match.id)}
-                        onToggleExpand={toggleExpandMatch}
-                        onSelectPlayerTrade={onSelectPlayerTrade}
-                        onTrackRecentPlayer={onTrackRecentPlayer}
-                        onCloseGlobalTradeDock={onCloseGlobalTradeDock}
-                        isGlobalDockOpen={isGlobalDockOpen}
-                        onOpenAuthModal={onOpenAuthModal}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-        </div>
+                {/* Widescreen 2-Column Match Grid; Expanded cards span full 2 columns for A+E+G Formation Workspace */}
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
+                  {group.items.map((match) => {
+                    const isMatchExpanded = expandedMatchIdSet.has(match.id);
+                    return (
+                      <div
+                        key={match.id}
+                        className={isMatchExpanded ? "xl:col-span-2" : ""}
+                      >
+                        <MatchAccordionCard
+                          match={match}
+                          players={playersByMatchId.get(match.id) ?? []}
+                          holdings={visibleHoldings}
+                          isExpanded={isMatchExpanded}
+                          isLoadingDetail={loadingDetailIdSet.has(match.id)}
+                          onToggleExpand={toggleExpandMatch}
+                          onSelectPlayerTrade={onSelectPlayerTrade}
+                          onTrackRecentPlayer={onTrackRecentPlayer}
+                          onCloseGlobalTradeDock={onCloseGlobalTradeDock}
+                          isGlobalDockOpen={isGlobalDockOpen}
+                          onOpenAuthModal={onOpenAuthModal}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+        </TeamNameFitGroup>
       )}
     </div>
   );

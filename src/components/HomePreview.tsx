@@ -22,6 +22,7 @@ import {
   matchCardFrameClass,
 } from "@/components/matches/MatchListParts";
 import { filterDisplayableMatches } from "@/lib/matchDisplayFilter";
+import { TeamNameFitGroup } from "@/components/matches/TeamNameFit";
 
 /**
  * Read-only first screen drawn on the server from today's seed: header shell,
@@ -154,49 +155,51 @@ export default function HomePreview({ seed }: HomePreviewProps) {
             </div>
 
             {displayableMatches.length === 0 && <NoMatchesForDateState dateStr={seed.date} />}
-            <div className="mt-4 space-y-6 px-4">
-              {groupMatchesByLeague(displayableMatches).map((group) => (
-                <section key={group.leagueId} className="space-y-3">
-                  <LeagueGroupHeader group={group} />
-                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
-                    {group.items.map((match) => {
-                      const clock = clocks.get(match.id) ?? resolveMatchClock(match);
-                      const isExpanded = expandedIds.has(match.id);
-                      const showsPitch =
-                        clock.isUpcoming || match.id === INLINE_PITCH_MATCH_ID;
-                      return (
-                        <div
-                          key={match.id}
-                          className={isExpanded ? "xl:col-span-2" : ""}
-                        >
-                          <div className={matchCardFrameClass(isExpanded)}>
-                            <div className={MATCH_CARD_SUMMARY_CLASS}>
-                              <MatchCardHeader
-                                match={match}
-                                clock={clock}
-                                score={resolveMatchScore(match)}
-                                isExpanded={isExpanded}
-                              />
-                            </div>
-                            {isExpanded && (
-                              <div className={MATCH_CARD_EXPANDED_BODY_CLASS}>
-                                <div
-                                  className={`animate-pulse rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] ${
-                                    showsPitch
-                                      ? EXPANDED_PITCH_PLACEHOLDER_CLASS
-                                      : EXPANDED_KEY_PLAYERS_PLACEHOLDER_CLASS
-                                  }`}
+            <TeamNameFitGroup>
+              <div className="mt-4 space-y-6 px-4">
+                {groupMatchesByLeague(displayableMatches).map((group) => (
+                  <section key={group.leagueId} className="space-y-3">
+                    <LeagueGroupHeader group={group} />
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
+                      {group.items.map((match) => {
+                        const clock = clocks.get(match.id) ?? resolveMatchClock(match);
+                        const isExpanded = expandedIds.has(match.id);
+                        const showsPitch =
+                          clock.isUpcoming || match.id === INLINE_PITCH_MATCH_ID;
+                        return (
+                          <div
+                            key={match.id}
+                            className={isExpanded ? "xl:col-span-2" : ""}
+                          >
+                            <div className={matchCardFrameClass(isExpanded)}>
+                              <div className={MATCH_CARD_SUMMARY_CLASS}>
+                                <MatchCardHeader
+                                  match={match}
+                                  clock={clock}
+                                  score={resolveMatchScore(match)}
+                                  isExpanded={isExpanded}
                                 />
                               </div>
-                            )}
+                              {isExpanded && (
+                                <div className={MATCH_CARD_EXPANDED_BODY_CLASS}>
+                                  <div
+                                    className={`animate-pulse rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] ${
+                                      showsPitch
+                                        ? EXPANDED_PITCH_PLACEHOLDER_CLASS
+                                        : EXPANDED_KEY_PLAYERS_PLACEHOLDER_CLASS
+                                    }`}
+                                  />
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              ))}
-            </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            </TeamNameFitGroup>
           </div>
         </main>
 

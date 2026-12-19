@@ -14,44 +14,44 @@ import {
 
 interface TeamNameFitProps {
   name: string;
-  /** Abbreviation shown instead of `name` when the full name does not fit. */
+  /** Abbreviation shown instead of `name` in compact layouts. */
   code: string;
-  /** `end` right-aligns the name (home side); `start` left-aligns it (away side). */
-  align: "start" | "end";
-  /** Control kept next to the name on its outer side (e.g. the follow bell). */
-  adornment?: ReactNode;
-  /** Text styles for the name. */
+  /** Text alignment and styles for the name. */
   className?: string;
 }
 
-/** Matches the `gap-0.5` between the adornment and the name. */
-const ADORNMENT_GAP_PX = 2;
+/**
+ * Below this row width the layout counts as compact (phones, side panels) and
+ * codes are used even for names that would fit, so short and long names never
+ * mix ("Leeds" next to "NEW").
+ */
+const COMPACT_ROW_MAX_PX = 140;
 
 interface TeamNameFitGroupValue {
-  anyOverflow: boolean;
-  report: (id: string, overflows: boolean) => void;
+  anyCompact: boolean;
+  report: (id: string, compact: boolean) => void;
 }
 
 const TeamNameFitGroupContext = createContext<TeamNameFitGroupValue | null>(null);
 
 /**
- * Makes every `TeamNameFit` inside switch to codes together, so one match
- * never shows a code next to a full name.
+ * Makes every `TeamNameFit` inside (e.g. a whole match list) switch to codes
+ * together, so one screen never shows codes next to full names.
  */
 export function TeamNameFitGroup({ children }: { children: ReactNode }) {
-  const [overflowIds, setOverflowIds] = useState<ReadonlySet<string>>(() => new Set());
-  const report = useCallback((id: string, overflows: boolean) => {
-    setOverflowIds((prev) => {
-      if (prev.has(id) === overflows) return prev;
+  const [compactIds, setCompactIds] = useState<ReadonlySet<string>>(() => new Set());
+  const report = useCallback((id: string, compact: boolean) => {
+    setCompactIds((prev) => {
+      if (prev.has(id) === compact) return prev;
       const next = new Set(prev);
-      if (overflows) next.add(id);
+      if (compact) next.add(id);
       else next.delete(id);
       return next;
     });
   }, []);
   const value = useMemo(
-    () => ({ anyOverflow: overflowIds.size > 0, report }),
-    [overflowIds, report]
+    () => ({ anyCompact: compactIds.size > 0, report }),
+    [compactIds, report]
   );
   return (
     <TeamNameFitGroupContext.Provider value={value}>{children}</TeamNameFitGroupContext.Provider>
@@ -59,31 +59,28 @@ export function TeamNameFitGroup({ children }: { children: ReactNode }) {
 }
 
 /**
- * Full team name that switches to its code once the row is narrower than the
- * name (narrow phones, side panels). The row fills its flex parent, so its
- * width does not depend on which text is shown; a hidden copy of the full name
- * is measured against it, and the choice flips back when the space grows.
+ * Full team name that switches to its code when its row is compact or too
+ * narrow for the name. The row takes the parent's full width, so its width
+ * does not depend on which text is shown; a hidden copy of the full name is
+ * measured against it, and the choice flips back when the space grows.
  * Server rendering and the first paint show the full name with truncation.
  */
-export function TeamNameFit({ name, code, align, adornment, className = "" }: TeamNameFitProps) {
+export function TeamNameFit({ name, code, className = "" }: TeamNameFitProps) {
   const rowRef = useRef<HTMLDivElement>(null);
-  const adornmentRef = useRef<HTMLSpanElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null);
-  const [overflows, setOverflows] = useState(false);
+  const [compact, setCompact] = useState(false);
   const group = useContext(TeamNameFitGroupContext);
   const groupReport = group?.report;
   const id = useId();
-  const useCode = group ? group.anyOverflow : overflows;
+  const useCode = group ? group.anyCompact : compact;
 
   useLayoutEffect(() => {
     const row = rowRef.current;
     const measure = measureRef.current;
     if (!row || !measure) return;
     const update = () => {
-      const adornmentWidth = adornmentRef.current
-        ? adornmentRef.current.offsetWidth + ADORNMENT_GAP_PX
-        : 0;
-      setOverflows(measure.offsetWidth > row.clientWidth - adornmentWidth + 0.5);
+      const width = row.clientWidth;
+      setCompact(width < COMPACT_ROW_MAX_PX || measure.offsetWidth > width + 0.5);
     };
     update();
     // The hidden copy is watched too: its width changes when web fonts finish loading.
@@ -95,23 +92,12 @@ export function TeamNameFit({ name, code, align, adornment, className = "" }: Te
 
   useLayoutEffect(() => {
     if (!groupReport) return;
-    groupReport(id, overflows);
+    groupReport(id, compact);
     return () => groupReport(id, false);
-  }, [groupReport, id, overflows]);
-
-  const adornmentNode = adornment ? (
-    <span ref={adornmentRef} className="inline-flex shrink-0">
-      {adornment}
-    </span>
-  ) : null;
+  }, [groupReport, id, compact]);
 
   return (
-    <div
-      ref={rowRef}
-      className={`relative flex min-w-0 flex-1 items-center gap-0.5 ${
-        align === "end" ? "justify-end" : "justify-start"
-      }`}
-    >
+    <div ref={rowRef} className="relative w-full min-w-0">
       <span
         ref={measureRef}
         aria-hidden="true"
@@ -119,11 +105,7 @@ export function TeamNameFit({ name, code, align, adornment, className = "" }: Te
       >
         {name}
       </span>
-      {align === "end" && adornmentNode}
-      <span
-        title={useCode ? name : undefined}
-        className={`min-w-0 truncate whitespace-nowrap ${className}`}
-      >
+      <p title={useCode ? name : undefined} className={`truncate whitespace-nowrap ${className}`}>
         {useCode ? (
           <>
             <span aria-hidden="true">{code}</span>
@@ -132,8 +114,7 @@ export function TeamNameFit({ name, code, align, adornment, className = "" }: Te
         ) : (
           name
         )}
-      </span>
-      {align === "start" && adornmentNode}
+      </p>
     </div>
   );
 }
