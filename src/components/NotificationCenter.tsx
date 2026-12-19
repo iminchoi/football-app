@@ -3,18 +3,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Bell, CheckCheck } from "lucide-react";
 import { useTradeStore } from "@/store/useTradeStore";
-import { NOTIFY_MINUTES_OPTIONS, type NotifyMinutesBefore } from "@/lib/follow";
+import { NOTIFY_MINUTES_LABELS, NOTIFY_MINUTES_OPTIONS } from "@/lib/follow";
 import PushNotificationToggle from "@/components/PushNotificationToggle";
 
 interface NotificationCenterProps {
   onOpenAuthModal: () => void;
 }
-
-const NOTIFY_LABELS: Record<NotifyMinutesBefore, string> = {
-  10: "10분 전",
-  30: "30분 전",
-  60: "1시간 전",
-};
 
 const KST_DATE_TIME = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul",
@@ -146,14 +140,14 @@ export default function NotificationCenter({ onOpenAuthModal }: NotificationCent
                         : "text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
-                    {NOTIFY_LABELS[minutes]}
+                    {NOTIFY_MINUTES_LABELS[minutes]}
                   </button>
                 );
               })}
             </div>
             <p className="mt-2 text-[12px] font-medium leading-relaxed text-[#475569]">
               {followCount > 0
-                ? `팔로우 ${followCount}개와 관련된 경기를 시작 ${NOTIFY_LABELS[defaultNotifyMinutes]}에 알려드립니다.`
+                ? `팔로우 ${followCount}개와 관련된 경기를 시작 ${NOTIFY_MINUTES_LABELS[defaultNotifyMinutes]}에 알려드립니다.`
                 : "리그·팀·선수를 팔로우하면 경기 시작 전에 알려드립니다."}
             </p>
           </div>

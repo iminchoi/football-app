@@ -1522,7 +1522,6 @@ export function FormationPitchContent({
                       {
                         side: "HOME",
                         teamName: syncedMatch.homeTeam.name,
-                        shortName: syncedMatch.homeTeam.shortName,
                         color: resolvedTeamColors.homeColor,
                         managerName: homeManager ?? "감독 정보 미제공",
                         isMissing: !homeManager,
@@ -1530,7 +1529,6 @@ export function FormationPitchContent({
                       {
                         side: "AWAY",
                         teamName: syncedMatch.awayTeam.name,
-                        shortName: syncedMatch.awayTeam.shortName,
                         color: resolvedTeamColors.awayColor,
                         managerName: awayManager ?? "감독 정보 미제공",
                         isMissing: !awayManager,
@@ -1581,7 +1579,7 @@ export function FormationPitchContent({
                             {mgr.managerName}
                           </p>
                           <p className="truncate text-[12px] font-bold text-[#475569]">
-                            {mgr.teamName} ({mgr.shortName})
+                            {mgr.teamName}
                           </p>
                         </div>
                       </div>

@@ -38,6 +38,7 @@ import {
 } from "@/lib/historicalMatchPricing";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import { followTeamIdForTeam, hasFollow } from "@/lib/follow";
+import { getTeamCode } from "@/lib/teamCode";
 import { buildTeamLineupForMatch } from "@/lib/lineupBuilder";
 import { FormationPitchContent } from "./FormationPitchModal";
 import {
@@ -303,7 +304,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                         : "text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
-                    {syncedMatch.homeTeam.shortName} 주요 선수 ({homeKeyPlayers.length})
+                    {getTeamCode(syncedMatch.homeTeam)} 주요 선수 ({homeKeyPlayers.length})
                   </button>
                   <button
                     type="button"
@@ -314,7 +315,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                         : "text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
-                    {syncedMatch.awayTeam.shortName} 주요 선수 ({awayKeyPlayers.length})
+                    {getTeamCode(syncedMatch.awayTeam)} 주요 선수 ({awayKeyPlayers.length})
                   </button>
                 </div>
               </div>

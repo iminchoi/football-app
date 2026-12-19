@@ -20,6 +20,13 @@ export const NOTIFY_MINUTES_OPTIONS = [10, 30, 60] as const;
 export type NotifyMinutesBefore = (typeof NOTIFY_MINUTES_OPTIONS)[number];
 export const DEFAULT_NOTIFY_MINUTES_BEFORE: NotifyMinutesBefore = 30;
 
+/** Korean lead-time labels shown in notification settings and follow toasts. */
+export const NOTIFY_MINUTES_LABELS: Record<NotifyMinutesBefore, string> = {
+  10: "10분 전",
+  30: "30분 전",
+  60: "1시간 전",
+};
+
 /** Upper bound for one batch merge request; also caps follows kept per account on the client. */
 export const MAX_FOLLOW_BATCH_SIZE = 300;
 
@@ -330,4 +337,21 @@ export function doesMatchMatchFollows(
       awayTeamId
     )
   );
+}
+
+/** Toast copy confirming a follow or unfollow, in the same tone as order fills. */
+export function buildFollowToastMessage(input: {
+  targetType: FollowTargetType;
+  targetName: string;
+  followed: boolean;
+  notifyMinutesBefore: NotifyMinutesBefore;
+}): string {
+  const subject =
+    input.targetType === "PLAYER" ? `${input.targetName} 선수` : input.targetName;
+  if (!input.followed) {
+    return `팔로우 해제: ${subject}의 경기 알림을 더 이상 보내지 않습니다.`;
+  }
+  return `✓ 팔로우 완료: ${subject}의 경기를 시작 ${
+    NOTIFY_MINUTES_LABELS[input.notifyMinutesBefore]
+  }에 알려드릴게요.`;
 }

@@ -785,6 +785,21 @@ describe("follow store slice", () => {
     );
   });
 
+  it("shows a toast for every follow and unfollow", async () => {
+    const { useToastStore } = await import("../src/store/useToastStore.ts");
+    const store = createTestStore();
+    store.getState().signup("FanA", "pass1234", "팬A");
+
+    store.getState().toggleFollow({ targetType: "TEAM", targetId: "ARS", targetName: "Arsenal" });
+    assert.equal(useToastStore.getState().toast?.tone, "success");
+    assert.match(useToastStore.getState().toast?.message ?? "", /Arsenal/);
+
+    store.getState().toggleWatchlist("p-son");
+    store.getState().toggleWatchlist("p-son");
+    assert.equal(useToastStore.getState().toast?.tone, "neutral");
+    assert.match(useToastStore.getState().toast?.message ?? "", /^팔로우 해제/);
+  });
+
   it("applies the default lead time and restores follows per local account", () => {
     const store = createTestStore();
     store.getState().signup("FanA", "pass1234", "팬A");
@@ -1012,4 +1027,16 @@ describe("follow store slice", () => {
     assert.equal(store.getState().unreadNotificationCount, 0);
     assert.deepEqual(store.getState().follows, []);
   });
+});
+
+it("follow toast copy names the target and the notify lead time", async () => {
+  const { buildFollowToastMessage } = await import("../src/lib/follow.ts");
+  assert.equal(
+    buildFollowToastMessage({ targetType: "TEAM", targetName: "Arsenal", followed: true, notifyMinutesBefore: 30 }),
+    "✓ 팔로우 완료: Arsenal의 경기를 시작 30분 전에 알려드릴게요."
+  );
+  assert.equal(
+    buildFollowToastMessage({ targetType: "PLAYER", targetName: "손흥민", followed: false, notifyMinutesBefore: 60 }),
+    "팔로우 해제: 손흥민 선수의 경기 알림을 더 이상 보내지 않습니다."
+  );
 });

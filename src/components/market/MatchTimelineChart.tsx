@@ -35,6 +35,7 @@ import {
   resolveMatchScore,
 } from "@/lib/matchSync";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
+import { getTeamCode } from "@/lib/teamCode";
 import MatchEventTimeline from "@/components/MatchEventTimeline";
 import {
   ChartEventMarker,
@@ -609,8 +610,8 @@ export default function MatchTimelineChart({
                 </span>
                 <span className="mx-1 text-[#CBD5E1]">·</span>
                 <span className="font-mono font-black text-[#0F172A] tabular-nums">
-                  {playerMatch.homeTeam.shortName} {matchScore.display}{" "}
-                  {playerMatch.awayTeam.shortName}
+                  {getTeamCode(playerMatch.homeTeam)} {matchScore.display}{" "}
+                  {getTeamCode(playerMatch.awayTeam)}
                 </span>
               </>
             ) : activeMatchContext ? (

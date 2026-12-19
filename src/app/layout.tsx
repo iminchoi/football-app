@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import AppToastHost from "@/components/AppToastHost";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -16,6 +17,7 @@ export default function RootLayout({
     <html lang="ko">
       <body className="min-h-screen bg-[#F6F8F7] text-[#0F172A] antialiased selection:bg-[#00985F] selection:text-white">
         {children}
+        <AppToastHost />
       </body>
     </html>
   );

@@ -31,6 +31,7 @@ import {
 import { PlayerQuote, resolvePlayerQuote } from "@/lib/playerQuote";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import { getPositionCode } from "@/lib/positionLabel";
+import { getTeamCode } from "@/lib/teamCode";
 import {
   DEFAULT_MARKET_PAGE_SIZE,
   buildMarketRankingList,
@@ -327,7 +328,8 @@ export default function MarketChartTabView({
                       {formatPlayerDisplayName(p, "full")}
                     </p>
                     <p className="mt-0.5 whitespace-nowrap text-xs font-semibold text-[#475569]">
-                      {getPositionCode(p.position)} · {p.teamShort}
+                      {getPositionCode(p.position)} ·{" "}
+                      {getTeamCode({ name: p.teamName, shortName: p.teamShort })}
                     </p>
                   </div>
 
@@ -420,7 +422,7 @@ export default function MarketChartTabView({
                         {clock.shortLabel}
                       </span>
                       <span className="truncate text-xs font-bold text-[#0F172A]">
-                        {m.homeTeam.shortName} vs {m.awayTeam.shortName}
+                        {getTeamCode(m.homeTeam)} vs {getTeamCode(m.awayTeam)}
                       </span>
                     </div>
 

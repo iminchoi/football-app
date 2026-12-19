@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { getTeamCode } from "@/lib/teamCode";
 import {
   User,
   LogOut,
@@ -307,11 +308,15 @@ export default function TopAssetHeader({
                 {headerClock.shortLabel}
               </span>
               <span className="font-mono text-[13px] font-black text-[#0F172A] tabular-nums">
-                {syncedHeaderMatch?.homeTeam.shortName ??
-                  activeMatchContext?.homeTeam}{" "}
+                {syncedHeaderMatch
+                  ? getTeamCode(syncedHeaderMatch.homeTeam)
+                  : activeMatchContext &&
+                    getTeamCode({ name: activeMatchContext.homeTeam, shortName: activeMatchContext.homeTeam })}{" "}
                 {headerScore.display}{" "}
-                {syncedHeaderMatch?.awayTeam.shortName ??
-                  activeMatchContext?.awayTeam}
+                {syncedHeaderMatch
+                  ? getTeamCode(syncedHeaderMatch.awayTeam)
+                  : activeMatchContext &&
+                    getTeamCode({ name: activeMatchContext.awayTeam, shortName: activeMatchContext.awayTeam })}
               </span>
             </button>
           )}
@@ -399,9 +404,9 @@ export default function TopAssetHeader({
                               {matchedGame && gameClock && gameScore && (
                                 <span className="ml-1.5 font-mono font-bold text-[#0F172A] tabular-nums">
                                   · {gameClock.shortLabel}{" "}
-                                  {matchedGame.homeTeam.shortName}{" "}
+                                  {getTeamCode(matchedGame.homeTeam)}{" "}
                                   {gameScore.display}{" "}
-                                  {matchedGame.awayTeam.shortName}
+                                  {getTeamCode(matchedGame.awayTeam)}
                                 </span>
                               )}
                             </p>

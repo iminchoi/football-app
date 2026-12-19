@@ -1,6 +1,7 @@
 import type { StateCreator } from "zustand";
 import type { Player } from "../../types/index.ts";
 import {
+  buildFollowToastMessage,
   DEFAULT_NOTIFY_MINUTES_BEFORE,
   followKey,
   hasFollow,
@@ -14,6 +15,7 @@ import {
 } from "../../lib/follow.ts";
 import { syncActiveUserToAccounts } from "./authHelpers.ts";
 import type { AuthEpochRef } from "./authSlice.ts";
+import { useToastStore } from "../useToastStore.ts";
 import type { FollowSlice, TradeStoreState } from "./types.ts";
 
 export interface FollowSliceDeps {
@@ -113,6 +115,19 @@ export function createFollowSlice(
         }
         const accounts = syncActiveUserToAccounts({ ...state, watchlist, follows });
         set({ follows, watchlist, accounts });
+
+        const previous = state.follows.find(
+          (f) => f.targetType === input.targetType && f.targetId === targetId
+        );
+        useToastStore.getState().showToast(
+          buildFollowToastMessage({
+            targetType: input.targetType,
+            targetName: input.targetName.trim() || previous?.targetName || targetId,
+            followed: !wasFollowing,
+            notifyMinutesBefore: state.defaultNotifyMinutes,
+          }),
+          wasFollowing ? "neutral" : "success"
+        );
 
         const user = state.user;
         if (user && canUseNetwork()) {

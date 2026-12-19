@@ -50,6 +50,7 @@ import {
   resolveMatchScore,
 } from "@/lib/matchSync";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
+import { getTeamCode } from "@/lib/teamCode";
 import { getPositionFullLabel } from "@/lib/positionLabel";
 import {
   CandleData,
@@ -1170,11 +1171,15 @@ export default function FullScreenCandleChartModal({
                   )}
                   {!isViewingLastMatch && (playerMatch || activeMatchContext) && (
                     <span className="font-mono text-xs font-extrabold text-[#0F172A] tabular-nums">
-                      {playerMatch?.homeTeam.shortName ??
-                        activeMatchContext?.homeTeam}{" "}
+                      {playerMatch
+                        ? getTeamCode(playerMatch.homeTeam)
+                        : activeMatchContext &&
+                          getTeamCode({ name: activeMatchContext.homeTeam, shortName: activeMatchContext.homeTeam })}{" "}
                       {matchScore.display}{" "}
-                      {playerMatch?.awayTeam.shortName ??
-                        activeMatchContext?.awayTeam}
+                      {playerMatch
+                        ? getTeamCode(playerMatch.awayTeam)
+                        : activeMatchContext &&
+                          getTeamCode({ name: activeMatchContext.awayTeam, shortName: activeMatchContext.awayTeam })}
                     </span>
                   )}
                 </div>

@@ -20,7 +20,9 @@ import {
   type resolveMatchClock,
   type resolveMatchScore,
 } from "@/lib/matchSync";
+import { getTeamCode } from "@/lib/teamCode";
 import { getTeamBadgeStyle, resolveMatchTeamColors } from "@/lib/teamColors";
+import { TeamNameFit, TeamNameFitGroup } from "./TeamNameFit";
 
 /**
  * Presentational pieces of the match list. They hold no hooks or store reads, so
@@ -270,7 +272,7 @@ interface FollowToggleButtonProps {
   onToggle: () => void;
 }
 
-/** Bell follow toggle for league headers; icon-only below `sm` so long league names keep their room. */
+/** Icon-only bell follow toggle for league headers. */
 function FollowPillButton({ targetLabel, isFollowed, onToggle }: FollowToggleButtonProps) {
   return (
     <button
@@ -279,7 +281,7 @@ function FollowPillButton({ targetLabel, isFollowed, onToggle }: FollowToggleBut
       aria-pressed={isFollowed}
       aria-label={`${targetLabel} ${isFollowed ? "팔로우 해제" : "팔로우"}`}
       title={isFollowed ? "팔로우 해제" : "팔로우하고 경기 알림 받기"}
-      className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[12px] font-extrabold transition active:scale-95 ${
+      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition active:scale-95 ${
         isFollowed
           ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#007A4D]"
           : "border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] hover:border-[#00985F] hover:text-[#007A4D]"
@@ -290,13 +292,12 @@ function FollowPillButton({ targetLabel, isFollowed, onToggle }: FollowToggleBut
       ) : (
         <BellPlus className="h-3.5 w-3.5" />
       )}
-      <span className="hidden sm:inline">{isFollowed ? "팔로잉" : "팔로우"}</span>
     </button>
   );
 }
 
 /**
- * Icon-only follow toggle placed inline next to a team code. It sits inside the
+ * Icon-only follow toggle placed inline next to a team name. It sits inside the
  * clickable card summary, so the click does not reach the card.
  */
 function TeamFollowIconButton({ targetLabel, isFollowed, onToggle }: FollowToggleButtonProps) {
@@ -558,97 +559,95 @@ export function MatchCardHeader({
       </div>
 
       {/* Center Scoreboard Grid (Home vs Score/Time vs Away) */}
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 py-1">
-        {/* Home Team */}
-        <div className="flex items-center justify-end gap-2.5 text-right min-w-0">
-          <div className="min-w-0">
-            <p className="text-[15px] font-black text-[#0F172A] leading-tight truncate">
-              {match.homeTeam.name}
-            </p>
-            {teamFollow && (
-              <span className="mr-0.5">
-                <TeamFollowIconButton
-                  targetLabel={match.homeTeam.name}
-                  isFollowed={teamFollow.homeFollowed}
-                  onToggle={() => teamFollow.onToggle("HOME")}
-                />
-              </span>
-            )}
-            <span className="text-[12px] font-bold text-[#475569]">
-              {match.homeTeam.shortName}
-            </span>
-          </div>
-          {match.homeTeam.crest ? (
-            <img
-              src={match.homeTeam.crest}
-              alt={match.homeTeam.name}
-              className="h-9 w-9 shrink-0 object-contain"
-            />
-          ) : (
-            <div
-              style={homeBadgeStyle}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-[11px] font-black shadow-sm"
-            >
-              {match.homeTeam.shortName}
-            </div>
-          )}
-        </div>
-
-        {/* Center Score or Kickoff */}
-        <div className="min-w-[78px] text-center">
-          {clock.isUpcoming ? (
-            <div className="rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3.5 py-1.5 font-mono text-[14px] font-black text-[#0F172A] tabular-nums">
-              {clock.kickoffTime}
-            </div>
-          ) : (
-            <div className="flex items-center justify-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3.5 py-1.5 font-mono text-[18px] font-black text-[#0F172A] tabular-nums">
-              <span>{score.homeScore}</span>
-              <span className="text-[#475569]">:</span>
-              <span>{score.awayScore}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Away Team */}
-        <div className="flex items-center justify-start gap-2.5 text-left min-w-0">
-          {match.awayTeam.crest ? (
-            <img
-              src={match.awayTeam.crest}
-              alt={match.awayTeam.name}
-              className="h-9 w-9 shrink-0 object-contain"
-            />
-          ) : (
-            <div
-              style={awayBadgeStyle}
-              title={
-                teamColors.awayUsedAlternate
-                  ? "홈팀 대표색과 겹쳐 원정 유니폼 색상을 적용했습니다"
-                  : undefined
+      <TeamNameFitGroup>
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 py-1 sm:gap-3">
+          {/* Home Team */}
+          <div className="flex items-center justify-end gap-1.5 text-right min-w-0 sm:gap-2.5">
+            <TeamNameFit
+              name={match.homeTeam.name}
+              code={getTeamCode(match.homeTeam)}
+              align="end"
+              className="text-[15px] font-black leading-tight text-[#0F172A]"
+              adornment={
+                teamFollow && (
+                  <TeamFollowIconButton
+                    targetLabel={match.homeTeam.name}
+                    isFollowed={teamFollow.homeFollowed}
+                    onToggle={() => teamFollow.onToggle("HOME")}
+                  />
+                )
               }
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-[11px] font-black shadow-sm"
-            >
-              {match.awayTeam.shortName}
-            </div>
-          )}
-          <div className="min-w-0">
-            <p className="text-[15px] font-black text-[#0F172A] leading-tight truncate">
-              {match.awayTeam.name}
-            </p>
-            <span className="text-[12px] font-bold text-[#475569]">
-              {match.awayTeam.shortName}
-            </span>
-            {teamFollow && (
-              <span className="ml-0.5">
-                <TeamFollowIconButton
-                  targetLabel={match.awayTeam.name}
-                  isFollowed={teamFollow.awayFollowed}
-                  onToggle={() => teamFollow.onToggle("AWAY")}
-                />
-              </span>
+            />
+            {match.homeTeam.crest ? (
+              <img
+                src={match.homeTeam.crest}
+                alt={match.homeTeam.name}
+                className="h-8 w-8 shrink-0 object-contain sm:h-9 sm:w-9"
+              />
+            ) : (
+              <div
+                style={homeBadgeStyle}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-transparent text-[11px] font-black shadow-sm sm:h-9 sm:w-9"
+              >
+                {getTeamCode(match.homeTeam)}
+              </div>
             )}
           </div>
+
+          {/* Center Score or Kickoff */}
+          <div className="min-w-[64px] text-center sm:min-w-[78px]">
+            {clock.isUpcoming ? (
+              <div className="rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-2.5 py-1.5 font-mono text-[14px] sm:px-3.5 font-black text-[#0F172A] tabular-nums">
+                {clock.kickoffTime}
+              </div>
+            ) : (
+              <div className="flex items-center justify-center gap-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-2.5 py-1.5 sm:px-3.5 font-mono text-[18px] font-black text-[#0F172A] tabular-nums">
+                <span>{score.homeScore}</span>
+                <span className="text-[#475569]">:</span>
+                <span>{score.awayScore}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Away Team */}
+          <div className="flex items-center justify-start gap-1.5 text-left min-w-0 sm:gap-2.5">
+            {match.awayTeam.crest ? (
+              <img
+                src={match.awayTeam.crest}
+                alt={match.awayTeam.name}
+                className="h-8 w-8 shrink-0 object-contain sm:h-9 sm:w-9"
+              />
+            ) : (
+              <div
+                style={awayBadgeStyle}
+                title={
+                  teamColors.awayUsedAlternate
+                    ? "홈팀 대표색과 겹쳐 원정 유니폼 색상을 적용했습니다"
+                    : undefined
+                }
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-transparent text-[11px] font-black shadow-sm sm:h-9 sm:w-9"
+              >
+                {getTeamCode(match.awayTeam)}
+              </div>
+            )}
+            <TeamNameFit
+              name={match.awayTeam.name}
+              code={getTeamCode(match.awayTeam)}
+              align="start"
+              className="text-[15px] font-black leading-tight text-[#0F172A]"
+              adornment={
+                teamFollow && (
+                  <TeamFollowIconButton
+                    targetLabel={match.awayTeam.name}
+                    isFollowed={teamFollow.awayFollowed}
+                    onToggle={() => teamFollow.onToggle("AWAY")}
+                  />
+                )
+              }
+            />
+          </div>
         </div>
-      </div>
+      </TeamNameFitGroup>
     </>
   );
 }

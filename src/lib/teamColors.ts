@@ -349,12 +349,13 @@ const FALLBACK_PALETTE: readonly string[] = [
   "#EA580C", // burnt orange
 ];
 
-function normalizeClubKey(raw?: string | null): string {
+export function normalizeClubKey(raw?: string | null): string {
   if (!raw) return "";
   return raw
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
+    .replace(/&/g, " and ")
     .replace(/[.'’\-_/]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -365,23 +366,23 @@ const CLUB_PREFIX_RE =
 const CLUB_SUFFIX_RE =
   /(?:\s+(?:fc|afc|cf|sc|ac|as|ss|ssc|sv|bc|fk|sk|bk|if|kv|cp|club|deportivo))+$/i;
 
-function stripClubAffixes(normalizedKey: string): string {
+export function stripClubAffixes(normalizedKey: string): string {
   return normalizedKey
     .replace(CLUB_PREFIX_RE, "")
     .replace(CLUB_SUFFIX_RE, "")
     .trim();
 }
 
-const EXACT_ALIAS_MAP = new Map<string, ClubColorSpec>();
+const EXACT_ALIAS_MAP = new Map<string, ClubRegistryEntry>();
 
 for (const entry of CLUB_COLOR_REGISTRY) {
   for (const alias of entry.aliases) {
     const key = normalizeClubKey(alias);
     if (!key) continue;
-    EXACT_ALIAS_MAP.set(key, entry.spec);
+    EXACT_ALIAS_MAP.set(key, entry);
     const stripped = stripClubAffixes(key);
     if (stripped && stripped.length >= 4 && !EXACT_ALIAS_MAP.has(stripped)) {
-      EXACT_ALIAS_MAP.set(stripped, entry.spec);
+      EXACT_ALIAS_MAP.set(stripped, entry);
     }
   }
 }
@@ -395,12 +396,9 @@ function fnv1aHash(str: string): number {
   return h >>> 0;
 }
 
-/**
- * Look up a club's canonical primary/away/third color spec from name, shortName, or id.
- */
-export function lookupClubColorSpec(
+function lookupClubRegistryEntry(
   team: TeamColorIdentityInput
-): ClubColorSpec | null {
+): ClubRegistryEntry | null {
   const candidates = [
     normalizeClubKey(team.name),
     normalizeClubKey(team.shortName),
@@ -418,6 +416,23 @@ export function lookupClubColorSpec(
   }
 
   return null;
+}
+
+/**
+ * Look up a club's canonical primary/away/third color spec from name, shortName, or id.
+ */
+export function lookupClubColorSpec(
+  team: TeamColorIdentityInput
+): ClubColorSpec | null {
+  return lookupClubRegistryEntry(team)?.spec ?? null;
+}
+
+/**
+ * Canonical English key of a registered club or national team (the first
+ * registry alias, e.g. "manchester city" for "맨시티" or "Man City"), or null.
+ */
+export function lookupCanonicalClubKey(team: TeamColorIdentityInput): string | null {
+  return lookupClubRegistryEntry(team)?.aliases[0] ?? null;
 }
 
 function buildFallbackSpec(team: TeamColorIdentityInput): ClubColorSpec {

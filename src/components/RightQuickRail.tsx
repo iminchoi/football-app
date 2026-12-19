@@ -9,6 +9,7 @@ import {
 } from "@/store/useTradeStore";
 import { ActiveMatchContext, Player } from "@/types";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
+import { getTeamCode } from "@/lib/teamCode";
 import {
   getPositionCode,
   getPriceHeatmapStyles,
@@ -186,7 +187,7 @@ export default function RightQuickRail({
             </p>
             <p className="truncate text-[12px] font-medium text-[#475569] tabular-nums">
               {subtitle ??
-                `${player.teamShort} · ${getPositionCode(player.position)}`}
+                `${getTeamCode({ name: player.teamName, shortName: player.teamShort })} · ${getPositionCode(player.position)}`}
             </p>
           </div>
         </div>
