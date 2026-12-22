@@ -96,9 +96,6 @@ export default function HomePreview({ seed }: HomePreviewProps) {
               <span className="text-[16px] sm:text-[18px] font-black tracking-tight text-[#0F172A] whitespace-nowrap">
                 Pitch<span className="text-[#00985F]">Trade</span>
               </span>
-              <span className="hidden md:inline-block rounded-md bg-amber-100 border border-amber-300 px-1.5 py-0.5 font-mono text-[11px] font-black tracking-wide text-amber-900 shrink-0">
-                DEMO
-              </span>
               {/* Market countdown badge at its starting value. */}
               <span className="hidden sm:inline-flex">
                 <span className="ml-0.5 inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[12px] font-bold text-[#007A4D] border border-[#6EE7B7] tabular-nums shrink-0">

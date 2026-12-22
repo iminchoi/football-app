@@ -240,7 +240,7 @@ export default function MatchesTabView({
         if (!controller.signal.aborted) setIsLoading(false);
       }
     },
-    [fetchTodayMatches, syncPlayersFromMatches, todayStr]
+    [fetchTodayMatches, todayStr]
   );
 
   const skipInitialFetchRef = useRef(initialToday !== null);

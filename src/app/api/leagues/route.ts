@@ -6,6 +6,9 @@ import {
   handleLeaguesPost,
 } from "../../../lib/leagues/leagueApiService.ts";
 
+/** Responses depend on the signed-in viewer, so no browser or shared cache may store them. */
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const mine = searchParams.get("mine");
@@ -29,13 +32,13 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(result.body, {
       status: result.status,
-      ...(result.headers ? { headers: result.headers } : {}),
+      headers: { ...result.headers, ...NO_STORE_HEADERS },
     });
   } catch (err: unknown) {
     console.error("[GET /api/leagues]", err);
     return NextResponse.json(
       { success: false, message: "리그 목록 조회 중 오류가 발생했습니다." },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

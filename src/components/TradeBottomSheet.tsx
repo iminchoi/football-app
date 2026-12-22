@@ -645,16 +645,25 @@ function TradeBottomSheetInner({
                     킥오프 후 시가·고가·저가·거래량이 집계됩니다
                   </p>
                 ) : (
-                  <p className="mt-0.5 font-mono text-[12px] font-semibold text-[#475569] tabular-nums">
-                    시가 {openPrice.toLocaleString()}P · 고가{" "}
-                    <span className="text-[#007A4D] font-extrabold">
-                      {highPrice.toLocaleString()}P
-                    </span>{" "}
-                    · 저가{" "}
-                    <span className="text-[#BE123C] font-extrabold">
-                      {lowPrice.toLocaleString()}P
-                    </span>{" "}
-                    · 거래량 {volume.toLocaleString()}주
+                  <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[12px] font-semibold text-[#475569] tabular-nums">
+                    <span className="whitespace-nowrap">
+                      시가 {openPrice.toLocaleString()}P
+                    </span>
+                    <span className="whitespace-nowrap">
+                      고가{" "}
+                      <span className="text-[#007A4D] font-extrabold">
+                        {highPrice.toLocaleString()}P
+                      </span>
+                    </span>
+                    <span className="whitespace-nowrap">
+                      저가{" "}
+                      <span className="text-[#BE123C] font-extrabold">
+                        {lowPrice.toLocaleString()}P
+                      </span>
+                    </span>
+                    <span className="whitespace-nowrap">
+                      거래량 {volume.toLocaleString()}주
+                    </span>
                   </p>
                 )}
               </div>

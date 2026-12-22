@@ -4,6 +4,9 @@ import { getDefaultLeagueRepository } from "../../../../lib/repositories/leagueR
 import { handleLeagueDetailGet } from "../../../../lib/leagues/leagueApiService.ts";
 import { getDefaultLeagueValuationService } from "../../../../lib/leagues/leagueValuationService.ts";
 
+/** Responses depend on the signed-in viewer, so no browser or shared cache may store them. */
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
+
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -29,13 +32,13 @@ export async function GET(
 
     return NextResponse.json(result.body, {
       status: result.status,
-      ...(result.headers ? { headers: result.headers } : {}),
+      headers: { ...result.headers, ...NO_STORE_HEADERS },
     });
   } catch (err: unknown) {
     console.error("[GET /api/leagues/[id]]", err);
     return NextResponse.json(
       { success: false, message: "리그 상세 조회 중 오류가 발생했습니다." },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

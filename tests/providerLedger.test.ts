@@ -11,6 +11,7 @@ import {
   ScoreOnlyLiveProvider,
   SimulatedEventsProvider,
   diffScoreSnapshotsToTeamEvents,
+  type MatchDataProvider,
 } from "../src/lib/providers/index.ts";
 import {
   buildPriceSeries,
@@ -187,7 +188,7 @@ test("3. SimulatedEventsProvider only generates GOAL or ASSIST and never generat
     SIMULATED_AVAILABLE_EVENT_TYPES
   );
 
-  const deepProvider = new DeepDataLiveProvider();
+  const deepProvider: MatchDataProvider = new DeepDataLiveProvider();
   await assert.rejects(
     () =>
       deepProvider.evaluateSnapshot(null, {

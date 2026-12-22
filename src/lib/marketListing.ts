@@ -322,7 +322,6 @@ function doesPlayerMatchMarketLeagueWithLinked(
 ): boolean {
   if (league === "ALL") return true;
   const lid = (playerMatch?.leagueId || "").toLowerCase();
-  const club = (player.teamName || "").trim();
 
   if (league === "AMATCH") {
     return (

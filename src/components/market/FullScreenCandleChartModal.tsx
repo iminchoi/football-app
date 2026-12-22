@@ -166,8 +166,8 @@ const CrosshairHud = React.memo(function CrosshairHud({
   if (!hoveredCandle) return null;
 
   return (
-    <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-10 flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF]/95 px-2.5 py-1 font-sans tabular-nums text-[11px] text-[#64748B] shadow-sm backdrop-blur-sm">
-      <div className="flex items-center gap-2 truncate">
+    <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-10 flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF]/95 px-2.5 py-1 font-sans tabular-nums text-[12px] text-[#64748B] shadow-sm backdrop-blur-sm">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 whitespace-nowrap">
         <span className="font-bold text-[#0F172A]">
           {formatAxisMatchMinute(hoveredCandle, timeframe)}
         </span>

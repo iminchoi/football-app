@@ -255,12 +255,6 @@ export default function TopAssetHeader({
             <span className="text-[16px] sm:text-[18px] font-black tracking-tight text-[#0F172A] whitespace-nowrap">
               Pitch<span className="text-[#00985F]">Trade</span>
             </span>
-            <span
-              title="시뮬레이션 및 더미 데이터 기반 데모 프로토타입"
-              className="hidden md:inline-block rounded-md bg-amber-100 border border-amber-300 px-1.5 py-0.5 font-mono text-[11px] font-black tracking-wide text-amber-900 shrink-0"
-            >
-              DEMO
-            </span>
             <span className="hidden sm:inline-flex">
               <MarketCountdownBadge externalCountdown={countdown} />
             </span>

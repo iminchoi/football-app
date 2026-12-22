@@ -1,10 +1,4 @@
-import type { MatchParticipant } from "../priceEngine.ts";
-import type {
-  MatchDataProvider,
-  ProviderEvaluationResult,
-  ScoreDerivedTeamEvent,
-  ScoreSnapshot,
-} from "./types.ts";
+import type { MatchDataProvider, ProviderEvaluationResult } from "./types.ts";
 
 export class NotImplementedError extends Error {
   constructor(message = "DeepDataLiveProvider is not implemented yet.") {
@@ -36,12 +30,7 @@ export class DeepDataLiveProvider implements MatchDataProvider {
   readonly isSimulated = false;
   readonly usesDummyLineupFallback = false;
 
-  async evaluateSnapshot(
-    _prev: ScoreSnapshot | null,
-    _curr: ScoreSnapshot,
-    _existingTeamEvents?: ScoreDerivedTeamEvent[],
-    _participants?: MatchParticipant[]
-  ): Promise<ProviderEvaluationResult> {
+  async evaluateSnapshot(): Promise<ProviderEvaluationResult> {
     throw new NotImplementedError(
       "DeepDataLiveProvider requires a paid real-time player event feed subscription."
     );

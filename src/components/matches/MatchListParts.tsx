@@ -207,7 +207,13 @@ export function groupMatchesByLeague(matches: Match[]): LeagueGroup[] {
   }
   return [...groups.values()]
     .sort((a, b) => a.order - b.order || a.firstIndex - b.firstIndex)
-    .map(({ firstIndex: _firstIndex, order: _order, ...group }) => group);
+    .map(({ leagueId, leagueName, leagueCountry, leagueEmblem, items }) => ({
+      leagueId,
+      leagueName,
+      leagueCountry,
+      leagueEmblem,
+      items,
+    }));
 }
 
 /**

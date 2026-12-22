@@ -719,12 +719,13 @@ async function loadUnlistedMatchesForDate(
         ),
       };
     } catch (err: unknown) {
-      afErrorMessage =
-        err instanceof ApiFootballError
-          ? err.userMessage
-          : err instanceof Error
-          ? err.message
-          : "API-Football 요청 실패";
+      if (err instanceof ApiFootballError) {
+        afErrorMessage = err.userMessage;
+      } else {
+        console.error("[loadMatchesForDate] API-Football error", err);
+        afErrorMessage =
+          "실시간 경기 데이터 조회에 실패해 기본 경기를 표시합니다.";
+      }
       // Fall through cleanly to football-data.org / demo fallback on error
     }
   }
@@ -1051,12 +1052,11 @@ async function loadUnlistedMatchesForDate(
       matches: dedupedMatches,
     };
   } catch (error: unknown) {
-    const errorMessage =
-      error instanceof Error ? error.message : "Unknown error";
+    console.error("[loadMatchesForDate] football-data error", error);
     return {
       source: "NETWORK_FALLBACK",
       date: targetDate,
-      message: `API 연동 중 네트워크 예외가 발생해 데모 경기를 표시합니다. (${errorMessage})`,
+      message: "API 연동 중 네트워크 예외가 발생해 데모 경기를 표시합니다.",
       matches: INITIAL_MATCHES.map((m) => enrichMatchMetadata(m, false)),
     };
   }
