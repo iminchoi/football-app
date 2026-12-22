@@ -7,6 +7,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   serial,
   text,
   timestamp,
@@ -14,11 +15,20 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   ActiveMatchContext,
+  DetailedPosition,
   Match,
   Position,
   TradeType,
 } from "../types/index.ts";
 import type { FollowTargetType } from "../lib/follow.ts";
+import type {
+  LineupStart,
+  RadarAxisResult,
+  RadarPositionGroup,
+  RadarProfileKey,
+  RadarRawStats,
+  RadarStatus,
+} from "../lib/radarPercentile.ts";
 
 export type FixtureCacheKind = "DATE_LIST" | "FIXTURE_DETAIL";
 export type FixtureCacheStatus = "PRE" | "LIVE" | "FT";
@@ -483,6 +493,102 @@ export const pushSubscriptions = pgTable(
   ]
 ).enableRLS();
 
+/**
+ * Season totals and radar percentiles per player, league, and season
+ * (`player_season_stats`); rules in `docs/RADAR_PERCENTILE_RULES.md`. Each refresh
+ * replaces every row of one league and season in a single transaction.
+ */
+export const playerSeasonStats = pgTable(
+  "player_season_stats",
+  {
+    /** Store player id (`af-p-<external_player_id>`). */
+    playerId: text("player_id").notNull(),
+    apiLeagueId: integer("api_league_id").notNull(),
+    /** API-Football season (start year). */
+    season: integer("season").notNull(),
+    externalPlayerId: integer("external_player_id").notNull(),
+    canonicalLeagueId: text("canonical_league_id").notNull(),
+    leagueName: text("league_name").notNull(),
+    /** `2026/27`, or `2026` for calendar-year leagues. */
+    seasonLabel: text("season_label").notNull(),
+    playerName: text("player_name").notNull(),
+    teamName: text("team_name").notNull(),
+    apiPosition: text("api_position").$type<RadarPositionGroup>(),
+    /** Null when lineups do not show one dominant starting position. */
+    detailedPosition: text("detailed_position").$type<DetailedPosition>(),
+    profileKey: text("profile_key").$type<RadarProfileKey>(),
+    appearances: integer("appearances").notNull(),
+    minutes: integer("minutes").notNull(),
+    goals: integer("goals").notNull(),
+    assists: integer("assists").notNull(),
+    /** Minutes-weighted average, rounded to two decimals. */
+    rating: doublePrecision("rating"),
+    radarStatus: text("radar_status").$type<RadarStatus>().notNull(),
+    /** Pool columns and `radar_axes_json` are null when the player has no radar. */
+    poolLabel: text("pool_label"),
+    poolSize: integer("pool_size"),
+    rawStatsJson: jsonb("raw_stats_json").$type<RadarRawStats>().notNull(),
+    radarAxesJson: jsonb("radar_axes_json").$type<RadarAxisResult[]>(),
+    computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "player_season_stats_pkey",
+      columns: [table.playerId, table.apiLeagueId, table.season],
+    }),
+    index("player_season_stats_player_idx").on(table.playerId),
+    index("player_season_stats_league_season_idx").on(
+      table.apiLeagueId,
+      table.season
+    ),
+  ]
+).enableRLS();
+
+/** Last completed season-statistics refresh per league (`league_radar_runs`). */
+export const leagueRadarRuns = pgTable("league_radar_runs", {
+  apiLeagueId: integer("api_league_id").primaryKey(),
+  canonicalLeagueId: text("canonical_league_id").notNull(),
+  leagueName: text("league_name").notNull(),
+  season: integer("season").notNull(),
+  seasonLabel: text("season_label").notNull(),
+  playerCount: integer("player_count").notNull(),
+  /** Players with at least `RADAR_MIN_MINUTES`. */
+  qualifiedCount: integer("qualified_count").notNull(),
+  pagesFetched: integer("pages_fetched").notNull(),
+  /** Finished fixtures whose lineups fed the detailed positions. */
+  lineupFixturesCount: integer("lineup_fixtures_count").notNull(),
+  lastRefreshedAt: timestamp("last_refreshed_at", {
+    withTimezone: true,
+  }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}).enableRLS();
+
+/**
+ * Starting positions of finished league fixtures (`season_fixture_lineups`). A stored
+ * fixture is never requested again.
+ */
+export const seasonFixtureLineups = pgTable(
+  "season_fixture_lineups",
+  {
+    fixtureId: integer("fixture_id").primaryKey(),
+    apiLeagueId: integer("api_league_id").notNull(),
+    season: integer("season").notNull(),
+    startsJson: jsonb("starts_json").$type<LineupStart[]>().notNull(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("season_fixture_lineups_league_season_idx").on(
+      table.apiLeagueId,
+      table.season
+    ),
+  ]
+).enableRLS();
+
 export type FixtureCacheRow = typeof fixturesCache.$inferSelect;
 export type NewFixtureCacheRow = typeof fixturesCache.$inferInsert;
 export type DbUser = typeof users.$inferSelect;
@@ -500,3 +606,4 @@ export type DbPlayerProfile = typeof playerProfiles.$inferSelect;
 export type DbUserFollow = typeof userFollows.$inferSelect;
 export type DbNotificationLog = typeof notificationLogs.$inferSelect;
 export type DbPushSubscription = typeof pushSubscriptions.$inferSelect;
+export type DbPlayerSeasonStats = typeof playerSeasonStats.$inferSelect;

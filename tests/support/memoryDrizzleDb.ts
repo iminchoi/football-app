@@ -16,6 +16,7 @@ import {
   getTableColumns,
   getTableName,
   is,
+  Name,
   Param,
   SQL,
   StringChunk,
@@ -110,6 +111,12 @@ export class MemoryDrizzleDb {
       for (const [key, column] of Object.entries(columns)) {
         if (column.primary) specs.push({ name: `${config.name}_pkey`, keys: [key] });
         if (column.isUnique) specs.push({ name: `${config.name}_${column.name}_unique`, keys: [key] });
+      }
+      for (const primaryKey of config.primaryKeys) {
+        specs.push({
+          name: primaryKey.getName(),
+          keys: primaryKey.columns.map((column) => this.keyOf(column)),
+        });
       }
       for (const index of config.indexes) {
         if (!index.config.unique) continue;
@@ -259,12 +266,26 @@ export class MemoryDrizzleDb {
     }
   }
 
-  /** Value of a `set` entry: a plain value or `sql\`${column} +/- ${n}\``. */
-  private resolveSetValue(value: unknown, table: PgTable, row: MemoryRow): unknown {
+  /**
+   * Value of a `set` entry: a plain value, `sql\`${column} +/- ${n}\``, or, in
+   * `onConflictDoUpdate`, `sql\`excluded.${sql.identifier(name)}\`` (`excluded` is the
+   * row that could not be inserted).
+   */
+  private resolveSetValue(
+    value: unknown,
+    table: PgTable,
+    row: MemoryRow,
+    excluded?: MemoryRow
+  ): unknown {
     if (!is(value, SQL)) return value;
     const tokens = flatten(value.queryChunks).filter(
       (t) => chunkText(t) === null || (chunkText(t) ?? "").trim() !== ""
     );
+    if (excluded && chunkText(tokens[0]) === "excluded." && is(tokens[1], Name)) {
+      const key = this.keyByQualifiedName.get(`${getTableName(table)}.${tokens[1].value}`);
+      if (!key) throw new Error(`Unknown excluded column in memory db: ${tokens[1].value}`);
+      return excluded[key];
+    }
     const [column, opChunk, amount] = tokens;
     const op = chunkText(opChunk)?.trim();
     if (!is(column, Column) || (op !== "+" && op !== "-") || typeof amount !== "number") {
@@ -349,7 +370,7 @@ export class MemoryDrizzleDb {
       if (conflict.mode === "nothing") return null;
       if (conflict.mode === "update") {
         for (const [key, value] of Object.entries(conflict.set)) {
-          found.existing[key] = this.resolveSetValue(value, table, found.existing);
+          found.existing[key] = this.resolveSetValue(value, table, found.existing, row);
         }
         return found.existing;
       }

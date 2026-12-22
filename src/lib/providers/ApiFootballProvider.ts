@@ -1,6 +1,7 @@
 import type {
   ApiLineupPlayer,
   ApiMatchEvent,
+  DetailedPosition,
   Match,
   MatchStatus,
   Position,
@@ -35,6 +36,14 @@ import {
   parseHeightCm,
   type PlayerProfileFields,
 } from "../playerProfile.ts";
+import {
+  RADAR_MIN_REMAINING_QUOTA,
+  type FixtureLineupStarts,
+  type LeagueSeasonPlayer,
+  type LineupStart,
+  type RadarPositionGroup,
+  type SeasonStatEntry,
+} from "../radarPercentile.ts";
 import { resolveMatchTeamColors } from "../teamColors.ts";
 
 export const API_FOOTBALL_BASE_URL = "https://v3.football.api-sports.io";
@@ -46,7 +55,9 @@ export type ApiFootballErrorCode =
   | "PLAN_WINDOW"
   | "RATE_LIMIT"
   | "TIMEOUT"
-  | "UPSTREAM_ERROR";
+  | "UPSTREAM_ERROR"
+  /** Not sent: the remaining daily quota is below the caller's floor. */
+  | "QUOTA_FLOOR_REACHED";
 
 export class ApiFootballError extends Error {
   readonly code: ApiFootballErrorCode;
@@ -324,6 +335,75 @@ export interface ApiFootballRawPlayerProfileItem {
   } | null;
 }
 
+/** One `/leagues?id=` response item. */
+interface ApiFootballRawLeagueItem {
+  seasons?: Array<{
+    year?: number;
+    /** `YYYY-MM-DD`. */
+    start?: string;
+    end?: string;
+    current?: boolean;
+  }>;
+}
+
+/** One `/players?league=&season=` response item. */
+interface ApiFootballRawSeasonPlayerItem {
+  player?: { id?: number; name?: string | null };
+  statistics?: Array<{
+    team?: { id?: number | null; name?: string | null };
+    league?: { id?: number | null };
+    games?: {
+      /** The provider's spelling. */
+      appearences?: number | null;
+      minutes?: number | null;
+      position?: string | null;
+      /** Decimal string, e.g. `"7.123456"`. */
+      rating?: string | number | null;
+    };
+    shots?: { total?: number | null; on?: number | null };
+    goals?: {
+      total?: number | null;
+      conceded?: number | null;
+      assists?: number | null;
+      saves?: number | null;
+    };
+    /** Season `accuracy` is a whole percentage, unlike the fixture-level pass count. */
+    passes?: {
+      total?: number | null;
+      key?: number | null;
+      accuracy?: string | number | null;
+    };
+    tackles?: {
+      total?: number | null;
+      blocks?: number | null;
+      interceptions?: number | null;
+    };
+    duels?: { total?: number | null; won?: number | null };
+    dribbles?: { success?: number | null };
+    fouls?: { drawn?: number | null; committed?: number | null };
+    penalty?: { saved?: number | null };
+  }>;
+}
+
+export interface LeagueSeasonMeta {
+  /** API-Football season (start year). */
+  year: number;
+  /** `YYYY-MM-DD`. */
+  start: string;
+  end: string;
+}
+
+export interface LeaguePlayersPage {
+  players: LeagueSeasonPlayer[];
+  page: number;
+  totalPages: number;
+}
+
+export interface SeasonFetchOptions {
+  /** Refuse to send the call below this many remaining daily calls. */
+  minRemainingQuota?: number;
+}
+
 export type PlayerProfileSkipReason =
   | "NOT_CONFIGURED"
   | "LOW_REMAINING_QUOTA"
@@ -333,6 +413,14 @@ export type PlayerProfileFetchResult =
   | { status: "FOUND"; fields: PlayerProfileFields }
   | { status: "NOT_FOUND" }
   | { status: "SKIPPED"; reason: PlayerProfileSkipReason };
+
+function unusableSeasonResponse(detail: string): ApiFootballError {
+  return new ApiFootballError(
+    "UPSTREAM_ERROR",
+    "API-Football 시즌 기록 응답이 올바르지 않습니다.",
+    `API_FOOTBALL_SEASON_DATA:${detail}`
+  );
+}
 
 /** Extract height, birth date, and nationality; `null` when the response has no player. */
 export function extractPlayerProfileFields(
@@ -449,6 +537,89 @@ function parseAccuratePassCount(
   if (count === undefined) return undefined;
   if (passesTotal !== undefined && count > passesTotal) return undefined;
   return count;
+}
+
+function parseFiniteNumber(val: unknown): number | null {
+  if (typeof val !== "number" && typeof val !== "string") return null;
+  if (typeof val === "string" && val.trim() === "") return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+}
+
+const SEASON_POSITION_GROUPS: ReadonlySet<string> = new Set<RadarPositionGroup>([
+  "Goalkeeper",
+  "Defender",
+  "Midfielder",
+  "Attacker",
+]);
+
+function normalizeSeasonPlayer(
+  item: ApiFootballRawSeasonPlayerItem,
+  apiLeagueId: number
+): LeagueSeasonPlayer | null {
+  const externalPlayerId = item.player?.id;
+  if (typeof externalPlayerId !== "number") return null;
+  const count = (val: unknown) => parseNonNegativeInt(val) ?? null;
+  const entries = (item.statistics ?? [])
+    .filter((stat) => stat.league?.id === apiLeagueId)
+    .map((stat): SeasonStatEntry => {
+      const position = stat.games?.position ?? "";
+      const accuracy = parseFiniteNumber(stat.passes?.accuracy);
+      return {
+        teamId: stat.team?.id ?? null,
+        teamName: stat.team?.name?.trim() ?? "",
+        apiPosition: SEASON_POSITION_GROUPS.has(position)
+          ? (position as RadarPositionGroup)
+          : null,
+        appearances: count(stat.games?.appearences),
+        minutes: count(stat.games?.minutes),
+        goals: count(stat.goals?.total),
+        assists: count(stat.goals?.assists),
+        saves: count(stat.goals?.saves),
+        conceded: count(stat.goals?.conceded),
+        shotsTotal: count(stat.shots?.total),
+        shotsOn: count(stat.shots?.on),
+        passesTotal: count(stat.passes?.total),
+        passesKey: count(stat.passes?.key),
+        tacklesTotal: count(stat.tackles?.total),
+        tacklesBlocks: count(stat.tackles?.blocks),
+        tacklesInterceptions: count(stat.tackles?.interceptions),
+        duelsTotal: count(stat.duels?.total),
+        duelsWon: count(stat.duels?.won),
+        dribblesSuccess: count(stat.dribbles?.success),
+        foulsDrawn: count(stat.fouls?.drawn),
+        foulsCommitted: count(stat.fouls?.committed),
+        penaltySaved: count(stat.penalty?.saved),
+        passAccuracyPct:
+          accuracy !== null && accuracy >= 0 && accuracy <= 100 ? accuracy : null,
+        rating: parseFiniteNumber(stat.games?.rating),
+      };
+    });
+  if (entries.length === 0) return null;
+  return {
+    externalPlayerId,
+    // `/players` HTML-escapes apostrophes (`D. O&apos;Shea`), unlike fixture lineups.
+    playerName:
+      item.player?.name?.replaceAll("&apos;", "'").trim() || `선수 ${externalPlayerId}`,
+    entries,
+  };
+}
+
+/**
+ * Starting positions of one fixture. Without a formation grid the lineup normalizer
+ * assigns outfield positions by list order, so only goalkeepers are kept from it.
+ */
+function extractLineupStarts(item: ApiFootballRawFixtureItem): LineupStart[] {
+  return (item.lineups ?? []).flatMap((lineup) =>
+    (normalizeApiFootballLineupList(lineup.startXI, lineup.team?.name ?? "", false) ?? [])
+      .filter((player) => player.grid !== undefined || player.position === "GK")
+      .flatMap((player) => {
+        const externalPlayerId = Number(player.externalId);
+        return Number.isInteger(externalPlayerId)
+          ? [{ externalPlayerId, position: player.position as DetailedPosition }]
+          : [];
+      })
+  );
 }
 
 export function parseApiFootballGrid(
@@ -1290,7 +1461,106 @@ export class ApiFootballProvider implements MatchDataProvider {
     return fields ? { status: "FOUND", fields } : { status: "NOT_FOUND" };
   }
 
+  /** Current season of a league from `/leagues?id=`. */
+  async fetchLeagueSeasonMeta(
+    apiLeagueId: number,
+    options: SeasonFetchOptions = {}
+  ): Promise<LeagueSeasonMeta> {
+    this.assertSeasonFetchAllowed(options);
+    const items = await this.requestJson<ApiFootballRawLeagueItem[]>(
+      `/leagues?id=${apiLeagueId}`
+    );
+    const season = items[0]?.seasons?.find((s) => s.current === true);
+    if (!season?.year || !season.start || !season.end) {
+      throw unusableSeasonResponse(`LEAGUE_${apiLeagueId}_HAS_NO_CURRENT_SEASON`);
+    }
+    return { year: season.year, start: season.start, end: season.end };
+  }
+
+  /** One page of season statistics; entries of other competitions are dropped. */
+  async fetchLeaguePlayersPage(
+    apiLeagueId: number,
+    season: number,
+    page: number,
+    options: SeasonFetchOptions = {}
+  ): Promise<LeaguePlayersPage> {
+    this.assertSeasonFetchAllowed(options);
+    const { response, paging } = await this.requestBody<ApiFootballRawSeasonPlayerItem[]>(
+      `/players?league=${apiLeagueId}&season=${season}&page=${page}`
+    );
+    // Without the page count a partial league would look complete.
+    if (typeof paging?.total !== "number") {
+      throw unusableSeasonResponse("PLAYERS_PAGING_MISSING");
+    }
+    return {
+      players: response
+        .map((item) => normalizeSeasonPlayer(item, apiLeagueId))
+        .filter((player): player is LeagueSeasonPlayer => player !== null),
+      page,
+      totalPages: paging.total,
+    };
+  }
+
+  /** Ids of the season's fixtures that ended in regular time (`FT`). */
+  async fetchFinishedLeagueFixtureIds(
+    apiLeagueId: number,
+    season: number,
+    options: SeasonFetchOptions = {}
+  ): Promise<number[]> {
+    this.assertSeasonFetchAllowed(options);
+    const items = await this.requestJson<ApiFootballRawFixtureItem[]>(
+      `/fixtures?league=${apiLeagueId}&season=${season}&status=FT`
+    );
+    return items
+      .map((item) => item.fixture?.id)
+      .filter((id): id is number => typeof id === "number");
+  }
+
+  /**
+   * Starting positions of up to `API_FOOTBALL_BATCH_IDS_LIMIT` fixtures. A fixture
+   * without a published lineup has no starts; one missing upstream is left out.
+   */
+  async fetchFixtureLineupStartsBatch(
+    fixtureIds: readonly number[],
+    options: SeasonFetchOptions = {}
+  ): Promise<FixtureLineupStarts[]> {
+    if (fixtureIds.length > API_FOOTBALL_BATCH_IDS_LIMIT) {
+      throw new RangeError(`At most ${API_FOOTBALL_BATCH_IDS_LIMIT} fixtures per call`);
+    }
+    this.assertSeasonFetchAllowed(options);
+    const items = await this.requestJson<ApiFootballRawFixtureItem[]>(
+      `/fixtures?ids=${fixtureIds.join("-")}`
+    );
+    return items.flatMap((item) => {
+      const fixtureId = item.fixture?.id;
+      return typeof fixtureId === "number"
+        ? [{ fixtureId, starts: extractLineupStarts(item) }]
+        : [];
+    });
+  }
+
+  private assertSeasonFetchAllowed(options: SeasonFetchOptions): void {
+    if (!ApiFootballProvider.isConfigured(this.apiKey)) {
+      throw new Error("API_FOOTBALL_KEY_MISSING_OR_INVALID");
+    }
+    const floor = options.minRemainingQuota ?? RADAR_MIN_REMAINING_QUOTA;
+    const remaining = getApiFootballRemainingQuota(this.nowFn());
+    if (remaining !== null && remaining < floor) {
+      throw new ApiFootballError(
+        "QUOTA_FLOOR_REACHED",
+        "오늘 남은 API-Football 호출 수가 적어 시즌 기록 수집을 멈췄습니다.",
+        `API_FOOTBALL_QUOTA_FLOOR:${remaining}<${floor}`
+      );
+    }
+  }
+
   private async requestJson<T>(endpointWithQuery: string): Promise<T> {
+    return (await this.requestBody<T>(endpointWithQuery)).response;
+  }
+
+  private async requestBody<T>(
+    endpointWithQuery: string
+  ): Promise<{ response: T; paging?: { current?: number; total?: number } }> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), API_FOOTBALL_TIMEOUT_MS);
     try {
@@ -1326,6 +1596,7 @@ export class ApiFootballProvider implements MatchDataProvider {
 
       const body = (await res.json()) as {
         errors?: Record<string, unknown> | unknown[];
+        paging?: { current?: number; total?: number };
         response?: T;
       };
 
@@ -1369,7 +1640,10 @@ export class ApiFootballProvider implements MatchDataProvider {
         );
       }
 
-      return (body.response ?? ([] as unknown as T)) as T;
+      return {
+        response: (body.response ?? ([] as unknown as T)) as T,
+        paging: body.paging,
+      };
     } catch (err) {
       if (err instanceof ApiFootballError) {
         throw err;

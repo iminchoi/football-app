@@ -4,6 +4,10 @@
     {
       "path": "/api/cron/kickoff-notifications",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/radar-refresh",
+      "schedule": "0 * * * *"
     }
   ]
 }

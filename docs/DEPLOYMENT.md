@@ -14,7 +14,7 @@ Set these in the Vercel project. `.env.example` shows the expected formats. `NEX
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL | Account APIs answer `503 AUTH_NOT_CONFIGURED` |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase public API key (either name) | Same as above |
 | `API_FOOTBALL_KEY` | API-Football v3 key for real fixtures, lineups, and events | Football-Data.org or demo fixtures are shown |
-| `CRON_SECRET` | Bearer token for `/api/cron/kickoff-notifications` (random, 16+ characters) | The cron route answers 503 |
+| `CRON_SECRET` | Bearer token for the `/api/cron/*` routes (random, 16+ characters) | `kickoff-notifications` answers 503 and `radar-refresh` 401 |
 
 ### Optional
 
@@ -24,7 +24,7 @@ Set these in the Vercel project. `.env.example` shows the expected formats. `NEX
 | `FOOTBALL_DATA_API_KEY` | Football-Data.org fallback provider | Demo fixtures are the only fallback |
 | `ENABLE_SIMULATED_EVENTS`, `SIMULATION_SECRET_SEED`, `MATCH_PROVIDER` | Simulation and replay providers for development | Leave unset in production |
 
-`DIRECT_URL` (Supabase direct/session URI, port 5432) is only for migrations, `drizzle-kit`, and `scripts/seedPlayerListings.ts`. Keep it on the machine that runs them, not in Vercel.
+`DIRECT_URL` (Supabase direct/session URI, port 5432) is only for migrations, `drizzle-kit`, `scripts/seedPlayerListings.ts`, and `scripts/refreshRadarStats.ts`. Keep it on the machine that runs them, not in Vercel.
 
 `VERCEL_ENV` is a [Vercel system variable](https://vercel.com/docs/environment-variables/system-environment-variables). Keep **Enable access to System Environment Variables** checked: the `503 AUTH_NOT_CONFIGURED` guard depends on `VERCEL_ENV=production`, and without it an unconfigured deployment would trust client-supplied user ids.
 
@@ -46,7 +46,7 @@ Run the files in `scripts/migrations/` in date order against `DIRECT_URL`, as `p
 Check RLS and privileges in the SQL editor:
 
 ```sql
--- Expect 16 rows, all with rowsecurity = true.
+-- Expect 19 rows, all with rowsecurity = true.
 SELECT tablename, rowsecurity FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;
 
 -- Expect 0 rows from each.
@@ -64,13 +64,14 @@ Create new tables as `postgres` (migrations or `drizzle-kit`). Default privilege
 
 ## 3. Cron and Vercel plans
 
-`vercel.json` calls `/api/cron/kickoff-notifications` every 5 minutes (`*/5 * * * *`) to send kickoff reminders and finalize ended leagues. Vercel runs cron jobs on production deployments only and sends `Authorization: Bearer <CRON_SECRET>` ([docs](https://vercel.com/docs/cron-jobs/manage-cron-jobs)).
+`vercel.json` calls `/api/cron/kickoff-notifications` every 5 minutes (`*/5 * * * *`) to send kickoff reminders and finalize ended leagues, and `/api/cron/radar-refresh` every hour (`0 * * * *`) to refresh the season statistics of the most overdue league ([rules](RADAR_PERCENTILE_RULES.md), up to 300 seconds). Vercel runs cron jobs on production deployments only and sends `Authorization: Bearer <CRON_SECRET>` ([docs](https://vercel.com/docs/cron-jobs/manage-cron-jobs)).
 
 - **Pro**: works as configured.
-- **Hobby**: cron jobs are limited to once per day, and a more frequent expression [fails the deployment](https://vercel.com/docs/cron-jobs/usage-and-pricing). Remove `vercel.json` and have an external scheduler call the route every 5 minutes with the same header:
+- **Hobby**: cron jobs are limited to once per day, and a more frequent expression [fails the deployment](https://vercel.com/docs/cron-jobs/usage-and-pricing). Remove `vercel.json` and have an external scheduler call the routes at the same intervals with the same header:
 
 ```bash
 curl -H "Authorization: Bearer $CRON_SECRET" https://<DOMAIN>/api/cron/kickoff-notifications
+curl -H "Authorization: Bearer $CRON_SECRET" https://<DOMAIN>/api/cron/radar-refresh
 ```
 
 ## 4. Smoke checklist after deploying
@@ -80,10 +81,12 @@ curl -sI https://<DOMAIN>/
 curl -sI https://<DOMAIN>/sw.js
 curl -si https://<DOMAIN>/api/auth/me
 curl -si https://<DOMAIN>/api/cron/kickoff-notifications
+curl -si https://<DOMAIN>/api/cron/radar-refresh
 ```
 
 - [ ] `/` answers 200 with `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, and `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
 - [ ] `/sw.js` answers 200 with `Cache-Control: no-cache, no-store, must-revalidate`.
 - [ ] `/api/auth/me` answers 200 with `Cache-Control: no-store` and `"authEnabled":true`. `false` means the Supabase variables are missing from the build.
 - [ ] `/api/cron/kickoff-notifications` without a token answers 401. 503 means `CRON_SECRET` is missing.
+- [ ] `/api/cron/radar-refresh` without a token answers 401.
 - [ ] Google sign-in, sign-out, and the password reset email link return to the production domain.
