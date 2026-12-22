@@ -16,20 +16,31 @@ const AUTH_REQUIRED_BODY = {
   message: "로그인이 필요한 서비스입니다.",
 };
 
+/** Personal account data must never be stored by a browser or shared cache. */
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
+
 /** Session check that runs before any input parsing so unauthenticated calls always get 401. */
 async function loadAuthOrReject(): Promise<
   { auth: AuthRequestContext } | { response: NextResponse }
 > {
   const auth = await getAuthRequestContext();
   if (auth.authConfigured && !auth.sessionUser) {
-    return { response: NextResponse.json(AUTH_REQUIRED_BODY, { status: 401 }) };
+    return {
+      response: NextResponse.json(AUTH_REQUIRED_BODY, {
+        status: 401,
+        headers: NO_STORE_HEADERS,
+      }),
+    };
   }
   return { auth };
 }
 
 /** Storage errors are not echoed to the client; the message stays generic. */
 function serverError(message: string): NextResponse {
-  return NextResponse.json({ success: false, message }, { status: 500 });
+  return NextResponse.json(
+    { success: false, message },
+    { status: 500, headers: NO_STORE_HEADERS }
+  );
 }
 
 export async function GET(request: NextRequest) {
@@ -44,7 +55,10 @@ export async function GET(request: NextRequest) {
       requestedUserId: searchParams.get("userId"),
       endpoint: searchParams.get("endpoint"),
     });
-    return NextResponse.json(result.body, { status: result.status });
+    return NextResponse.json(result.body, {
+      status: result.status,
+      headers: NO_STORE_HEADERS,
+    });
   } catch {
     return serverError("푸시 알림 상태 조회 중 오류가 발생했습니다.");
   }

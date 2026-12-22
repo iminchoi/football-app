@@ -3,6 +3,9 @@ import { getAuthRequestContext } from "../../../../lib/supabase/server.ts";
 import { getDefaultLeagueRepository } from "../../../../lib/repositories/leagueRepository.ts";
 import { handleUserBadgesGet } from "../../../../lib/leagues/leagueApiService.ts";
 
+/** Personal account data must never be stored by a browser or shared cache. */
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
+
 /** The signed-in user's top-3 league badges (401 without a session). */
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -18,12 +21,13 @@ export async function GET(request: NextRequest) {
     });
     return NextResponse.json(result.body, {
       status: result.status,
-      headers: { "Cache-Control": "no-store" },
+      headers: NO_STORE_HEADERS,
     });
-  } catch {
+  } catch (err: unknown) {
+    console.error("[GET /api/leagues/badges]", err);
     return NextResponse.json(
       { success: false, message: "배지 목록을 불러오는 중 오류가 발생했습니다." },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

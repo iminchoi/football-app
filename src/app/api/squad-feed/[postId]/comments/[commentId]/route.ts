@@ -27,10 +27,10 @@ export async function DELETE(
 
     return NextResponse.json(result.body, { status: result.status });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "코멘트 삭제 중 오류가 발생했습니다.";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("[DELETE /api/squad-feed/[postId]/comments/[commentId]]", err);
+    return NextResponse.json(
+      { success: false, message: "코멘트 삭제 중 오류가 발생했습니다." },
+      { status: 500 }
+    );
   }
 }

@@ -596,8 +596,8 @@ test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and
   assert.equal(entryCount(), 1);
   assert.equal(okBuy.portfolio?.walletId, walletId);
   assert.equal(okBuy.entry?.walletId, walletId);
-  // The legacy `users.cash_balance` column is never written by trades
-  assert.equal(mem.rows(users)[0].cashBalance, INITIAL_SEED_CASH);
+  // Balances live only in `wallets`; `users` rows carry no cash
+  assert.equal("cashBalance" in mem.rows(users)[0], false);
 
   // 2) Rejected BUY (+15% upper cap) throws inside tx -> ROLLBACK with zero committed changes
   const capFail = await pgRepo.executeOrder(
@@ -839,8 +839,8 @@ test("9. PostgresLedgerRepository adjustCash and resetUser change the default wa
     mem.rows(ledgerEntries).map((e) => e.walletId),
     ["w-alice-league"]
   );
-  // The legacy users.cash_balance column is left untouched by every operation
-  assert.equal(mem.rows(users)[0].cashBalance, INITIAL_SEED_CASH);
+  // Balances live only in `wallets`; `users` rows carry no cash
+  assert.equal("cashBalance" in mem.rows(users)[0], false);
 });
 
 function seedFileLeagueWallet(filePath: string, userId: string, walletId: string, cashBalance: number): void {

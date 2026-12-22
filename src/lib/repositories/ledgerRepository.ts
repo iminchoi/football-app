@@ -634,7 +634,6 @@ export class PostgresLedgerRepository implements LedgerRepository {
     const email =
       input.email?.trim().toLowerCase() || defaultEmailForUser(normalizedId);
 
-    // `users.cash_balance` is left to its column default; balances live in `wallets`.
     await this.db
       .insert(users)
       .values({ id: normalizedId, email, nickname })

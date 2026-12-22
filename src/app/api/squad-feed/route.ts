@@ -34,11 +34,11 @@ export async function GET(request: NextRequest) {
       posts,
     });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "스쿼드 피드 목록 조회 중 오류가 발생했습니다.";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("[GET /api/squad-feed]", err);
+    return NextResponse.json(
+      { success: false, message: "스쿼드 피드 목록 조회 중 오류가 발생했습니다." },
+      { status: 500 }
+    );
   }
 }
 
@@ -80,10 +80,10 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(result.body, { status: result.status });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "스쿼드 피드 발행 중 오류가 발생했습니다.";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("[POST /api/squad-feed]", err);
+    return NextResponse.json(
+      { success: false, message: "스쿼드 피드 발행 중 오류가 발생했습니다." },
+      { status: 500 }
+    );
   }
 }

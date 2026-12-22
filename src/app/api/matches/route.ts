@@ -59,12 +59,11 @@ export async function GET(request: NextRequest) {
         match: listedMatch ?? null,
       });
     } catch (err: unknown) {
-      const message =
-        err instanceof ApiFootballError
-          ? err.userMessage
-          : err instanceof Error
-          ? err.message
-          : "경기 상세 조회 실패";
+      const isProviderError = err instanceof ApiFootballError;
+      if (!isProviderError) console.error("[GET /api/matches]", err);
+      const message = isProviderError
+        ? err.userMessage
+        : "경기 상세 조회 중 오류가 발생했습니다.";
       return NextResponse.json(
         { source: "API_FOOTBALL", match: null, message },
         { status: 200 }

@@ -48,10 +48,10 @@ export async function POST(
       ...(result.headers ? { headers: result.headers } : {}),
     });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "멤버 강퇴 처리 중 서버 오류가 발생했습니다.";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("[POST /api/leagues/[id]/kick]", err);
+    return NextResponse.json(
+      { success: false, message: "멤버 강퇴 처리 중 서버 오류가 발생했습니다." },
+      { status: 500 }
+    );
   }
 }

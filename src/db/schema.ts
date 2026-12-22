@@ -51,19 +51,11 @@ export const fixturesCache = pgTable(
   ]
 ).enableRLS();
 
-/**
- * 2. User accounts (`users`)
- * - `cash_balance` is legacy: balances live in `wallets.cash_balance`, and the app
- *   neither reads it for balances nor writes it. The column stays so schema pushes
- *   never emit a destructive DROP; removing it is a separate migration.
- */
+/** 2. User accounts (`users`); balances live in `wallets`. */
 export const users = pgTable("users", {
   id: text("id").primaryKey(),
   email: text("email").notNull().unique(),
   nickname: text("nickname").notNull(),
-  cashBalance: bigint("cash_balance", { mode: "number" })
-    .notNull()
-    .default(100_000),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),

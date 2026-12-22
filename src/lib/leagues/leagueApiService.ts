@@ -87,6 +87,8 @@ function resolveOptionalViewer(params: {
     }
     return { ok: true, viewerUserId: params.auth.sessionUser.id };
   }
+  const notConfigured = requireConfiguredSession(params.auth);
+  if (notConfigured) return { ok: false, response: notConfigured };
   return { ok: true, viewerUserId: cleanRequested || null };
 }
 

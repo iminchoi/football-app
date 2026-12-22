@@ -6,6 +6,9 @@ import {
   handlePortfolioPost,
 } from "../../../lib/auth/apiAuthService.ts";
 
+/** Personal account data must never be stored by a browser or shared cache. */
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const requestedUserId = searchParams.get("userId") ?? undefined;
@@ -28,13 +31,16 @@ export async function GET(request: NextRequest) {
       limit: rawLimit,
     });
 
-    return NextResponse.json(result.body, { status: result.status });
+    return NextResponse.json(result.body, {
+      status: result.status,
+      headers: NO_STORE_HEADERS,
+    });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "포트폴리오 조회 중 오류가 발생했습니다.";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("[GET /api/portfolio]", err);
+    return NextResponse.json(
+      { success: false, message: "포트폴리오 조회 중 오류가 발생했습니다." },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
@@ -76,10 +82,10 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(result.body, { status: result.status });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "포트폴리오 작업 처리 중 오류가 발생했습니다.";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("[POST /api/portfolio]", err);
+    return NextResponse.json(
+      { success: false, message: "포트폴리오 작업 처리 중 오류가 발생했습니다." },
+      { status: 500 }
+    );
   }
 }

@@ -34,8 +34,12 @@ export type ResolveApiActorResult =
   | { ok: true; actor: ApiActor }
   | {
       ok: false;
-      status: 400 | 401 | 403;
-      code: "AUTH_REQUIRED" | "FORBIDDEN" | "INVALID_INPUT";
+      status: 400 | 401 | 403 | 503;
+      code:
+        | "AUTH_REQUIRED"
+        | "FORBIDDEN"
+        | "INVALID_INPUT"
+        | "AUTH_NOT_CONFIGURED";
       message: string;
     };
 
@@ -49,13 +53,30 @@ export interface ApiServiceResponse<T extends Record<string, unknown> = Record<s
   body: T;
 }
 
+const AUTH_NOT_CONFIGURED = {
+  ok: false,
+  status: 503,
+  code: "AUTH_NOT_CONFIGURED",
+  message: "인증 서비스가 설정되지 않았습니다.",
+} as const;
+
+/**
+ * True when the Vercel production deployment runs without Supabase Auth. The
+ * client-supplied user id fallback is for local use only, so requests must fail
+ * there instead of trusting it.
+ */
+function isAuthMissingInProduction(authConfigured: boolean): boolean {
+  return !authConfigured && process.env.VERCEL_ENV === "production";
+}
+
 /**
  * Resolve the authoritative acting user for an API call:
  * - When Supabase Auth is configured:
  *   - Requires a valid server-verified `sessionUser` (401 otherwise; ignores client `requestedUserId`).
  *   - Rejects any client-supplied `requestedUserId` that targets a different account (403 FORBIDDEN).
  *   - Always binds mutations/reads to `sessionUser.id`.
- * - When Supabase Auth is NOT configured (local/offline/test fallback):
+ * - When Supabase Auth is NOT configured on Vercel production: always 503 AUTH_NOT_CONFIGURED.
+ * - When Supabase Auth is NOT configured elsewhere (local/offline/test fallback):
  *   - Uses `requestedUserId` cleanly while preserving downstream ownership checks.
  */
 export function resolveApiActorFromContext(params: {
@@ -104,6 +125,10 @@ export function resolveApiActorFromContext(params: {
     };
   }
 
+  if (isAuthMissingInProduction(params.authConfigured)) {
+    return AUTH_NOT_CONFIGURED;
+  }
+
   if (!cleanRequestedId) {
     const status = params.missingFallbackStatus ?? 401;
     return {
@@ -141,9 +166,13 @@ export function toAuthErrorResponse(
   };
 }
 
+/** 401 without a session, or 503 when Vercel production has no Supabase Auth; `null` to proceed. */
 export function requireConfiguredSession(
   auth: AuthRequestContext
 ): ApiServiceResponse | null {
+  if (isAuthMissingInProduction(auth.authConfigured)) {
+    return toAuthErrorResponse(AUTH_NOT_CONFIGURED);
+  }
   if (auth.authConfigured && !auth.sessionUser) {
     return {
       status: 401,

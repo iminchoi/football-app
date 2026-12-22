@@ -47,10 +47,10 @@ export async function POST(
 
     return NextResponse.json(result.body, { status: result.status });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "코멘트 등록 중 오류가 발생했습니다.";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("[POST /api/squad-feed/[postId]/comments]", err);
+    return NextResponse.json(
+      { success: false, message: "코멘트 등록 중 오류가 발생했습니다." },
+      { status: 500 }
+    );
   }
 }

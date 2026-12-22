@@ -390,7 +390,7 @@ export class PostgresLeagueRepository implements LeagueRepository {
     const email =
       input.email?.trim().toLowerCase() || defaultEmailForUser(normalizedId);
 
-    // Leave `users.cash_balance` at its column default on insert; never update existing rows.
+    // Never update existing rows.
     await exec
       .insert(users)
       .values({ id: normalizedId, email, nickname })

@@ -39,10 +39,10 @@ export async function POST(request: NextRequest) {
       ...(result.headers ? { headers: result.headers } : {}),
     });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "리그 참여 처리 중 서버 오류가 발생했습니다.";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("[POST /api/leagues/join]", err);
+    return NextResponse.json(
+      { success: false, message: "리그 참여 처리 중 서버 오류가 발생했습니다." },
+      { status: 500 }
+    );
   }
 }

@@ -30,10 +30,10 @@ export async function GET(
       ...(result.headers ? { headers: result.headers } : {}),
     });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "초대 링크 조회 중 오류가 발생했습니다.";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("[GET /api/leagues/invite/[code]]", err);
+    return NextResponse.json(
+      { success: false, message: "초대 링크 조회 중 오류가 발생했습니다." },
+      { status: 500 }
+    );
   }
 }

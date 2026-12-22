@@ -28,6 +28,8 @@ import {
   clearFileLeagueStoreForTesting,
   writeFileLeagueStore,
 } from "../src/lib/repositories/fileLeagueStore.ts";
+import { FileLeagueRepository } from "../src/lib/repositories/leagueRepository.ts";
+import { handleLeagueDetailGet } from "../src/lib/leagues/leagueApiService.ts";
 import {
   FileSquadFeedRepository,
   type SquadSlotDraftInput,
@@ -774,6 +776,133 @@ test("5. Wallet-scoped portfolio and order APIs serve only the actor's own walle
     });
     assert.equal(fallbackForeignBuy.status, 403);
     assert.equal(fallbackForeignBuy.body.code, "FORBIDDEN");
+  } finally {
+    cleanup();
+  }
+});
+
+async function withVercelEnv(
+  value: string | undefined,
+  run: () => Promise<void>
+): Promise<void> {
+  const previous = process.env.VERCEL_ENV;
+  if (value === undefined) delete process.env.VERCEL_ENV;
+  else process.env.VERCEL_ENV = value;
+  try {
+    await run();
+  } finally {
+    if (previous === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = previous;
+  }
+}
+
+const UNCONFIGURED_AUTH = { authConfigured: false, sessionUser: null };
+
+test("6. Vercel production without Supabase Auth rejects client-supplied user ids with 503 AUTH_NOT_CONFIGURED", async () => {
+  cleanup();
+  try {
+    const ledgerRepo = new FileLedgerRepository({
+      ledgerFilePath: TEST_AUTH_LEDGER,
+    });
+    const squadRepo = new FileSquadFeedRepository({
+      feedFilePath: TEST_AUTH_SQUAD,
+      ledgerRepo,
+    });
+    const leagueRepo = new FileLeagueRepository({
+      ledgerRepo,
+      leagueFilePath: `${TEST_AUTH_LEDGER}.leagues.json`,
+    });
+
+    await withVercelEnv("production", async () => {
+      const resolved = resolveApiActorFromContext({
+        ...UNCONFIGURED_AUTH,
+        requestedUserId: "admin",
+      });
+      assert.deepEqual(resolved, {
+        ok: false,
+        status: 503,
+        code: "AUTH_NOT_CONFIGURED",
+        message: "인증 서비스가 설정되지 않았습니다.",
+      });
+
+      const responses = {
+        portfolioGet: await handlePortfolioGet({
+          auth: UNCONFIGURED_AUTH,
+          repo: ledgerRepo,
+          requestedUserId: USER_A.id,
+        }),
+        portfolioPost: await handlePortfolioPost({
+          auth: UNCONFIGURED_AUTH,
+          repo: ledgerRepo,
+          body: { action: "INIT_USER", userId: USER_A.id },
+        }),
+        ordersGet: await handleOrdersGet({
+          auth: UNCONFIGURED_AUTH,
+          repo: ledgerRepo,
+          requestedUserId: USER_A.id,
+        }),
+        ordersPost: await handleOrdersPost({
+          auth: UNCONFIGURED_AUTH,
+          repo: ledgerRepo,
+          body: { userId: USER_A.id },
+        }),
+        squadPostDelete: await handleSquadPostDelete({
+          auth: UNCONFIGURED_AUTH,
+          repo: squadRepo,
+          postId: "post-1",
+          requestedUserId: USER_A.id,
+        }),
+        leagueDetail: await handleLeagueDetailGet({
+          auth: UNCONFIGURED_AUTH,
+          repo: leagueRepo,
+          leagueId: "lg-1",
+          requestedUserId: USER_A.id,
+        }),
+      };
+      for (const [name, response] of Object.entries(responses)) {
+        assert.equal(response.status, 503, name);
+        assert.equal(response.body.code, "AUTH_NOT_CONFIGURED", name);
+        assert.equal(
+          response.body.message,
+          "인증 서비스가 설정되지 않았습니다.",
+          name
+        );
+      }
+      assert.equal(
+        await ledgerRepo.getPortfolio(USER_A.id, { autoCreate: false }),
+        null
+      );
+
+      // A configured project keeps its normal session rules in production.
+      const signedIn = await handlePortfolioGet({
+        auth: { authConfigured: true, sessionUser: USER_A },
+        repo: ledgerRepo,
+      });
+      assert.equal(signedIn.status, 200);
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test("7. Outside Vercel production, unconfigured Supabase Auth keeps the client user id fallback", async () => {
+  cleanup();
+  try {
+    const ledgerRepo = new FileLedgerRepository({
+      ledgerFilePath: TEST_AUTH_LEDGER,
+    });
+    for (const vercelEnv of [undefined, "preview", "development"]) {
+      await withVercelEnv(vercelEnv, async () => {
+        const portfolio = await handlePortfolioGet({
+          auth: UNCONFIGURED_AUTH,
+          repo: ledgerRepo,
+          requestedUserId: USER_A.id,
+        });
+        assert.equal(portfolio.status, 200, vercelEnv ?? "unset");
+        assert.equal(portfolio.body.authSource, "fallback");
+        assert.equal(portfolio.body.cashBalance, INITIAL_SEED_CASH);
+      });
+    }
   } finally {
     cleanup();
   }

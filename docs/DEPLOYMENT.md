@@ -1,0 +1,89 @@
+# Deployment Guide
+
+PitchTrade runs on Vercel (Next.js) with Supabase (PostgreSQL and Auth).
+
+## 1. Environment variables
+
+Set these in the Vercel project. `.env.example` shows the expected formats. `NEXT_PUBLIC_*` values are inlined at build time, so redeploy after changing one.
+
+### Required in production
+
+| Key | Purpose | When unset |
+| :-- | :-- | :-- |
+| `DATABASE_URL` | Supabase transaction pooler URI (port 6543), used at runtime | Falls back to file/in-memory storage, which does not persist on Vercel |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL | Account APIs answer `503 AUTH_NOT_CONFIGURED` |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase public API key (either name) | Same as above |
+| `API_FOOTBALL_KEY` | API-Football v3 key for real fixtures, lineups, and events | Football-Data.org or demo fixtures are shown |
+| `CRON_SECRET` | Bearer token for `/api/cron/kickoff-notifications` (random, 16+ characters) | The cron route answers 503 |
+
+### Optional
+
+| Key | Purpose | When unset |
+| :-- | :-- | :-- |
+| `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Browser push; all three are needed. Create the key pair with `npx web-push generate-vapid-keys`; the subject is a `mailto:` or `https://` URL | Reminders appear only in the in-app notification center |
+| `FOOTBALL_DATA_API_KEY` | Football-Data.org fallback provider | Demo fixtures are the only fallback |
+| `ENABLE_SIMULATED_EVENTS`, `SIMULATION_SECRET_SEED`, `MATCH_PROVIDER` | Simulation and replay providers for development | Leave unset in production |
+
+`DIRECT_URL` (Supabase direct/session URI, port 5432) is only for migrations, `drizzle-kit`, and `scripts/seedPlayerListings.ts`. Keep it on the machine that runs them, not in Vercel.
+
+`VERCEL_ENV` is a [Vercel system variable](https://vercel.com/docs/environment-variables/system-environment-variables). Keep **Enable access to System Environment Variables** checked: the `503 AUTH_NOT_CONFIGURED` guard depends on `VERCEL_ENV=production`, and without it an unconfigured deployment would trust client-supplied user ids.
+
+## 2. Supabase
+
+### Dashboard settings
+
+- **Google sign-in** ([guide](https://supabase.com/docs/guides/auth/social-login/auth-google)): create a **Web application** OAuth client in Google Cloud, add the callback URL shown on the Supabase Google provider page to its authorized redirect URIs, then enter the client ID and secret on that provider page.
+- **URL configuration** ([guide](https://supabase.com/docs/guides/auth/redirect-urls)): set the Site URL to the production origin and add these redirect URLs:
+  - `https://<DOMAIN>/auth/callback`
+  - `https://<DOMAIN>/auth/callback**` (the app appends `?next=<path>`; `**` matches any characters)
+  - `https://<DOMAIN>/auth/reset-password`
+- **Enable Manual Linking** ([guide](https://supabase.com/docs/guides/auth/auth-identity-linking)): turn it on in the authentication settings. The account panel needs it to link and unlink Google.
+
+### Database
+
+Run the files in `scripts/migrations/` in date order against `DIRECT_URL`, as `postgres`, before deploying code that depends on them. `npx drizzle-kit push` must then report `No changes detected`.
+
+Check RLS and privileges in the SQL editor:
+
+```sql
+-- Expect 16 rows, all with rowsecurity = true.
+SELECT tablename, rowsecurity FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;
+
+-- Expect 0 rows from each.
+SELECT grantee, table_name, privilege_type
+FROM information_schema.role_table_grants
+WHERE table_schema = 'public' AND grantee IN ('anon', 'authenticated');
+
+SELECT grantee, object_name, privilege_type
+FROM information_schema.role_usage_grants
+WHERE object_schema = 'public' AND object_type = 'SEQUENCE'
+  AND grantee IN ('anon', 'authenticated');
+```
+
+Create new tables as `postgres` (migrations or `drizzle-kit`). Default privileges are revoked only for that role; tables created by `supabase_admin` still grant access to `anon` and `authenticated`.
+
+## 3. Cron and Vercel plans
+
+`vercel.json` calls `/api/cron/kickoff-notifications` every 5 minutes (`*/5 * * * *`) to send kickoff reminders and finalize ended leagues. Vercel runs cron jobs on production deployments only and sends `Authorization: Bearer <CRON_SECRET>` ([docs](https://vercel.com/docs/cron-jobs/manage-cron-jobs)).
+
+- **Pro**: works as configured.
+- **Hobby**: cron jobs are limited to once per day, and a more frequent expression [fails the deployment](https://vercel.com/docs/cron-jobs/usage-and-pricing). Remove `vercel.json` and have an external scheduler call the route every 5 minutes with the same header:
+
+```bash
+curl -H "Authorization: Bearer $CRON_SECRET" https://<DOMAIN>/api/cron/kickoff-notifications
+```
+
+## 4. Smoke checklist after deploying
+
+```bash
+curl -sI https://<DOMAIN>/
+curl -sI https://<DOMAIN>/sw.js
+curl -si https://<DOMAIN>/api/auth/me
+curl -si https://<DOMAIN>/api/cron/kickoff-notifications
+```
+
+- [ ] `/` answers 200 with `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, and `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
+- [ ] `/sw.js` answers 200 with `Cache-Control: no-cache, no-store, must-revalidate`.
+- [ ] `/api/auth/me` answers 200 with `Cache-Control: no-store` and `"authEnabled":true`. `false` means the Supabase variables are missing from the build.
+- [ ] `/api/cron/kickoff-notifications` without a token answers 401. 503 means `CRON_SECRET` is missing.
+- [ ] Google sign-in, sign-out, and the password reset email link return to the production domain.

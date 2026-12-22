@@ -9,7 +9,8 @@
  *   node --experimental-strip-types scripts/seedPlayerListings.ts --confirm-reset
  *
  * `--confirm-reset` deletes all holdings, ledger entries, and listings, and
- * resets every user's balance to the seed cash. Squad posts are kept.
+ * resets every default wallet to the seed cash. League wallet balances and squad
+ * posts are kept.
  */
 import fs from "node:fs";
 import { count, eq } from "drizzle-orm";
@@ -84,7 +85,10 @@ async function main(): Promise<void> {
     await tx.delete(schema.holdings);
     await tx.delete(schema.ledgerEntries);
     await tx.delete(schema.playerListings);
-    await tx.update(schema.users).set({ cashBalance: INITIAL_SEED_CASH });
+    await tx
+      .update(schema.wallets)
+      .set({ cashBalance: INITIAL_SEED_CASH })
+      .where(eq(schema.wallets.type, "default"));
   });
 
   await applyPlayerListings(matches, new PostgresPlayerListingRepository(db));

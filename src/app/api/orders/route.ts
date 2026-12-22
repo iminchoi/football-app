@@ -37,6 +37,9 @@ function getServerOrderPriceVerifier(): OrderPriceVerifier {
   return created;
 }
 
+/** Personal account data must never be stored by a browser or shared cache. */
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const requestedUserId = searchParams.get("userId") ?? undefined;
@@ -55,13 +58,16 @@ export async function GET(request: NextRequest) {
       limit: rawLimit,
     });
 
-    return NextResponse.json(result.body, { status: result.status });
+    return NextResponse.json(result.body, {
+      status: result.status,
+      headers: NO_STORE_HEADERS,
+    });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "체결 원장 조회 중 오류가 발생했습니다.";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("[GET /api/orders]", err);
+    return NextResponse.json(
+      { success: false, message: "체결 원장 조회 중 오류가 발생했습니다." },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
@@ -105,10 +111,10 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(result.body, { status: result.status });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "주문 체결 처리 중 서버 오류가 발생했습니다.";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("[POST /api/orders]", err);
+    return NextResponse.json(
+      { success: false, message: "주문 체결 처리 중 서버 오류가 발생했습니다." },
+      { status: 500 }
+    );
   }
 }
