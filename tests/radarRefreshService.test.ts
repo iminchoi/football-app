@@ -724,16 +724,59 @@ describe("league failure isolation", () => {
     await assertNothingStored(repo);
   });
 
-  for (const method of ["listSeasonFixtureLineups", "replaceLeagueSeasonSnapshot"] as const) {
-    it(`throws a ${method} failure without trying another league`, async () => {
+  /** Repository whose snapshot write rejects with `failFor`'s error, when it gives one. */
+  function repoFailingWrites(failFor: (apiLeagueId: number) => Error | undefined) {
+    const repo = new MemoryPlayerSeasonStatsRepository();
+    const store = repo.replaceLeagueSeasonSnapshot.bind(repo);
+    repo.replaceLeagueSeasonSnapshot = async (input) => {
+      const failure = failFor(input.run.apiLeagueId);
+      if (failure) throw failure;
+      await store(input);
+    };
+    return repo;
+  }
+
+  it("refreshes the next due league when one league cannot be stored", async () => {
+    const upstream = createUpstream({ pages: [[rawPlayer(1)]], fixtureIds: [] });
+    const failure = new Error("unwritable league data");
+    const repo = repoFailingWrites((id) => (id === EPL ? failure : undefined));
+    const result = await refresh(upstream, repo);
+    assert.equal(result.status === "REFRESHED" && result.run.apiLeagueId, LALIGA);
+    assert.deepEqual(result.failedLeagueIds, [EPL]);
+    assert.equal(result.apiCalls, 6);
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0][1], failure);
+  });
+
+  it("throws the first write error when no due league can be stored", async () => {
+    const upstream = createUpstream({ pages: [[rawPlayer(1)]], fixtureIds: [] });
+    const repo = repoFailingWrites((id) => new Error(`write failed for ${id}`));
+    await assert.rejects(refresh(upstream, repo), { message: "write failed for 39" });
+    assert.equal(leagueCalls(upstream).length, RADAR_SUPPORTED_LEAGUES.length);
+    assert.equal(logged.length, RADAR_SUPPORTED_LEAGUES.length);
+  });
+
+  it("throws the original write error of an explicitly requested league", async () => {
+    const upstream = createUpstream({ pages: [[rawPlayer(1)]], fixtureIds: [] });
+    const failure = new Error("unwritable league data");
+    const repo = repoFailingWrites(() => failure);
+    await assert.rejects(refresh(upstream, repo, EPL), (err) => err === failure);
+    assert.deepEqual(leagueCalls(upstream), ["/leagues?id=39"]);
+  });
+
+  for (const [method, leaguesTried] of [
+    ["listLeagueRadarRuns", 0],
+    ["listSeasonFixtureLineups", 1],
+  ] as const) {
+    it(`ends the run when ${method} fails`, async () => {
       const upstream = createUpstream({ pages: [[rawPlayer(1)]], fixtureIds: [] });
       const repo = new MemoryPlayerSeasonStatsRepository();
       const failure = new Error("repository unavailable");
       repo[method] = async () => {
         throw failure;
       };
-      await assert.rejects(refresh(upstream, repo), failure);
-      assert.equal(leagueCalls(upstream).length, 1);
+      await assert.rejects(refresh(upstream, repo), (err) => err === failure);
+      assert.equal(leagueCalls(upstream).length, leaguesTried);
       assert.deepEqual(logged, []);
     });
   }

@@ -63,12 +63,15 @@ export type RadarRefreshResult = {
     }
 );
 
-/** Storage failure; it would recur for every league, so it ends the run. */
-class RepositoryFailure extends Error {}
+/**
+ * Storage read failure; it would recur for every league, so it ends the run. A failed
+ * snapshot write is not one: it can depend on a single league's data.
+ */
+class RepositoryReadFailure extends Error {}
 
-function fromRepository<T>(call: Promise<T>): Promise<T> {
-  return call.catch((cause: unknown) => {
-    throw new RepositoryFailure("Radar repository call failed", { cause });
+function fromRepositoryRead<T>(read: Promise<T>): Promise<T> {
+  return read.catch((cause: unknown) => {
+    throw new RepositoryReadFailure("Radar repository read failed", { cause });
   });
 }
 
@@ -154,7 +157,7 @@ async function collectAndStoreLeague(
   const finishedIds = await counted(
     fetcher.fetchFinishedLeagueFixtureIds(apiLeagueId, season)
   );
-  const storedLineups = await fromRepository(
+  const storedLineups = await fromRepositoryRead(
     repo.listSeasonFixtureLineups(apiLeagueId, season)
   );
   const storedIds = new Set(storedLineups.map((lineup) => lineup.fixtureId));
@@ -215,15 +218,15 @@ async function collectAndStoreLeague(
     lineupFixturesCount: lineups.length,
     lastRefreshedAt: nowMs,
   };
-  await fromRepository(repo.replaceLeagueSeasonSnapshot({ run, snapshots, newLineups }));
+  await repo.replaceLeagueSeasonSnapshot({ run, snapshots, newLineups });
   return { run, newLineupFixtures: newLineups.length };
 }
 
 /**
  * Refresh `apiLeagueId`, or when it is omitted the most overdue league that succeeds:
- * a league that fails is logged and the next due one is tried. Storage errors, the error
- * of a requested league, and the first error when every due league failed are thrown;
- * reaching the quota floor is a normal stop.
+ * a league that fails to be collected or stored is logged and the next due one is tried.
+ * Storage read errors, the error of a requested league, and the first error when every due
+ * league failed are thrown; reaching the quota floor is a normal stop.
  */
 export async function refreshLeagueRadarStats(
   options: { apiLeagueId?: number } = {},
@@ -262,7 +265,7 @@ export async function refreshLeagueRadarStats(
       const stored = await collectAndStoreLeague(league, repo, fetcher, counted, nowMs);
       return { status: "REFRESHED", ...stored, apiCalls, failedLeagueIds };
     } catch (err) {
-      if (err instanceof RepositoryFailure) throw err.cause;
+      if (err instanceof RepositoryReadFailure) throw err.cause;
       if (err instanceof ApiFootballError && err.code === "QUOTA_FLOOR_REACHED") {
         return { status: "SKIPPED", reason: "QUOTA_FLOOR_REACHED", apiCalls, failedLeagueIds };
       }

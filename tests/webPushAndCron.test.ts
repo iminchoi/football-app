@@ -390,24 +390,31 @@ describe("/api/cron/kickoff-notifications route failure", () => {
   ] as const;
   const originalEnv = new Map(ENV_KEYS.map((key) => [key, process.env[key]]));
 
+  const originalConsoleError = console.error;
+  let logged: unknown[][] = [];
+
   beforeEach(() => {
     for (const key of ENV_KEYS) delete process.env[key];
+    logged = [];
+    console.error = (...args: unknown[]) => void logged.push(args);
   });
 
   afterEach(() => {
+    console.error = originalConsoleError;
     for (const [key, value] of originalEnv) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
   });
 
-  it("answers an uncached 500 without the error text", async () => {
+  it("logs the error and answers an uncached 500 without its text", async () => {
     const route = await import("../src/app/api/cron/kickoff-notifications/route.ts");
     // Job failures are caught by the handler, so the request itself has to throw.
+    const failure = new Error("secret internal detail");
     const request = {
       headers: {
         get: () => {
-          throw new Error("secret internal detail");
+          throw failure;
         },
       },
     } as unknown as NextRequest;
@@ -420,6 +427,8 @@ describe("/api/cron/kickoff-notifications route failure", () => {
         message: "킥오프 알림 작업 중 오류가 발생했습니다.",
       });
     }
+    const entry = ["[/api/cron/kickoff-notifications]", failure];
+    assert.deepEqual(logged, [entry, entry]);
   });
 });
 

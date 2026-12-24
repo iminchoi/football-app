@@ -39,7 +39,8 @@ async function handle(request: NextRequest) {
       status: result.status,
       headers: NO_STORE_HEADERS,
     });
-  } catch {
+  } catch (err) {
+    console.error("[/api/cron/kickoff-notifications]", err);
     return NextResponse.json(
       { success: false, message: "킥오프 알림 작업 중 오류가 발생했습니다." },
       { status: 500, headers: NO_STORE_HEADERS }
