@@ -139,8 +139,12 @@ async function successBody(
 
 let fetchCalls = 0;
 const originalFetch = globalThis.fetch;
+// The route resolves its repository from the environment; no test may reach a real database.
+const ENV_KEYS = ["DATABASE_URL"] as const;
+const originalEnv = new Map(ENV_KEYS.map((key) => [key, process.env[key]]));
 
 beforeEach(() => {
+  for (const key of ENV_KEYS) delete process.env[key];
   fetchCalls = 0;
   globalThis.fetch = (async () => {
     fetchCalls += 1;
@@ -150,6 +154,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const [key, value] of originalEnv) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   globalThis.fetch = originalFetch;
   mock.restoreAll();
   assert.equal(fetchCalls, 0, "season stats must never call fetch");
@@ -261,6 +269,26 @@ describe("handlePlayerSeasonStatsRequest", () => {
       seasonStats?.radar?.axes.map((axis) => [axis.key, axis.valueText]),
       cases.map(([key, , text]) => [key, text])
     );
+  });
+
+  it("rounds the summary rating and the rating axis alike", async () => {
+    const repo = await repoWith(
+      snapshot({
+        apiPosition: "Goalkeeper",
+        detailedPosition: "GK",
+        profileKey: "GK",
+        stats: rawStats({ rating: 7.005 }),
+        radar: {
+          poolLabel: "비교군",
+          poolSize: 31,
+          axes: [{ key: "averageRating", value: 7.005, percentile: 50 }],
+          canDrawHexagon: true,
+        },
+      })
+    );
+    const { seasonStats } = await successBody(PLAYER_ID, repo);
+    assert.equal(seasonStats?.rating, 7.01);
+    assert.equal(seasonStats?.radar?.axes[0].valueText, "7.01");
   });
 
   it("answers NOT_FOUND without a stored row", async () => {

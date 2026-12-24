@@ -8,6 +8,7 @@ import type { PlayerProfileErrorBody } from "./playerProfileService.ts";
 import {
   RADAR_SUPPORTED_LEAGUES,
   getRadarAxisDefinition,
+  roundToTwoDecimals,
   type RadarAxisKey,
   type RadarAxisResult,
   type RadarStatus,
@@ -85,7 +86,7 @@ function toSeasonStatsView(record: PlayerSeasonStatsRecord): PlayerSeasonStatsVi
     minutes: stats.minutes,
     goals: stats.goals,
     assists: stats.assists,
-    rating: stats.rating === null ? null : Math.round(stats.rating * 100) / 100,
+    rating: stats.rating === null ? null : roundToTwoDecimals(stats.rating),
     radarStatus: record.radarStatus,
     radar: radar && {
       poolLabel: radar.poolLabel,

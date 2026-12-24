@@ -199,7 +199,12 @@ function percentOf(part: number, total: number): number | null {
   return total > 0 ? (100 * part) / total : null;
 }
 
-const formatDecimal = (value: number): string => value.toFixed(2);
+/** Shared by every two-decimal display, so the same value never reads two ways (e.g. 7.005). */
+export function roundToTwoDecimals(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+const formatDecimal = (value: number): string => roundToTwoDecimals(value).toFixed(2);
 const formatPercent = (value: number): string => `${Math.round(value)}%`;
 const formatCount = (value: number): string => String(Math.round(value));
 
