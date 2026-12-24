@@ -3,10 +3,10 @@
 Rules for the six-axis player radar (hexagon) in the player detail modal. Each axis is a
 player's percentile against comparable players in the same league and season.
 
-**Status: in progress.** The API-Football Pro plan is active (7,500 calls/day, 300/minute),
-which serves the current season's `/players` data. Calculation, collection, storage, the
-hourly refresh, and the read API are implemented; the player detail modal does not show the
-radar yet. It never shows estimated values.
+**Status: implemented.** The API-Football Pro plan is active (7,500 calls/day, 300/minute),
+which serves the current season's `/players` data. An hourly job collects and stores the
+statistics, and the player detail modal shows the stored season summary and radar. It never
+shows estimated values.
 
 | Part | Location |
 |---|---|
@@ -14,6 +14,7 @@ radar yet. It never shows estimated values.
 | Collection and refresh | `src/lib/radarRefreshService.ts`, `src/lib/providers/ApiFootballProvider.ts` |
 | Storage | `src/lib/repositories/playerSeasonStatsRepository.ts`, `scripts/migrations/2026-12-22-player-season-stats.sql` |
 | Read API (stored data only) | `src/app/api/players/[id]/season-stats/route.ts`, `src/lib/playerSeasonStatsService.ts` |
+| Player detail modal | `src/components/player/SeasonStatsSection.tsx`, `src/components/player/SeasonRadarChart.tsx`, `src/lib/radarGeometry.ts` (pure) |
 | Schedule and manual runs | `src/app/api/cron/radar-refresh/route.ts`, `scripts/refreshRadarStats.ts` |
 
 ## 1. Constants

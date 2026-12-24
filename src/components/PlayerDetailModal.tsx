@@ -19,6 +19,7 @@ import {
 import type { PlayerProfileSuccessBody } from "@/lib/playerProfileService";
 import PlayerAvatar from "@/components/PlayerAvatar";
 import ModalPortal from "@/components/ModalPortal";
+import SeasonStatsSection from "@/components/player/SeasonStatsSection";
 import { useTradeStore } from "@/store/useTradeStore";
 import { requestLogin } from "@/lib/auth/loginRequest";
 
@@ -345,6 +346,8 @@ function PlayerDetailModalContent({
                 ))}
               </div>
             </div>
+
+            <SeasonStatsSection playerId={player.id} matchId={player.matchId} />
 
             {/* 2.5) 당일 경기 실측 스탯 (API-Football 패스/슈팅/수비 데이터 존재 시 표시) */}
             {realMatchStatRows.length > 0 && (
