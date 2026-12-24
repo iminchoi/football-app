@@ -31,7 +31,10 @@ import { PostgresPlayerSeasonStatsRepository } from "../src/lib/repositories/pla
 
 const USAGE = "Usage: refreshRadarStats.ts --league=<API-Football id> | --next | --all\n";
 
-/** Leagues to refresh in order; `undefined` stands for the league most overdue. */
+/**
+ * Leagues to refresh in order; `undefined` stands for one run over the due leagues, tried
+ * most overdue first until one succeeds.
+ */
 function parseTargets(args: readonly string[]): Array<number | undefined> | null {
   if (args.length !== 1) return null;
   const [arg] = args;
@@ -44,7 +47,11 @@ function parseTargets(args: readonly string[]): Array<number | undefined> | null
 
 function describeResult(result: RadarRefreshResult): string {
   const quota = getApiFootballRemainingQuota(Date.now()) ?? "unknown";
-  const usage = `calls=${result.apiCalls} remaining_daily_quota=${quota}`;
+  const failed =
+    result.failedLeagueIds.length > 0
+      ? ` failed_leagues=${result.failedLeagueIds.join(",")}`
+      : "";
+  const usage = `calls=${result.apiCalls} remaining_daily_quota=${quota}${failed}`;
   if (result.status === "SKIPPED") return `SKIPPED ${result.reason} ${usage}`;
   const { run } = result;
   return (

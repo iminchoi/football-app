@@ -177,11 +177,15 @@ async function collectAndStoreLeague(
     const page = await counted(
       fetcher.fetchLeaguePlayersPage(apiLeagueId, season, pagesFetched + 1)
     );
-    // Either sign on a later page would store a partial league as a complete one.
-    if (pagesFetched > 0 && page.itemCount === 0) {
+    // Any of these would store a partial league as a complete one.
+    const isFirst = pagesFetched === 0;
+    if (page.itemCount === 0 && (!isFirst || page.totalPages > 1)) {
       throw unusableLeagueData(`EMPTY_PLAYERS_PAGE_${page.page}_FOR_LEAGUE_${apiLeagueId}`);
     }
-    if (pagesFetched > 0 && page.totalPages < totalPages) {
+    if (isFirst && page.itemCount > 0 && page.totalPages < 1) {
+      throw unusableLeagueData(`PLAYERS_PAGE_COUNT_BELOW_ITEMS_FOR_LEAGUE_${apiLeagueId}`);
+    }
+    if (!isFirst && page.totalPages < totalPages) {
       throw unusableLeagueData(`PLAYERS_PAGE_COUNT_SHRANK_FOR_LEAGUE_${apiLeagueId}`);
     }
     collected.push(...page.players);

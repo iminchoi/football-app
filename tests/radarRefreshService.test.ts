@@ -524,6 +524,44 @@ describe("refreshLeagueRadarStats", () => {
     });
   }
 
+  const brokenFirstPage: Array<[string, Partial<UpstreamConfig>, RegExp]> = [
+    [
+      "a first page with items and a page count of 0",
+      { totalPagesAt: () => 0 },
+      /PLAYERS_PAGE_COUNT_BELOW_ITEMS/,
+    ],
+    [
+      "an empty first page of several",
+      { pages: [[], [rawPlayer(2)], [rawPlayer(3)]] },
+      /EMPTY_PLAYERS_PAGE_1_/,
+    ],
+  ];
+  for (const [name, overrides, message] of brokenFirstPage) {
+    it(`stores nothing after ${name}`, async () => {
+      const upstream = createUpstream({ pages: threePages(), fixtureIds: [501], ...overrides });
+      const repo = new MemoryPlayerSeasonStatsRepository();
+      await assert.rejects(refresh(upstream, repo, EPL), {
+        code: "UPSTREAM_ERROR",
+        message,
+      });
+      await assertNothingStored(repo);
+    });
+  }
+
+  for (const totalPages of [0, 1]) {
+    it(`stores an empty league for an empty first page of ${totalPages} before any fixture`, async () => {
+      const upstream = createUpstream({
+        pages: [[]],
+        fixtureIds: [],
+        totalPagesAt: () => totalPages,
+      });
+      const repo = new MemoryPlayerSeasonStatsRepository();
+      const result = await refresh(upstream, repo, EPL);
+      assert.equal(result.status === "REFRESHED" && result.run.playerCount, 0);
+      assert.equal((await repo.listLeagueRadarRuns()).length, 1);
+    });
+  }
+
   it("reads the pages added by a growing page count", async () => {
     const upstream = createUpstream({
       pages: threePages(),

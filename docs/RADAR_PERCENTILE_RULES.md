@@ -167,7 +167,9 @@ league, regardless of its age.
 memory, then replaces the league's season in one transaction. A failed call, an unusable
 response, or a quota stop leaves the previous snapshot untouched. A player page after the
 first is unusable when it has no items or reports fewer total pages than the page before
-it; a growing page count is followed.
+it; a growing page count is followed. The first page is unusable when it has items but
+reports fewer than one page, or has none but reports more than one. An empty first page
+that reports 0 or 1 pages is rejected only when the season has finished fixtures.
 
 **Budget.** Before each call the job checks the last `x-ratelimit-requests-remaining` and
 stops below `RADAR_MIN_REMAINING_QUOTA`. The first Premier League load (2026-12-22, 556

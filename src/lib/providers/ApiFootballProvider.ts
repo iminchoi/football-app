@@ -76,7 +76,7 @@ export class ApiFootballError extends Error {
 }
 
 /**
- * Differential cache TTLs to protect the free plan (100 calls/day):
+ * Differential cache TTLs to protect the Pro plan quota (7,500 calls/day):
  * - Live fixtures / live events: 35 seconds (within 30-45s window)
  * - Upcoming or finished fixtures: 7 minutes (within 5-10m window)
  * - Confirmed lineups / finished events: 30 minutes

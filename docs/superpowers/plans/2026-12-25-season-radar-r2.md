@@ -42,8 +42,9 @@
 
 1. a page after the first has `itemCount === 0`, or
 2. a page after the first reports a `totalPages` lower than the previous page did (this includes `0`).
+3. the first page contradicts itself: it has items but `totalPages` is below 1, or it has none but `totalPages` is above 1.
 
-A growing `totalPages` stays valid, and the added pages are read. Use the raw `itemCount`, not `players.length`: a short last page whose items all normalize to `null` is a complete answer. Keep the existing rule for an empty first page. A rejected league stores nothing.
+A growing `totalPages` stays valid, and the added pages are read. Use the raw `itemCount`, not `players.length`: a short last page whose items all normalize to `null` is a complete answer. An empty first page with `totalPages` 0 or 1 keeps the existing `NO_PLAYERS_FOR_LEAGUE` rule. A rejected league stores nothing.
 
 **Failure isolation.** Without `apiLeagueId`, one run tries due leagues from most to least overdue until one is refreshed:
 
