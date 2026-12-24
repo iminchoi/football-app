@@ -152,14 +152,21 @@ Every radar, season summary, and career row uses this label instead of a hardcod
 Players below `RADAR_MIN_MINUTES` keep their season totals with `radar_status =
 INSUFFICIENT_MINUTES` and no radar. `PARTIAL` marks a player with an axis that has no value.
 
-**Refresh.** `/api/cron/radar-refresh` runs hourly and refreshes at most one league: one
-never refreshed, otherwise the oldest that is at least `RADAR_REFRESH_INTERVAL_HOURS` old.
-Eight leagues therefore stay about a day old. `?league={id}` or
-`scripts/refreshRadarStats.ts --league={id}` refreshes one league regardless of its age.
+**Refresh.** `/api/cron/radar-refresh` runs hourly and refreshes at most one league. A
+league is due when it was never refreshed or is at least `RADAR_REFRESH_INTERVAL_HOURS`
+old; due leagues are tried from most to least overdue until one is refreshed. Eight leagues
+therefore stay about a day old. A league that fails is logged, listed in `failedLeagueIds`,
+and followed by the next due one. No failure state is stored, so it stays most overdue and
+is tried first again without blocking the others. A storage failure ends the run at once,
+reaching the quota floor ends it as skipped, and the run fails when every due league
+failed. `?league={id}` or `scripts/refreshRadarStats.ts --league={id}` refreshes only that
+league, regardless of its age.
 
 **All or nothing.** The job collects the season, missing lineups, and every player page in
 memory, then replaces the league's season in one transaction. A failed call, an unusable
-response, or a quota stop leaves the previous snapshot untouched.
+response, or a quota stop leaves the previous snapshot untouched. A player page after the
+first is unusable when it has no items or reports fewer total pages than the page before
+it; a growing page count is followed.
 
 **Budget.** Before each call the job checks the last `x-ratelimit-requests-remaining` and
 stops below `RADAR_MIN_REMAINING_QUOTA`. The first Premier League load (2026-12-22, 556

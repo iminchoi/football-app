@@ -397,6 +397,8 @@ export interface LeaguePlayersPage {
   players: LeagueSeasonPlayer[];
   page: number;
   totalPages: number;
+  /** Items in the response, including those that normalize to no player. */
+  itemCount: number;
 }
 
 export interface SeasonFetchOptions {
@@ -1498,6 +1500,7 @@ export class ApiFootballProvider implements MatchDataProvider {
         .filter((player): player is LeagueSeasonPlayer => player !== null),
       page,
       totalPages: paging.total,
+      itemCount: response.length,
     };
   }
 

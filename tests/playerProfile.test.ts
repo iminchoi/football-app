@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   PLAYER_PROFILE_DAILY_CALL_LIMIT,
+  PLAYER_PROFILE_MIN_REMAINING_QUOTA,
   PLAYER_PROFILE_NOT_FOUND_TTL_DAYS,
   PLAYER_PROFILE_TTL_DAYS,
   buildPlayerProfileRecord,
@@ -60,7 +61,7 @@ interface MockFetchState {
 
 function mockFetch(
   body: unknown,
-  remaining: string | null = "80",
+  remaining: string | null = "5000",
   delayMs = 0
 ): MockFetchState {
   const state: MockFetchState = {
@@ -182,16 +183,26 @@ test("fetchPlayerProfile returns NOT_FOUND for an empty response", async () => {
   assert.deepEqual(result, { status: "NOT_FOUND" });
 });
 
-test("fetchPlayerProfile stops below 30 remaining calls", async () => {
+test("fetchPlayerProfile stops below 1000 remaining calls", async () => {
   resetGlobals();
-  // A fixture-style call reports 29 remaining calls.
-  const low = mockFetch(profilePayload(), "29");
+  // A fixture-style call reports 999 remaining calls.
+  const low = mockFetch(profilePayload(), "999");
   const provider = makeProvider(low.fetchImpl);
   await provider.fetchPlayerProfile(276);
   assert.equal(low.calls.length, 1);
   const second = await provider.fetchPlayerProfile(277);
   assert.deepEqual(second, { status: "SKIPPED", reason: "LOW_REMAINING_QUOTA" });
   assert.equal(low.calls.length, 1);
+});
+
+test("fetchPlayerProfile still calls with exactly 1000 remaining calls", async () => {
+  resetGlobals();
+  const mock = mockFetch(profilePayload(), "1000");
+  const provider = makeProvider(mock.fetchImpl);
+  await provider.fetchPlayerProfile(276);
+  const second = await provider.fetchPlayerProfile(277);
+  assert.equal(second.status, "FOUND");
+  assert.equal(mock.calls.length, 2);
 });
 
 test("fetchPlayerProfile enforces the daily cap from stored rows and in-process attempts", async () => {
@@ -215,6 +226,11 @@ test("fetchPlayerProfile enforces the daily cap from stored rows and in-process 
   // The cap resets on the next UTC day.
   const nextDay = await makeProvider(mock.fetchImpl, NOW_MS + DAY_MS).fetchPlayerProfile(2000);
   assert.equal(nextDay.status, "FOUND");
+});
+
+test("profile limits follow the Pro plan", () => {
+  assert.equal(PLAYER_PROFILE_MIN_REMAINING_QUOTA, 1000);
+  assert.equal(PLAYER_PROFILE_DAILY_CALL_LIMIT, 1000);
 });
 
 test("fetchPlayerProfile skips without an API key", async () => {
@@ -360,7 +376,7 @@ test("handler negative-caches a missing profile for 30 days, then retries", asyn
 test("handler merges concurrent requests for one player into a single upstream call", async () => {
   resetGlobals();
   const repo = new MemoryPlayerProfileRepository();
-  const mock = mockFetch(profilePayload(), "80", 20);
+  const mock = mockFetch(profilePayload(), "5000", 20);
   const deps = { repo, fetcher: makeProvider(mock.fetchImpl) };
   const results = await Promise.all(
     Array.from({ length: 5 }, () => handlePlayerProfileRequest("af-p-276", deps))

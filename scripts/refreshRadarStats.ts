@@ -5,7 +5,7 @@
  *
  * Usage (needs `API_FOOTBALL_KEY` and `DIRECT_URL` or `DATABASE_URL` in `.env.local`):
  *   node --experimental-strip-types scripts/refreshRadarStats.ts --league=39   # one league, whatever its age
- *   node --experimental-strip-types scripts/refreshRadarStats.ts --next        # the league most overdue, if any
+ *   node --experimental-strip-types scripts/refreshRadarStats.ts --next        # one due league, most overdue first
  *   node --experimental-strip-types scripts/refreshRadarStats.ts --all         # all eight leagues in turn
  *
  * The first Premier League load took 38 calls. Each league is stored on its own: with

@@ -115,6 +115,8 @@ interface UpstreamConfig {
   /** Request path fragment answered with HTTP 500. */
   failOn?: string;
   omitPaging?: boolean;
+  /** Overrides the page count reported with a player page. */
+  totalPagesAt?: (page: number) => number;
 }
 
 interface Upstream {
@@ -154,7 +156,11 @@ function createUpstream(config: UpstreamConfig): Upstream {
           errors: [],
           ...(config.omitPaging
             ? {}
-            : { paging: { current: page, total: config.pages.length } }),
+            : { paging: {
+                  current: page,
+                  total: config.totalPagesAt?.(page) ?? config.pages.length,
+                },
+              }),
           response: config.pages[page - 1] ?? [],
         },
         200,
@@ -302,6 +308,7 @@ describe("refreshLeagueRadarStats", () => {
       run: expectedRun,
       newLineupFixtures: 3,
       apiCalls: 5,
+      failedLeagueIds: [],
     });
     assert.deepEqual(await repo.listLeagueRadarRuns(), [expectedRun]);
     assert.equal(getApiFootballRemainingQuota(NOW_MS), 6996);
@@ -375,7 +382,12 @@ describe("refreshLeagueRadarStats", () => {
     const upstream = createUpstream({ pages: [[rawPlayer(1)]], fixtureIds: [501] });
     const repo = new MemoryPlayerSeasonStatsRepository();
     const result = await refresh(upstream, repo, EPL);
-    assert.deepEqual(result, { status: "SKIPPED", reason: "QUOTA_FLOOR_REACHED", apiCalls: 0 });
+    assert.deepEqual(result, {
+      status: "SKIPPED",
+      reason: "QUOTA_FLOOR_REACHED",
+      apiCalls: 0,
+      failedLeagueIds: [],
+    });
     assert.deepEqual(upstream.calls, []);
     await assertNothingStored(repo);
   });
@@ -389,7 +401,12 @@ describe("refreshLeagueRadarStats", () => {
     const repo = new MemoryPlayerSeasonStatsRepository();
     const result = await refresh(upstream, repo, EPL);
     // The fifth response reports 999 remaining, so page 3 is never requested.
-    assert.deepEqual(result, { status: "SKIPPED", reason: "QUOTA_FLOOR_REACHED", apiCalls: 5 });
+    assert.deepEqual(result, {
+      status: "SKIPPED",
+      reason: "QUOTA_FLOOR_REACHED",
+      apiCalls: 5,
+      failedLeagueIds: [],
+    });
     assert.equal(upstream.calls.length, 5);
     await assertNothingStored(repo);
   });
@@ -476,6 +493,59 @@ describe("refreshLeagueRadarStats", () => {
       await assertNothingStored(repo);
     }
   });
+
+  const threePages = () => [[rawPlayer(1)], [rawPlayer(2)], [rawPlayer(3)]];
+  const brokenPaging: Array<[string, Partial<UpstreamConfig>, RegExp]> = [
+    [
+      "an empty middle page",
+      { pages: [[rawPlayer(1)], [], [rawPlayer(3)]] },
+      /EMPTY_PLAYERS_PAGE/,
+    ],
+    [
+      "a page count that falls to 0",
+      { totalPagesAt: (page) => (page === 2 ? 0 : 3) },
+      /PLAYERS_PAGE_COUNT_SHRANK/,
+    ],
+    [
+      "a shrinking page count",
+      { totalPagesAt: (page) => (page === 2 ? 2 : 3) },
+      /PLAYERS_PAGE_COUNT_SHRANK/,
+    ],
+  ];
+  for (const [name, overrides, message] of brokenPaging) {
+    it(`stores nothing after ${name}`, async () => {
+      const upstream = createUpstream({ pages: threePages(), fixtureIds: [501], ...overrides });
+      const repo = new MemoryPlayerSeasonStatsRepository();
+      await assert.rejects(refresh(upstream, repo, EPL), {
+        code: "UPSTREAM_ERROR",
+        message,
+      });
+      await assertNothingStored(repo);
+    });
+  }
+
+  it("reads the pages added by a growing page count", async () => {
+    const upstream = createUpstream({
+      pages: threePages(),
+      fixtureIds: [],
+      totalPagesAt: (page) => (page === 1 ? 2 : 3),
+    });
+    const repo = new MemoryPlayerSeasonStatsRepository();
+    const result = await refresh(upstream, repo, EPL);
+    assert.equal(result.status === "REFRESHED" && result.run.pagesFetched, 3);
+    assert.equal(result.status === "REFRESHED" && result.run.playerCount, 3);
+  });
+
+  it("accepts a last page whose items all normalize to nothing", async () => {
+    const upstream = createUpstream({
+      pages: [[rawPlayer(1)], [rawPlayer(2, { leagueId: 48 })]],
+      fixtureIds: [501],
+    });
+    const repo = new MemoryPlayerSeasonStatsRepository();
+    const result = await refresh(upstream, repo, EPL);
+    assert.equal(result.status === "REFRESHED" && result.run.pagesFetched, 2);
+    assert.equal(result.status === "REFRESHED" && result.run.playerCount, 1);
+  });
 });
 
 describe("league selection", () => {
@@ -513,7 +583,12 @@ describe("league selection", () => {
   it("makes no call when every league is fresher than 24 hours", async () => {
     const repo = await repoWithAges([23.9, 1, 1, 1, 1, 1, 1, 1]);
     const { result, call } = await firstLeagueRequested(repo);
-    assert.deepEqual(result, { status: "SKIPPED", reason: "NO_LEAGUE_DUE", apiCalls: 0 });
+    assert.deepEqual(result, {
+      status: "SKIPPED",
+      reason: "NO_LEAGUE_DUE",
+      apiCalls: 0,
+      failedLeagueIds: [],
+    });
     assert.equal(call, undefined);
   });
 
@@ -521,6 +596,100 @@ describe("league selection", () => {
     const repo = await repoWithAges([1, 1, 1, 1, 1, 1, 1, 1]);
     const upstream = createUpstream({ pages: [[rawPlayer(1)]], fixtureIds: [] });
     assert.equal((await refresh(upstream, repo, EPL)).status, "REFRESHED");
+  });
+});
+
+describe("league failure isolation", () => {
+  const LALIGA = 140;
+  const originalConsoleError = console.error;
+  let logged: unknown[][] = [];
+
+  beforeEach(() => {
+    logged = [];
+    console.error = (...args: unknown[]) => void logged.push(args);
+  });
+
+  afterEach(() => {
+    console.error = originalConsoleError;
+  });
+
+  const leagueCalls = (upstream: Upstream) =>
+    upstream.calls.filter((c) => c.startsWith("/leagues"));
+
+  it("refreshes the next due league when the most overdue one fails", async () => {
+    const upstream = createUpstream({
+      pages: [[rawPlayer(1, { leagueId: LALIGA })]],
+      fixtureIds: [],
+      failOn: "/fixtures?league=39&",
+    });
+    const repo = new MemoryPlayerSeasonStatsRepository();
+    const result = await refresh(upstream, repo);
+    assert.equal(result.status, "REFRESHED");
+    assert.equal(result.status === "REFRESHED" && result.run.apiLeagueId, LALIGA);
+    assert.deepEqual(result.failedLeagueIds, [EPL]);
+    // One answered call for the failed league, three for the refreshed one.
+    assert.equal(result.apiCalls, 4);
+    assert.deepEqual(leagueCalls(upstream), ["/leagues?id=39", "/leagues?id=140"]);
+    assert.deepEqual(
+      (await repo.listLeagueRadarRuns()).map((r) => r.apiLeagueId),
+      [LALIGA]
+    );
+    assert.equal(logged.length, 1);
+    assert.match(String(logged[0][0]), /39/);
+    assert.match(String(logged[0][1]), /API_FOOTBALL_HTTP_500/);
+  });
+
+  it("throws the first error when every due league failed", async () => {
+    const upstream = createUpstream({ pages: [[rawPlayer(1)]], fixtureIds: [], seasons: [] });
+    const repo = new MemoryPlayerSeasonStatsRepository();
+    await assert.rejects(refresh(upstream, repo), { message: /LEAGUE_39_HAS_NO/ });
+    assert.equal(leagueCalls(upstream).length, RADAR_SUPPORTED_LEAGUES.length);
+    assert.equal(logged.length, RADAR_SUPPORTED_LEAGUES.length);
+    await assertNothingStored(repo);
+  });
+
+  it("stops at the quota floor and reports the leagues that failed before it", async () => {
+    const upstream = createUpstream({
+      pages: [[rawPlayer(1)]],
+      fixtureIds: [],
+      failOn: "/fixtures?league=39&",
+      remaining: (i) => (i === 0 ? 7000 : 999),
+    });
+    const repo = new MemoryPlayerSeasonStatsRepository();
+    assert.deepEqual(await refresh(upstream, repo), {
+      status: "SKIPPED",
+      reason: "QUOTA_FLOOR_REACHED",
+      apiCalls: 1,
+      failedLeagueIds: [EPL],
+    });
+    assert.equal(upstream.calls.length, 2);
+    await assertNothingStored(repo);
+  });
+
+  for (const method of ["listSeasonFixtureLineups", "replaceLeagueSeasonSnapshot"] as const) {
+    it(`throws a ${method} failure without trying another league`, async () => {
+      const upstream = createUpstream({ pages: [[rawPlayer(1)]], fixtureIds: [] });
+      const repo = new MemoryPlayerSeasonStatsRepository();
+      const failure = new Error("repository unavailable");
+      repo[method] = async () => {
+        throw failure;
+      };
+      await assert.rejects(refresh(upstream, repo), failure);
+      assert.equal(leagueCalls(upstream).length, 1);
+      assert.deepEqual(logged, []);
+    });
+  }
+
+  it("throws the failure of an explicitly requested league", async () => {
+    const upstream = createUpstream({
+      pages: [[rawPlayer(1)]],
+      fixtureIds: [],
+      failOn: "/fixtures?league=39&",
+    });
+    const repo = new MemoryPlayerSeasonStatsRepository();
+    await assert.rejects(refresh(upstream, repo, EPL), { code: "UPSTREAM_ERROR" });
+    assert.deepEqual(leagueCalls(upstream), ["/leagues?id=39"]);
+    await assertNothingStored(repo);
   });
 });
 
