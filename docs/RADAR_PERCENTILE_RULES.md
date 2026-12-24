@@ -4,15 +4,16 @@ Rules for the six-axis player radar (hexagon) in the player detail modal. Each a
 player's percentile against comparable players in the same league and season.
 
 **Status: in progress.** The API-Football Pro plan is active (7,500 calls/day, 300/minute),
-which serves the current season's `/players` data. Calculation, collection, storage, and
-the hourly refresh are implemented; the player detail modal does not show the radar yet.
-It never shows estimated values.
+which serves the current season's `/players` data. Calculation, collection, storage, the
+hourly refresh, and the read API are implemented; the player detail modal does not show the
+radar yet. It never shows estimated values.
 
 | Part | Location |
 |---|---|
 | Calculation (pure) | `src/lib/radarPercentile.ts` |
 | Collection and refresh | `src/lib/radarRefreshService.ts`, `src/lib/providers/ApiFootballProvider.ts` |
 | Storage | `src/lib/repositories/playerSeasonStatsRepository.ts`, `scripts/migrations/2026-12-22-player-season-stats.sql` |
+| Read API (stored data only) | `src/app/api/players/[id]/season-stats/route.ts`, `src/lib/playerSeasonStatsService.ts` |
 | Schedule and manual runs | `src/app/api/cron/radar-refresh/route.ts`, `scripts/refreshRadarStats.ts` |
 
 ## 1. Constants
@@ -176,3 +177,6 @@ Later refreshes only request lineups of newly finished fixtures.
 **Transferred players.** A player who moved between leagues has one row per league. Pass
 the player's current league to `findLatestForPlayer`: its latest season wins. Without a row
 there, the latest season wins, then the row with most minutes.
+`GET /api/players/[id]/season-stats?leagueId={canonical id}` takes the league of the match
+the player is shown in. A value outside `RADAR_SUPPORTED_LEAGUES` (cups, national teams,
+unknown ids) is ignored, so the same order applies as without the parameter.
