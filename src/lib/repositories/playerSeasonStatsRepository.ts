@@ -7,9 +7,10 @@ import {
   seasonFixtureLineups,
   type DbPlayerSeasonStats,
 } from "../../db/schema.ts";
-import type {
-  FixtureLineupStarts,
-  PlayerRadarSnapshot,
+import {
+  roundToTwoDecimals,
+  type FixtureLineupStarts,
+  type PlayerRadarSnapshot,
 } from "../radarPercentile.ts";
 
 /** Last completed refresh of one league; `lastRefreshedAt` is epoch milliseconds. */
@@ -171,7 +172,7 @@ function toPlayerRow(
     minutes: stats.minutes,
     goals: stats.goals,
     assists: stats.assists,
-    rating: stats.rating === null ? null : Math.round(stats.rating * 100) / 100,
+    rating: stats.rating === null ? null : roundToTwoDecimals(stats.rating),
     radarStatus: snapshot.radarStatus,
     poolLabel: radar?.poolLabel ?? null,
     poolSize: radar?.poolSize ?? null,

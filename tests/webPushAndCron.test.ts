@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import type { NextRequest } from "next/server.js";
 import type { PitchTradeDb } from "../src/db/index.ts";
 import { pushSubscriptions } from "../src/db/schema.ts";
 import type { Match, TeamInfo } from "../src/types/index.ts";
@@ -30,6 +32,12 @@ import {
   runKickoffNotificationDispatch,
   type KickoffDispatchDeps,
 } from "../src/lib/push/kickoffNotificationService.ts";
+
+// `next` has no `exports` map, so Node needs the file extension that Next's bundler adds.
+registerHooks({
+  resolve: (specifier, context, nextResolve) =>
+    nextResolve(specifier === "next/server" ? "next/server.js" : specifier, context),
+});
 
 // 2026-12-17 18:00 KST.
 const NOW_MS = Date.UTC(2026, 11, 17, 9, 0, 0);
@@ -369,6 +377,49 @@ describe("/api/cron/kickoff-notifications guard", () => {
     assert.equal(isAuthorizedCronRequest("Bearer s3cret", "s3cret"), true);
     assert.equal(isAuthorizedCronRequest("Bearer s3creT", "s3cret"), false);
     assert.equal(isAuthorizedCronRequest(undefined, "s3cret"), false);
+  });
+});
+
+describe("/api/cron/kickoff-notifications route failure", () => {
+  const ENV_KEYS = [
+    "DATABASE_URL",
+    "CRON_SECRET",
+    "NEXT_PUBLIC_VAPID_PUBLIC_KEY",
+    "VAPID_PRIVATE_KEY",
+    "VAPID_SUBJECT",
+  ] as const;
+  const originalEnv = new Map(ENV_KEYS.map((key) => [key, process.env[key]]));
+
+  beforeEach(() => {
+    for (const key of ENV_KEYS) delete process.env[key];
+  });
+
+  afterEach(() => {
+    for (const [key, value] of originalEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it("answers an uncached 500 without the error text", async () => {
+    const route = await import("../src/app/api/cron/kickoff-notifications/route.ts");
+    // Job failures are caught by the handler, so the request itself has to throw.
+    const request = {
+      headers: {
+        get: () => {
+          throw new Error("secret internal detail");
+        },
+      },
+    } as unknown as NextRequest;
+    for (const method of [route.GET, route.POST]) {
+      const response = await method(request);
+      assert.equal(response.status, 500);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.deepEqual(await response.json(), {
+        success: false,
+        message: "킥오프 알림 작업 중 오류가 발생했습니다.",
+      });
+    }
   });
 });
 

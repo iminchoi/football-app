@@ -562,6 +562,26 @@ describe("refreshLeagueRadarStats", () => {
     });
   }
 
+  const invalidPageCounts: Array<[number, unknown[][]]> = [
+    [1.5, threePages()],
+    [-1, [[]]],
+  ];
+  for (const [total, pages] of invalidPageCounts) {
+    it(`stores nothing for a page count of ${total}`, async () => {
+      const upstream = createUpstream({
+        pages,
+        fixtureIds: [],
+        totalPagesAt: () => total,
+      });
+      const repo = new MemoryPlayerSeasonStatsRepository();
+      await assert.rejects(refresh(upstream, repo, EPL), {
+        code: "UPSTREAM_ERROR",
+        message: /PLAYERS_PAGING_INVALID/,
+      });
+      await assertNothingStored(repo);
+    });
+  }
+
   it("reads the pages added by a growing page count", async () => {
     const upstream = createUpstream({
       pages: threePages(),

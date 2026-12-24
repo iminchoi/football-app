@@ -1490,16 +1490,17 @@ export class ApiFootballProvider implements MatchDataProvider {
     const { response, paging } = await this.requestBody<ApiFootballRawSeasonPlayerItem[]>(
       `/players?league=${apiLeagueId}&season=${season}&page=${page}`
     );
-    // Without the page count a partial league would look complete.
-    if (typeof paging?.total !== "number") {
-      throw unusableSeasonResponse("PLAYERS_PAGING_MISSING");
+    // Without a whole page count a partial league would look complete.
+    const totalPages = paging?.total;
+    if (totalPages === undefined || !Number.isInteger(totalPages) || totalPages < 0) {
+      throw unusableSeasonResponse("PLAYERS_PAGING_INVALID");
     }
     return {
       players: response
         .map((item) => normalizeSeasonPlayer(item, apiLeagueId))
         .filter((player): player is LeagueSeasonPlayer => player !== null),
       page,
-      totalPages: paging.total,
+      totalPages,
       itemCount: response.length,
     };
   }

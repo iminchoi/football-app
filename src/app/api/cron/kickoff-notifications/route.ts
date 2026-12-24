@@ -9,6 +9,8 @@ import { handleKickoffCronRequest } from "../../../../lib/push/pushApiService.ts
 import { runKickoffNotificationDispatch } from "../../../../lib/push/kickoffNotificationService.ts";
 import { getWebPushConfig } from "../../../../lib/push/webPushService.ts";
 
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
+
 /**
  * Scheduled job (`vercel.json`): kickoff reminders and league finalization
  * (leagues past `ends_at`), each isolated so one failing never skips the
@@ -35,12 +37,12 @@ async function handle(request: NextRequest) {
     });
     return NextResponse.json(result.body, {
       status: result.status,
-      headers: { "Cache-Control": "no-store" },
+      headers: NO_STORE_HEADERS,
     });
   } catch {
     return NextResponse.json(
       { success: false, message: "킥오프 알림 작업 중 오류가 발생했습니다." },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }
