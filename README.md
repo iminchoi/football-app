@@ -1,72 +1,110 @@
-# ⚽ PitchTrade
+# PitchTrade
 
-> **실시간 축구 경기 이벤트가 주가가 되는 스포츠 트레이딩 웹 애플리케이션**
+A web app for trading football players like stocks. Goals, assists, cards, and goals conceded move each player's price while the match is being played.
 
-경기 중 발생하는 득점·어시스트·카드·실점 등 공식 이벤트 데이터를 기반으로 선수 시세를 실시간 산출하고, 가상 포인트로 매수·매도하는 축구 주식 거래 플랫폼입니다.
+Trading uses virtual points (PT) only. Points cannot be bought or cashed out.
 
+![Match screen: a formation with a live price on every player, next to the order panel and price chart](docs/images/readme/match.webp)
 
+**Status:** in development, not deployed yet. The interface is in Korean. Screenshots show the built-in demo data.
 
-## ✨ 주요 기능
+## Features
 
-- **실시간 이벤트 기반 주가 엔진 (`v2.5`)**
-  - 경기 이벤트(`PlayerEvent[]`) 단일 소스(SSOT)에서 선수 주가, 캔들/라인 차트, 개인 스탯, 타임라인 마커를 결정론적으로 파생
-  - 선발 출전 분(`onPitchMinutes`) 기반 기대치 차감 모델로 팀 전력 차이에 따른 무위험 차익 거래 방지
-- **공정한 거래 안전장치**
-  - **상·하한가 제한 (`±15%`)**: 상한가 도달 시 매수 잠금, 하한가 도달 시 매도 잠금
-  - **서킷 브레이커 (`30s`)**: 득점·퇴장 등 주요 이벤트 발생 직후 30초간 주문 일시 정지
-  - **경기 상태별 거래 분기**: 장전(`PRE`) 기준가 거래 → 경기 중(`LIVE`) 실시간 변동 거래 → 종료(`FT`) 즉시 거래 마감
-- **3단 반응형 트레이딩 워크스페이스**
-  - 실시간 경기 일정 및 선발 포메이션 피치 뷰, 핫 플레이어 스포트라이트, 도킹형 주문 패널 및 포트폴리오 자산 관리
+- **Live match trading**: pick a player from the formation, read the price chart with event markers, and order from the same screen.
+- **Market**: rank and filter players by price change, position, and competition.
+- **Friend leagues**: join by link or 6-character code. Everyone starts with a separate 100,000 PT wallet, and the ranking follows live matches.
+- **Player details**: season summary and a six-axis radar comparing a player with others in the same position and league.
+- **Squad feed, follows, and kickoff reminders**: in-app notifications, plus optional browser push.
 
+![Market screen: highlighted players, today's matches, and a list of players sorted by price change](docs/images/readme/chart.webp)
 
+## How prices work
 
-## 🛠 기술 스택
+A player's return is the sum of their match events minus what a starter in that position is expected to earn against that opponent. The expected part is deducted gradually over the minutes played.
 
-| 구분 | 기술 |
-| :--- | :--- |
-| **Framework** | Next.js (App Router), React, TypeScript |
-| **Styling** | Tailwind CSS (`Soft Ivory Green` 테마) |
-| **State & Chart** | Zustand, Lightweight Charts |
-| **Data & Validation** | `football-data.org` API, Node.js Test Runner, Monte Carlo Balance Simulator |
+| Event | Price impact |
+| --- | --- |
+| Goal | +6% to +12% by match situation; +2%p for defenders and goalkeepers |
+| Assist | +4.5% |
+| Yellow / red card | -2.5% / -15% |
+| Team concedes | -1.5% for defenders and goalkeepers, -1.3% for others |
 
+All weights are in [`weights.ts`](src/lib/weights.ts). Trading follows three rules, enforced in [`orderGate.ts`](src/lib/orderGate.ts):
 
+- **Price limits**: ±15% from the base price. Buying stops at the upper limit and selling at the lower one.
+- **Circuit breaker**: orders pause for 30 seconds after a goal, red card, or penalty is detected.
+- **Match state**: players trade at the base price before kickoff, at the live price during the match, and not at all after full time.
 
-## 📂 프로젝트 구조
+## Problems solved
 
-```text
-src/
-├── app/              # Next.js App Router 페이지 및 API 라우트
-├── components/       # 피치 뷰, 실시간 차트, 거래 패널, 포트폴리오 UI
-├── lib/
-│   ├── weights.ts    # 이벤트 가중치 및 기대 발생률 상수 (SSOT)
-│   ├── priceEngine.ts# 결정론적 시세·차트·스탯 파생 엔진
-│   └── orderGate.ts  # FT 잠금, ±15% 상하한, 서킷 브레이커 주문 검증
-└── store/            # Zustand 전역 거래 및 포트폴리오 상태 관리
-scripts/
-└── simulateBalance.ts # 50,000경기 몬테카를로 경제 밸런스 검증 시뮬레이터
-tests/                 # 가격 엔진 및 주문 가드 단위 테스트
-```
+### Buying strong teams was too profitable
 
-## 🚀 시작하기
+Rewarding events alone favors players who are expected to do well. Deducting the expected return removes that advantage. The balance simulator compares the engine without the deduction (v2.3) and with it (v2.5):
+
+| Starters, 5 seeds × 1,000 matches | v2.3 | v2.5 | Target |
+| --- | ---: | ---: | ---: |
+| Average return | +0.73% | -0.16% | within ±0.5% |
+| Largest gap between positions | 1.34%p | 0.25%p | at most 1.0%p |
+
+Expected rates are set per position, not per player, so an exceptional player can still beat the average.
+
+### The browser cannot be trusted with prices
+
+A modified request could claim an old price or a match that has not started. The server therefore [recomputes the price and match state](src/lib/orders/orderPriceVerifier.ts) from its own match data and rejects orders outside a small tolerance. Each order also carries an idempotency key, so a retry is not filled twice.
+
+### Incomplete data would distort player comparisons
+
+One missing page of player statistics shifts every percentile in a league. A refresh is [saved only when the whole league arrives](src/lib/radarRefreshService.ts); otherwise the previous data stays. Players with too few minutes get no radar instead of an estimate. See the [radar rules](docs/RADAR_PERCENTILE_RULES.md).
+
+## Run locally
+
+Demo mode needs no API key or database. Use Node.js 22.6 or newer, which the test command requires.
 
 ```bash
-# 1. 저장소 클론 및 패키지 설치
 git clone https://github.com/iminchoi/football-app.git
 cd football-app
 npm install
-
-# 2. 환경 변수 설정 (.env.local)
-echo "FOOTBALL_DATA_API_KEY=your_api_key_here" > .env.local
-
-# 3. 개발 서버 실행
 npm run dev
 ```
 
-## 🧪 테스트 및 밸런스 시뮬레이션 실행
+Open <http://localhost:3000>. Without `.env.local`, the app shows demo matches and keeps data in memory, the browser, or local files. To place orders, sign up in the app with any ID and password; the account stays in your browser.
+
+For real matches and persistent accounts, copy `.env.example` to `.env.local` and replace every placeholder you use; delete the rest. The [deployment guide](docs/DEPLOYMENT.md) explains each variable, the database setup, and scheduled jobs.
+
+## Checks
 
 ```bash
-# 단위 테스트 실행
-node --test tests/*.test.ts
+npx tsc --noEmit --incremental false
+npm run lint
+node --experimental-strip-types --test tests/*.test.ts
+```
 
-# 경제 밸런스 시뮬레이터 실행 (기본 1,000경기 × 5시드)
-npx tsx scripts/simulateBalance.ts
+Run the balance simulator after any change to the price engine. It takes a few minutes and prints a pass or fail verdict:
+
+```bash
+node --experimental-strip-types scripts/simulateBalance.ts --matches=1000 --seeds=5
+```
+
+## Tech stack
+
+| Area | Tools |
+| --- | --- |
+| App | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS 3 |
+| State and charts | Zustand, Lightweight Charts, Recharts |
+| Data and sign-in | Supabase (PostgreSQL, Auth), Drizzle ORM |
+| Match data | API-Football, with Football-Data.org as fallback |
+| Notifications | Web Push |
+
+## Project layout
+
+```text
+src/app/          Pages and API routes
+src/components/   Match, market, portfolio, league, and player UI
+src/lib/          Price engine, order checks, data providers, repositories
+src/store/        Client state (Zustand)
+src/db/           Database schema
+scripts/          Balance simulator, data loading, SQL migrations
+tests/            Tests (node:test)
+```
+
+Current progress and known issues are in [STATUS.md](STATUS.md).
