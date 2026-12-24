@@ -8,8 +8,9 @@
  * `PLAYER_PROFILE_MIN_REMAINING_QUOTA` remaining calls (the radar job's floor, left to
  * live matches) and are capped at `PLAYER_PROFILE_DAILY_CALL_LIMIT` per UTC day
  * (API-Football counts its daily quota per UTC day). The profile endpoint is public and
- * one process can send a whole day's allowance at once, so the cap stays below the plan's
- * 300 calls per minute and leaves room for live matches.
+ * the count resets at UTC midnight, so one process can send two days' allowances within a
+ * minute; together they stay below the plan's 300 calls per minute, with room left for
+ * live matches. The cap bounds one process, not the sum over server instances.
  */
 import { COUNTRY_NAME_KO_MAP } from "./matchSync.ts";
 
@@ -18,7 +19,7 @@ export const PLAYER_PROFILE_TTL_DAYS = 180;
 /** Players without a profile are retried after 30 days in case the provider adds one. */
 export const PLAYER_PROFILE_NOT_FOUND_TTL_DAYS = 30;
 export const PLAYER_PROFILE_MIN_REMAINING_QUOTA = 1000;
-export const PLAYER_PROFILE_DAILY_CALL_LIMIT = 200;
+export const PLAYER_PROFILE_DAILY_CALL_LIMIT = 100;
 
 const DAY_MS = 86_400_000;
 const KST_OFFSET_MS = 9 * 3_600_000;

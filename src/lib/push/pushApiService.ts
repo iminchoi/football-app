@@ -193,13 +193,15 @@ export async function handleKickoffCronRequest(params: {
   let kickoffSummary: KickoffDispatchSummary | null = null;
   try {
     kickoffSummary = await params.run();
-  } catch {
+  } catch (err) {
+    console.error("[/api/cron/kickoff-notifications] kickoffNotifications failed", err);
     failedJobs.push("kickoffNotifications");
   }
   let leagueFinalization: LeagueFinalizationSummary | null = null;
   try {
     leagueFinalization = await params.finalizeLeagues();
-  } catch {
+  } catch (err) {
+    console.error("[/api/cron/kickoff-notifications] leagueFinalization failed", err);
     failedJobs.push("leagueFinalization");
   }
 

@@ -1473,10 +1473,12 @@ export class ApiFootballProvider implements MatchDataProvider {
       `/leagues?id=${apiLeagueId}`
     );
     const season = items[0]?.seasons?.find((s) => s.current === true);
-    if (!season?.year || !season.start || !season.end) {
+    // A malformed year would fail a storage read, which ends the run for every league.
+    const year = season?.year;
+    if (!year || !Number.isInteger(year) || year < 0 || !season.start || !season.end) {
       throw unusableSeasonResponse(`LEAGUE_${apiLeagueId}_HAS_NO_CURRENT_SEASON`);
     }
-    return { year: season.year, start: season.start, end: season.end };
+    return { year, start: season.start, end: season.end };
   }
 
   /** One page of season statistics; entries of other competitions are dropped. */

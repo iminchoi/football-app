@@ -111,6 +111,8 @@ interface UpstreamConfig {
   /** Overrides the default response item of a fixture. */
   fixtures?: Record<number, unknown>;
   seasons?: unknown[];
+  /** Overrides `seasons` for one requested league. */
+  seasonsFor?: (apiLeagueId: number) => unknown[] | undefined;
   remaining?: (callIndex: number) => number;
   /** Request path fragment answered with HTTP 500. */
   failOn?: string;
@@ -143,7 +145,7 @@ function createUpstream(config: UpstreamConfig): Upstream {
     }
     const query = url.searchParams;
     if (url.pathname === "/leagues") {
-      const seasons = config.seasons ?? [
+      const seasons = config.seasonsFor?.(Number(query.get("id"))) ?? config.seasons ?? [
         { year: 2025, start: "2025-08-15", end: "2026-05-24", current: false },
         { year: 2026, start: "2026-08-21", end: "2027-05-30", current: true },
       ];
@@ -780,6 +782,22 @@ describe("league failure isolation", () => {
       assert.deepEqual(logged, []);
     });
   }
+
+  it("fails only the league whose season year is not a positive integer", async () => {
+    const upstream = createUpstream({
+      pages: [[rawPlayer(1)]],
+      fixtureIds: [],
+      seasonsFor: (id) =>
+        id === EPL
+          ? [{ year: "2026/27", start: "2026-08-21", end: "2027-05-30", current: true }]
+          : undefined,
+    });
+    const repo = new MemoryPlayerSeasonStatsRepository();
+    const result = await refresh(upstream, repo);
+    assert.equal(result.status === "REFRESHED" && result.run.apiLeagueId, LALIGA);
+    assert.deepEqual(result.failedLeagueIds, [EPL]);
+    assert.match(String(logged[0]?.[1]), /LEAGUE_39_HAS_NO_CURRENT_SEASON/);
+  });
 
   it("throws the failure of an explicitly requested league", async () => {
     const upstream = createUpstream({

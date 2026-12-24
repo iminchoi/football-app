@@ -230,7 +230,7 @@ test("fetchPlayerProfile enforces the daily cap from stored rows and in-process 
 
 test("profile limits follow the Pro plan", () => {
   assert.equal(PLAYER_PROFILE_MIN_REMAINING_QUOTA, 1000);
-  assert.equal(PLAYER_PROFILE_DAILY_CALL_LIMIT, 200);
+  assert.equal(PLAYER_PROFILE_DAILY_CALL_LIMIT, 100);
 });
 
 test("fetchPlayerProfile skips without an API key", async () => {

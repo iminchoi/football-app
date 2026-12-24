@@ -156,22 +156,23 @@ INSUFFICIENT_MINUTES` and no radar. `PARTIAL` marks a player with an axis that h
 
 **Refresh.** `/api/cron/radar-refresh` runs hourly and refreshes at most one league. A
 league is due when it was never refreshed or is at least `RADAR_REFRESH_INTERVAL_HOURS`
-old; due leagues are tried from most to least overdue until one is refreshed. Eight leagues
-therefore stay about a day old. A league that fails to be collected or stored is logged,
-listed in `failedLeagueIds`, and followed by the next due one. No failure state is stored,
-so it stays most overdue and is tried first again without blocking the others. A failure to
-read storage ends the run at once, reaching the quota floor ends it as skipped, and the run
-fails when every due league failed. `?league={id}` or `scripts/refreshRadarStats.ts --league={id}` refreshes only that
-league, regardless of its age.
+old; due leagues are tried from most to least overdue until one is refreshed. Eight
+leagues therefore stay about a day old. A league that fails to be collected or stored is
+logged, listed in `failedLeagueIds`, and followed by the next due one. No failure state is
+stored, so it stays most overdue and is tried first again without blocking the others. A
+failure to read storage ends the run at once, reaching the quota floor ends it as skipped,
+and the run fails when every due league failed. `?league={id}` or
+`scripts/refreshRadarStats.ts --league={id}` refreshes only that league, regardless of its
+age.
 
 **All or nothing.** The job collects the season, missing lineups, and every player page in
 memory, then replaces the league's season in one transaction. A failed call, an unusable
-response, or a quota stop leaves the previous snapshot untouched. A page count that is
-not a non-negative integer is unusable. A player page after the
-first is unusable when it has no items or reports fewer total pages than the page before
-it; a growing page count is followed. The first page is unusable when it has items but
-reports fewer than one page, or has none but reports more than one. An empty first page
-that reports 0 or 1 pages is rejected only when the season has finished fixtures.
+response, or a quota stop leaves the previous snapshot untouched. A page count that is not
+a non-negative integer is unusable. A player page after the first is unusable when it has
+no items or reports fewer total pages than the page before it; a growing page count is
+followed. The first page is unusable when it has items but reports fewer than one page, or
+has none but reports more than one. An empty first page that reports 0 or 1 pages is
+rejected only when the season has finished fixtures.
 
 **Budget.** Before each call the job checks the last `x-ratelimit-requests-remaining` and
 stops below `RADAR_MIN_REMAINING_QUOTA`. The first Premier League load (2026-12-22, 556

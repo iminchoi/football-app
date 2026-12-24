@@ -45,7 +45,7 @@ export interface RadarRefreshDeps {
 }
 
 /**
- * `apiCalls` counts the provider calls that were answered, over every league tried.
+ * `apiCalls` counts the provider calls that returned a usable answer, over every league tried.
  * `failedLeagueIds` lists the leagues that failed before the run ended.
  */
 export type RadarRefreshResult = {
