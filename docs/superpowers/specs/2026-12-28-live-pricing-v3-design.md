@@ -8,29 +8,27 @@ PitchTrade is a virtual football-player trading app with closed, non-cashable po
 
 ## Current behavior
 
-Client sync, order verification, past-match snapshots, and league valuation each apply `MATCH_EVENT_PRICING_SPEC` rates times a tier multiplier. `scripts/simulateBalance.ts` checks a different model (`buildPriceSeries`), so its passing report says nothing about live prices.
-
 | Problem | Evidence |
 | :-- | :-- |
-| Most players do not move | Only goals, assists, and cards count. Otherwise the median 90-minute range is 0.6%, all seeded noise |
-| One goal nearly reaches the +15% cap | Tier B +14.5%, tier C +18.7% |
+| Most players do not move | Only goals, assists, and cards count. Otherwise the median 90-minute range is 0.6%, all seeded, predictable noise |
+| One goal nearly reaches the +15% limit | Tier B +14.5%, tier C +18.7% |
 | Buying attackers is free profit | Simulated mean per match, tier B: FW +3.6%, MF +2.3%, DF and GK about 0% |
-| Own goals are invisible | They never reach `Match.events` |
-| Noise is predictable | It is seeded from player id and minute, and it moves the executable price |
+| The balance report checks another model | `scripts/simulateBalance.ts` runs `buildPriceSeries`, which live prices never use |
 | Orders can fill at an old price | The verifier accepts an expired cached fixture of any age |
+| Order halts are unreliable | `detectedAt` is inherited from process memory only, so a cold server instance stamps an old goal as new |
+| Minutes are compressed | First-half stoppage events are stored at 45', late ones at 95'; extra time and shootouts are mapped to second half, 95' |
 
 ## Goals
 
 - One pricing function for the client, order verifier, past matches, league valuation, simulator, and backtest.
-- Team goals, conceded goals, and clean sheets move every player on the pitch.
-- Expected return is close to zero for every position, tier, team strength, score, and holding period, **proven on real finished matches before the switch**.
-- One goal normally stays below the cap.
-- A live order never fills against data older than the freshness limit.
+- Goals, conceded goals, and clean sheets move every player on the pitch.
+- Expected return is close to zero for every position, team strength, score, and holding period, **proven on real finished matches before the switch**.
+- A live order fills only on fresh data that agrees with the score.
 
 ## Non-goals
 
-- Chart redesign, multi-view, and league changes (separate designs).
-- Delayed fills against viewers who see a goal on TV first (public league design). A shorter refresh narrows that gap but does not close it.
+- Chart redesign, multi-view, and league features (separate designs).
+- Removing the advantage of people who see an event on TV before the API reports it. Fresh data and halts narrow it. The public league design must fill orders at a snapshot fetched after the order.
 - Shot, key-pass, and save signals (see Later).
 - Demo fixtures without an event list; that path stays as it is.
 
@@ -46,179 +44,189 @@ Client sync, order verification, past-match snapshots, and league valuation each
 | Approach | Trade-off |
 | :-- | :-- |
 | 1. Add team events to today's rates | Smallest change, but attackers keep a positive expected return |
-| 2. Connect v2.5 as written | Position means about 0%, but the clean-sheet bonus lands at a known minute: a defender bought at 44' and sold at 46' gains 1.43% on average |
-| 3. Fair value with one rate per position | Closes both gaps, but strong teams stay profitable: their attackers average +2.3% per match |
-| 4. **Fair value with match rates (chosen)** | Also removes most of the strong-team profit. Needs season data for each league and a stored set of rates per fixture |
+| 2. Connect v2.5 as written | The clean-sheet bonus lands at a known minute: a defender bought at 44' and sold at 46' gains 1.43% on average |
+| 3. Fair value with one rate per position | Simple, but attackers of much stronger teams average about +2.7% per match |
+| 4. **Fair value with match rates (chosen)** | Cuts that to about +0.5%. Needs season data per league and stored rates per fixture |
 
 ## Pricing rules
 
 The price is the base price plus what has happened, minus what was expected to happen so far:
 
 ```
-return(m) = tier x ( events(m) - drift(m) + cleanSheet(m) - cleanSheet(entry) )
-price(m)  = roundToTen( base x (1 + clamp(return(m), -0.15, +0.15)) )
+return(t) = events(t) - drift(t) + cleanSheet(t) - cleanSheet(entry)
+price(t)  = roundToTen( base x (1 + clamp(return(t), -0.30, +0.30)) )
 ```
 
-Returns add up as percentage points of the base price and are clamped only at the end. There is no noise term.
+Returns add up as percentage points of the base price. There is no noise term and no tier multiplier; tiers keep their label and share supply.
 
 ### Event weights
 
 | Event | Applies to | Weight |
 | :-- | :-- | --: |
-| Goal at 0-0, or when two or more behind | scorer | 8.5% x surprise |
-| Goal when level (not 0-0) or one behind | scorer | 10% x surprise |
-| Goal when ahead | scorer | 6% x surprise |
-| Assist | assister | +4.5% |
+| Goal | scorer | +8% |
+| Assist | assister | +4% |
 | Team goal | teammates on the pitch, including the assister | +1% |
 | Conceded | every player on the pitch | -2% |
 | Yellow card / red card | player | -2.5% / -15% |
 
-An own goal gives the scoring team +1% and the other team -2%. The player who scored it gets no extra penalty.
+A goal is worth the same at every score. An own goal gives the scoring team +1% and the other team -2%, with no extra penalty for the player who scored it.
 
-```
-surprise = clamp( sqrt(0.2 / expectedGoals), 0.8, 1.2 )
-```
+### Price limit
 
-`expectedGoals` is the player's expected goals over 90 minutes of this match. A goal from a likely scorer is worth less and one from a defender more, and a quiet forward loses less while waiting for a goal. At position averages the factor is FW 0.85, MF 1.20, DF 1.20, GK 1.20.
+The limit widens from +/-15% to +/-30%. A tight limit breaks fairness: near the floor a buyer risks little and can gain a lot, and near the ceiling a holder can only lose. At +/-15%, players already above +10% lost 0.3% on average in simulation; at +/-30% that falls to 0.1% or less, and about 0.01% of players reach the limit. It also stops a red card from landing on the floor, where selling is blocked.
 
-### Tier multiplier
-
-S 0.85, A 1.0, B 1.1, C 1.2 (today 1.2, 1.4, 1.7, 2.2). It multiplies the whole return, so the expected value stays near zero.
+- At a limit, today's order rules stay: no buying at the ceiling, no selling at the floor.
+- A player whose price is final (substituted or sent off) can always be sold and never bought.
 
 ### Match rates
 
-Expected goals depend on both teams and on the player:
-
 ```
-strength(team)    = attack or defense, relative to the league average per match
-                  = (matches x observed ratio + 8) / (matches + 8)
-teamGoals(home)   = league home average x attack(home) x defense(away)
-teamGoals(away)   = league away average x attack(away) x defense(home)
-goalShare(player) = (goals / teamGoalsPerMatch + 8 x positionShare) / (minutes / 90 + 8)
-expectedGoals     = teamGoals x goalShare
+strength(team)  = (matches x observed ratio + 5) / (matches + 5)
+teamGoals(home) = league home average x attack(home) x defense(away)
+teamGoals(away) = league away average x attack(away) x defense(home)
+goalRate(player)   = (goals + 8 x position goal rate) / (minutes / 90 + 8)
+goalShare(player)  = 0.97 x goalRate(player) / sum of goalRate over the confirmed starters
 ```
 
-- The attack ratio is goals scored per match over the league average; the defense ratio is goals conceded per match over the league average. Assist share uses the goal-share formula with assists. The constant 8 pulls small samples towards the average.
-- `positionShare` is the position's `GOAL` or `ASSIST` value in `RATES` divided by 1.4. Clamp `teamGoals` to 0.6 to 2.8 and `goalShare` to at most 0.6.
-- Team goals come from the season fixture list that `fetchFinishedLeagueFixtureIds` already downloads (keep the scores, not only the ids), so no extra API call is needed. Goals, assists, and minutes come from `player_season_stats`.
-- **Rates are fixed before kickoff.** The server computes them once per fixture and stores them in a new table `fixture_pricing_inputs` (fixture id, pricing version, both `teamGoals`, player shares) with insert-if-absent. Every consumer reads that row, so later statistics never change a live or finished price.
-- **Neutral rates:** without data, `teamGoals` is 1.4 and shares are position averages. This applies to cups, international matches, leagues outside `RADAR_SUPPORTED_LEAGUES`, and fixtures already finished at the switch. A fixture on neutral rates keeps them until full time.
+- `observed ratio` is goals scored (attack) or conceded (defense) per match over the league average. Clamp `teamGoals` to 0.4 to 3.2.
+- Shares are normalized over the confirmed eleven, so a missing star's goals pass to the players who start. The missing 3% is own goals. No formula divides by a team's own goal count, so a scoreless team is safe. A substitute uses the same divisor as the starters.
+- `assistShare` uses the same formula with assists and sums to 0.70.
+- Position rates have five groups: ST; wide and attacking midfield (LW, RW, LAM, CAM, RAM); central and defensive midfield; DF; GK. The app's four-line grouping counts the three behind a striker in a 4-2-3-1 as MF, which would misprice them.
+- The constants 5, 8, 0.97, and 0.70, the position rates, card rates, and red-card factors below are starting values. The tuning season of the backtest sets the final ones.
+- **Source:** team scores come from the season fixture list that `fetchFinishedLeagueFixtureIds` already downloads. Goals, assists, and minutes come from `player_season_stats`; they are per-player rates, so a mid-season transfer needs no team column.
+- **Fixed per fixture:** the server computes rates on the first snapshot with a confirmed lineup and stores them in `fixture_pricing_inputs` with insert-if-absent. The five-minute kickoff cron does this even without visitors. The row is keyed by fixture and pricing version. If none exists at full time, the fixture uses neutral rates.
+- **Neutral rates:** `teamGoals` 1.4 and position rates normalized over the starters. They apply to cups, international matches, and leagues outside `RADAR_SUPPORTED_LEAGUES`. They leave attackers of much stronger teams about +2.7%, so public leagues must not use such fixtures.
 
 ### Drift
 
-For each on-pitch minute from 1 to 90, subtract that minute's expected value, using the score before the minute:
+Each on-pitch minute subtracts its expected value:
 
 ```
-drift(minute) = share(minute) x ( expectedGoals x goalWeight(score) x surprise
-                                + expectedAssists x 4.5%
-                                + (teamGoals - expectedGoals) x 1%
+drift(minute) = share(minute) x ( teamGoals x ( goalShare x 8% + assistShare x 4% + (1 - goalShare) x 1% )
                                 - opponentGoals x 2% )
-              - ( yellowRate x 2.5% + redRate x 15% ) / 90
+              - card expectation(minute)
 ```
 
-`share` spreads 45% of goals over minutes 1 to 45 and 55% over minutes 46 to 90. This split is an assumption for the backtest to confirm. Card rates come from `RATES`. `KEY_ACTION` is left out because the live feed has no such event.
+- `share` splits a match's goals as 43% over 1' to 45', 2% first-half stoppage, 50% over 46' to 90', and 5% second-half stoppage. These are assumptions for the tuning season to replace.
+- Stoppage drift is spread over 3 and 6 minutes counted from the first snapshot that shows 45' or 90'. Any remainder is applied at half-time or full time. Finished matches use the full amounts.
+- Card expectation uses position rates, more cards in the second half, and a higher red-card rate once a player is booked.
+
+### Red cards
+
+From the next minute, multiply the ten-man team's `teamGoals` by 0.6 and the other team's by 1.45, in drift and in the clean-sheet probability. The clean-sheet revaluation happens with the card itself, inside the order halt. Without this, buying the eleven-man team after a red card before 60' gained 1.5% on average; with it, about 0%.
 
 ### Clean sheets (DF and GK)
 
-A clean sheet at 45' is worth 2% and at 75' 2.5%, priced by probability instead of paid at the whistle. While the team has not conceded:
+A clean sheet at half-time is worth 2% and at 75' 2.5%, priced by probability instead of paid at the whistle:
 
 ```
-cleanSheet(m) = 2.0% x P(no goal conceded from m to 45) + 2.5% x P(no goal conceded from m to 75)
-P(from a to b) = exp( -opponentGoals x sum of share over minutes a+1 to b ), and 1 when a >= b
+cleanSheet(t) = 2.0% x P(no goal conceded until half-time) + 2.5% x P(no goal conceded until 75')
+P = exp( -opponentGoals x share remaining until that point )
 ```
 
-When the team concedes, each part not yet earned becomes 0. A goal recorded at 45' (including first-half stoppage time) cancels the 45' part, and one at 75' cancels the 75' part.
+The first part is final only when the half-time or second-half status arrives, never at 45'. When the team concedes, each part not yet earned becomes 0.
 
-### Who is priced
+### Who is priced, and when
 
-- Starters enter at minute 0, substitutes at their substitution minute. An unused substitute stays at the base price.
-- Team events and drift apply for `entry < m <= exit`. A player's own event in the entry minute also counts.
-- After a substitution or red card the price is frozen.
-- Without a confirmed lineup (`SCORE_ONLY` provider or `usesDummyLineup`), prices stay at the base price until it arrives.
-- Half-time and full time freeze the price. Drift stops at 90; events up to 95' still count. In simulation this leaves an attacker +0.03% from 90' to full time.
+- Starters enter at kickoff, substitutes when they come on. An unused or unlisted player stays at the base price. Without a confirmed lineup, everyone does.
+- Events are ordered by minute and stoppage minute, so a player replaced at 45+1 is not charged for a goal at 45+4.
+- After a substitution or red card the price is final.
+- Half-time freezes the price. The match closes at the end of regular time: extra time and shootouts neither move prices nor allow trading.
 
 ### Reference values for unit tests
 
-Tier A, neutral rates:
+Inputs: both `teamGoals` 1.4; attacker shares 0.2 goals and 0.1 assists, yellow rate 0.10; defender shares 0.0225 and 0.033, yellow rate 0.18; red rate 0.005; no booked-player increase.
 
 | Case | Return |
 | :-- | --: |
-| 0-0 at full time: FW / MF / DF / GK | -0.48% / -0.14% / +4.06% / +3.99% |
-| DF drop when the first goal is conceded at 40', before that minute's drift | -5.21% |
+| 0-0 at full time: attacker / defender | -0.80% / +4.12% |
+| Defender, first goal conceded at 40', change from the end of 39' without that minute's drift | -5.20% |
 
 ## Evidence so far
 
-A throwaway simulation generated matches from one set of probabilities and priced them with another. The generated matches had uneven teams (attack and defense spread 25%), uneven players (50%), home advantage, more late goals, trailing teams scoring 10% more, and 3% own goals. The pricing side saw only noisy season totals from 15 matches. Each row covers 5,000 matches at tier A.
+A throwaway simulation generated 12,000 matches per row from one set of probabilities and priced them with noisy season totals. Teams and players were uneven, trailing teams scored more, 3% of goals were own goals, and red cards changed scoring rates. It used four position groups in a 4-3-3 and assumed the red-card factors and goal timing are right.
 
-| Mean return per match | One rate per position, fixed goal weights | Chosen design |
-| :-- | --: | --: |
-| FW / MF / DF / GK | -0.14 / -0.10 / -0.01 / 0.00% | -0.14 / -0.07 / -0.03 / -0.04% |
-| Attackers of a team expected to score over twice as much as its opponent | +2.18% | **+0.43%** |
-| Defenders of the same team | +2.57% | +0.61% |
-| Forwards expected to score over 0.5 goals | +2.62% | +0.52% |
-| Attackers of the weak team | -2.40% | -0.75% |
+| Mean return | Neutral rates | 5 matches of data | 10 matches | 15 matches |
+| :-- | --: | --: | --: | --: |
+| Attackers of a team expected to score over twice as much | +2.66% | +1.00% | +0.48% | +0.53% |
+| Defenders of the same team | +2.55% | +0.89% | +0.56% | +0.48% |
+| FW / MF / DF / GK overall (15 matches) | | | | -0.07 / -0.07 / -0.11 / -0.11% |
+| 44' to 46', and 90' to full time | | | | 0.00% |
 
-| Feel and safety | One rate per position, fixed goal weights | Chosen design |
-| :-- | --: | --: |
-| Attackers: median return | -1.39% | -0.78% |
-| Attackers who finish above the base price | 35% | 42% |
-| Players whose range exceeds 1% | 94% | 96% |
-| Players who reach +15% | 0.8% | 0.7% |
-| One-goal scorers who reach +15% | 2% | 2% (tier C 8%) |
+With 15 matches of data, 96% of players range over 1%, 41% of attackers finish above the base price, and an attacker with exactly one goal averages +4.6%.
 
-This shows that the rules tolerate imperfect inputs. It does not prove fairness on real football: the generated world is still an assumption.
+This shows that the rules tolerate imperfect inputs. It does not prove fairness on real football.
 
 ### Known limits
 
-- **Early season:** with 5 matches of data, strong-team attackers still average +1.3%.
-- **Quiet stars fall more.** A forward expected to score over 0.5 goals who does not score averages -3.0%. Fairness requires this: the possible goal is worth more than for other players.
+- **A star's goal is partly priced in.** A forward expected to score over 0.8 goals averages +2.0% with one goal, +9.0% with two, and -4.5% with none. In an extreme case (`teamGoals` 2.4, `goalShare` 0.4, 1-0 win) one goal ends at 0.0%. The goal itself still moves the price +8%.
+- **A resolute underdog can beat a scorer.** A defender of that opponent who first concedes at 76' and loses 0-1 ends at +5.9%. Across all 0-1 defeats of clear underdogs the average is +0.3%.
+- Removing either effect means paying a known profit to whoever buys stars.
 - **Quiet spells remain.** Real extra movement needs the signals under Later.
 
 ## Proof on real matches (gate before the switch)
 
 `scripts/backtestPricing.ts` replays finished league matches through the production pricing function.
 
-- **Data:** the last two completed seasons of the five largest leagues, from API-Football. At 20 fixtures per call this is about 200 calls, stored locally and not committed. First confirm that the current plan serves those seasons.
-- **No hindsight:** rates for a match use only matches played before it. Each team's first five matches are reported separately.
-- **Separate tuning and judging:** weights and constants may be adjusted on the older season only. The newer season is judged once with the final values.
-
-Pass criteria on the newer season, tier A, with 95% intervals resampled by match:
+- **Data:** three completed seasons of the five largest leagues plus the Eredivisie and Primeira Liga, about 360 calls at 20 fixtures each. The oldest season tunes every constant; the two newer ones judge the final values once. First confirm that the plan serves those seasons.
+- **Collection:** a longer timeout than the app's 8 seconds, with resumable local files that are not committed.
+- **No hindsight:** rates use only earlier matches, accumulated from per-match statistics. For one league, compare those season totals with `/players`, which production uses.
+- **Returns** are measured as a trade: (sale price - buy price) / buy price.
 
 | Check | Limit on the mean |
 | :-- | --: |
-| Each position, start to full time | within +/-0.3% |
-| Substitutes, entry to full time | within +/-0.3% |
-| Windows 43'-46', 60'-76', 60'-end, 90'-end, by position and by leading, level, or behind | within +/-0.3% |
-| Strong-team attackers and defenders, weak-team attackers, top scorers | within +/-1.0% |
-| Starters who move over 1% | at least 90% |
-| Starters / one-goal scorers who reach the cap | at most 3% / 12% |
+| 1-4. ST, attacking midfield and wide, other MF, DF and GK: start to full time | +/-0.3% |
+| 5. Substitutes, entry to full time | +/-0.3% |
+| 6-8. 44' to second-half start; 73' to 77'; 90' to full time | +/-0.2% |
+| 9. Eleven-man team after a red card | +/-1.0% |
+| 10. Entry below -10%; holding above +10% | +/-1.0% |
+| 11. Strong-team and weak-team attackers and defenders | +/-1.0% |
+| 12. Players expected to score over 0.5 goals; booked players until full time | +/-1.0% |
 
-An interval lying wholly outside its limit fails. One that crosses the limit is inconclusive and needs more matches, not a looser limit. If the gate fails, v3 does not go live; the owner sees the report and decides the next step.
+Teams with fewer than 10 earlier matches and neutral-rate results are reported separately without a limit. Intervals are 95%, resampled by match. A check passes when its interval lies inside the limit and fails when it lies wholly outside. Anything else is inconclusive and goes to the owner with the numbers. A failed check stops the switch.
 
-## Scoring timeline
+## Scoring data and order safety
 
-Add an optional field to `Match`:
+### Settled scores
+
+A snapshot is **settled** when its goal events add up to its score.
+
+- While unsettled (a goal without its scorer event, or a VAR cancellation in progress), prices stay on the last settled snapshot and orders for both teams are halted. The score display still updates, with a `득점 확인 중` label. This prevents buying a known scorer before the event arrives, and avoids guessing which goal was cancelled.
+- If this lasts 5 minutes, use the score with unattributed goals: team effects only, at the minute first seen. Orders resume. If the scorer arrives later, the price corrects and a new halt starts.
+- Any goal added, removed, or reattributed, and any red card, starts the existing 30-second halt for both teams.
+
+### Scoring timeline
+
+`Match.scoringTimeline` is a separate optional field, because existing consumers price an unknown event type as a goal:
 
 ```ts
 interface ScoringEntry {
-  /** `${matchId}-goal-${side}-${n}`, where n is that side's nth goal. */
+  /** Provider minute, stoppage minute, side, and scorer; not a running number. */
   id: string;
   minute: number;
-  side: "HOME" | "AWAY";
+  extraMinute?: number;
+  side: "HOME" | "AWAY"; // the side that gained the goal
   scorerId?: string;
   assistId?: string;
   isOwnGoal?: boolean;
-  /** The score changed but the goal event has not arrived yet. */
-  provisional?: boolean;
   detectedAt?: number;
 }
 ```
 
-- `ApiFootballProvider` builds it from goal events, own goals included. It is separate from `Match.events` because existing consumers price an unknown event type as a goal.
-- If the score is ahead of the goal events, add provisional entries at the current minute. Team effects apply at once, and the scorer's bonus follows under the same id.
-- If the score is behind, the score wins: drop that side's latest entries. This covers goals cancelled by VAR before the event list is corrected.
-- `detectedAt` carries over by id. Any added, removed, or newly attributed entry updates `Match.lastScoringChangeAt`, which starts the existing 30-second order halt for both teams. Red cards keep starting it.
-- For old cached fixtures, build the field from their `GOAL` events. Own goals are missing there, so those past prices are approximate.
+- `ApiMatchEvent` also gains `extraMinute`, and the 95' clamp goes. Events after minute 90 without a stoppage minute (extra time, shootouts) are left out. The settled check compares against the regular-time score.
+- The code assumes an own goal's `team` is the player's own team, which no test or stored response confirms. Before writing the parser, check at least three real responses each for own goals, substitutions, and VAR cancellations, and keep them as test fixtures. At runtime, check an own goal's side against the lineup and score.
+- If a substitution names a benched player as leaving and a player on the pitch as entering, swap them.
+- `detectedAt` is inherited from the row stored in the database, not from process memory.
+
+## Freshness
+
+- **Refresh:** every 20 seconds, request only live fixtures by id (`/fixtures?ids=`, 20 per call). That response carries status, score, events, and lineups. The full date list is refreshed every 5 minutes, and the previous day only while it still has a live match.
+- **Budget:** 180 calls per hour for each group of 20 live fixtures, so 14 hours cost about 2,500 to 5,000 of the 7,500 daily calls. The remaining count is stored in one database row so all instances share it. Below 1,500, refresh every 35 seconds; below 500, every 60 seconds with live orders paused.
+- **Real data age:** each match stores `detailFetchedAtMs`. Reusing a stored detail in a new date list must not make it look new. A write older than the stored one is ignored, including in `patchFixtureInCachedDates`.
+- **Orders:** the verifier reads the stored fixture, not process memory. If it is over 20 seconds old, it refreshes that fixture first. If that fails, the order is rejected with `503 QUOTE_STALE` and the message `실시간 시세를 갱신하고 있습니다. 잠시 후 다시 시도해주세요.`
+- **Clock:** client and server advance the minute from `detailFetchedAtMs`, not from when the client received it.
+- **Client polling:** 20 seconds while a match is live and the tab is visible, through the existing `GET /api/matches`. Its constant is separate from league ranking polling, which stays at 60 seconds.
+- A separate live endpoint and a refresh lease between instances are added only if measurements show a need.
 
 ## Code structure
 
@@ -226,61 +234,51 @@ New pure module `src/lib/matchPricing.ts`:
 
 ```ts
 priceMatchPlayer(input: {
-  match: Match;
-  rates: FixtureRates;
+  match: Match; // carries `pricingRates` and `scoringTimeline`
   player: { id: string; name: string; englishName?: string; position: Position };
   basePrice: number;
   minute: number;
-  asOfMs?: number;
+  asOfMs?: number; // ignores events and goals detected later
 }): { currentPrice; minuteReturns; events; onPitch }
 ```
 
-- It matches players by id, name, and team as `historicalMatchPricing.ts` does now.
-- `events` lists everything that moved the player, team events included, with its actual impact.
-- High, low, history, and candles come from `minuteReturns`. "15분" groups 15 minutes and "전체" shows the whole match, without invented wicks or past days.
+**Rates travel on the match.** One server helper attaches the stored rates as `Match.pricingRates`, as `attachListedBasePrices` does for base prices. The matches API, order verifier, and league valuation all use it. An absent field means neutral rates.
 
 | File | Change |
 | :-- | :-- |
-| `src/lib/weights.ts`, `src/utils/tier.ts` | v3 weights and tier multipliers |
-| `src/lib/matchRates.ts` (new), `src/db/schema.ts` | Rate formulas, `fixture_pricing_inputs`, stored team totals |
-| `src/lib/radarRefreshService.ts` | Keep season scores; fix its two known bugs first (below) |
-| `syncMatchPlayers.ts`, `marketSlice.ts`, `orderPriceVerifier.ts`, `historicalMatchPricing.ts` | Call `priceMatchPlayer` for real fixtures |
-| `src/lib/marketPricingSpec.ts` | Keeps labels and icons; its rates apply only to the demo path |
-| `scripts/simulateBalance.ts`, `scripts/backtestPricing.ts` (new) | Run the production function |
-| `src/components/market/*Chart*` | Read the new series; layout unchanged |
+| `weights.ts`, `orderGate.ts`, `marketTick.ts`, `utils/tier.ts` | v3 weights, +/-30% limit, final-price rule, no volatility multiplier |
+| `matchRates.ts` (new), `db/schema.ts`, `radarRefreshService.ts` | Rate formulas, `fixture_pricing_inputs`, season scores |
+| `ApiFootballProvider.ts`, `fixtureCacheRepository.ts`, `matchSync.ts`, `loadMatchesForDate.ts` | Timeline, stoppage minutes, regular-time close, freshness |
+| `syncMatchPlayers.ts` | Price every live match, also at 0-0 (today a match without events is skipped); set the halt time, which it never does today |
+| `marketSlice.ts`, `orderPriceVerifier.ts`, `historicalMatchPricing.ts`, `leagueValuationService.ts` | Call `priceMatchPlayer`; in the verifier, replace `clock.minute \|\| 45` |
+| `TradeBottomSheet.tsx`, `MatchTimelineChart.tsx`, `FullScreenCandleChartModal.tsx` | Read the same series; remove invented wicks and past days. "15분" groups 15 minutes and "전체" shows the whole match |
+| `TopAssetHeader.tsx` | For real matches, show time since the last update instead of a random countdown |
+| `TradeBottomSheet.tsx`, `PlayerOrderPanel.tsx`, and other screens naming 15% | Read the limit from one constant |
+| `simulateBalance.ts`, `backtestPricing.ts` (new) | Run the production function |
 
-League valuation needs no formula change because it uses the past-match snapshots. `resolvePlayerQuote` stays the only quote entry point for UI and orders. Unused v2.5 functions are removed at the switch.
-
-The radar refresh bugs block the season data: a failing league is retried every hour and starves the others, and an empty middle page can store an incomplete player list.
-
-## Freshness
-
-- **Server refresh:** live cache lifetime goes from 35 to 20 seconds. One refresh costs one date call plus one per 20 live fixtures: an estimated 2,900 to 4,300 of 7,500 daily calls for 8 hours of live matches. Below 1,500 remaining calls the lifetime is 35 seconds, below 500 it is 60.
-- **One refresh at a time:** server instances share a short lease on the date's `fixtures_cache` row (nullable column `refresh_lease_until`, claimed with a conditional `UPDATE`). Others serve the stored snapshot. An expired lease can be taken over.
-- **Client polling:** 20 seconds while a match is live and the tab is visible. A new `GET /api/matches/live` returns only status, minute, score, events, and scoring timeline of live and just-finished fixtures.
-- **Orders:** the verifier advances the cached minute by the snapshot's age. If a live snapshot is older than twice the current lifetime plus 5 seconds (45 seconds normally), it refreshes once. If it is still too old, the order is rejected with `503 QUOTE_STALE` and the message `실시간 시세를 갱신하고 있습니다. 잠시 후 다시 시도해주세요.`
+Live charts default to a line, because flat candles look broken in quiet spells. `marketPricingSpec.ts` keeps labels and base prices; its event rates remain only for the demo path. `resolvePlayerQuote` stays the only quote entry point for UI and orders.
 
 ## Rollout
 
 Live prices change only in phase 5.
 
-1. **Engine:** `matchPricing.ts`, `matchRates.ts`, v3 weights beside the current ones, simulator, unit tests.
-2. **Backtest:** run the gate above. Stop here if it fails.
-3. **Season data:** fix the radar refresh bugs, load all eight supported leagues, store team totals and fixture rates.
-4. **Scoring timeline:** provider and cache, with the fallback for old fixtures.
-5. **Switch:** move every consumer in one commit and update the frozen-engine section of `CLAUDE.md`. First confirm that no league is active, because its ranking would shift.
-6. **Freshness:** cache lifetime, lease, live endpoint, polling, order age check.
-7. **Live check:** measure one real match day.
+1. **Engine and response samples:** `matchPricing.ts`, `matchRates.ts`, simulator, unit tests, real API samples.
+2. **Backtest:** run the gate. Stop here if it fails.
+3. **Season data:** fix the two radar refresh bugs (a failing league starves the others; an empty middle page can store an incomplete list), load all eight supported leagues, store fixture rates.
+4. **Safe data:** scoring timeline, settled scores, stored halt times, data age, order freshness.
+5. **Switch:** move every consumer in one commit and update the frozen-engine section of `CLAUDE.md`. First confirm that no league is active.
+6. **Faster refresh:** 20-second refresh and polling, shared call budget.
+7. **Live check:** one real match day: calls, response size, delay from goal to price, settled time, `409` and `503` rates, client-server price differences.
 
-At the switch, unsold holdings in default wallets are revalued; cash, past trades, and finalized leagues do not change. Public leagues open only after phase 7, and only on fixtures with match rates where both teams have played at least 10 league matches.
+At the switch, unsold holdings in default wallets are revalued; cash, past trades, and finalized leagues do not change. From phase 5 until the public league design ships, the server rejects creating public leagues and the form offers only private ones. Public leagues then use only fixtures with match rates where both teams have at least 10 league matches.
 
 ## Other verification
 
-- Unit tests: reference values; every weight and score state; surprise limits; neutral rates; substitutes; red card; own goal; provisional goal; VAR cancellation; two events in one minute; cap; half-time.
+- Unit tests: reference values; every weight; rates for a scoreless team, a missing star, and a 4-2-3-1; substitutes; booked player; red card; own goal; unsettled goal and timeout; VAR cancellation followed by a new goal; stoppage order; extra time; limit; half-time.
 - Agreement test: one fixture gives the same price through client sync, order verifier, past-match snapshot, and league valuation at several minutes, also after season statistics change.
+- Cold-instance test: a new process keeps the original halt time and call budget.
 - Existing tests that assert old rates change to v3 values. No assertion is dropped.
 - Browser check at 375x812 and 1440x900 with zero console errors.
-- Real match day: calls per hour, delay from goal to price change, `409` and `503` order rates, client-server price differences.
 
 ## Later
 
@@ -289,5 +287,4 @@ At the switch, unsold holdings in default wallets are revalued; cash, past trade
 
 ## Left to the builder
 
-- Internal function split, test layout, table column names, and lease duration.
-- Response shape of `GET /api/matches/live` and backtest report format.
+- Internal function split, test layout, table column names, and backtest report format.
