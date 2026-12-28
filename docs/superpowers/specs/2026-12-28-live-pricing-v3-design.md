@@ -105,7 +105,7 @@ goalShare(player)  = 0.971 x goalRate(player) / sum of goalRate over the team's 
 - `scripts/backtestPricing.ts tune` measures the constants 8, 48, 0.971, and 0.685, both rate tables, and the card, red-card, and goal-timing values below on the 2,916 regular-season matches of season 2023. The constants 8 and 48 are the candidates with the highest Poisson likelihood; a best candidate at the end of its list means that the list is too short. Goalkeepers scored no goal, so 0.001 is an assumption.
 - **Source:** team scores come from the season fixture list that `fetchFinishedLeagueFixtureIds` already downloads. Goals, assists, and minutes come from `player_season_stats`; they are per-player rates, so a mid-season transfer needs no team column. Read only the fixture's own league and season; without a row, use the position rate. `/players` is not reliable for players who changed clubs (see Proof on real matches), so summing the match statistics of the season's fixtures is the safer source; phase 3 decides.
 - **Fixed per fixture:** the server computes rates on the first snapshot with a confirmed lineup and stores them in `fixture_pricing_inputs` with insert-if-absent. It stores `goalRate` and `assistRate` for the starters and the bench, plus both `teamGoals`. The row is keyed by fixture and pricing version. The kickoff cron reads only the cache today, so it gains one step: for supported-league fixtures within 60 minutes of kickoff and without a row, request `/fixtures?ids=`. If no row exists at full time, the fixture uses neutral rates.
-- **Neutral rates:** `teamGoals` 1.4 and position rates. They apply to cups, international matches, and leagues outside `RADAR_SUPPORTED_LEAGUES`. They leave attackers of much stronger teams about +2.2% in the simulation, so public leagues must not use such fixtures.
+- **Neutral rates:** `teamGoals` 1.4 and position rates. They apply to cups, international matches, and leagues outside `RADAR_SUPPORTED_LEAGUES`. They leave attackers of much stronger teams about +2.3% in the simulation, so public leagues must not use such fixtures.
 
 ### Drift
 
@@ -119,7 +119,7 @@ drift(minute) = share(minute) x ( teamGoals x ( goalShare x 8% + assistShare x 4
 
 - `share` splits a match's goals as 40.44% over 1' to 45', 3.52% first-half stoppage, 48.4% over 46' to 90', and 7.64% second-half stoppage.
 - **Stoppage time** is charged per minute actually played: the 3.52% and 7.64% divided by an average length of 3 and 6 minutes. There is no cap and no remainder at the whistle, so its length creates neither free minutes nor a jump. Each match stores the played length of both periods; a finished match without it uses the averages.
-- **Card expectation:** 35% falls in the first half and 65% in the second, spread evenly within each half, for yellow and red cards alike. An unbooked player is charged `yellowRate x 2.5% + 0.00479 x 15%` per match. A booked player is charged only `0.0621 x 15%`, because the next yellow is a red. Both are rates for a full match spent in that state. Stoppage minutes carry no card expectation; if 5% to 15% of cards fall in second-half stoppage, that costs a holder about 0.02% to 0.06% there.
+- **Card expectation:** 35.1% falls in the first half and 64.9% in the second, spread evenly within each half, for yellow and red cards alike. An unbooked player is charged `yellowRate x 2.5% + 0.00479 x 15%` per match. A booked player is charged only `0.0621 x 15%`, because the next yellow is a red. Both are rates for a full match spent in that state. Stoppage minutes carry no card expectation; if 5% to 15% of cards fall in second-half stoppage, that costs a holder about 0.02% to 0.06% there.
 - **Second yellow:** one player can get at most one -2.5% and one -15%. A second yellow is priced as a red card, whether the provider sends one event or two.
 
 ### Red cards
@@ -161,16 +161,16 @@ Inputs: both `teamGoals` 1.4; attacker shares 0.2 goals and 0.1 assists, yellow 
 
 | Mean return | Neutral rates | 5 matches of data | 10 matches | 15 matches |
 | :-- | --: | --: | --: | --: |
-| Strong team (true), attack / defense | +2.24 / +2.31% | +1.05 / +1.09% | +0.73 / +0.77% | +0.50 / +0.56% |
-| Weak team (true), attack / defense | -2.28 / -2.22% | -1.10 / -1.14% | -0.78 / -0.83% | -0.57 / -0.62% |
-| Strong team (estimated), attack / defense | - | -0.95 / -0.82% | -0.64 / -0.57% | -0.59 / -0.48% |
-| Weak team (estimated), attack / defense | - | +0.86 / +0.89% | +0.62 / +0.49% | +0.50 / +0.47% |
-| ST / attacking midfield and wide / other MF | -0.08 / +0.01 / +0.09% | -0.05 / +0.02 / +0.08% | -0.04 / +0.02 / +0.07% | -0.04 / +0.02 / +0.07% |
-| DF / GK | +0.11 / +0.07% | +0.01 / -0.03% | -0.01 / -0.05% | -0.01 / -0.05% |
+| Strong team (true), attack / defense | +2.30 / +2.36% | +1.12 / +1.15% | +0.80 / +0.83% | +0.58 / +0.61% |
+| Weak team (true), attack / defense | -2.35 / -2.26% | -1.17 / -1.18% | -0.86 / -0.87% | -0.65 / -0.67% |
+| Strong team (estimated), attack / defense | - | -0.95 / -0.84% | -0.66 / -0.61% | -0.57 / -0.49% |
+| Weak team (estimated), attack / defense | - | +0.84 / +0.89% | +0.64 / +0.53% | +0.48 / +0.49% |
+| ST / attacking midfield and wide / other MF | -0.07 / +0.01 / +0.08% | -0.04 / +0.02 / +0.07% | -0.03 / +0.02 / +0.07% | -0.03 / +0.02 / +0.07% |
+| DF / GK | +0.10 / +0.06% | +0.01 / -0.04% | -0.01 / -0.06% | -0.02 / -0.06% |
 | Substitutes | -0.05% | -0.04% | -0.04% | -0.04% |
-| 44' to half-time, DF and GK / others | -0.01 / +0.01% | -0.01 / -0.00% | -0.02 / -0.00% | -0.02 / -0.00% |
-| 90' to full time, DF and GK / others | +0.00 / -0.01% | +0.00 / -0.00% | +0.00 / -0.00% | +0.00 / -0.00% |
-| Eleven men after a red card | -0.11% | -0.10% | -0.11% | -0.09% |
+| 44' to half-time, DF and GK / others | -0.01 / +0.01% | -0.02 / -0.00% | -0.02 / -0.00% | -0.02 / -0.00% |
+| 90' to full time, DF and GK / others | +0.00 / -0.01% | +0.00 / -0.00% | -0.00 / -0.00% | +0.00 / -0.00% |
+| Eleven men after a red card | -0.09% | -0.07% | -0.09% | -0.07% |
 
 With 15 matches of data, 96% of starters range over 1%, 41% of attackers finish above the base price, and an attacker with exactly one goal averages +5.7%.
 
@@ -184,14 +184,14 @@ This shows that the rules tolerate imperfect inputs. It does not prove fairness 
 | hold-AM | ±0.30% | 2129 | +0.04% | -0.03% to +0.11% |
 | hold-CM | ±0.30% | 2131 | +0.02% | -0.04% to +0.07% |
 | hold-DF-GK | ±0.30% | 2131 | -0.05% | -0.13% to +0.04% |
-| substitutes | ±0.30% | 2131 | -0.04% | -0.08% to -0.01% |
+| substitutes | ±0.30% | 2131 | -0.05% | -0.08% to -0.01% |
 | 44-HT-back | ±0.20% | 2131 | -0.03% | -0.06% to -0.01% |
 | 44-HT-front | ±0.20% | 2131 | -0.03% | -0.04% to -0.02% |
 | 73-77-back | ±0.20% | 2131 | +0.00% | -0.01% to +0.02% |
 | 73-77-front | ±0.20% | 2131 | +0.01% | +0.00% to +0.01% |
 | 90-FT-back | ±0.20% | 2131 | -0.07% | -0.09% to -0.06% |
 | 90-FT-front | ±0.20% | 2131 | -0.08% | -0.09% to -0.07% |
-| after-opponent-red | ±1.00% | 316 | -0.04% | -0.24% to +0.14% |
+| after-opponent-red | ±1.00% | 316 | -0.05% | -0.24% to +0.14% |
 | buy-below-minus-10 | ±1.00% | 25 | -0.04% | -1.00% to +1.16% |
 | hold-above-plus-10 | ±1.00% | 484 | +0.11% | -0.18% to +0.41% |
 | strong-attack | ±1.00% | 662 | +0.15% | -0.15% to +0.49% |

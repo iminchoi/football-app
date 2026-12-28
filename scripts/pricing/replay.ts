@@ -316,6 +316,7 @@ function listParticipants(match: Match, findSlot: FindSlot): ReplayPlayer[] {
     const [bookedSlot, secondYellow = Infinity] = slotsOf("YELLOW_CARD").filter(isLater);
     const red = Math.min(slotsOf("RED_CARD").find(isLater) ?? Infinity, secondYellow);
     const isSentOff = red !== Infinity && red <= leftSlot;
+    const exitSlot = Math.min(leftSlot, red);
     const line = getPositionLine(normalizeDetailedPosition(entry.position));
     return [
       {
@@ -326,9 +327,9 @@ function listParticipants(match: Match, findSlot: FindSlot): ReplayPlayer[] {
         isBack: line === "DF" || line === "GK",
         group: isStarter && entry.grid ? getPricingPositionGroup(entry.position ?? "") : null,
         entrySlot,
-        exitSlot: Math.min(leftSlot, red),
+        exitSlot,
         ...(isSentOff ? { redSlot: red } : {}),
-        ...(bookedSlot !== undefined ? { bookedSlot } : {}),
+        ...(bookedSlot !== undefined && bookedSlot <= exitSlot ? { bookedSlot } : {}),
       },
     ];
   });

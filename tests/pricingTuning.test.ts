@@ -365,6 +365,75 @@ describe("estimateConfig", () => {
     assertClose(positionRates.DF.yellowCards, 0.25 / unbooked, "DF yellow cards");
   });
 
+  it("ignores a yellow card shown after the player left the pitch", () => {
+    const createSeason = (hasLateCard: boolean) =>
+      createPairings().map((pairing) =>
+        rawMatch(pairing, [
+          cardEvent(20, playerId(pairing.home, 9), "Yellow Card"),
+          {
+            ...cardEvent(60, playerId(pairing.home, 6), "Substitution 1"),
+            type: "subst",
+            assist: named(playerId(pairing.home, 14)),
+          },
+          ...(hasLateCard ? [cardEvent(70, playerId(pairing.home, 6), "Yellow Card")] : []),
+        ])
+      );
+    assert.deepEqual(
+      estimateConfig([createSeason(true)], REFERENCE_CONFIG),
+      estimateConfig([createSeason(false)], REFERENCE_CONFIG)
+    );
+  });
+
+  it("counts stoppage cards in their half, without exposure of their own", () => {
+    const season = createPairings().map((pairing, index) => {
+      const time = index % 4 === 0 ? at(45, 2) : at(90, 4);
+      return rawMatch(pairing, [
+        { ...cardEvent(0, playerId(pairing.home, 9), "Yellow Card"), time },
+      ]);
+    });
+    const { cards, positionRates } = estimateConfig([season], REFERENCE_CONFIG);
+    assert.equal(cards.firstHalfShare, 0.25);
+    // One card per match; the home striker is unbooked for 0.25 or 1, the other one for 1.
+    const exposure = 1 + 0.25 * 0.25 + 0.75;
+    assert.ok(Math.abs(positionRates.ST.yellowCards - 1 / exposure) < 1e-9);
+  });
+
+  it("uses no goal outside the span after the first red card", () => {
+    const estimate = (createEvents: (pairing: Pairing, round: number) => ApiFootballRawEvent[]) =>
+      estimateConfig(
+        [
+          createPairings().map((pairing) =>
+            rawMatch(pairing, createEvents(pairing, Math.floor(pairing.id / 100)))
+          ),
+        ],
+        REFERENCE_CONFIG
+      ).redCard;
+    const goals = ({ home, away }: Pairing, minute: number) =>
+      [home, away].map((teamId) => goalEvent(at(minute), teamId, playerId(teamId, 9)));
+    const red = (teamId: number, number: number, minute: number) =>
+      cardEvent(minute, playerId(teamId, number), "Red Card");
+
+    const inSlotAndAfterSecond = estimate((pairing) => [
+      red(pairing.home, 4, 45),
+      ...goals(pairing, 45),
+      red(pairing.away, 4, 70),
+      ...goals(pairing, 80),
+    ]);
+    const twoInOneSlot = estimate((pairing) => [
+      red(pairing.home, 4, 45),
+      red(pairing.home, 5, 45),
+      ...goals(pairing, 60),
+    ]);
+    const withoutHistory = estimate((pairing, round) => [
+      ...(round < 10 ? [red(pairing.home, 4, 45)] : []),
+      ...goals(pairing, 60),
+    ]);
+    // Without a goal to measure by, the starting values stay.
+    assert.deepEqual(inSlotAndAfterSecond, REFERENCE_CONFIG.redCard);
+    assert.deepEqual(twoInOneSlot, REFERENCE_CONFIG.redCard);
+    assert.deepEqual(withoutHistory, REFERENCE_CONFIG.redCard);
+  });
+
   it("recovers the red-card factors although weak teams get three times as many", () => {
     const [shortHanded, opponent] = [0.6, 1.45];
     const count = createCounter();

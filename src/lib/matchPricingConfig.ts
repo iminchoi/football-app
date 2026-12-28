@@ -93,7 +93,7 @@ export const MATCH_PRICING_CONFIG: MatchPricingConfig = {
     MF: { goals: 0.186, assists: 0.166, yellowCards: 0.307 },
     DF: { goals: 0.0633, assists: 0.102, yellowCards: 0.256 },
   },
-  cards: { firstHalfShare: 0.35, directRed: 0.00479, bookedRed: 0.0621 },
+  cards: { firstHalfShare: 0.351, directRed: 0.00479, bookedRed: 0.0621 },
   redCard: { shortHanded: 0.52, opponent: 1.63 },
 };
 
