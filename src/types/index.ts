@@ -348,6 +348,8 @@ export interface ApiLineupPlayer {
 export interface ApiMatchEvent {
   id: string;
   minute: number;
+  /** Stoppage minute after 45 or 90, e.g. `minute: 45, extraMinute: 2` for 45+2. */
+  extraMinute?: number;
   type: ChartEventType;
   playerId?: string;
   playerName: string;
@@ -361,6 +363,28 @@ export interface ApiMatchEvent {
   triggeredAt?: number;
   estimated?: boolean;
   metadata?: { estimated?: boolean };
+}
+
+/** One goal of a match, own goals included. */
+export interface ScoringEntry {
+  /** Built from provider minute, stoppage minute, side, and scorer; not a running number. */
+  id: string;
+  minute: number;
+  extraMinute?: number;
+  /** The side that gained the goal. */
+  side: "HOME" | "AWAY";
+  scorerId?: string;
+  assistId?: string;
+  isOwnGoal?: boolean;
+  detectedAt?: number;
+}
+
+/** Expected scoring of one fixture, fixed before kickoff. */
+export interface FixtureRates {
+  version: string;
+  teamGoals: { home: number; away: number };
+  /** Rates per 90 minutes, keyed by lineup player id (`af-p-<id>`). */
+  players: Record<string, { goalRate: number; assistRate: number }>;
 }
 
 export interface TeamInfo {
@@ -407,6 +431,12 @@ export interface Match {
    * than not yet loaded.
    */
   detailFetched?: boolean;
+  /** Every goal in order; absent on matches stored without it. */
+  scoringTimeline?: ScoringEntry[];
+  /** Absent means neutral rates. */
+  pricingRates?: FixtureRates;
+  /** Stoppage minutes actually played in each ended half. */
+  stoppagePlayed?: { firstHalf?: number; secondHalf?: number };
 }
 
 export interface Holding {
