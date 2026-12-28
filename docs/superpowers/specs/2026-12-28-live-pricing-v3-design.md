@@ -161,18 +161,18 @@ Inputs: both `teamGoals` 1.4; attacker shares 0.2 goals and 0.1 assists, yellow 
 
 | Mean return | Neutral rates | 5 matches of data | 10 matches | 15 matches |
 | :-- | --: | --: | --: | --: |
-| Strong team (true), attack / defense | +2.35 / +2.43% | +0.99 / +1.02% | +0.60 / +0.64% | +0.42 / +0.47% |
+| Strong team (true), attack / defense | +2.35 / +2.42% | +0.99 / +1.02% | +0.60 / +0.64% | +0.42 / +0.47% |
 | Weak team (true), attack / defense | -2.40 / -2.31% | -1.05 / -1.08% | -0.67 / -0.71% | -0.50 / -0.57% |
 | Strong team (estimated), attack / defense | - | -1.27 / -1.10% | -1.01 / -0.89% | -0.88 / -0.82% |
 | Weak team (estimated), attack / defense | - | +1.12 / +1.12% | +0.93 / +0.78% | +0.74 / +0.66% |
-| ST / attacking midfield and wide / other MF | -0.08 / -0.05 / +0.03% | -0.04 / -0.04 / +0.03% | -0.02 / -0.04 / +0.02% | -0.02 / -0.03 / +0.02% |
+| ST / attacking midfield and wide / other MF | -0.08 / -0.06 / +0.03% | -0.04 / -0.04 / +0.03% | -0.02 / -0.04 / +0.02% | -0.02 / -0.03 / +0.02% |
 | DF / GK | +0.12 / +0.10% | -0.01 / -0.03% | -0.02 / -0.05% | -0.03 / -0.05% |
-| Substitutes | 0.00% | -0.01% | -0.01% | -0.01% |
+| Substitutes | -0.01% | -0.01% | -0.01% | -0.01% |
 | 44' to half-time, DF and GK / others | -0.01 / 0.00% | -0.01 / 0.00% | -0.01 / 0.00% | -0.02 / 0.00% |
 | 90' to full time, both groups | 0.00% | 0.00% | 0.00% | 0.00% |
-| Eleven men after a red card | -0.04% | -0.03% | -0.03% | -0.01% |
+| Eleven men after a red card | -0.04% | -0.02% | -0.03% | -0.01% |
 
-With 15 matches of data, 95% of starters range over 1%, 42% of attackers finish above the base price, and an attacker with exactly one goal averages +5.5%.
+With 15 matches of data, 95% of starters range over 1%, 41% of attackers finish above the base price, and an attacker with exactly one goal averages +5.5%.
 
 The team constant 5 trades the two strong-team rows against each other: at 12, with 15 matches, the estimated attack row falls to -0.32% and the true one rises to +0.83%. The tuning season decides it.
 

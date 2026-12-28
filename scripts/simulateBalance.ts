@@ -25,10 +25,17 @@ import type {
   Position,
   ScoringEntry,
 } from "../src/types/index.ts";
-import { createRng, evaluateCheck, formatChecks, type TradeSample } from "./pricing/gate.ts";
+import {
+  createRng,
+  evaluateCheck,
+  formatChecks,
+  MIN_MATCHES,
+  type TradeSample,
+} from "./pricing/gate.ts";
 
 const DATA_LEVELS = [0, 5, 10, 15];
 const JUDGED_LEVEL = 15;
+const BASE_PRICE = 10000;
 const HOME_GOALS = 1.5;
 const AWAY_GOALS = 1.25;
 const AVERAGE_GOALS = (HOME_GOALS + AWAY_GOALS) / 2;
@@ -456,8 +463,13 @@ function collectTrades(world: World, rates: FixtureRates | undefined, report: Le
     { ...world.match, pricingRates: rates },
     { clock: { phase: "FT", minute: 90 } }
   );
-  const add = (name: CheckName, buy: number, sell: number) =>
-    report.samples[name].push({ matchId, value: (sell - buy) / (1 + buy) });
+  const add = (name: CheckName, buyPrice: number, sellPrice: number) =>
+    report.samples[name].push({ matchId, value: (sellPrice - buyPrice) / buyPrice });
+  // Read from the simulated match, not from the pricer, so that a pricer that loses one shows up.
+  const findChange = (player: SimPlayer, types: readonly ApiMatchEvent["type"][]) =>
+    world.match.events?.find(
+      (event) => event.playerId === player.id && types.includes(event.type)
+    );
   const neutral = CONFIG.neutralTeamGoals;
   const strengthOf = (goals: { home: number; away: number }, side: Side) => {
     const ratio = side === "HOME" ? goals.home / goals.away : goals.away / goals.home;
@@ -470,9 +482,12 @@ function collectTrades(world: World, rates: FixtureRates | undefined, report: Le
 
   let slotAt: ((minute: number, stoppageMinute?: number) => number) | undefined;
   for (const player of world.players) {
+    const entered = findChange(player, ["SUB_IN"]);
+    if (!player.isStarter && !entered) continue;
+    const left = findChange(player, ["SUB_OUT", "RED_CARD"]);
     const result: MatchPlayerPrice = pricer.price(
       { id: player.id, name: player.entry.name, position: player.entry.position as Position },
-      10000
+      BASE_PRICE
     );
     const returns: MinuteReturn[] = result.minuteReturns;
     slotAt ??= (minute, stoppageMinute) =>
@@ -480,14 +495,9 @@ function collectTrades(world: World, rates: FixtureRates | undefined, report: Le
         (slot) =>
           slot.phase !== "HT" && slot.minute === minute && slot.stoppageMinute === stoppageMinute
       );
-    const final = returns[returns.length - 1].value;
-    const entered = result.events.find((event) => event.type === "SUB_IN");
-    if (!player.isStarter && !entered) continue;
-    const left = result.events.find(
-      (event) => event.type === "SUB_OUT" || event.type === "RED_CARD"
-    );
-    const entrySlot = entered ? slotAt(entered.minute, entered.stoppageMinute) : -1;
-    const exitSlot = left ? slotAt(left.minute, left.stoppageMinute) : Infinity;
+    const final = result.currentPrice;
+    const entrySlot = entered ? slotAt(entered.minute, entered.extraMinute) : -1;
+    const exitSlot = left ? slotAt(left.minute, left.extraMinute) : Infinity;
     const isPlayingAfter = (slot: number) => entrySlot <= slot && slot < exitSlot;
     const isBack = player.group === "DF" || player.group === "GK";
     const isAttack = player.group === "ST" || player.group === "AM";
@@ -496,27 +506,27 @@ function collectTrades(world: World, rates: FixtureRates | undefined, report: Le
     if (isPlayingAfter(minute44)) {
       const halfTime = returns.findIndex((slot) => slot.phase === "HT");
       const name = isBack ? "44' to half-time, DF and GK" : "44' to half-time, others";
-      add(name, returns[minute44].value, returns[halfTime].value);
+      add(name, returns[minute44].price, returns[halfTime].price);
     }
     const minute90 = slotAt(90);
     if (isPlayingAfter(minute90)) {
       const name = isBack ? "90' to full time, DF and GK" : "90' to full time, others";
-      add(name, returns[minute90].value, final);
+      add(name, returns[minute90].price, final);
     }
     if (world.firstRed && world.firstRed.side !== player.side) {
       const slot = slotAt(world.firstRed.minute, world.firstRed.stoppageMinute);
-      if (isPlayingAfter(slot)) add("Eleven men after a red card", returns[slot].value, final);
+      if (isPlayingAfter(slot)) add("Eleven men after a red card", returns[slot].price, final);
     }
     if (!player.isStarter) {
-      add("Substitutes, entry to full time", returns[entrySlot].value, final);
+      add("Substitutes, entry to full time", returns[entrySlot].price, final);
       continue;
     }
 
-    add(POSITION_CHECK[player.group], 0, final);
+    add(POSITION_CHECK[player.group], BASE_PRICE, final);
     for (const [view, goals] of views) {
       const strength = strengthOf(goals, player.side);
-      if (strength && isAttack) add(`${strength} team (${view}), attack`, 0, final);
-      if (strength && isBack) add(`${strength} team (${view}), defense`, 0, final);
+      if (strength && isAttack) add(`${strength} team (${view}), attack`, BASE_PRICE, final);
+      if (strength && isBack) add(`${strength} team (${view}), defense`, BASE_PRICE, final);
     }
     let low = 0;
     let high = 0;
@@ -528,9 +538,9 @@ function collectTrades(world: World, rates: FixtureRates | undefined, report: Le
     if (high - low > 0.01) report.movingStarters += 1;
     if (isAttack) {
       report.attackers += 1;
-      if (final > 0) report.attackersAboveBase += 1;
+      if (final > BASE_PRICE) report.attackersAboveBase += 1;
       if (result.events.filter((event) => event.type === "GOAL").length === 1) {
-        report.oneGoalReturns.push(final);
+        report.oneGoalReturns.push(final / BASE_PRICE - 1);
       }
     }
   }
@@ -585,8 +595,10 @@ function main() {
         `Mean of attackers with one goal: ${formatShare(oneGoal)}.`
     );
     if (!isJudged) continue;
-    for (const { name, mean, limit } of results) {
-      if (limit !== null && Math.abs(mean) > limit) missed.push(name);
+    for (const { name, matches: sampled, mean, limit } of results) {
+      if (limit === null) continue;
+      if (sampled < MIN_MATCHES) missed.push(`${name} (only ${sampled} matches)`);
+      else if (Math.abs(mean) > limit) missed.push(name);
     }
     if (moving < MIN_SHARE_MOVING) missed.push("Starters ranging over 1%");
   }

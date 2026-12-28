@@ -271,7 +271,7 @@ it("ignores cards for players who are not on the pitch", () => {
 ```
 
 - [ ] **Step 2: Run the file.** Expected: the new tests FAIL.
-- [ ] **Step 3: Implement.** Shares also recalculate without the player sent off. A second yellow counts as that player's red. The player sent off still takes that slot's drift and keeps the clean-sheet value the slot would have had without the card. `TEAM_RED_CARD` and `OPPONENT_RED_CARD` go to everyone else on the pitch; their impact is the clean-sheet change at the end of the slot, 0 outside DF and GK.
+- [ ] **Step 3: Implement.** Shares also recalculate without the player sent off. A second yellow counts as that player's red. Red cards of one slot apply together, so their order does not matter. The player sent off still takes that slot's drift and keeps the clean-sheet value the slot would have had without the card. `TEAM_RED_CARD` and `OPPONENT_RED_CARD` go to everyone else on the pitch; their impact is the clean-sheet change at the end of the slot, 0 outside DF and GK.
 - [ ] **Step 4: Run the file.** Expected: PASS.
 - [ ] **Step 5: Commit:** `퇴장으로 선수 수가 달라졌을 때 남은 시간의 기대 득점을 다시 계산하도록 보완`
 

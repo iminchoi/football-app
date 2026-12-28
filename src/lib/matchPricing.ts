@@ -140,9 +140,6 @@ interface ResolvedPlayerEvent {
 type EventPosition = Pick<SlotPosition, "minute" | "stoppageMinute">;
 
 const MAX_STORED_STOPPAGE_MINUTE = 95;
-/** Within a slot substitutes enter first, so that their own events in it count, and leave last. */
-const PLAYER_EVENT_ORDER = { SUB_IN: 0, YELLOW_CARD: 1, RED_CARD: 2, SUB_OUT: 3 } as const;
-
 /**
  * Minute and stoppage minute of an event, or null for extra time. Matches stored without
  * `scoringTimeline` hold second-half stoppage as minutes 91 to 95.
@@ -359,7 +356,9 @@ function collectEvents(match: Match, roster: Roster, asOfMs: number | undefined)
         scorer: entry.isOwnGoal
           ? undefined
           : roster.findEventPlayer(entry.scorerId, undefined, entry.side),
-        assister: roster.findEventPlayer(entry.assistId, undefined, entry.side),
+        assister: entry.isOwnGoal
+          ? undefined
+          : roster.findEventPlayer(entry.assistId, undefined, entry.side),
       });
     }
   } else {
@@ -506,33 +505,38 @@ export function createMatchPricer(
   const kickoffCleanSheet = cleanSheetAt({ phase: "1H", minute: 0 });
   let cleanSheet = kickoffCleanSheet;
 
-  const sendOff = (player: RosterEntry, index: number) => {
-    const opponent = otherSide(player.side);
-    const before = cleanSheetAt(timing[index]);
-    player.exitSlot = index;
-    player.sentOffCleanSheet = before[player.side];
-    addEvent(player, "RED_CARD", index, weights.redCard);
-    state = {
-      ...state,
-      teamGoals: {
-        ...state.teamGoals,
-        [player.side]: state.teamGoals[player.side] * config.redCard.shortHanded,
-        [opponent]: state.teamGoals[opponent] * config.redCard.opponent,
-      },
-    };
-    const after = cleanSheetAt(timing[index]);
-    for (const entry of roster.entries) {
-      if (!isPlaying(entry) || entry.entrySlot === index) continue;
-      const type = entry.side === player.side ? "TEAM_RED_CARD" : "OPPONENT_RED_CARD";
-      addEvent(entry, type, index, 0, after[entry.side] - before[entry.side]);
+  /** Applies all red cards of a slot together, so that their order in the feed does not matter. */
+  const sendOff = (sentOff: readonly RosterEntry[], index: number) => {
+    let before = cleanSheetAt(timing[index]);
+    for (const player of sentOff) {
+      player.exitSlot = index;
+      player.sentOffCleanSheet = before[player.side];
+      addEvent(player, "RED_CARD", index, weights.redCard);
+    }
+    for (const { side } of sentOff) {
+      const opponent = otherSide(side);
+      state = {
+        ...state,
+        teamGoals: {
+          ...state.teamGoals,
+          [side]: state.teamGoals[side] * config.redCard.shortHanded,
+          [opponent]: state.teamGoals[opponent] * config.redCard.opponent,
+        },
+      };
+      const after = cleanSheetAt(timing[index]);
+      for (const entry of roster.entries) {
+        if (!isPlaying(entry) || entry.entrySlot === index) continue;
+        const type = entry.side === side ? "TEAM_RED_CARD" : "OPPONENT_RED_CARD";
+        addEvent(entry, type, index, 0, after[entry.side] - before[entry.side]);
+      }
+      before = after;
     }
   };
 
   const slots: Slot[] = timing.map((slot, index) => {
     const stateBefore = state;
-    const playerEvents = (playerEventsBySlot.get(index) ?? []).sort(
-      (a, b) => PLAYER_EVENT_ORDER[a.type] - PLAYER_EVENT_ORDER[b.type]
-    );
+    const playerEvents = playerEventsBySlot.get(index) ?? [];
+    // Substitutes enter first, so that their own events in this slot count.
     for (const { type, player } of playerEvents) {
       if (type !== "SUB_IN" || player.entrySlot !== undefined) continue;
       player.entrySlot = index;
@@ -559,17 +563,21 @@ export function createMatchPricer(
       }
     }
 
+    const sentOff = new Set<RosterEntry>();
     for (const { type, player } of playerEvents) {
-      if (type === "SUB_IN" || !isPlaying(player)) continue;
-      if (type === "SUB_OUT") {
-        player.exitSlot = index;
-        addEvent(player, "SUB_OUT", index, 0);
-      } else if (type === "YELLOW_CARD" && player.bookedSlot === undefined) {
+      if (!isPlaying(player)) continue;
+      if (type === "YELLOW_CARD" && player.bookedSlot === undefined) {
         player.bookedSlot = index;
         addEvent(player, "YELLOW_CARD", index, weights.yellowCard);
-      } else {
-        sendOff(player, index);
+      } else if (type === "YELLOW_CARD" || type === "RED_CARD") {
+        sentOff.add(player);
       }
+    }
+    sendOff([...sentOff], index);
+    for (const { type, player } of playerEvents) {
+      if (type !== "SUB_OUT" || !isPlaying(player)) continue;
+      player.exitSlot = index;
+      addEvent(player, "SUB_OUT", index, 0);
     }
     if (playerEvents.length > 0) state = { ...state, shares: computeShares() };
     cleanSheet = cleanSheetAt(slot);

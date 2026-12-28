@@ -17,7 +17,8 @@ export interface CheckResult {
 }
 
 const RESAMPLES = 1000;
-const MIN_MATCHES = 30;
+/** With fewer matches a check has no verdict to rely on. */
+export const MIN_MATCHES = 30;
 
 /** Mulberry32: a small seeded generator, so that every report can be repeated. */
 export function createRng(seed: number): () => number {

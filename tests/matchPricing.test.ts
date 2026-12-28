@@ -188,6 +188,20 @@ describe("goals and clean sheets", () => {
   });
 });
 
+describe("assists", () => {
+  it("gives no assist for an own goal", () => {
+    const match = referenceMatch({
+      scoringTimeline: [
+        goal("HOME", 23, { scorerId: "af-p-103", assistId: "af-p-10", isOwnGoal: true }),
+      ],
+    });
+    assert.deepEqual(
+      price("af-p-10", match).events.map(({ type }) => type),
+      ["TEAM_GOAL"]
+    );
+  });
+});
+
 describe("stoppage time", () => {
   it("charges stoppage per played minute", () => {
     for (const secondHalf of [2, 12]) {
@@ -490,6 +504,14 @@ describe("inputs", () => {
     assert.deepEqual(types(), ["GOAL", "YELLOW_CARD"]);
   });
 
+  it("ignores substitutions detected after asOfMs", () => {
+    const events = sub("af-p-10", "af-p-12", 60).map((item) => ({ ...item, detectedAt: 2000 }));
+    const match = referenceMatch({ events });
+    assert.equal(price("af-p-10", match, { asOfMs: 1999 }).onPitch, true);
+    assert.equal(price("af-p-12", match, { asOfMs: 1999 }).onPitch, false);
+    assert.equal(price("af-p-12", match, { asOfMs: 2000 }).onPitch, true);
+  });
+
   it("clamps at the limit", () => {
     const result = price(
       "af-p-9",
@@ -606,6 +628,41 @@ describe("red-card team effects", () => {
       events: [event("RED_CARD", "af-p-104", 30)],
     });
     assert.deepEqual(impacts(price("af-p-2", match), "OPPONENT_RED_CARD"), [0]);
+  });
+
+  it("prices several red cards in one minute the same in any order", () => {
+    const ids = ["af-p-2", "af-p-3", "af-p-9", "af-p-102", "af-p-104"];
+    const cards = [
+      event("RED_CARD", "af-p-104", 30),
+      event("RED_CARD", "af-p-2", 30),
+      event("RED_CARD", "af-p-3", 30),
+    ];
+    const inOrder = referenceMatch({ events: cards });
+    const reversed = referenceMatch({ events: [...cards].reverse() });
+    for (const id of ids) {
+      close(last(price(id, inOrder)), last(price(id, reversed)), 1e-12);
+    }
+    const kept = at(price("af-p-2"), 30) - 0.15;
+    close(last(price("af-p-2", inOrder)), kept, 1e-12);
+    close(last(price("af-p-3", inOrder)), at(price("af-p-3"), 30) - 0.15, 1e-12);
+    assert.deepEqual(impacts(price("af-p-2", inOrder), "OPPONENT_RED_CARD"), []);
+  });
+
+  it("treats a second yellow like a red card for both teams", () => {
+    const booked = event("YELLOW_CARD", "af-p-104", 10);
+    const secondYellow = referenceMatch({
+      events: [booked, event("YELLOW_CARD", "af-p-104", 30), event("RED_CARD", "af-p-2", 30)],
+    });
+    const red = referenceMatch({
+      events: [booked, event("RED_CARD", "af-p-2", 30), event("RED_CARD", "af-p-104", 30)],
+    });
+    for (const id of ["af-p-2", "af-p-3", "af-p-9", "af-p-102", "af-p-104"]) {
+      const expected = price(id, red).minuteReturns;
+      price(id, secondYellow).minuteReturns.forEach(({ value }, index) =>
+        close(value, expected[index].value, 1e-12)
+      );
+    }
+    assert.equal(impacts(price("af-p-3", secondYellow), "TEAM_RED_CARD").length, 1);
   });
 
   it("applies a stoppage-time red to later stoppage minutes", () => {
