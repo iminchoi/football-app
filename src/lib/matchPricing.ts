@@ -573,7 +573,8 @@ export function createMatchPricer(
         sentOff.add(player);
       }
     }
-    sendOff([...sentOff], index);
+    // Home side first, so that each card's impact does not depend on the feed order either.
+    sendOff([...sentOff].sort((a, b) => SIDES.indexOf(a.side) - SIDES.indexOf(b.side)), index);
     for (const { type, player } of playerEvents) {
       if (type !== "SUB_OUT" || !isPlaying(player)) continue;
       player.exitSlot = index;

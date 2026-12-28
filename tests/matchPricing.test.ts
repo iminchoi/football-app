@@ -640,7 +640,7 @@ describe("red-card team effects", () => {
     const inOrder = referenceMatch({ events: cards });
     const reversed = referenceMatch({ events: [...cards].reverse() });
     for (const id of ids) {
-      close(last(price(id, inOrder)), last(price(id, reversed)), 1e-12);
+      assert.deepEqual(price(id, inOrder), price(id, reversed));
     }
     const kept = at(price("af-p-2"), 30) - 0.15;
     close(last(price("af-p-2", inOrder)), kept, 1e-12);
@@ -657,10 +657,7 @@ describe("red-card team effects", () => {
       events: [booked, event("RED_CARD", "af-p-2", 30), event("RED_CARD", "af-p-104", 30)],
     });
     for (const id of ["af-p-2", "af-p-3", "af-p-9", "af-p-102", "af-p-104"]) {
-      const expected = price(id, red).minuteReturns;
-      price(id, secondYellow).minuteReturns.forEach(({ value }, index) =>
-        close(value, expected[index].value, 1e-12)
-      );
+      assert.deepEqual(price(id, secondYellow), price(id, red));
     }
     assert.equal(impacts(price("af-p-3", secondYellow), "TEAM_RED_CARD").length, 1);
   });
