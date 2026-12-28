@@ -46,7 +46,7 @@ PitchTrade is a virtual football-player trading app with closed, non-cashable po
 | 1. Add team events to today's rates | Smallest change, but attackers keep a positive expected return |
 | 2. Connect v2.5 as written | The clean-sheet bonus lands at a known minute: a defender bought at 44' and sold at 46' gains 1.43% on average |
 | 3. Fair value with one rate per position | Simple, but attackers of much stronger teams average about +2.7% per match |
-| 4. **Fair value with match rates (chosen)** | Cuts that to about +0.5%. Needs season data per league and stored rates per fixture |
+| 4. **Fair value with match rates (chosen)** | Cuts that to about +0.4%. Needs season data per league and stored rates per fixture |
 
 ## Pricing rules
 
@@ -155,16 +155,26 @@ Inputs: both `teamGoals` 1.4; attacker shares 0.2 goals and 0.1 assists, yellow 
 
 ## Evidence so far
 
-A throwaway simulation generated 12,000 matches per row from one set of probabilities and priced them with noisy season totals. Teams and players were uneven, trailing teams scored more, 3% of goals were own goals, and red cards changed scoring rates. It used four position groups in a 4-3-3, starter-only shares, and one card rate for the whole match, and it assumed the red-card factors and goal timing are right. Phase 1 repeats it with the rules above.
+`scripts/simulateBalance.ts --matches=2000 --seeds=5` generates 10,000 matches from one set of probabilities and prices them with the production pricer and noisy season totals. Teams and players are uneven, trailing teams score 10% more and leading teams 10% less, 3% of goals are own goals, red cards change scoring rates, and stoppage time varies. It assumes that the goal timing, card rates, and red-card factors in the config are right.
+
+"True" groups teams by the simulation's real expected goals, at least 1.8 times the opponent's; "estimated" groups them by the goals the pricer expects, which is all that real matches offer.
 
 | Mean return | Neutral rates | 5 matches of data | 10 matches | 15 matches |
 | :-- | --: | --: | --: | --: |
-| Attackers of a team expected to score over twice as much | +2.66% | +1.00% | +0.48% | +0.53% |
-| Defenders of the same team | +2.55% | +0.89% | +0.56% | +0.48% |
-| FW / MF / DF / GK overall (15 matches) | | | | -0.07 / -0.07 / -0.11 / -0.11% |
-| 44' to 46', and 90' to full time | | | | 0.00% |
+| Strong team (true), attack / defense | +2.35 / +2.43% | +0.99 / +1.02% | +0.60 / +0.64% | +0.42 / +0.47% |
+| Weak team (true), attack / defense | -2.40 / -2.31% | -1.05 / -1.08% | -0.67 / -0.71% | -0.50 / -0.57% |
+| Strong team (estimated), attack / defense | - | -1.27 / -1.10% | -1.01 / -0.89% | -0.88 / -0.82% |
+| Weak team (estimated), attack / defense | - | +1.12 / +1.12% | +0.93 / +0.78% | +0.74 / +0.66% |
+| ST / attacking midfield and wide / other MF | -0.08 / -0.05 / +0.03% | -0.04 / -0.04 / +0.03% | -0.02 / -0.04 / +0.02% | -0.02 / -0.03 / +0.02% |
+| DF / GK | +0.12 / +0.10% | -0.01 / -0.03% | -0.02 / -0.05% | -0.03 / -0.05% |
+| Substitutes | 0.00% | -0.01% | -0.01% | -0.01% |
+| 44' to half-time, DF and GK / others | -0.01 / 0.00% | -0.01 / 0.00% | -0.01 / 0.00% | -0.02 / 0.00% |
+| 90' to full time, both groups | 0.00% | 0.00% | 0.00% | 0.00% |
+| Eleven men after a red card | -0.04% | -0.03% | -0.03% | -0.01% |
 
-With 15 matches of data, 96% of players range over 1%, 41% of attackers finish above the base price, and an attacker with exactly one goal averages +4.6%.
+With 15 matches of data, 95% of starters range over 1%, 42% of attackers finish above the base price, and an attacker with exactly one goal averages +5.5%.
+
+The team constant 5 trades the two strong-team rows against each other: at 12, with 15 matches, the estimated attack row falls to -0.32% and the true one rises to +0.83%. The tuning season decides it.
 
 This shows that the rules tolerate imperfect inputs. It does not prove fairness on real football.
 

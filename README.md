@@ -43,7 +43,7 @@ src/
 │   └── orderGate.ts  # FT 잠금, ±15% 상하한, 서킷 브레이커 주문 검증
 └── store/            # Zustand 전역 거래 및 포트폴리오 상태 관리
 scripts/
-└── simulateBalance.ts # 50,000경기 몬테카를로 경제 밸런스 검증 시뮬레이터
+└── simulateBalance.ts # 가상 경기로 새 시세(v3)가 공정한지 확인하는 시뮬레이터 (화면·주문은 아직 v2.5 시세 사용)
 tests/                 # 가격 엔진 및 주문 가드 단위 테스트
 ```
 
@@ -68,5 +68,5 @@ npm run dev
 # 단위 테스트 실행
 node --test tests/*.test.ts
 
-# 경제 밸런스 시뮬레이터 실행 (기본 1,000경기 × 5시드)
-npx tsx scripts/simulateBalance.ts
+# 새 시세(v3) 공정성 시뮬레이터 실행 (기본 2,000경기 × 5시드, 약 30초)
+node --experimental-strip-types scripts/simulateBalance.ts --matches=2000 --seeds=5

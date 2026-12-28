@@ -12,7 +12,7 @@ At the start of a session, also read `STATUS.md` (current state and next steps) 
 npm run dev                                              # dev server on :3000
 npx tsc --noEmit --incremental false                     # type check
 node --experimental-strip-types --test tests/*.test.ts   # all tests (node:test)
-node --experimental-strip-types scripts/simulateBalance.ts --matches=1000 --seeds=5   # economy balance report
+node --experimental-strip-types scripts/simulateBalance.ts --matches=2000 --seeds=5   # v3 pricing fairness report (about 30 s)
 npm run db:generate && npm run db:push                   # Drizzle migrations (uses DIRECT_URL)
 ```
 

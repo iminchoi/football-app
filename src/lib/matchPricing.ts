@@ -622,13 +622,14 @@ export function createMatchPricer(
           }
         }
         const value = Math.min(config.priceLimit, Math.max(-config.priceLimit, total));
-        return {
+        const minuteReturn: MinuteReturn = {
           phase: slot.phase,
           minute: slot.minute,
-          ...(slot.stoppageMinute !== undefined ? { stoppageMinute: slot.stoppageMinute } : {}),
           value,
           price: roundToTen(basePrice * (1 + value)),
         };
+        if (slot.stoppageMinute !== undefined) minuteReturn.stoppageMinute = slot.stoppageMinute;
+        return minuteReturn;
       });
 
       return {
