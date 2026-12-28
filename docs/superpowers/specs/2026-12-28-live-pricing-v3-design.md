@@ -237,7 +237,14 @@ interface ScoringEntry {
 ```
 
 - `ApiMatchEvent` also gains `extraMinute`, and the 95' clamp goes. Events after minute 90 without a stoppage minute (extra time, shootouts) are left out. The settled check compares against the regular-time score.
-- The code assumes an own goal's `team` is the player's own team, which no test or stored response confirms. Before writing the parser, check at least three real responses each for own goals, substitutions, VAR cancellations, and second yellows, and keep them as test fixtures. Also check whether a live response has `fixture.status.extra`; the current type does not include it. If it is missing, count stoppage minutes from the first stored snapshot at 45' or 90'. At runtime, check an own goal's side against the lineup and score.
+- Event facts, counted over all 2,939 fixtures of season 2023 (`src/lib/providers/apiFootballTimeline.ts` reads them this way, and every fixture is then settled):
+  - An own goal's `team` is the side that gained it (245 of 245). `normalizeApiFootballEvents` assumes the opposite.
+  - Cancelled goals are not listed as goals; a `Var` event reports them.
+  - A second yellow is a yellow and a red card, nearly always in the same minute.
+  - Stoppage minutes are in `time.extra`, only at 45 and 90.
+  - 126 cards have minute -5. They were shown outside the match: all 11 starters with such a red card had already been replaced. They are left out; `normalizeApiFootballEvents` stores them at minute 1.
+  - `team` is wrong on 37 cards and substitutions, so the lineup decides the side.
+- A live response has `fixture.status.extra`, the current stoppage minute, and at half-time the played length of first-half stoppage. A finished one has null, so the played length is stored while the match is live.
 - If a substitution names a benched player as leaving and a player on the pitch as entering, swap them.
 - `detectedAt` is inherited from the row stored in the database, not from process memory.
 

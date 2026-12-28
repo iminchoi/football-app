@@ -1,0 +1,816 @@
+{
+  "ownGoalForHome": {
+    "fixture": {
+      "id": 1,
+      "status": {
+        "long": "Match Finished",
+        "short": "FT",
+        "elapsed": 90,
+        "extra": null
+      }
+    },
+    "teams": {
+      "home": { "id": 9001, "name": "Home FC" },
+      "away": { "id": 9002, "name": "Away FC" }
+    },
+    "goals": { "home": 1, "away": 1 },
+    "score": {
+      "fulltime": { "home": 1, "away": 1 }
+    },
+    "lineups": [
+      {
+        "team": { "id": 9001, "name": "Home FC" },
+        "startXI": [],
+        "substitutes": []
+      },
+      {
+        "team": { "id": 9002, "name": "Away FC" },
+        "startXI": [
+          {
+            "player": {
+              "id": 2,
+              "name": "Player 2",
+              "pos": "M",
+              "grid": "3:2"
+            }
+          },
+          {
+            "player": {
+              "id": 1,
+              "name": "Player 1",
+              "pos": "M",
+              "grid": "4:1"
+            }
+          }
+        ],
+        "substitutes": [
+          {
+            "player": {
+              "id": 3,
+              "name": "Player 3",
+              "pos": "M",
+              "grid": null
+            }
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "time": { "elapsed": 64, "extra": null },
+        "team": { "id": 9002, "name": "Away FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": 2, "name": "Player 2" },
+        "type": "Goal",
+        "detail": "Normal Goal",
+        "comments": null
+      },
+      {
+        "time": { "elapsed": 71, "extra": null },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 3, "name": "Player 3" },
+        "assist": { "id": null, "name": null },
+        "type": "Goal",
+        "detail": "Own Goal",
+        "comments": null
+      }
+    ]
+  },
+  "ownGoalForAway": {
+    "fixture": {
+      "id": 1,
+      "status": {
+        "long": "Match Finished",
+        "short": "FT",
+        "elapsed": 90,
+        "extra": null
+      }
+    },
+    "teams": {
+      "home": { "id": 9001, "name": "Home FC" },
+      "away": { "id": 9002, "name": "Away FC" }
+    },
+    "goals": { "home": 1, "away": 1 },
+    "score": {
+      "fulltime": { "home": 1, "away": 1 }
+    },
+    "lineups": [
+      {
+        "team": { "id": 9001, "name": "Home FC" },
+        "startXI": [
+          {
+            "player": {
+              "id": 2,
+              "name": "Player 2",
+              "pos": "G",
+              "grid": "1:1"
+            }
+          },
+          {
+            "player": {
+              "id": 1,
+              "name": "Player 1",
+              "pos": "F",
+              "grid": "4:2"
+            }
+          }
+        ],
+        "substitutes": []
+      },
+      {
+        "team": { "id": 9002, "name": "Away FC" },
+        "startXI": [],
+        "substitutes": []
+      }
+    ],
+    "events": [
+      {
+        "time": { "elapsed": 45, "extra": 2 },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": null, "name": null },
+        "type": "Goal",
+        "detail": "Normal Goal",
+        "comments": null
+      },
+      {
+        "time": { "elapsed": 61, "extra": null },
+        "team": { "id": 9002, "name": "Away FC" },
+        "player": { "id": 2, "name": "Player 2" },
+        "assist": { "id": null, "name": null },
+        "type": "Goal",
+        "detail": "Own Goal",
+        "comments": null
+      }
+    ]
+  },
+  "stoppageGoals": {
+    "fixture": {
+      "id": 1,
+      "status": {
+        "long": "Match Finished",
+        "short": "FT",
+        "elapsed": 90,
+        "extra": null
+      }
+    },
+    "teams": {
+      "home": { "id": 9001, "name": "Home FC" },
+      "away": { "id": 9002, "name": "Away FC" }
+    },
+    "goals": { "home": 2, "away": 1 },
+    "score": {
+      "fulltime": { "home": 2, "away": 1 }
+    },
+    "lineups": [
+      {
+        "team": { "id": 9001, "name": "Home FC" },
+        "startXI": [
+          {
+            "player": {
+              "id": 4,
+              "name": "Player 4",
+              "pos": "D",
+              "grid": "2:3"
+            }
+          },
+          {
+            "player": {
+              "id": 3,
+              "name": "Player 3",
+              "pos": "F",
+              "grid": "4:3"
+            }
+          }
+        ],
+        "substitutes": []
+      },
+      {
+        "team": { "id": 9002, "name": "Away FC" },
+        "startXI": [
+          {
+            "player": {
+              "id": 2,
+              "name": "Player 2",
+              "pos": "M",
+              "grid": "3:1"
+            }
+          },
+          {
+            "player": {
+              "id": 1,
+              "name": "Player 1",
+              "pos": "F",
+              "grid": "4:1"
+            }
+          }
+        ],
+        "substitutes": []
+      }
+    ],
+    "events": [
+      {
+        "time": { "elapsed": 29, "extra": null },
+        "team": { "id": 9002, "name": "Away FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": 2, "name": "Player 2" },
+        "type": "Goal",
+        "detail": "Normal Goal",
+        "comments": null
+      },
+      {
+        "time": { "elapsed": 45, "extra": 4 },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 3, "name": "Player 3" },
+        "assist": { "id": null, "name": null },
+        "type": "Goal",
+        "detail": "Penalty",
+        "comments": null
+      },
+      {
+        "time": { "elapsed": 90, "extra": 6 },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 4, "name": "Player 4" },
+        "assist": { "id": null, "name": null },
+        "type": "Goal",
+        "detail": "Normal Goal",
+        "comments": null
+      }
+    ]
+  },
+  "cancelledGoal": {
+    "fixture": {
+      "id": 1,
+      "status": {
+        "long": "Match Finished",
+        "short": "FT",
+        "elapsed": 90,
+        "extra": null
+      }
+    },
+    "teams": {
+      "home": { "id": 9001, "name": "Home FC" },
+      "away": { "id": 9002, "name": "Away FC" }
+    },
+    "goals": { "home": 1, "away": 1 },
+    "score": {
+      "fulltime": { "home": 1, "away": 1 }
+    },
+    "lineups": [
+      {
+        "team": { "id": 9001, "name": "Home FC" },
+        "startXI": [
+          {
+            "player": {
+              "id": 3,
+              "name": "Player 3",
+              "pos": "F",
+              "grid": "4:2"
+            }
+          }
+        ],
+        "substitutes": [
+          {
+            "player": {
+              "id": 4,
+              "name": "Player 4",
+              "pos": "F",
+              "grid": null
+            }
+          }
+        ]
+      },
+      {
+        "team": { "id": 9002, "name": "Away FC" },
+        "startXI": [
+          {
+            "player": {
+              "id": 1,
+              "name": "Player 1",
+              "pos": "M",
+              "grid": "4:2"
+            }
+          },
+          {
+            "player": {
+              "id": 2,
+              "name": "Player 2",
+              "pos": "F",
+              "grid": "5:1"
+            }
+          }
+        ],
+        "substitutes": []
+      }
+    ],
+    "events": [
+      {
+        "time": { "elapsed": 24, "extra": null },
+        "team": { "id": 9002, "name": "Away FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": 2, "name": "Player 2" },
+        "type": "Goal",
+        "detail": "Normal Goal",
+        "comments": null
+      },
+      {
+        "time": { "elapsed": 54, "extra": null },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 3, "name": "Player 3" },
+        "assist": { "id": null, "name": null },
+        "type": "Var",
+        "detail": "Goal cancelled",
+        "comments": null
+      },
+      {
+        "time": { "elapsed": 80, "extra": null },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 3, "name": "Player 3" },
+        "assist": { "id": 4, "name": "Player 4" },
+        "type": "Goal",
+        "detail": "Normal Goal",
+        "comments": null
+      }
+    ]
+  },
+  "missedPenalty": {
+    "fixture": {
+      "id": 1,
+      "status": {
+        "long": "Match Finished",
+        "short": "FT",
+        "elapsed": 90,
+        "extra": null
+      }
+    },
+    "teams": {
+      "home": { "id": 9001, "name": "Home FC" },
+      "away": { "id": 9002, "name": "Away FC" }
+    },
+    "goals": { "home": 1, "away": 0 },
+    "score": {
+      "fulltime": { "home": 1, "away": 0 }
+    },
+    "lineups": [
+      {
+        "team": { "id": 9001, "name": "Home FC" },
+        "startXI": [
+          {
+            "player": {
+              "id": 1,
+              "name": "Player 1",
+              "pos": "M",
+              "grid": "3:1"
+            }
+          },
+          {
+            "player": {
+              "id": 2,
+              "name": "Player 2",
+              "pos": "F",
+              "grid": "4:3"
+            }
+          }
+        ],
+        "substitutes": [
+          {
+            "player": {
+              "id": 3,
+              "name": "Player 3",
+              "pos": "F",
+              "grid": null
+            }
+          }
+        ]
+      },
+      {
+        "team": { "id": 9002, "name": "Away FC" },
+        "startXI": [],
+        "substitutes": []
+      }
+    ],
+    "events": [
+      {
+        "time": { "elapsed": 24, "extra": null },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": null, "name": null },
+        "type": "Goal",
+        "detail": "Missed Penalty",
+        "comments": null
+      },
+      {
+        "time": { "elapsed": 73, "extra": null },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 2, "name": "Player 2" },
+        "assist": { "id": 3, "name": "Player 3" },
+        "type": "Goal",
+        "detail": "Normal Goal",
+        "comments": null
+      }
+    ]
+  },
+  "secondYellow": {
+    "fixture": {
+      "id": 1,
+      "status": {
+        "long": "Match Finished",
+        "short": "FT",
+        "elapsed": 90,
+        "extra": null
+      }
+    },
+    "teams": {
+      "home": { "id": 9001, "name": "Home FC" },
+      "away": { "id": 9002, "name": "Away FC" }
+    },
+    "goals": { "home": 1, "away": 2 },
+    "score": {
+      "fulltime": { "home": 1, "away": 2 }
+    },
+    "lineups": [
+      {
+        "team": { "id": 9001, "name": "Home FC" },
+        "startXI": [
+          {
+            "player": {
+              "id": 1,
+              "name": "Player 1",
+              "pos": "M",
+              "grid": "3:4"
+            }
+          }
+        ],
+        "substitutes": []
+      },
+      {
+        "team": { "id": 9002, "name": "Away FC" },
+        "startXI": [],
+        "substitutes": []
+      }
+    ],
+    "events": [
+      {
+        "time": { "elapsed": 32, "extra": null },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": null, "name": null },
+        "type": "Card",
+        "detail": "Yellow Card",
+        "comments": "Foul"
+      },
+      {
+        "time": { "elapsed": 53, "extra": null },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": null, "name": null },
+        "type": "Card",
+        "detail": "Yellow Card",
+        "comments": "Foul"
+      },
+      {
+        "time": { "elapsed": 53, "extra": null },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": null, "name": null },
+        "type": "Card",
+        "detail": "Red Card",
+        "comments": "Foul"
+      }
+    ]
+  },
+  "secondYellowInStoppage": {
+    "fixture": {
+      "id": 1,
+      "status": {
+        "long": "Match Finished",
+        "short": "FT",
+        "elapsed": 90,
+        "extra": null
+      }
+    },
+    "teams": {
+      "home": { "id": 9001, "name": "Home FC" },
+      "away": { "id": 9002, "name": "Away FC" }
+    },
+    "goals": { "home": 0, "away": 0 },
+    "score": {
+      "fulltime": { "home": 0, "away": 0 }
+    },
+    "lineups": [
+      {
+        "team": { "id": 9001, "name": "Home FC" },
+        "startXI": [],
+        "substitutes": [
+          {
+            "player": {
+              "id": 1,
+              "name": "Player 1",
+              "pos": "M",
+              "grid": null
+            }
+          }
+        ]
+      },
+      {
+        "team": { "id": 9002, "name": "Away FC" },
+        "startXI": [],
+        "substitutes": []
+      }
+    ],
+    "events": [
+      {
+        "time": { "elapsed": 45, "extra": 7 },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": null, "name": null },
+        "type": "Card",
+        "detail": "Yellow Card",
+        "comments": "Argument"
+      },
+      {
+        "time": { "elapsed": 45, "extra": 5 },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": null, "name": null },
+        "type": "Card",
+        "detail": "Yellow Card",
+        "comments": "Foul"
+      },
+      {
+        "time": { "elapsed": 45, "extra": 7 },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": null, "name": null },
+        "type": "Card",
+        "detail": "Red Card",
+        "comments": "Argument"
+      }
+    ]
+  },
+  "cardAfterLeaving": {
+    "fixture": {
+      "id": 1,
+      "status": {
+        "long": "Match Finished",
+        "short": "FT",
+        "elapsed": 90,
+        "extra": null
+      }
+    },
+    "teams": {
+      "home": { "id": 9001, "name": "Home FC" },
+      "away": { "id": 9002, "name": "Away FC" }
+    },
+    "goals": { "home": 2, "away": 3 },
+    "score": {
+      "fulltime": { "home": 2, "away": 3 }
+    },
+    "lineups": [
+      {
+        "team": { "id": 9001, "name": "Home FC" },
+        "startXI": [],
+        "substitutes": []
+      },
+      {
+        "team": { "id": 9002, "name": "Away FC" },
+        "startXI": [
+          {
+            "player": {
+              "id": 1,
+              "name": "Player 1",
+              "pos": "M",
+              "grid": "3:1"
+            }
+          }
+        ],
+        "substitutes": [
+          {
+            "player": {
+              "id": 2,
+              "name": "Player 2",
+              "pos": "D",
+              "grid": null
+            }
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "time": { "elapsed": -5, "extra": null },
+        "team": { "id": 9002, "name": "Away FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": null, "name": null },
+        "type": "Card",
+        "detail": "Red Card",
+        "comments": "Argument"
+      },
+      {
+        "time": { "elapsed": 74, "extra": null },
+        "team": { "id": 9002, "name": "Away FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": null, "name": null },
+        "type": "Card",
+        "detail": "Yellow Card",
+        "comments": "Time wasting"
+      },
+      {
+        "time": { "elapsed": 80, "extra": null },
+        "team": { "id": 9002, "name": "Away FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": 2, "name": "Player 2" },
+        "type": "subst",
+        "detail": "Substitution 12",
+        "comments": null
+      }
+    ]
+  },
+  "wrongEventTeam": {
+    "fixture": {
+      "id": 1,
+      "status": {
+        "long": "Match Finished",
+        "short": "FT",
+        "elapsed": 90,
+        "extra": null
+      }
+    },
+    "teams": {
+      "home": { "id": 9001, "name": "Home FC" },
+      "away": { "id": 9002, "name": "Away FC" }
+    },
+    "goals": { "home": 1, "away": 0 },
+    "score": {
+      "fulltime": { "home": 1, "away": 0 }
+    },
+    "lineups": [
+      {
+        "team": { "id": 9001, "name": "Home FC" },
+        "startXI": [
+          {
+            "player": {
+              "id": 7,
+              "name": "Player 7",
+              "pos": "M",
+              "grid": "4:3"
+            }
+          },
+          {
+            "player": {
+              "id": 9,
+              "name": "Player 9",
+              "pos": "M",
+              "grid": "4:2"
+            }
+          },
+          {
+            "player": {
+              "id": 1,
+              "name": "Player 1",
+              "pos": "M",
+              "grid": "4:1"
+            }
+          },
+          {
+            "player": {
+              "id": 11,
+              "name": "Player 11",
+              "pos": "F",
+              "grid": "5:1"
+            }
+          }
+        ],
+        "substitutes": [
+          {
+            "player": {
+              "id": 2,
+              "name": "Player 2",
+              "pos": "M",
+              "grid": null
+            }
+          },
+          {
+            "player": {
+              "id": 8,
+              "name": "Player 8",
+              "pos": "M",
+              "grid": null
+            }
+          },
+          {
+            "player": {
+              "id": 10,
+              "name": "Player 10",
+              "pos": "M",
+              "grid": null
+            }
+          },
+          {
+            "player": {
+              "id": 12,
+              "name": "Player 12",
+              "pos": "F",
+              "grid": null
+            }
+          }
+        ]
+      },
+      {
+        "team": { "id": 9002, "name": "Away FC" },
+        "startXI": [
+          {
+            "player": {
+              "id": 3,
+              "name": "Player 3",
+              "pos": "D",
+              "grid": "2:3"
+            }
+          },
+          {
+            "player": {
+              "id": 5,
+              "name": "Player 5",
+              "pos": "F",
+              "grid": "4:2"
+            }
+          }
+        ],
+        "substitutes": [
+          {
+            "player": {
+              "id": 4,
+              "name": "Player 4",
+              "pos": "D",
+              "grid": null
+            }
+          },
+          {
+            "player": {
+              "id": 6,
+              "name": "Player 6",
+              "pos": "F",
+              "grid": null
+            }
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "time": { "elapsed": 15, "extra": null },
+        "team": { "id": 9002, "name": "Away FC" },
+        "player": { "id": 1, "name": "Player 1" },
+        "assist": { "id": 2, "name": "Player 2" },
+        "type": "subst",
+        "detail": "Substitution 1",
+        "comments": null
+      },
+      {
+        "time": { "elapsed": 24, "extra": null },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 3, "name": "Player 3" },
+        "assist": { "id": 4, "name": "Player 4" },
+        "type": "subst",
+        "detail": "Substitution 1",
+        "comments": null
+      },
+      {
+        "time": { "elapsed": 74, "extra": null },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 5, "name": "Player 5" },
+        "assist": { "id": 6, "name": "Player 6" },
+        "type": "subst",
+        "detail": "Substitution 5",
+        "comments": null
+      },
+      {
+        "time": { "elapsed": 79, "extra": null },
+        "team": { "id": 9001, "name": "Home FC" },
+        "player": { "id": 7, "name": "Player 7" },
+        "assist": { "id": 8, "name": "Player 8" },
+        "type": "subst",
+        "detail": "Substitution 6",
+        "comments": null
+      },
+      {
+        "time": { "elapsed": 79, "extra": null },
+        "team": { "id": 9002, "name": "Away FC" },
+        "player": { "id": 9, "name": "Player 9" },
+        "assist": { "id": 10, "name": "Player 10" },
+        "type": "subst",
+        "detail": "Substitution 8",
+        "comments": null
+      },
+      {
+        "time": { "elapsed": 79, "extra": null },
+        "team": { "id": 9002, "name": "Away FC" },
+        "player": { "id": 11, "name": "Player 11" },
+        "assist": { "id": 12, "name": "Player 12" },
+        "type": "subst",
+        "detail": "Substitution 9",
+        "comments": null
+      }
+    ]
+  }
+}

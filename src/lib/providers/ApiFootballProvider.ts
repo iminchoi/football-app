@@ -110,6 +110,8 @@ export interface ApiFootballRawFixtureItem {
       short?: string;
       long?: string;
       elapsed?: number | null;
+      /** Stoppage minute while a match is live; at half-time the played length. Null once finished. */
+      extra?: number | null;
     };
   };
   league?: {
