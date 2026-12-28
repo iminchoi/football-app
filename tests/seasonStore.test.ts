@@ -63,6 +63,7 @@ function deps({ fixtures = 45, remaining = 7000, answer }: FakeApi = {}): Season
     const url = new URL(String(input));
     urls.push(url);
     assert.equal(new Headers(init?.headers).get("x-apisports-key"), API_KEY);
+    assert.ok(init?.signal, "every call has a timeout");
     const custom = answer?.(urls.length, url);
     if (custom) return custom;
     const requested = url.searchParams.get("ids")?.split("-").map(Number) ?? ids;
@@ -81,6 +82,8 @@ describe("collectSeason", () => {
   it("downloads the list once and the details in batches of 20", async () => {
     assert.deepEqual(await collectSeason(LEAGUE, SEASON, deps()), { fixtures: 45, calls: 4 });
     assert.equal(urls[0].host, "v3.football.api-sports.io");
+    assert.equal(urls[0].pathname, "/fixtures");
+    assert.equal(urls[0].searchParams.get("status"), "FT");
     assert.equal(urls[0].searchParams.get("league"), "39");
     assert.equal(urls[0].searchParams.get("season"), "2023");
     assert.deepEqual(
@@ -121,6 +124,24 @@ describe("collectSeason", () => {
     assert.deepEqual(await seasonFiles(), []);
   });
 
+  it("throws on errors in a batch and stores no batch", async () => {
+    const limited = deps({
+      answer: (call) =>
+        call === 2 ? Response.json({ errors: ["limit reached"], response: [] }) : undefined,
+    });
+    await assert.rejects(collectSeason(LEAGUE, SEASON, limited), /limit reached/);
+    assert.deepEqual(await seasonFiles(), ["list.json"]);
+  });
+
+  it("downloads a stored batch again when its fixtures do not match the list", async () => {
+    await collectSeason(LEAGUE, SEASON, deps());
+    const directory = path.join(rootDir, "39-2023");
+    await fs.writeFile(path.join(directory, "batch-1.json"), "[]");
+    await fs.copyFile(path.join(directory, "batch-3.json"), path.join(directory, "batch-2.json"));
+    assert.deepEqual(await collectSeason(LEAGUE, SEASON, deps()), { fixtures: 45, calls: 2 });
+    assert.equal((await loadSeason(LEAGUE, SEASON, rootDir)).length, 45);
+  });
+
   it("throws on a season without finished fixtures", async () => {
     await assert.rejects(collectSeason(LEAGUE, SEASON, deps({ fixtures: 0 })), /39-2023/);
     assert.deepEqual(await seasonFiles(), []);
@@ -130,6 +151,21 @@ describe("collectSeason", () => {
     await assert.rejects(collectSeason(LEAGUE, SEASON, deps({ remaining: 1999 })), /1999/);
     assert.equal(urls.length, 1);
     assert.deepEqual(await seasonFiles(), ["list.json"]);
+  });
+
+  it("makes no call for the next season or a retry once the quota is low", async () => {
+    await assert.rejects(collectSeason(LEAGUE, SEASON, deps({ remaining: 0 })), /with 0 daily/);
+    urls = [];
+    await assert.rejects(collectSeason(LEAGUE, 2024, deps()), /with 0 daily/);
+    assert.equal(urls.length, 0);
+
+    clearApiFootballQuotaStateForTesting();
+    const failing = deps({
+      answer: () =>
+        new Response("", { status: 502, headers: { "x-ratelimit-requests-remaining": "1999" } }),
+    });
+    await assert.rejects(collectSeason(LEAGUE, 2024, failing), /1999/);
+    assert.equal(urls.length, 1);
   });
 
   it("continues at exactly 2,000 remaining calls", async () => {
@@ -159,24 +195,50 @@ describe("collectSeason", () => {
     assert.equal(urls.length, 3);
   });
 
-  it("retries a timeout", async () => {
-    const timeout = deps({
-      answer: (call) => {
-        if (call === 1) throw new DOMException("timed out", "TimeoutError");
-        return undefined;
-      },
-    });
-    assert.equal((await collectSeason(LEAGUE, SEASON, timeout)).calls, 5);
+  it("retries a timeout twice, also while the body is read", async () => {
+    const timeoutError = () => new DOMException("timed out", "TimeoutError");
+    const beforeHeaders = () => {
+      throw timeoutError();
+    };
+    const duringBody = () =>
+      new Response(new ReadableStream({ start: (stream) => stream.error(timeoutError()) }));
+    for (const [season, answer] of [
+      [2023, beforeHeaders],
+      [2024, duringBody],
+    ] as const) {
+      const twice = deps({ answer: (call) => (call <= 2 ? answer() : undefined) });
+      urls = [];
+      assert.equal((await collectSeason(LEAGUE, season, twice)).calls, 6);
+      urls = [];
+      await assert.rejects(collectSeason(40, season, deps({ answer })), { name: "TimeoutError" });
+      assert.equal(urls.length, 3);
+    }
   });
 
-  it("waits between calls to stay within four per second", async () => {
-    const waits: number[] = [];
-    await collectSeason(LEAGUE, SEASON, {
-      ...deps(),
-      sleep: async (ms) => void waits.push(ms),
+  it("does not retry other failures", async () => {
+    const network = () => {
+      throw new TypeError("fetch failed");
+    };
+    for (const answer of [network, () => new Response("", { status: 429 })]) {
+      urls = [];
+      await assert.rejects(collectSeason(LEAGUE, SEASON, deps({ answer })));
+      assert.equal(urls.length, 1);
+    }
+  });
+
+  it("waits before every call to stay within four per second", async () => {
+    const log: string[] = [];
+    const api = deps({
+      answer: (call) => {
+        log.push("call");
+        return call === 1 ? new Response("", { status: 502 }) : undefined;
+      },
     });
-    assert.equal(waits.length, 4);
-    assert.ok(waits.every((ms) => ms >= 250));
+    await collectSeason(LEAGUE, SEASON, {
+      ...api,
+      sleep: async (ms) => void log.push(ms >= 250 ? "wait" : "short wait"),
+    });
+    assert.deepEqual(log, Array.from({ length: 5 }, () => ["wait", "call"]).flat());
   });
 });
 
@@ -218,5 +280,14 @@ describe("loadSeason", () => {
     await collectSeason(LEAGUE, SEASON, deps());
     await fs.rm(path.join(rootDir, "39-2023", "batch-2.json"));
     await assert.rejects(loadSeason(LEAGUE, SEASON, rootDir), /batch-2/);
+  });
+
+  it("throws when stored fixtures do not match the list", async () => {
+    await collectSeason(LEAGUE, SEASON, deps());
+    const directory = path.join(rootDir, "39-2023");
+    await fs.writeFile(path.join(directory, "batch-1.json"), "[]");
+    await assert.rejects(loadSeason(LEAGUE, SEASON, rootDir), /batch-1/);
+    await fs.writeFile(path.join(directory, "list.json"), JSON.stringify({ fixtureIds: [] }));
+    await assert.rejects(loadSeason(LEAGUE, SEASON, rootDir), /list\.json/);
   });
 });

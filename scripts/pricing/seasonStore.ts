@@ -93,6 +93,13 @@ function keepBacktestFields(item: ApiFootballRawFixtureItem): ApiFootballRawFixt
   };
 }
 
+function holdsFixtures(
+  batch: ApiFootballRawFixtureItem[] | null,
+  ids: readonly number[]
+): batch is ApiFootballRawFixtureItem[] {
+  return batch?.length === ids.length && ids.every((id, index) => batch[index].fixture?.id === id);
+}
+
 function hasErrors(errors: ApiBody["errors"]): boolean {
   return errors !== undefined && errors !== null && Object.keys(errors).length > 0;
 }
@@ -113,7 +120,7 @@ export async function collectSeason(
   const directory = path.join(rootDir, name);
   let calls = 0;
 
-  const send = async (query: string): Promise<Response> => {
+  const request = async (query: string): Promise<ApiFootballRawFixtureItem[]> => {
     for (let attempt = 1; ; attempt += 1) {
       const remaining = getApiFootballRemainingQuota(Date.now());
       if (remaining !== null && remaining < BACKTEST_MIN_REMAINING_QUOTA) {
@@ -132,19 +139,17 @@ export async function collectSeason(
           res.headers.get("x-ratelimit-requests-remaining"),
           Date.now()
         );
-        if (res.status < 500 || attempt === MAX_ATTEMPTS) return res;
+        if (res.status >= 500 && attempt < MAX_ATTEMPTS) continue;
+        if (!res.ok) throw new Error(`${name}: HTTP_${res.status}`);
+        // The timeout also covers the body, so it is read inside the retry loop.
+        const body = (await res.json()) as ApiBody;
+        if (hasErrors(body.errors)) throw new Error(`${name}: ${JSON.stringify(body.errors)}`);
+        return body.response ?? [];
       } catch (err) {
         const isTimeout = err instanceof Error && err.name === "TimeoutError";
         if (!isTimeout || attempt === MAX_ATTEMPTS) throw err;
       }
     }
-  };
-  const request = async (query: string): Promise<ApiFootballRawFixtureItem[]> => {
-    const res = await send(query);
-    if (!res.ok) throw new Error(`${name}: HTTP_${res.status}`);
-    const body = (await res.json()) as ApiBody;
-    if (hasErrors(body.errors)) throw new Error(`${name}: ${JSON.stringify(body.errors)}`);
-    return body.response ?? [];
   };
 
   const listFile = path.join(directory, "list.json");
@@ -162,7 +167,7 @@ export async function collectSeason(
 
   for (const { file, ids } of splitIntoBatches(list.fixtureIds)) {
     const batchFile = path.join(directory, file);
-    if (await readJson(batchFile)) continue;
+    if (holdsFixtures(await readJson(batchFile), ids)) continue;
     const items = new Map(
       (await request(`ids=${ids.join("-")}`)).map((item) => [item.fixture?.id, item])
     );
@@ -186,14 +191,16 @@ export async function loadSeason(
   rootDir: string = DEFAULT_ROOT_DIR
 ): Promise<ApiFootballRawFixtureItem[]> {
   const name = seasonName(leagueId, season);
-  const read = async <T>(file: string): Promise<T> => {
-    const value = await readJson<T>(path.join(rootDir, name, file));
-    if (!value) throw new Error(`Season ${name} is incomplete: ${file} is missing`);
-    return value;
-  };
-  const { fixtureIds } = await read<SeasonList>("list.json");
+  const incomplete = (file: string) =>
+    new Error(`Season ${name} is incomplete: ${file} is missing or does not match the list`);
+  const list = await readJson<SeasonList>(path.join(rootDir, name, "list.json"));
+  if (!list || list.fixtureIds.length === 0) throw incomplete("list.json");
   const batches = await Promise.all(
-    splitIntoBatches(fixtureIds).map(({ file }) => read<ApiFootballRawFixtureItem[]>(file))
+    splitIntoBatches(list.fixtureIds).map(async ({ file, ids }) => {
+      const batch = await readJson<ApiFootballRawFixtureItem[]>(path.join(rootDir, name, file));
+      if (!holdsFixtures(batch, ids)) throw incomplete(file);
+      return batch;
+    })
   );
   return batches.flat();
 }
