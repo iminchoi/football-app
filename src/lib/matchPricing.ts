@@ -1,0 +1,625 @@
+import { doesIdentityMatchPlayer, findLineupEntryForPlayer } from "./lineupStatus.ts";
+import {
+  getPositionRates,
+  MATCH_PRICING_CONFIG,
+  type MatchPricingConfig,
+} from "./matchPricingConfig.ts";
+import { computeOnPitchShares, type OnPitchShare } from "./matchRates.ts";
+import { canonicalizeTeamKey } from "./matchSync.ts";
+import { roundToTen } from "./priceEngine.ts";
+import {
+  getPositionLine,
+  normalizeDetailedPosition,
+  type ApiLineupPlayer,
+  type ApiMatchEvent,
+  type Match,
+  type Position,
+} from "../types/index.ts";
+
+export interface PricingClock {
+  phase: "PRE" | "1H" | "HT" | "2H" | "FT";
+  minute: number;
+  stoppageMinute?: number;
+}
+
+export interface PricedPlayer {
+  id: string;
+  name: string;
+  englishName?: string;
+  position: Position;
+}
+
+export interface MinuteReturn {
+  phase: "1H" | "HT" | "2H";
+  minute: number;
+  stoppageMinute?: number;
+  /** Return on the base price, limited to the price limit. */
+  value: number;
+  price: number;
+}
+
+export type PricedEventType =
+  | "GOAL"
+  | "ASSIST"
+  | "TEAM_GOAL"
+  | "CONCEDED"
+  | "YELLOW_CARD"
+  | "RED_CARD"
+  | "TEAM_RED_CARD"
+  | "OPPONENT_RED_CARD"
+  | "SUB_IN"
+  | "SUB_OUT";
+
+export interface PricedEvent {
+  type: PricedEventType;
+  phase: "1H" | "2H";
+  minute: number;
+  stoppageMinute?: number;
+  impact: number;
+}
+
+export interface MatchPlayerPrice {
+  currentPrice: number;
+  /** One entry per slot of the match so far; empty before kickoff and without two full lineups. */
+  minuteReturns: MinuteReturn[];
+  events: PricedEvent[];
+  onPitch: boolean;
+  /** The player has left the pitch, so the price no longer changes. */
+  isFinal: boolean;
+}
+
+export interface MatchPricer {
+  price(player: PricedPlayer, basePrice: number): MatchPlayerPrice;
+}
+
+type Side = "HOME" | "AWAY";
+type PerSide<T> = Record<Side, T>;
+
+const SIDES: readonly Side[] = ["HOME", "AWAY"];
+const KICKOFF = -1;
+const otherSide = (side: Side): Side => (side === "HOME" ? "AWAY" : "HOME");
+
+interface RosterEntry {
+  key: string;
+  side: Side;
+  lineupEntry: ApiLineupPlayer;
+  keepsCleanSheet: boolean;
+  goalRate: number;
+  assistRate: number;
+  yellowRate: number;
+  /** Slot index of the entry, `KICKOFF` for starters. */
+  entrySlot?: number;
+  exitSlot?: number;
+  bookedSlot?: number;
+}
+
+interface SlotPosition {
+  phase: "1H" | "HT" | "2H";
+  minute: number;
+  stoppageMinute?: number;
+}
+
+/** Expected scoring while the same players are on the pitch. */
+interface PitchState {
+  teamGoals: PerSide<number>;
+  shares: PerSide<Map<string, OnPitchShare>>;
+}
+
+interface Slot extends SlotPosition {
+  /** Shares of a full match's goals and cards that fall in this slot. */
+  goalTime: number;
+  cardTime: number;
+  /** State before the slot's events. */
+  state: PitchState;
+  /** Clean-sheet value at the end of the slot. */
+  cleanSheet: PerSide<number>;
+}
+
+interface PlayerEvent {
+  slot: number;
+  priced: PricedEvent;
+}
+
+interface ResolvedGoal {
+  slot: number;
+  side: Side;
+  scorer?: RosterEntry;
+  assister?: RosterEntry;
+}
+
+interface ResolvedPlayerEvent {
+  slot: number;
+  type: "YELLOW_CARD" | "RED_CARD" | "SUB_IN" | "SUB_OUT";
+  player: RosterEntry;
+}
+
+type EventPosition = Pick<SlotPosition, "minute" | "stoppageMinute">;
+
+const MAX_STORED_STOPPAGE_MINUTE = 95;
+/** Within a slot substitutes enter first, so that their own events in it count, and leave last. */
+const PLAYER_EVENT_ORDER = { SUB_IN: 0, YELLOW_CARD: 1, RED_CARD: 2, SUB_OUT: 3 } as const;
+
+/**
+ * Minute and stoppage minute of an event, or null for extra time. Matches stored without
+ * `scoringTimeline` hold second-half stoppage as minutes 91 to 95.
+ */
+function toEventPosition(
+  minute: number,
+  extraMinute: number | undefined,
+  hasTimeline: boolean
+): EventPosition | null {
+  const rounded = Math.max(1, Math.round(minute));
+  if (rounded > 90) {
+    return !hasTimeline && !extraMinute && rounded <= MAX_STORED_STOPPAGE_MINUTE
+      ? { minute: 90, stoppageMinute: rounded - 90 }
+      : null;
+  }
+  if ((rounded === 45 || rounded === 90) && extraMinute && extraMinute > 0) {
+    return { minute: rounded, stoppageMinute: Math.round(extraMinute) };
+  }
+  return { minute: rounded };
+}
+
+const slotKey = ({ minute, stoppageMinute }: EventPosition) => `${minute}+${stoppageMinute ?? 0}`;
+
+function normalizeId(id: string | number): string {
+  const text = String(id).trim();
+  return /^(?:api-p-|af-p-)?(\d+)$/.exec(text)?.[1] ?? text;
+}
+
+function hasTwoFullLineups(match: Match): boolean {
+  return (
+    !match.usesDummyLineup &&
+    match.providerMode !== "SCORE_ONLY" &&
+    (match.homeTeam.lineup?.length ?? 0) >= 11 &&
+    (match.awayTeam.lineup?.length ?? 0) >= 11
+  );
+}
+
+class Roster {
+  readonly entries: RosterEntry[] = [];
+  private readonly byId = new Map<string, RosterEntry>();
+  private readonly byLineupEntry = new Map<ApiLineupPlayer, RosterEntry>();
+  private readonly match: Match;
+
+  constructor(match: Match, config: MatchPricingConfig) {
+    this.match = match;
+    for (const side of SIDES) {
+      const team = side === "HOME" ? match.homeTeam : match.awayTeam;
+      (team.lineup ?? []).forEach((entry) => this.add(entry, side, KICKOFF, config));
+      (team.bench ?? []).forEach((entry) => this.add(entry, side, undefined, config));
+    }
+  }
+
+  private add(
+    lineupEntry: ApiLineupPlayer,
+    side: Side,
+    entrySlot: number | undefined,
+    config: MatchPricingConfig
+  ) {
+    const id = lineupEntry.id ?? lineupEntry.externalId;
+    const positionRates = getPositionRates(lineupEntry, config);
+    const stored = id === undefined ? undefined : this.match.pricingRates?.players[String(id)];
+    const line = getPositionLine(normalizeDetailedPosition(lineupEntry.position));
+    const entry: RosterEntry = {
+      key: `${side}-${this.entries.length}`,
+      side,
+      lineupEntry,
+      keepsCleanSheet: line === "DF" || line === "GK",
+      goalRate: stored?.goalRate ?? positionRates.goals,
+      assistRate: stored?.assistRate ?? positionRates.assists,
+      yellowRate: positionRates.yellowCards,
+      entrySlot,
+    };
+    this.entries.push(entry);
+    this.byLineupEntry.set(lineupEntry, entry);
+    if (id !== undefined && !this.byId.has(normalizeId(id))) this.byId.set(normalizeId(id), entry);
+  }
+
+  findPlayer(player: PricedPlayer): RosterEntry | undefined {
+    const byId = this.byId.get(normalizeId(player.id));
+    if (byId) return byId;
+    const lineupEntry = findLineupEntryForPlayer(
+      { id: player.id, name: player.name, englishName: player.englishName ?? "" },
+      this.match
+    );
+    return lineupEntry && this.byLineupEntry.get(lineupEntry);
+  }
+
+  /** The player an event names: an equal id wins, a name counts only without conflicting ids. */
+  findEventPlayer(
+    id: string | undefined,
+    name: string | undefined,
+    side: Side | undefined
+  ): RosterEntry | undefined {
+    const byId = id ? this.byId.get(normalizeId(id)) : undefined;
+    if (byId) return side === undefined || byId.side === side ? byId : undefined;
+    if (!name) return undefined;
+    return this.entries.find(
+      (entry) =>
+        (side === undefined || entry.side === side) &&
+        doesIdentityMatchPlayer(
+          {
+            id: String(entry.lineupEntry.id ?? entry.lineupEntry.externalId ?? ""),
+            name: entry.lineupEntry.name,
+            englishName: "",
+          },
+          id,
+          name
+        )
+    );
+  }
+
+  findTeamSide(teamName: string | undefined): Side | undefined {
+    if (!teamName) return undefined;
+    const { homeTeam, awayTeam } = this.match;
+    if (teamName === homeTeam.name) return "HOME";
+    if (teamName === awayTeam.name) return "AWAY";
+    const key = canonicalizeTeamKey({ id: "", name: teamName, shortName: "" });
+    if (key === canonicalizeTeamKey(homeTeam)) return "HOME";
+    if (key === canonicalizeTeamKey(awayTeam)) return "AWAY";
+    return undefined;
+  }
+}
+
+/** The played slots in order, cut at the clock; `latestStoppage` extends an ended half without drift. */
+function buildSlots(
+  match: Match,
+  clock: PricingClock,
+  latestStoppage: { firstHalf: number; secondHalf: number },
+  config: MatchPricingConfig
+): Omit<Slot, "state" | "cleanSheet">[] {
+  const { goalTiming, averageStoppageMinutes, cards } = config;
+  const slots: Omit<Slot, "state" | "cleanSheet">[] = [];
+  const addHalf = (half: "firstHalf" | "secondHalf", isRunning: boolean) => {
+    const phase = half === "firstHalf" ? "1H" : "2H";
+    const start = half === "firstHalf" ? 0 : 45;
+    const end = start + 45;
+    const lastMinute = isRunning ? Math.min(end, Math.floor(clock.minute)) : end;
+    const cardShare = half === "firstHalf" ? cards.firstHalfShare : 1 - cards.firstHalfShare;
+    for (let minute = start + 1; minute <= lastMinute; minute += 1) {
+      slots.push({ phase, minute, goalTime: goalTiming[half] / 45, cardTime: cardShare / 45 });
+    }
+    if (lastMinute < end) return;
+    const average = averageStoppageMinutes[half];
+    const played = isRunning
+      ? (clock.stoppageMinute ?? 0)
+      : (match.stoppagePlayed?.[half] ?? average);
+    const length = isRunning ? played : Math.max(played, latestStoppage[half]);
+    for (let stoppageMinute = 1; stoppageMinute <= length; stoppageMinute += 1) {
+      slots.push({
+        phase,
+        minute: end,
+        stoppageMinute,
+        goalTime: stoppageMinute <= played ? goalTiming[`${half}Stoppage`] / average : 0,
+        cardTime: 0,
+      });
+    }
+  };
+
+  if (clock.phase === "PRE") return slots;
+  addHalf("firstHalf", clock.phase === "1H");
+  if (clock.phase === "1H") return slots;
+  slots.push({ phase: "HT", minute: 45, goalTime: 0, cardTime: 0 });
+  if (clock.phase === "HT") return slots;
+  addHalf("secondHalf", clock.phase === "2H");
+  return slots;
+}
+
+/** Clean-sheet value at the end of a position, from the opponent's expected goals and the parts already lost. */
+function cleanSheetValue(
+  position: SlotPosition,
+  opponentGoals: number,
+  lost: { halfTime: boolean; minute75: boolean },
+  config: MatchPricingConfig
+): number {
+  const { goalTiming, averageStoppageMinutes, cleanSheet } = config;
+  let untilHalfTime = 0;
+  let from46 = goalTiming.secondHalf * (30 / 45);
+  if (position.phase === "1H") {
+    const average = averageStoppageMinutes.firstHalf;
+    const stoppageLeft = Math.max(average - (position.stoppageMinute ?? 0), 1);
+    untilHalfTime =
+      (goalTiming.firstHalf * (45 - position.minute)) / 45 +
+      (goalTiming.firstHalfStoppage * stoppageLeft) / average;
+  } else if (position.phase === "2H") {
+    from46 = (goalTiming.secondHalf * Math.max(0, 75 - position.minute)) / 45;
+  }
+  return (
+    (lost.halfTime ? 0 : cleanSheet.halfTime * Math.exp(-opponentGoals * untilHalfTime)) +
+    (lost.minute75 ? 0 : cleanSheet.minute75 * Math.exp(-opponentGoals * (untilHalfTime + from46)))
+  );
+}
+
+function collectEvents(match: Match, roster: Roster, asOfMs: number | undefined) {
+  const timeline = match.scoringTimeline;
+  const isKnown = (detectedAt?: number) =>
+    asOfMs === undefined || detectedAt === undefined || detectedAt <= asOfMs;
+  const events = (match.events ?? []).flatMap((event) => {
+    const position = toEventPosition(event.minute, event.extraMinute, timeline !== undefined);
+    return position && isKnown(event.detectedAt)
+      ? [{ event, position, side: roster.findTeamSide(event.teamName) }]
+      : [];
+  });
+  const findPlayer = ({ event, side }: { event: ApiMatchEvent; side?: Side }) =>
+    roster.findEventPlayer(event.playerId, event.playerName, side);
+
+  const goals: (Omit<ResolvedGoal, "slot"> & { position: EventPosition })[] = [];
+  if (timeline) {
+    for (const entry of timeline) {
+      const position = toEventPosition(entry.minute, entry.extraMinute, true);
+      if (!position || !isKnown(entry.detectedAt)) continue;
+      goals.push({
+        position,
+        side: entry.side,
+        scorer: entry.isOwnGoal
+          ? undefined
+          : roster.findEventPlayer(entry.scorerId, undefined, entry.side),
+        assister: roster.findEventPlayer(entry.assistId, undefined, entry.side),
+      });
+    }
+  } else {
+    const assists = events
+      .filter(({ event }) => event.type === "ASSIST")
+      .map((item) => ({ position: item.position, player: findPlayer(item) }));
+    for (const item of events) {
+      if (item.event.type !== "GOAL") continue;
+      const scorer = findPlayer(item);
+      const side = item.side ?? scorer?.side;
+      if (!side) continue;
+      const assistIndex = assists.findIndex(
+        ({ position, player }) =>
+          player?.side === side && slotKey(position) === slotKey(item.position)
+      );
+      const [assist] = assistIndex >= 0 ? assists.splice(assistIndex, 1) : [];
+      goals.push({ position: item.position, side, scorer, assister: assist?.player });
+    }
+  }
+
+  const playerEvents: (Omit<ResolvedPlayerEvent, "slot"> & { position: EventPosition })[] = [];
+  const addPlayerEvent = (
+    type: ResolvedPlayerEvent["type"],
+    position: EventPosition,
+    player: RosterEntry | undefined
+  ) => {
+    if (player) playerEvents.push({ type, position, player });
+  };
+  for (const item of events) {
+    const { event, position, side } = item;
+    if (event.type === "SUB") {
+      const find = roster.findEventPlayer.bind(roster);
+      addPlayerEvent("SUB_OUT", position, find(event.playerOutId, event.playerOutName, side));
+      addPlayerEvent("SUB_IN", position, find(event.playerInId, event.playerInName, side));
+    } else if (
+      event.type === "YELLOW_CARD" ||
+      event.type === "RED_CARD" ||
+      event.type === "SUB_IN" ||
+      event.type === "SUB_OUT"
+    ) {
+      addPlayerEvent(event.type, position, findPlayer(item));
+    }
+  }
+  return { goals, playerEvents };
+}
+
+/** Resolves the whole match once; price many players from it. */
+export function createMatchPricer(
+  match: Match,
+  options: { clock: PricingClock; asOfMs?: number },
+  config: MatchPricingConfig = MATCH_PRICING_CONFIG
+): MatchPricer {
+  if (!hasTwoFullLineups(match) || options.clock.phase === "PRE") {
+    return {
+      price: (_player, basePrice) => ({
+        currentPrice: roundToTen(basePrice),
+        minuteReturns: [],
+        events: [],
+        onPitch: false,
+        isFinal: false,
+      }),
+    };
+  }
+
+  const { weights } = config;
+  const roster = new Roster(match, config);
+  const collected = collectEvents(match, roster, options.asOfMs);
+  const latestStoppage = { firstHalf: 0, secondHalf: 0 };
+  for (const { position } of [...collected.goals, ...collected.playerEvents]) {
+    const half = position.minute === 45 ? "firstHalf" : "secondHalf";
+    latestStoppage[half] = Math.max(latestStoppage[half], position.stoppageMinute ?? 0);
+  }
+  const timing = buildSlots(match, options.clock, latestStoppage, config);
+  const slotIndex = new Map<string, number>();
+  timing.forEach((slot, index) => {
+    if (slot.phase !== "HT") slotIndex.set(slotKey(slot), index);
+  });
+  /** Groups events by slot; events after the clock have no slot yet. */
+  const bySlot = <T extends { position: EventPosition }>(items: T[]): Map<number, T[]> => {
+    const groups = new Map<number, T[]>();
+    for (const item of items) {
+      const slot = slotIndex.get(slotKey(item.position));
+      if (slot === undefined) continue;
+      const group = groups.get(slot);
+      if (group) group.push(item);
+      else groups.set(slot, [item]);
+    }
+    return groups;
+  };
+  const goalsBySlot = bySlot(collected.goals);
+  const playerEventsBySlot = bySlot(collected.playerEvents);
+
+  const pricedEvents = new Map<RosterEntry, PlayerEvent[]>(
+    roster.entries.map((entry) => [entry, []])
+  );
+  const addEvent = (entry: RosterEntry, type: PricedEventType, slot: number, impact: number) => {
+    const { phase, minute, stoppageMinute } = timing[slot];
+    if (phase === "HT") return;
+    pricedEvents.get(entry)?.push({
+      slot,
+      priced: {
+        type,
+        phase,
+        minute,
+        ...(stoppageMinute !== undefined ? { stoppageMinute } : {}),
+        impact,
+      },
+    });
+  };
+  const isPlaying = (entry: RosterEntry) =>
+    entry.entrySlot !== undefined && entry.exitSlot === undefined;
+  const computeShares = () => {
+    const sharesOf = (side: Side) =>
+      computeOnPitchShares(
+        roster.entries
+          .filter((entry) => entry.side === side && isPlaying(entry))
+          .map(({ key, goalRate, assistRate }) => ({ id: key, goalRate, assistRate })),
+        config
+      );
+    return { HOME: sharesOf("HOME"), AWAY: sharesOf("AWAY") };
+  };
+
+  const neutral = config.neutralTeamGoals;
+  const teamGoals = match.pricingRates?.teamGoals ?? { home: neutral, away: neutral };
+  let state: PitchState = {
+    teamGoals: { HOME: teamGoals.home, AWAY: teamGoals.away },
+    shares: computeShares(),
+  };
+  const lost = {
+    HOME: { halfTime: false, minute75: false },
+    AWAY: { halfTime: false, minute75: false },
+  };
+  const cleanSheetAt = (position: SlotPosition): PerSide<number> => ({
+    HOME: cleanSheetValue(position, state.teamGoals.AWAY, lost.HOME, config),
+    AWAY: cleanSheetValue(position, state.teamGoals.HOME, lost.AWAY, config),
+  });
+  const kickoffCleanSheet = cleanSheetAt({ phase: "1H", minute: 0 });
+  let cleanSheet = kickoffCleanSheet;
+
+  const slots: Slot[] = timing.map((slot, index) => {
+    const stateBefore = state;
+    const playerEvents = (playerEventsBySlot.get(index) ?? []).sort(
+      (a, b) => PLAYER_EVENT_ORDER[a.type] - PLAYER_EVENT_ORDER[b.type]
+    );
+    for (const { type, player } of playerEvents) {
+      if (type !== "SUB_IN" || player.entrySlot !== undefined) continue;
+      player.entrySlot = index;
+      addEvent(player, "SUB_IN", index, 0);
+    }
+
+    for (const { side, scorer, assister } of goalsBySlot.get(index) ?? []) {
+      const conceding = otherSide(side);
+      if (slot.phase === "1H") lost[conceding].halfTime = true;
+      if (slot.minute <= 75) lost[conceding].minute75 = true;
+      const afterGoal = cleanSheetAt(slot)[conceding];
+      const cleanSheetLoss = afterGoal - cleanSheet[conceding];
+      cleanSheet = { ...cleanSheet, [conceding]: afterGoal };
+      for (const entry of roster.entries) {
+        if (!isPlaying(entry)) continue;
+        if (entry === scorer) addEvent(entry, "GOAL", index, weights.goal);
+        if (entry === assister) addEvent(entry, "ASSIST", index, weights.assist);
+        if (entry.entrySlot === index) continue;
+        if (entry.side === side) {
+          if (entry !== scorer) addEvent(entry, "TEAM_GOAL", index, weights.teamGoal);
+        } else {
+          const impact = weights.conceded + (entry.keepsCleanSheet ? cleanSheetLoss : 0);
+          addEvent(entry, "CONCEDED", index, impact);
+        }
+      }
+    }
+
+    for (const { type, player } of playerEvents) {
+      if (type === "SUB_IN" || !isPlaying(player)) continue;
+      if (type === "SUB_OUT") {
+        player.exitSlot = index;
+        addEvent(player, "SUB_OUT", index, 0);
+      } else if (type === "YELLOW_CARD" && player.bookedSlot === undefined) {
+        player.bookedSlot = index;
+        addEvent(player, "YELLOW_CARD", index, weights.yellowCard);
+      } else {
+        player.exitSlot = index;
+        addEvent(player, "RED_CARD", index, weights.redCard);
+      }
+    }
+    if (playerEvents.length > 0) state = { ...state, shares: computeShares() };
+    cleanSheet = cleanSheetAt(slot);
+    return { ...slot, state: stateBefore, cleanSheet };
+  });
+
+  /** Return expected in one slot for a player on the pitch, cards included. */
+  const expectedReturn = (entry: RosterEntry, slot: Slot, index: number): number => {
+    const share = slot.state.shares[entry.side].get(entry.key);
+    if (!share) return 0;
+    const own = slot.state.teamGoals[entry.side];
+    const opponent = slot.state.teamGoals[otherSide(entry.side)];
+    const perMatchGoals =
+      own *
+        (share.goalShare * weights.goal +
+          share.assistShare * weights.assist +
+          (1 - share.goalShare) * weights.teamGoal) +
+      opponent * weights.conceded;
+    const isBooked = entry.bookedSlot !== undefined && entry.bookedSlot < index;
+    const perMatchCards = isBooked
+      ? config.cards.bookedRed * weights.redCard
+      : entry.yellowRate * weights.yellowCard + config.cards.directRed * weights.redCard;
+    return slot.goalTime * perMatchGoals + slot.cardTime * perMatchCards;
+  };
+
+  return {
+    price(player, basePrice) {
+      const entry = roster.findPlayer(player);
+      const events = entry ? (pricedEvents.get(entry) ?? []) : [];
+      const entrySlot = entry?.entrySlot;
+      const exitSlot = entry?.exitSlot ?? Infinity;
+      let total = 0;
+      let nextEvent = 0;
+      let previousCleanSheet =
+        entry && entrySlot === KICKOFF ? kickoffCleanSheet[entry.side] : undefined;
+
+      const minuteReturns = slots.map((slot, index): MinuteReturn => {
+        if (entry && entrySlot !== undefined && index >= entrySlot && index <= exitSlot) {
+          if (index > entrySlot) total -= expectedReturn(entry, slot, index);
+          for (; events[nextEvent]?.slot === index; nextEvent += 1) {
+            const { type, impact } = events[nextEvent].priced;
+            // The slot's clean-sheet change below already holds the part lost with a goal.
+            total += type === "CONCEDED" ? weights.conceded : impact;
+          }
+          if (entry.keepsCleanSheet) {
+            const value = slot.cleanSheet[entry.side];
+            total += value - (previousCleanSheet ?? value);
+            previousCleanSheet = value;
+          }
+        }
+        const value = Math.min(config.priceLimit, Math.max(-config.priceLimit, total));
+        return {
+          phase: slot.phase,
+          minute: slot.minute,
+          ...(slot.stoppageMinute !== undefined ? { stoppageMinute: slot.stoppageMinute } : {}),
+          value,
+          price: roundToTen(basePrice * (1 + value)),
+        };
+      });
+
+      return {
+        currentPrice: minuteReturns.at(-1)?.price ?? roundToTen(basePrice),
+        minuteReturns,
+        events: events.map(({ priced }) => priced),
+        onPitch: entry !== undefined && isPlaying(entry),
+        isFinal: entry?.exitSlot !== undefined,
+      };
+    },
+  };
+}
+
+export function priceMatchPlayer(
+  input: {
+    match: Match;
+    player: PricedPlayer;
+    basePrice: number;
+    clock: PricingClock;
+    asOfMs?: number;
+  },
+  config: MatchPricingConfig = MATCH_PRICING_CONFIG
+): MatchPlayerPrice {
+  const { match, player, basePrice, clock, asOfMs } = input;
+  return createMatchPricer(match, { clock, asOfMs }, config).price(player, basePrice);
+}

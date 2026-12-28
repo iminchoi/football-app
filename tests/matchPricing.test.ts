@@ -1,0 +1,526 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  createMatchPricer,
+  priceMatchPlayer,
+  type MatchPlayerPrice,
+  type PricedEventType,
+  type PricingClock,
+} from "../src/lib/matchPricing.ts";
+import type { MatchPricingConfig } from "../src/lib/matchPricingConfig.ts";
+import type { ApiMatchEvent, FixtureRates, Match, ScoringEntry } from "../src/types/index.ts";
+import {
+  REFERENCE_CONFIG,
+  referenceMatch,
+  referenceRates,
+} from "./support/matchPricingFixture.ts";
+
+const FT: PricingClock = { phase: "FT", minute: 90 };
+const GOAL_DRIFT = 0.0112;
+
+function price(
+  id: string,
+  match: Match = referenceMatch(),
+  options: { clock?: PricingClock; config?: MatchPricingConfig; asOfMs?: number; name?: string } = {}
+): MatchPlayerPrice {
+  return priceMatchPlayer(
+    {
+      match,
+      player: { id, name: options.name ?? id, position: "ST" },
+      basePrice: 10000,
+      clock: options.clock ?? FT,
+      asOfMs: options.asOfMs,
+    },
+    options.config ?? REFERENCE_CONFIG
+  );
+}
+
+const last = (result: MatchPlayerPrice) => result.minuteReturns.at(-1)?.value ?? 0;
+
+function at(result: MatchPlayerPrice, minute: number, stoppageMinute?: number): number {
+  const slot = result.minuteReturns.find(
+    (entry) =>
+      entry.phase !== "HT" && entry.minute === minute && entry.stoppageMinute === stoppageMinute
+  );
+  assert.ok(slot, `slot ${minute}+${stoppageMinute ?? 0} exists`);
+  return slot.value;
+}
+
+/** Return lost in one minute. */
+const loss = (result: MatchPlayerPrice, minute: number) =>
+  at(result, minute - 1) - at(result, minute);
+
+const impacts = (result: MatchPlayerPrice, type: PricedEventType) =>
+  result.events.filter((event) => event.type === type).map((event) => event.impact);
+
+function close(actual: number, expected: number, tolerance = 5e-7) {
+  assert.ok(Math.abs(actual - expected) < tolerance, `${actual} is not close to ${expected}`);
+}
+
+const goal = (
+  side: "HOME" | "AWAY",
+  minute: number,
+  extra: Partial<ScoringEntry> = {}
+): ScoringEntry => ({ id: `g-${side}-${minute}-${extra.extraMinute ?? 0}`, minute, side, ...extra });
+
+const event = (
+  type: ApiMatchEvent["type"],
+  playerId: string,
+  minute: number,
+  extra: Partial<ApiMatchEvent> = {}
+): ApiMatchEvent => ({
+  id: `${type}-${playerId}-${minute}`,
+  minute,
+  type,
+  playerId,
+  playerName: playerId,
+  ...extra,
+});
+
+const sub = (outId: string, inId: string, minute: number, extraMinute?: number): ApiMatchEvent[] => [
+  event("SUB_OUT", outId, minute, { extraMinute }),
+  event("SUB_IN", inId, minute, { extraMinute }),
+];
+
+/** Only the clean sheet moves the price: return = cleanSheet(t) - cleanSheet(kickoff). */
+const HALF_TIME_CLEAN_SHEET_ONLY: MatchPricingConfig = {
+  ...REFERENCE_CONFIG,
+  weights: { goal: 0, assist: 0, teamGoal: 0, conceded: 0, yellowCard: 0, redCard: 0 },
+  cleanSheet: { halfTime: 0.02, minute75: 0 },
+};
+const KICKOFF_HALF_TIME_VALUE = 0.02 * Math.exp(-1.4 * 0.45);
+
+describe("goals and clean sheets", () => {
+  it("prices a goalless draw", () => {
+    close(last(price("af-p-9")), -0.00795);
+    close(last(price("af-p-2")), 0.0411956);
+    assert.equal(price("af-p-9").currentPrice, 9920);
+  });
+
+  it("prices own events", () => {
+    const result = price(
+      "af-p-9",
+      referenceMatch({ scoringTimeline: [goal("HOME", 23, { scorerId: "af-p-9" })] })
+    );
+    close(last(result), -0.00795 + 0.08);
+    assert.deepEqual(result.events, [{ type: "GOAL", phase: "1H", minute: 23, impact: 0.08 }]);
+  });
+
+  it("prices a late concession", () => {
+    const result = price("af-p-2", referenceMatch({ scoringTimeline: [goal("AWAY", 76)] }));
+    close(last(result), 0.0211956);
+    close(impacts(result, "CONCEDED")[0], -0.02);
+  });
+
+  it("removes the clean sheet when conceding", () => {
+    const result = price("af-p-2", referenceMatch({ scoringTimeline: [goal("AWAY", 40)] }));
+    close(last(result), -0.0238044);
+    close(impacts(result, "CONCEDED")[0], -0.0520163);
+  });
+
+  it("charges only the goal for a second concession in the same minute", () => {
+    const result = price(
+      "af-p-2",
+      referenceMatch({ scoringTimeline: [goal("AWAY", 40), goal("AWAY", 40)] })
+    );
+    const [first, second] = impacts(result, "CONCEDED");
+    close(first, -0.0520163);
+    close(second, -0.02);
+  });
+
+  it("keeps the half-time part when conceding between 46' and 75'", () => {
+    const result = price("af-p-2", referenceMatch({ scoringTimeline: [goal("AWAY", 60)] }));
+    close(last(result), 0.0411956 - 0.02 - 0.025);
+  });
+
+  it("finalizes the half-time clean sheet only at HT", () => {
+    const options = { config: HALF_TIME_CLEAN_SHEET_ONLY };
+    const running = price("af-p-2", referenceMatch(), {
+      ...options,
+      clock: { phase: "1H", minute: 45 },
+    });
+    close(last(running) + KICKOFF_HALF_TIME_VALUE, 0.02 * Math.exp(-1.4 * 0.02));
+    const halfTime = price("af-p-2", referenceMatch(), {
+      ...options,
+      clock: { phase: "HT", minute: 45 },
+    });
+    assert.equal(halfTime.minuteReturns.at(-1)?.phase, "HT");
+    close(last(halfTime) + KICKOFF_HALF_TIME_VALUE, 0.02);
+    const conceded = price(
+      "af-p-2",
+      referenceMatch({ scoringTimeline: [goal("AWAY", 45, { extraMinute: 4 })] }),
+      options
+    );
+    close(last(conceded) + KICKOFF_HALF_TIME_VALUE, 0);
+  });
+
+  it("prices a goal once for scorer and assister", () => {
+    const pricer = createMatchPricer(
+      referenceMatch({
+        scoringTimeline: [goal("HOME", 23, { scorerId: "af-p-9", assistId: "af-p-10" })],
+      }),
+      { clock: FT },
+      REFERENCE_CONFIG
+    );
+    const eventsOf = (id: string) =>
+      pricer
+        .price({ id, name: id, position: "ST" }, 10000)
+        .events.map(({ type, impact }) => [type, impact]);
+    assert.deepEqual(eventsOf("af-p-9"), [["GOAL", 0.08]]);
+    assert.deepEqual(eventsOf("af-p-10"), [
+      ["ASSIST", 0.04],
+      ["TEAM_GOAL", 0.01],
+    ]);
+    assert.deepEqual(eventsOf("af-p-1"), [["TEAM_GOAL", 0.01]]);
+    assert.deepEqual(eventsOf("af-p-109"), [["CONCEDED", -0.02]]);
+  });
+
+  it("gives an own goal no scorer", () => {
+    const match = referenceMatch({
+      scoringTimeline: [goal("HOME", 23, { scorerId: "af-p-103", isOwnGoal: true })],
+    });
+    assert.deepEqual(impacts(price("af-p-9", match), "TEAM_GOAL"), [0.01]);
+    assert.deepEqual(impacts(price("af-p-109", match), "CONCEDED"), [-0.02]);
+    assert.deepEqual(
+      price("af-p-103", match).events.map(({ type }) => type),
+      ["CONCEDED"]
+    );
+  });
+});
+
+describe("stoppage time", () => {
+  it("charges stoppage per played minute", () => {
+    for (const secondHalf of [2, 12]) {
+      const match = referenceMatch({ stoppagePlayed: { secondHalf } });
+      const result = price("af-p-9", match);
+      close(at(result, 90) - last(result), (secondHalf * GOAL_DRIFT * 0.05) / 6);
+      close(at(result, 90, 1) - at(result, 90, 2), (GOAL_DRIFT * 0.05) / 6);
+      const running = price("af-p-9", referenceMatch(), {
+        clock: { phase: "2H", minute: 90, stoppageMinute: secondHalf },
+      });
+      close(last(running), last(result), 1e-12);
+    }
+  });
+
+  it("charges live stoppage beyond the average", () => {
+    const eight = (8 * GOAL_DRIFT * 0.05) / 6;
+    const running = price("af-p-9", referenceMatch(), {
+      clock: { phase: "2H", minute: 90, stoppageMinute: 8 },
+    });
+    close(at(running, 90) - last(running), eight);
+    const ended = price("af-p-9", referenceMatch({ stoppagePlayed: { secondHalf: 8 } }));
+    close(at(ended, 90) - last(ended), eight);
+    const lateGoal = price(
+      "af-p-9",
+      referenceMatch({ scoringTimeline: [goal("AWAY", 90, { extraMinute: 8 })] })
+    );
+    close(at(lateGoal, 90) - last(lateGoal), (6 * GOAL_DRIFT * 0.05) / 6 + 0.02);
+  });
+
+  it("keeps a minimum risk in first-half stoppage", () => {
+    for (const [stoppageMinute, expected] of [
+      [1, 0.0196301],
+      [3, 0.0198142],
+      [5, 0.0198142],
+    ]) {
+      const result = price("af-p-2", referenceMatch(), {
+        clock: { phase: "1H", minute: 45, stoppageMinute },
+        config: HALF_TIME_CLEAN_SHEET_ONLY,
+      });
+      close(last(result) + KICKOFF_HALF_TIME_VALUE, expected);
+    }
+  });
+
+  it("orders stoppage events", () => {
+    const result = price(
+      "af-p-2",
+      referenceMatch({
+        events: sub("af-p-2", "af-p-13", 45, 1),
+        scoringTimeline: [goal("AWAY", 45, { extraMinute: 4 })],
+      })
+    );
+    assert.equal(at(result, 45, 4), at(result, 45, 1));
+    assert.equal(last(result), at(result, 45, 1));
+    assert.deepEqual(impacts(result, "CONCEDED"), []);
+  });
+
+  it("reads minute 93 as 90+3 only on a match without a scoring timeline", () => {
+    const events = [event("YELLOW_CARD", "af-p-9", 93)];
+    const stored = price("af-p-9", referenceMatch({ events, scoringTimeline: undefined }));
+    assert.deepEqual(stored.events, [
+      { type: "YELLOW_CARD", phase: "2H", minute: 90, stoppageMinute: 3, impact: -0.025 },
+    ]);
+    assert.deepEqual(price("af-p-9", referenceMatch({ events })).events, []);
+  });
+});
+
+describe("cards", () => {
+  it("splits all card expectation by half", () => {
+    const config = {
+      ...REFERENCE_CONFIG,
+      cards: { ...REFERENCE_CONFIG.cards, firstHalfShare: 0.35 },
+    };
+    const goalLoss = { first: (GOAL_DRIFT * 0.43) / 45, second: (GOAL_DRIFT * 0.5) / 45 };
+    const unbooked = price("af-p-9", referenceMatch(), { config });
+    close(goalLoss.first - loss(unbooked, 20), (0.35 * 0.00325) / 45, 1e-9);
+    close(goalLoss.second - loss(unbooked, 70), (0.65 * 0.00325) / 45, 1e-9);
+    const booked = price(
+      "af-p-9",
+      referenceMatch({ events: [event("YELLOW_CARD", "af-p-9", 10)] }),
+      { config }
+    );
+    close(goalLoss.first - loss(booked, 20), (0.35 * 0.006) / 45, 1e-9);
+    close(goalLoss.second - loss(booked, 70), (0.65 * 0.006) / 45, 1e-9);
+  });
+
+  it("counts one yellow and one red at most", () => {
+    const yellows = [event("YELLOW_CARD", "af-p-9", 20), event("YELLOW_CARD", "af-p-9", 60)];
+    for (const events of [
+      [...yellows, event("RED_CARD", "af-p-9", 60)],
+      [yellows[0], event("RED_CARD", "af-p-9", 60)],
+      yellows,
+    ]) {
+      const result = price("af-p-9", referenceMatch({ events }));
+      assert.deepEqual(
+        result.events.map(({ type, impact }) => [type, impact]),
+        [
+          ["YELLOW_CARD", -0.025],
+          ["RED_CARD", -0.15],
+        ]
+      );
+      assert.equal(result.isFinal, true);
+      assert.equal(result.onPitch, false);
+    }
+  });
+
+  it("charges a booked player only the booked rate", () => {
+    const result = price(
+      "af-p-9",
+      referenceMatch({ events: [event("YELLOW_CARD", "af-p-9", 10)] })
+    );
+    close((GOAL_DRIFT * 0.43) / 45 - loss(result, 11), (0.04 * 0.15) / 90, 1e-9);
+  });
+});
+
+describe("substitutions", () => {
+  const events = sub("af-p-10", "af-p-12", 60);
+
+  it("ignores a goal in the entry minute except the substitute's own", () => {
+    const teamGoal = referenceMatch({
+      events,
+      scoringTimeline: [goal("HOME", 60, { scorerId: "af-p-9" })],
+    });
+    assert.equal(at(price("af-p-12", teamGoal), 60), 0);
+    assert.deepEqual(impacts(price("af-p-10", teamGoal), "TEAM_GOAL"), [0.01]);
+    const ownGoal = referenceMatch({
+      events,
+      scoringTimeline: [goal("HOME", 60, { scorerId: "af-p-12" })],
+    });
+    assert.equal(at(price("af-p-12", ownGoal), 60), 0.08);
+  });
+
+  it("stops the price after a substitution", () => {
+    const off = price("af-p-10", referenceMatch({ events, scoringTimeline: [goal("AWAY", 70)] }));
+    assert.equal(off.isFinal, true);
+    assert.equal(off.onPitch, false);
+    assert.equal(last(off), at(off, 60));
+    const on = price("af-p-12", referenceMatch({ events }));
+    assert.equal(on.isFinal, false);
+    assert.equal(on.onPitch, true);
+    assert.equal(at(on, 59), 0);
+    assert.ok(loss(on, 61) !== 0);
+  });
+
+  it("starts a substitute defender's clean sheet at the entry minute", () => {
+    const result = price("af-p-13", referenceMatch({ events: sub("af-p-2", "af-p-13", 60) }), {
+      config: {
+        ...HALF_TIME_CLEAN_SHEET_ONLY,
+        cleanSheet: { halfTime: 0.02, minute75: 0.025 },
+      },
+    });
+    assert.equal(at(result, 60), 0);
+    close(last(result), 0.025 * (1 - Math.exp((-1.4 * 0.5 * 15) / 45)));
+  });
+
+  it("reads one SUB event as both players", () => {
+    const combined = referenceMatch({
+      events: [
+        event("SUB", "", 60, {
+          playerId: undefined,
+          playerOutId: "af-p-10",
+          playerOutName: "Home Starter 10",
+          playerInId: "af-p-12",
+          playerInName: "Home Substitute 12",
+        }),
+      ],
+    });
+    for (const id of ["af-p-10", "af-p-12", "af-p-9"]) {
+      assert.deepEqual(
+        price(id, combined).minuteReturns,
+        price(id, referenceMatch({ events })).minuteReturns
+      );
+    }
+  });
+
+  it("keeps shares at 0.97 when a star comes on", () => {
+    const rates = referenceRates();
+    rates.players["af-p-12"] = { goalRate: 0.9, assistRate: 0.1 };
+    const match = referenceMatch({ events: sub("af-p-9", "af-p-12", 60), pricingRates: rates });
+    const result = price("af-p-10", match);
+    close(loss(result, 60), loss(result, 59), 1e-12);
+    const share = (0.97 * (0.7475 / 9)) / (0.97 - 0.2 + 0.9);
+    const assist = 0.063;
+    const goalDrift = 1.4 * (share * 0.08 + assist * 0.04 + (1 - share) * 0.01) - 1.4 * 0.02;
+    close(loss(result, 61), (goalDrift * 0.5) / 45 - (0.12 * 0.025 + 0.005 * 0.15) / 90, 1e-9);
+  });
+});
+
+describe("inputs", () => {
+  it("falls back to match.events", () => {
+    const events = [
+      event("ASSIST", "af-p-10", 23, { teamName: "Home FC" }),
+      event("GOAL", "af-p-9", 23, { teamName: "Home FC" }),
+      event("GOAL", "af-p-109", 50),
+    ];
+    const timeline = referenceMatch({
+      scoringTimeline: [
+        goal("HOME", 23, { scorerId: "af-p-9", assistId: "af-p-10" }),
+        goal("AWAY", 50, { scorerId: "af-p-109" }),
+      ],
+    });
+    const stored = referenceMatch({ events, scoringTimeline: undefined });
+    for (const id of ["af-p-9", "af-p-10", "af-p-2", "af-p-109", "af-p-102"]) {
+      assert.deepEqual(price(id, stored), price(id, timeline));
+    }
+  });
+
+  it("treats an empty scoring timeline as no goals", () => {
+    const match = referenceMatch({ events: [event("GOAL", "af-p-9", 23)] });
+    assert.deepEqual(price("af-p-9", match).events, []);
+  });
+
+  it("uses one assist for one goal", () => {
+    const match = referenceMatch({
+      scoringTimeline: undefined,
+      events: [
+        event("GOAL", "af-p-9", 23, { id: "a" }),
+        event("GOAL", "af-p-11", 23, { id: "b" }),
+        event("ASSIST", "af-p-10", 23),
+      ],
+    });
+    assert.deepEqual(impacts(price("af-p-10", match), "ASSIST"), [0.04]);
+  });
+
+  it("separates namesakes by id", () => {
+    const match = referenceMatch({
+      scoringTimeline: undefined,
+      events: [event("GOAL", "af-p-3", 30, { playerName: "J. Silva" })],
+    });
+    match.homeTeam.lineup![2].name = "J. Silva";
+    match.awayTeam.lineup![2].name = "J. Silva";
+    assert.deepEqual(impacts(price("af-p-3", match, { name: "J. Silva" }), "GOAL"), [0.08]);
+    assert.deepEqual(
+      price("af-p-103", match, { name: "J. Silva" }).events.map(({ type }) => type),
+      ["CONCEDED"]
+    );
+  });
+
+  it("matches an event without an id by name within its team", () => {
+    const match = referenceMatch({
+      scoringTimeline: undefined,
+      events: [
+        event("GOAL", "", 30, {
+          playerId: undefined,
+          playerName: "J. Silva",
+          teamName: "Away FC",
+        }),
+      ],
+    });
+    match.homeTeam.lineup![2].name = "J. Silva";
+    match.awayTeam.lineup![2].name = "J. Silva";
+    assert.deepEqual(impacts(price("af-p-103", match), "GOAL"), [0.08]);
+    assert.deepEqual(impacts(price("af-p-3", match), "GOAL"), []);
+  });
+
+  it("keeps the base price without two full lineups", () => {
+    const scoringTimeline = [goal("HOME", 23, { scorerId: "af-p-9" })];
+    const short = referenceMatch({ scoringTimeline });
+    short.awayTeam.lineup = short.awayTeam.lineup!.slice(0, 10);
+    for (const match of [
+      short,
+      referenceMatch({ scoringTimeline, usesDummyLineup: true }),
+      referenceMatch({ scoringTimeline, providerMode: "SCORE_ONLY" }),
+    ]) {
+      for (const id of ["af-p-9", "af-p-101"]) {
+        assert.deepEqual(price(id, match), {
+          currentPrice: 10000,
+          minuteReturns: [],
+          events: [],
+          onPitch: false,
+          isFinal: false,
+        });
+      }
+    }
+  });
+
+  it("keeps the base price before kickoff and for a player who never plays", () => {
+    assert.deepEqual(
+      price("af-p-9", referenceMatch(), { clock: { phase: "PRE", minute: 0 } }).minuteReturns,
+      []
+    );
+    const match = referenceMatch({ scoringTimeline: [goal("HOME", 23)] });
+    for (const id of ["af-p-12", "af-p-999"]) {
+      const result = price(id, match);
+      assert.equal(result.currentPrice, 10000);
+      assert.equal(result.onPitch, false);
+      assert.ok(result.minuteReturns.length > 90);
+      assert.ok(result.minuteReturns.every(({ value }) => value === 0));
+    }
+  });
+
+  it("ignores entries detected after asOfMs", () => {
+    const match = referenceMatch({
+      scoringTimeline: [goal("HOME", 23, { scorerId: "af-p-9", detectedAt: 2000 })],
+      events: [event("YELLOW_CARD", "af-p-9", 30, { detectedAt: 3000 })],
+    });
+    const types = (asOfMs?: number) =>
+      price("af-p-9", match, { asOfMs }).events.map(({ type }) => type);
+    assert.deepEqual(types(1999), []);
+    assert.deepEqual(types(2000), ["GOAL"]);
+    assert.deepEqual(types(), ["GOAL", "YELLOW_CARD"]);
+  });
+
+  it("clamps at the limit", () => {
+    const result = price(
+      "af-p-9",
+      referenceMatch({
+        scoringTimeline: [1, 2, 3, 4, 5].map((minute) =>
+          goal("HOME", minute, { scorerId: "af-p-9" })
+        ),
+      })
+    );
+    assert.equal(last(result), 0.3);
+    assert.equal(result.currentPrice, 13000);
+  });
+
+  it("uses neutral rates without pricingRates", () => {
+    const base = referenceMatch();
+    const players: FixtureRates["players"] = {};
+    for (const team of [base.homeTeam, base.awayTeam]) {
+      for (const entry of team.lineup ?? []) {
+        const group = { GK: "GK", CB: "DF", LB: "DF", RB: "DF", DM: "CM", CM: "CM", ST: "ST" }[
+          String(entry.position)
+        ] as "GK" | "DF" | "CM" | "ST" | undefined;
+        const rates = REFERENCE_CONFIG.positionRates[group ?? "AM"];
+        players[String(entry.id)] = { goalRate: rates.goals, assistRate: rates.assists };
+      }
+    }
+    const explicit = referenceMatch({
+      pricingRates: { version: "x", teamGoals: { home: 1.4, away: 1.4 }, players },
+    });
+    const neutral = referenceMatch({ pricingRates: undefined });
+    for (const id of ["af-p-9", "af-p-2", "af-p-110"]) {
+      assert.deepEqual(price(id, neutral), price(id, explicit));
+    }
+  });
+});
