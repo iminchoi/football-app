@@ -117,6 +117,8 @@ export interface ApiFootballRawFixtureItem {
     name?: string;
     country?: string;
     logo?: string;
+    /** `Regular Season - <n>` for league matches; play-offs carry other names. */
+    round?: string;
   };
   teams?: {
     home?: { id?: number; name?: string; logo?: string };
