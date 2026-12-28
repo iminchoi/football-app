@@ -7,7 +7,7 @@ export interface ParsedTimeline {
   events: ApiMatchEvent[];
   /** Score without extra time and shootouts. */
   regularScore: { home: number; away: number };
-  /** The goals add up to the score. */
+  /** The score is known, every goal has a side, and the goals add up to the score. */
   isSettled: boolean;
 }
 
@@ -25,6 +25,8 @@ const CARD_TYPES: Partial<Record<string, "YELLOW_CARD" | "RED_CARD">> = {
   "red card": "RED_CARD",
   "second yellow card": "RED_CARD",
 };
+
+const STATUSES_BEFORE_KICKOFF: readonly (string | undefined)[] = [undefined, "NS", "TBD"];
 
 const toPlayerId = (id: number | null | undefined) =>
   id === null || id === undefined ? undefined : `af-p-${id}`;
@@ -61,10 +63,16 @@ export function parseApiFootballTimeline(item: ApiFootballRawFixtureItem): Parse
   const home = item.teams?.home;
   const away = item.teams?.away;
   const teamNames = { HOME: home?.name, AWAY: away?.name };
+  const sideOfTeam = (team: { id?: number } | undefined): Side | undefined => {
+    if (typeof team?.id !== "number") return undefined;
+    if (team.id === home?.id) return "HOME";
+    return team.id === away?.id ? "AWAY" : undefined;
+  };
   const playerSides = new Map<number, Side>();
   const onPitch = new Set<number>();
   for (const lineup of item.lineups ?? []) {
-    const side = lineup.team?.id === home?.id ? "HOME" : "AWAY";
+    const side = sideOfTeam(lineup.team);
+    if (!side) continue;
     for (const { player } of lineup.startXI ?? []) {
       if (player?.id === undefined) continue;
       playerSides.set(player.id, side);
@@ -77,11 +85,10 @@ export function parseApiFootballTimeline(item: ApiFootballRawFixtureItem): Parse
   const unusedBench = new Set([...playerSides.keys()].filter((id) => !onPitch.has(id)));
   const sideOfPlayer = (id: number | null | undefined) =>
     id === null || id === undefined ? undefined : playerSides.get(id);
-  const sideOfTeam = (raw: ApiFootballRawEvent): Side =>
-    raw.team?.id === home?.id ? "HOME" : "AWAY";
 
   const scoringTimeline: ScoringEntry[] = [];
   const events: ApiMatchEvent[] = [];
+  let hasUnplacedGoal = false;
   const usedIds = new Map<string, number>();
   /** Ids hold no running number of the match, only of identical entries. */
   const createId = (key: string) => {
@@ -92,10 +99,14 @@ export function parseApiFootballTimeline(item: ApiFootballRawFixtureItem): Parse
 
   const addGoal = (timed: TimedEvent) => {
     const { raw, minute, extraMinute } = timed;
-    const isOwnGoal = raw.detail === "Own Goal";
+    const isOwnGoal = raw.detail?.toLowerCase() === "own goal";
     const playerSide = sideOfPlayer(raw.player?.id);
-    let side = playerSide ?? sideOfTeam(raw);
+    let side = playerSide ?? sideOfTeam(raw.team);
     if (isOwnGoal && playerSide) side = playerSide === "HOME" ? "AWAY" : "HOME";
+    if (!side) {
+      hasUnplacedGoal = true;
+      return;
+    }
     const scorerId = toPlayerId(raw.player?.id);
     const assistId = isOwnGoal ? undefined : toPlayerId(raw.assist?.id);
     scoringTimeline.push({
@@ -119,7 +130,8 @@ export function parseApiFootballTimeline(item: ApiFootballRawFixtureItem): Parse
     const playerId = toPlayerId(player?.id);
     const playerName = player?.name?.trim() ?? "";
     if (!playerId && !playerName) return;
-    const teamName = teamNames[sideOfPlayer(player?.id) ?? sideOfTeam(raw)];
+    const side = sideOfPlayer(player?.id) ?? sideOfTeam(raw.team);
+    const teamName = side && teamNames[side];
     events.push({
       id: createId(
         `${matchId}-${type.toLowerCase()}-${formatMinute(timed)}-${playerId ?? playerName}`
@@ -171,16 +183,21 @@ export function parseApiFootballTimeline(item: ApiFootballRawFixtureItem): Parse
   }
 
   const fullTime = item.score?.fulltime;
-  const regularScore = {
-    home: fullTime?.home ?? item.goals?.home ?? 0,
-    away: fullTime?.away ?? item.goals?.away ?? 0,
-  };
+  const homeScore = fullTime?.home ?? item.goals?.home;
+  const awayScore = fullTime?.away ?? item.goals?.away;
+  const isScoreKnown =
+    (typeof homeScore === "number" && typeof awayScore === "number") ||
+    STATUSES_BEFORE_KICKOFF.includes(item.fixture?.status?.short);
+  const regularScore = { home: homeScore ?? 0, away: awayScore ?? 0 };
   const countGoals = (side: Side) => scoringTimeline.filter((entry) => entry.side === side).length;
   return {
     scoringTimeline,
     events,
     regularScore,
     isSettled:
-      countGoals("HOME") === regularScore.home && countGoals("AWAY") === regularScore.away,
+      isScoreKnown &&
+      !hasUnplacedGoal &&
+      countGoals("HOME") === regularScore.home &&
+      countGoals("AWAY") === regularScore.away,
   };
 }

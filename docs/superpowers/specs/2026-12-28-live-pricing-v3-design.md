@@ -211,7 +211,7 @@ Teams with fewer than 10 earlier matches and neutral-rate results are reported s
 
 ### Settled scores
 
-A snapshot is **settled** when its goal events add up to its score.
+A snapshot is **settled** when its goal events add up to its score. After kickoff, a missing score or a goal whose side is unknown leaves it unsettled.
 
 - While unsettled (a goal without its scorer event, or a VAR cancellation in progress), prices stay on the last settled snapshot and orders for both teams are halted. The score display still updates, with a `득점 확인 중` label. This prevents buying a known scorer before the event arrives, and avoids guessing which goal was cancelled.
 - If this lasts 5 minutes, or the match ends first, the score wins. Missing goals are added without a scorer: team effects only, at the minute first seen. Surplus goals are removed, latest first. Orders resume unless the match is over. If the provider corrects its events later, the price follows and a new halt starts.

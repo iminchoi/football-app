@@ -202,6 +202,52 @@ describe("settled score", () => {
     assert.equal(parsed.isSettled, true);
   });
 
+  it("is unsettled when a score is missing after kickoff", () => {
+    const none = { home: null, away: null };
+    const parseWith = (
+      short: string,
+      goals: { home: number | null; away: number | null },
+      events: ApiFootballRawEvent[] = []
+    ) =>
+      parseApiFootballTimeline({
+        ...fixture(events, none, goals),
+        fixture: { id: 7, status: { short } },
+      });
+    assert.equal(parseWith("FT", none).isSettled, false);
+    assert.equal(parseWith("1H", none).isSettled, false);
+    assert.equal(parseWith("2H", { home: 1, away: null }, [goal(10, HOME, 1)]).isSettled, false);
+    assert.equal(parseWith("NS", none).isSettled, true);
+    assert.equal(parseWith("TBD", none).isSettled, true);
+  });
+
+  it("does not guess the side of a goal without a known team or player", () => {
+    const unknown = goal(20, HOME, 99, { team: undefined });
+    const against = (home: number, away: number) =>
+      parseApiFootballTimeline(fixture([unknown], { home, away }));
+    assert.deepEqual(against(0, 1).scoringTimeline, []);
+    assert.equal(against(0, 1).isSettled, false);
+    assert.equal(against(0, 0).isSettled, false);
+  });
+
+  it("does not put both lineups on one side when team ids are missing", () => {
+    const item = fixture([goal(10, HOME, 1), goal(50, AWAY, 11)], { home: 1, away: 1 });
+    const parsed = parseApiFootballTimeline({
+      ...item,
+      teams: { home: { name: HOME.name }, away: { name: AWAY.name } },
+      lineups: item.lineups?.map((lineup) => ({ ...lineup, team: { name: lineup.team?.name } })),
+    });
+    assert.deepEqual(parsed.scoringTimeline, []);
+    assert.equal(parsed.isSettled, false);
+  });
+
+  it("reads an own goal whatever its letter case", () => {
+    const own = goal(20, HOME, 11, { detail: "Own goal", assist: player(12) });
+    const [entry] = parseApiFootballTimeline(fixture([own], { home: 1, away: 0 })).scoringTimeline;
+    assert.equal(entry.side, "HOME");
+    assert.equal(entry.isOwnGoal, true);
+    assert.equal(entry.assistId, undefined);
+  });
+
   it("reads a match before kickoff as 0-0", () => {
     const parsed = parseApiFootballTimeline({
       fixture: { id: 7 },
@@ -284,6 +330,13 @@ describe("substitutions", () => {
     ]) {
       assert.equal(teams.get(id), team);
     }
+  });
+
+  it("names no team on a card whose side is unknown", () => {
+    const card = { ...goal(20, HOME, 99), team: undefined, type: "Card", detail: "Yellow Card" };
+    const [event] = parseApiFootballTimeline(fixture([card], { home: 0, away: 0 })).events;
+    assert.equal(event.type, "YELLOW_CARD");
+    assert.equal(event.teamName, undefined);
   });
 
   it("swaps a substitution whose bench player leaves", () => {
