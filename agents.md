@@ -88,6 +88,7 @@ Covers code, identifiers, log/error messages, comments, docs, and examples. Comm
 - **Define & Verify:** Define expected behavior before implementing. Run relevant checks (`npx tsc --noEmit`, linter, tests) after changes.
 - **Browser UI Verification:** For UI, layout, or interactive changes, use the built-in browser agent to verify rendering, responsiveness, and zero console errors.
 - **Integrity:** Never weaken tests, remove assertions, or fake results to make checks pass. Never claim a command or test passed unless it actually ran and succeeded.
+- **QA Findings:** Record every QA finding confirmed against the code in `docs/MISTAKES.md` (cause and correct pattern), in the same commit as its fix. Extend an existing entry when the cause is the same. Before finishing a change, check it against the entries that apply.
 - **Reporting:** Clearly separate what changed, what was verified, and what remains untested or failing, followed by optional suggestions.
 - **Compatibility:** Preserve public interfaces, API contracts, and existing user data unless the task explicitly requires a breaking change (flag it before implementing).
 
