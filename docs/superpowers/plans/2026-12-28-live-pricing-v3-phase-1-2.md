@@ -72,7 +72,7 @@ export type PricingPositionGroup = "ST" | "AM" | "CM" | "DF" | "GK";
 export interface MatchPricingConfig { /* the fields below */ }
 export const MATCH_PRICING_CONFIG: MatchPricingConfig;
 export function getPricingPositionGroup(position: string): PricingPositionGroup;
-/** `positionRates` for an entry with a formation grid, `benchRates` of its position line without one. */
+/** `positionRates` for a goalkeeper or an entry with a formation grid, else `benchRates` of its position line. */
 export function getPositionRates(entry: { position?: string; grid?: string }, config?: MatchPricingConfig):
   { goals: number; assists: number; yellowCards: number };
 
@@ -114,7 +114,6 @@ Config values, all from the spec:
     FW: { goals: 0.275, assists: 0.14, yellowCards: 0.11 },   // mean of ST and AM
     MF: { goals: 0.155, assists: 0.13, yellowCards: 0.135 },  // mean of AM and CM
     DF: { goals: 0.035, assists: 0.055, yellowCards: 0.18 },
-    GK: { goals: 0.001, assists: 0.005, yellowCards: 0.02 },
   },
   cards: { firstHalfShare: 0.35, directRed: 0.003, bookedRed: 0.04 }, // reds per full match in that state
   redCard: { shortHanded: 0.6, opponent: 1.45 },
@@ -127,13 +126,13 @@ Config values, all from the spec:
 it("scales both teams by strength", () => {
   const g = computeTeamGoals({ matches: 10, scored: 20, conceded: 5 }, { matches: 10, scored: 5, conceded: 20 },
     { matches: 100, homeGoals: 150, awayGoals: 120 });
-  assert.ok(close(g.home, 2.61752) && close(g.away, 0.40403));
+  assert.ok(close(g.home, 2.61751) && close(g.away, 0.40402));
 });
 it("treats a team without matches as average", () => {
   const none = { matches: 0, scored: 0, conceded: 0 };
   assert.deepEqual(computeTeamGoals(none, none, { matches: 100, homeGoals: 150, awayGoals: 120 }), { home: 1.5, away: 1.2 });
 });
-it("uses neutral goals below 20 league matches", () => { /* league.matches 19 -> { home: 1.4, away: 1.4 } */ });
+it("uses neutral goals below 20 league matches", () => { /* league.matches 19, or no goal in the league -> { home: 1.4, away: 1.4 } */ });
 it("keeps a scoreless team finite and clamped", () => {
   /* home scored 0 in 30 matches, away conceded 0 in 30 -> home === 0.4 */ });
 it("pulls a player rate towards the position", () => assert.ok(close(computePlayerRate(9, 1350, 0.34), 0.50957)));
@@ -142,11 +141,12 @@ it("adds shares up to 0.97 and 0.70 for any eleven", () => {
 it("splits equally when every rate is zero", () => { /* 11 players -> goalShare 0.97 / 11 */ });
 it("groups LAM, CAM, RAM, LW, RW as AM and DM, CM as CM", () => { /* getPricingPositionGroup */ });
 it("uses line rates without a grid", () => {
-  /* LW, ST, RW without grid -> benchRates.FW; DM, CM, CAM without grid -> benchRates.MF; ST with grid -> positionRates.ST */ });
+  /* LW, ST, RW without grid -> benchRates.FW; DM, CM, CAM without grid -> benchRates.MF; ST with grid -> positionRates.ST;
+     GK without grid -> positionRates.GK */ });
 ```
 
 - [ ] **Step 2: Run** `node --experimental-strip-types --test tests/matchRates.test.ts`. Expected: FAIL, module not found.
-- [ ] **Step 3: Implement.** League average per team and match is `(homeGoals + awayGoals) / (2 * matches)`. Unknown positions fall back to the group of `normalizeDetailedPosition(position)`.
+- [ ] **Step 3: Implement.** League average per team and match is `(homeGoals + awayGoals) / (2 * matches)`. Unknown positions fall back to the group of `normalizeDetailedPosition(position)`, and lines come from `getPositionLine` of that result.
 - [ ] **Step 4: Run the test again.** Expected: PASS.
 - [ ] **Step 5: Commit:** `선수와 팀의 기대 득점을 계산하는 기능 추가`
 
@@ -184,16 +184,21 @@ export const REFERENCE_CONFIG: MatchPricingConfig; // literal copy of Task 1 val
 export function referenceMatch(overrides?: Partial<Match>): Match; // 4-3-3 against 4-3-3, both teamGoals 1.4
 ```
 
-`REFERENCE_CONFIG` is a literal, so later tuning never changes these tests. In `referenceMatch`, the home striker `af-p-9` has rates 0.2 / 0.1 and the home centre-back `af-p-2` has 0.0225 / 0.033. The other nine starters share the rest equally, so that each team's `goalRate` adds up to 0.97 and `assistRate` to 0.70; shares then equal rates.
+`REFERENCE_CONFIG` is a literal, so later tuning never changes these tests. In `referenceMatch`, the home striker `af-p-9` has rates 0.2 / 0.1 and the home centre-back `af-p-2` has 0.0225 / 0.033. The other nine starters share the rest equally, so that each team's `goalRate` adds up to 0.97 and `assistRate` to 0.70; shares then equal rates. All starters have a `grid`; bench entries have none.
 
 **Rules the tests do not show on their own:**
-- **Slots:** the match is an ordered list: 1 to 45, 45+1 onward, one `HT` slot, 46 to 90, 90+1 onward, cut at the clock. `HT` exists once the phase is `HT` or later. For an ended half the stoppage length is `match.stoppagePlayed`, or the average when absent. Every slot actually played (`clock.stoppageMinute` in the running half, `stoppagePlayed` in an ended one) is charged, without a cap. Only slots added after the average, to place a later event of an ended half without `stoppagePlayed`, carry no drift; charging them would single out matches with a late event.
-- **Within a slot:** take drift with the state before the slot, then goals, cards, and substitutions, then the clean-sheet value.
+- **Slots:** the match is an ordered list: 1 to 45, 45+1 onward, one `HT` slot, 46 to 90, 90+1 onward, cut at the clock. `HT` (minute 45) exists once the phase is `HT` or later. For an ended half the stoppage length is `match.stoppagePlayed`, or the average when absent. Every slot actually played (`clock.stoppageMinute` in the running half, `stoppagePlayed` in an ended one) is charged, without a cap. Only slots added after that length, to place a later event of an ended half, carry no drift; charging them would single out matches with a late event.
+- **Within a slot:** take drift with the state before the slot, then goals, cards (yellow before red), and substitutions, then the clean-sheet value.
 - **On pitch:** team events and drift count for `entry < slot <= exit`. The player's own events also count in the entry slot. The clean-sheet baseline is the value at the end of the entry slot (kickoff for starters).
 - **Card timing:** `cards.firstHalfShare` splits the whole card expectation (yellow, direct red, and booked red), evenly by minute within each half.
 - **Shares:** recalculate from the slot after each substitution or red card.
-- **Goals:** `match.scoringTimeline`; when absent, `GOAL` events of `match.events`, each paired with an `ASSIST` of the same team and minute.
-- **Impact:** a `CONCEDED` impact includes the clean-sheet value lost with it.
+- **Goals:** `match.scoringTimeline`; only when it is undefined (an empty list means no goals), `GOAL` events of `match.events`, each paired with one unused `ASSIST` of the same team and minute.
+- **Late minutes:** without `scoringTimeline`, an event at minute 91 to 95 without `extraMinute` is 90+1 to 90+5, because the current parser stores stoppage that way. With `scoringTimeline`, an event after 90 without `extraMinute` is extra time and is ignored.
+- **Identity:** resolve every event name and id to a lineup entry first: an equal id wins, otherwise `doesIdentityMatchPlayer`, which refuses to match two different provider ids by name. Search only the event team's lineup and bench; without a `teamName`, search both. A `SUB` event is one `SUB_OUT` and one `SUB_IN`. A goal whose scorer is not found still has its team effects.
+- **`asOfMs`** filters goals, cards, and substitutions alike.
+- **Impact:** unclamped. A `CONCEDED` impact includes the clean-sheet value lost with it, measured from the end of the previous slot, so a second goal in the same slot costs only 2%. The assister gets `ASSIST` and `TEAM_GOAL` as two events. `SUB_IN` and `SUB_OUT` have impact 0.
+- **Series:** with two full lineups every player gets a value for every slot, 0 before entry and for an unused or unlisted player. Without them, or before kickoff, `minuteReturns` is empty. `isFinal` means the player has left the pitch.
+- **Missing rate:** a player absent from `pricingRates.players` uses `getPositionRates`.
 - **Base price for all:** either lineup has fewer than 11 players, `usesDummyLineup`, `SCORE_ONLY`, or phase `PRE`.
 
 - [ ] **Step 1: Write failing tests** with `REFERENCE_CONFIG`, base price 10,000, clock `FT`:
@@ -215,7 +220,7 @@ it("charges live stoppage beyond the average", () => {
 it("keeps a minimum risk in first-half stoppage", () => {
   /* clock 1H 45+1, 45+3, 45+5: the 2% part is worth 0.0196301, 0.0198142, 0.0198142 */ });
 it("splits all card expectation by half", () => {
-  /* firstHalfShare 0.35: af-p-9 card drift per minute 0.35 * 0.00325 / 45, then 0.65 * 0.00325 / 45;
+  /* REFERENCE_CONFIG with firstHalfShare 0.35: af-p-9 card drift per minute 0.35 * 0.00325 / 45, then 0.65 * 0.00325 / 45;
      booked at 10': 0.35 * 0.006 / 45, then 0.65 * 0.006 / 45 */ });
 it("orders stoppage events", () => { /* af-p-2 off at 45+1, away goal 45+4: return unchanged after 45+1 */ });
 it("ignores a goal in the entry minute except the substitute's own", () => { /* SUB_IN 60, home goal 60 */ });
@@ -238,7 +243,7 @@ it("keeps shares at 0.97 when a star comes on", () => {
 ```
 
 - [ ] **Step 2: Run** `node --experimental-strip-types --test tests/matchPricing.test.ts`. Expected: FAIL, module not found.
-- [ ] **Step 3: Implement** the pricer. Match players with `findLineupEntryForPlayer` and events with `doesIdentityMatchPlayer`. Round prices with `roundToTen` from `priceEngine.ts`.
+- [ ] **Step 3: Implement** the pricer. Match players by equal id, then with `findLineupEntryForPlayer` (pass `englishName ?? ""`), and events by the identity rule above. Round prices with `roundToTen` from `priceEngine.ts`.
 - [ ] **Step 4: Run the test again.** Expected: PASS.
 - [ ] **Step 5: Commit:** `경기 흐름에 따라 뛰는 선수 모두의 시세를 계산하는 새 시세 엔진 추가 (아직 화면과 주문에는 쓰지 않음)`
 
@@ -252,21 +257,21 @@ it("keeps shares at 0.97 when a star comes on", () => {
 
 ```ts
 it("raises the eleven-man team's drift from the next minute", () => { /* 0.0112 through 30', 0.04004 from 31' */ });
-it("treats ten against ten as 0.87", () => { /* both sides lose a player whose rates are 0; the lost player's share goes to the
-     other nine, af-p-9 keeps 0.2 / 0.1: 0.0112 * 0.87 */ });
+it("treats ten against ten as 0.87", () => { /* override the rates so one ordinary starter per side has 0 / 0 and the other
+     eight share the rest; both lose that player, af-p-9 keeps 0.2 / 0.1: 0.0112 * 0.87 */ });
 it("passes a sent-off teammate's share on", () => {
   /* both sides lose an ordinary starter: af-p-9 shares 0.218728 / 0.109890, drift 0.0118226 */ });
 it("multiplies again for nine men", () => { /* two away reds: home teamGoals 1.4 * 1.45 ** 2, away 1.4 * 0.6 ** 2 */ });
 it("revalues the clean sheet with the card", () => {
   /* af-p-2: OPPONENT_RED_CARD impact > 0 at 30' equals the clean-sheet change for opponentGoals 1.4 -> 0.84 */ });
 it("applies a stoppage-time red to later stoppage minutes", () => { /* red 90+1, stoppagePlayed 5 */ });
-it("keeps the sent-off player's earlier clean-sheet value", () => { /* home red for af-p-2: change is -0.15 only */ });
+it("keeps the sent-off player's earlier clean-sheet value", () => { /* home red for af-p-2: its return in that slot is the return without the card, -0.15 */ });
 it("ignores cards for players who are not on the pitch", () => {
   /* red for a bench player, for a player replaced at 20', and for an unknown name: prices equal the match without it */ });
 ```
 
 - [ ] **Step 2: Run the file.** Expected: the new tests FAIL.
-- [ ] **Step 3: Implement.** Shares also recalculate without the player sent off. A second yellow counts as that player's red.
+- [ ] **Step 3: Implement.** Shares also recalculate without the player sent off. A second yellow counts as that player's red. The player sent off still takes that slot's drift and keeps the clean-sheet value the slot would have had without the card. `TEAM_RED_CARD` and `OPPONENT_RED_CARD` go to everyone else on the pitch; their impact is the clean-sheet change at the end of the slot, 0 outside DF and GK.
 - [ ] **Step 4: Run the file.** Expected: PASS.
 - [ ] **Step 5: Commit:** `퇴장으로 선수 수가 달라졌을 때 남은 시간의 기대 득점을 다시 계산하도록 보완`
 
@@ -291,11 +296,11 @@ export function formatChecks(results: readonly CheckResult[]): string; // Markdo
 export function createRng(seed: number): () => number; // moved from simulateBalance.ts
 ```
 
-- [ ] **Step 1: Write failing tests:** interval inside the limit is `PASS`; wholly outside is `FAIL`; crossing is `INCONCLUSIVE`; no samples is `INCONCLUSIVE`; limit `null` gives verdict `null`; the same seed gives the same interval; samples from fewer than 30 matches are `INCONCLUSIVE`; 40 matches with 10 equal samples each give a wider interval than 400 matches with one sample each from the same values.
+- [ ] **Step 1: Write failing tests:** interval inside the limit is `PASS`; wholly outside is `FAIL`; crossing is `INCONCLUSIVE`; no samples is `INCONCLUSIVE`; limit `null` gives verdict `null`, also with few or no samples; the same seed gives the same interval; samples from fewer than 30 matches are `INCONCLUSIVE`; 40 matches with 10 equal samples each give a wider interval than 400 matches with one sample each from the same values.
 - [ ] **Step 2: Run** `node --experimental-strip-types --test tests/pricingGate.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement `gate.ts`.** Resample per-match sums and counts, not single samples. Run the test. Expected: PASS.
-- [ ] **Step 4: Rewrite the simulator.** Keep `--matches`, `--seeds`, `--seed`. Build `Match` objects and price them with `createMatchPricer`. The generated world: attack and defense log-normal spread 0.25; player rates log-normal spread 0.5; home 1.5 and away 1.25 goals; goal timing, card rates, and red-card factors from the config; trailing teams score 10% more and leading teams 10% less; 3% own goals; 3 to 5 substitutions per team from 55' to 85'; stoppage 1 to 6 and 2 to 12 minutes; formations 4-3-3 and 4-2-3-1. The pricer sees rates from 0, 5, 10, and 15 sampled earlier matches.
-- [ ] **Step 5: Run** `node --experimental-strip-types scripts/simulateBalance.ts --matches=2000 --seeds=5`. It must finish within a minute, exit 0, and print for each data level: position means, substitutes, strong and weak teams, 44' to half-time, 90' to full time, eleven men after a red card, and the share of starters moving over 1%. Required at 15 matches: position and substitute means within +/-0.003, both windows within +/-0.002, red-card and strong-team rows within +/-0.01, at least 90% of starters moving over 1%. If a limit is missed, find the cause before going on; do not widen it.
+- [ ] **Step 4: Rewrite the simulator.** Keep `--matches`, `--seeds`, `--seed`. Build `Match` objects and price them with `createMatchPricer`. The generated world: attack and defense log-normal spread 0.25; player rates log-normal spread 0.5, both with mean 1; home 1.5 and away 1.25 goals; goal timing (per played minute in stoppage), card rates, and red-card factors from the config; trailing teams score 10% more and leading teams 10% less; 3% own goals; 3 to 5 substitutions per team from 55' to 85'; stoppage 1 to 6 and 2 to 12 minutes; formations 4-3-3 and 4-2-3-1. Starters have a grid, bench entries have only a line, and ids are numeric (`af-p-<n>`). The pricer sees rates from 0, 5, 10, and 15 sampled earlier matches.
+- [ ] **Step 5: Run** `node --experimental-strip-types scripts/simulateBalance.ts --matches=2000 --seeds=5`. It must finish within a minute, exit 0, and print for each data level: position means, substitutes, strong and weak teams, 44' to half-time, 90' to full time, eleven men after a red card, and the share of starters whose return ranges over more than 1% during the match. Strong and weak use the 1.8 ratio of Task 7, once on the true and once on the estimated `teamGoals`. Limits apply to the mean pooled over all seeds. Required at 15 matches: position and substitute means within +/-0.003, both windows within +/-0.002, red-card and strong-team rows within +/-0.01, at least 90% of starters moving over 1%. If a limit is missed, find the cause before going on; do not widen it.
 - [ ] **Step 6: Update the spec's "Evidence so far" tables** with these results.
 - [ ] **Step 7: Commit:** `실제 새 시세 규칙으로 공정한지 확인하는 시뮬레이터로 교체`
 
@@ -400,7 +405,7 @@ export function replaySeason(fixtures: readonly ApiFootballRawFixtureItem[], con
 Estimate in this order, each step with the values already found:
 
 1. **Goals and assists per 90 minutes:** `positionRates` from starters with a grid (or GK) only, `benchRates` from substitutes by line. Also the four `goalTiming` shares and `playerShareOfGoals`.
-2. **Cards:** `cards.firstHalfShare` is the first-half share of yellow cards. Every other card value is events divided by exposure, where exposure is the sum of the card-timing weights of the minutes played in that state, the same weights the pricer charges. First yellows and direct reds use unbooked minutes; `bookedRed` is reds after a yellow over booked minutes, never over booked players.
+2. **Cards:** `cards.firstHalfShare` is the first-half share of yellow cards. Every other card value is events divided by exposure, where exposure is the sum of the card-timing weights of the minutes played in that state, the same weights the pricer charges. Stoppage cards count in the events and in their half's share. Yellow rates follow the starter and substitute split of step 1; the two red rates pool all players. First yellows and direct reds use unbooked minutes; `bookedRed` is reds after a yellow over booked minutes, never over booked players.
 3. **`shrinkage.team`** from 2, 3, 5, 8, 12, 20: highest Poisson log-likelihood of each team's goals given walk-forward `teamGoals`.
 4. **`redCard`:** goals from the slot after the first red card until the second one or full time, divided by the sum over the same matches of walk-forward `teamGoals` times the `goalTiming` share left in that span. Weak teams get more red cards, so a league average must not be the divisor.
 5. **`shrinkage.player`** from 4, 8, 12, 16, 24: highest sum of two Poisson log-likelihoods, for each player's goals and assists. The expectation is the sum over on-pitch slots of `teamGoals x share(slot) x goalShare`, and the same with `assistShare`.
@@ -409,7 +414,7 @@ Matches where either team has fewer than 10 earlier matches are left out of step
 
 - **Never tuned:** event weights, clean-sheet values, the price limit, and average stoppage lengths.
 
-- [ ] **Step 1: Write failing tests:** on a synthetic season generated with known goal timing and position rates, `estimateConfig` recovers each within 10%; giving weak teams three times as many red cards still recovers the `redCard` factors within 10%; booking everyone at 60' still recovers `bookedRed` within 10%; substitutes with an invented `ST` position do not change `positionRates.ST`; weights, clean-sheet values, limit, and stoppage lengths are unchanged; goal timing adds up to 1.
+- [ ] **Step 1: Write failing tests:** on a synthetic season generated with known goal timing and position rates, `estimateConfig` recovers each within 10%; giving weak teams three times as many red cards still recovers the `redCard` factors within 10%; booking 35% of players at 20' and 65% at 60' recovers `bookedRed` within 10%; substitutes with an invented `ST` position do not change `positionRates.ST`; weights, clean-sheet values, limit, and stoppage lengths are unchanged; goal timing adds up to 1.
 - [ ] **Step 2: Run.** Expected: FAIL. **Step 3: Implement. Step 4: Run.** Expected: PASS.
 - [ ] **Step 5: Run** `backtestPricing.ts tune`; it reads season 2023 only. Copy the printed values, rounded to three significant digits, into `MATCH_PRICING_CONFIG` with a comment naming the season and league set.
 - [ ] **Step 6: Run** `backtestPricing.ts check`, which prints the gate table for season 2023, and rerun the simulator. If a check fails here, look for a defect in the parser, replay, or pricer first. A change to the rules themselves goes back to the owner.

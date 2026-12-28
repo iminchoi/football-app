@@ -101,7 +101,7 @@ goalShare(player)  = 0.97 x goalRate(player) / sum of goalRate over the team's p
 | DF | 0.035 | 0.055 | 0.18 |
 | GK | 0.001 | 0.005 | 0.02 |
 
-- The provider lists substitutes with a line (G, D, M, F) and no formation place, and the app fills their detailed position by list order. An entry without a formation place therefore uses one rate per line, measured from substitutes. Starting values: FW 0.275/0.14/0.11 and MF 0.155/0.13/0.135 (means of their groups), DF and GK as above.
+- The provider lists substitutes with a line (G, D, M, F) and no formation place, and the app fills their detailed position by list order. An entry without a formation place therefore uses one rate per line, measured from substitutes. Starting values: FW 0.275/0.14/0.11 and MF 0.155/0.13/0.135 (means of their groups), DF as above. A goalkeeper always uses the GK row, because substitute goalkeepers are too rare to measure.
 - The constants 5, 8, 0.97, and 0.70, the table above, and the card, red-card, and goal-timing values below are starting values, not measured facts. The tuning season of the backtest sets the final ones.
 - **Source:** team scores come from the season fixture list that `fetchFinishedLeagueFixtureIds` already downloads. Goals, assists, and minutes come from `player_season_stats`; they are per-player rates, so a mid-season transfer needs no team column. Read only the fixture's own league and season; without a row, use the position rate.
 - **Fixed per fixture:** the server computes rates on the first snapshot with a confirmed lineup and stores them in `fixture_pricing_inputs` with insert-if-absent. It stores `goalRate` and `assistRate` for the starters and the bench, plus both `teamGoals`. The row is keyed by fixture and pricing version. The kickoff cron reads only the cache today, so it gains one step: for supported-league fixtures within 60 minutes of kickoff and without a row, request `/fixtures?ids=`. If no row exists at full time, the fixture uses neutral rates.
@@ -119,12 +119,12 @@ drift(minute) = share(minute) x ( teamGoals x ( goalShare x 8% + assistShare x 4
 
 - `share` splits a match's goals as 43% over 1' to 45', 2% first-half stoppage, 50% over 46' to 90', and 5% second-half stoppage. These are assumptions for the tuning season to replace.
 - **Stoppage time** is charged per minute actually played: the 2% and 5% divided by an average length of 3 and 6 minutes. There is no cap and no remainder at the whistle, so its length creates neither free minutes nor a jump. Each match stores the played length of both periods; a finished match without it uses the averages.
-- **Card expectation:** 35% falls in the first half and 65% in the second, spread evenly within each half, for yellow and red cards alike. An unbooked player is charged `yellowRate x 2.5% + 0.003 x 15%` per match. A booked player is charged only `0.04 x 15%`, because the next yellow is a red. Both are rates for a full match spent in that state. Stoppage minutes carry no card expectation.
+- **Card expectation:** 35% falls in the first half and 65% in the second, spread evenly within each half, for yellow and red cards alike. An unbooked player is charged `yellowRate x 2.5% + 0.003 x 15%` per match. A booked player is charged only `0.04 x 15%`, because the next yellow is a red. Both are rates for a full match spent in that state. Stoppage minutes carry no card expectation; if 5% to 15% of cards fall in second-half stoppage, that costs a holder about 0.02% to 0.06% there.
 - **Second yellow:** one player can get at most one -2.5% and one -15%. A second yellow is priced as a red card, whether the provider sends one event or two.
 
 ### Red cards
 
-Multiply the ten-man team's `teamGoals` by 0.6 and the other team's by 1.45, in the clean-sheet probability at once and in drift from the next minute, stoppage minutes included. The clean-sheet revaluation therefore happens with the card itself, inside the order halt. Every further red card multiplies again, so ten against ten is 0.87 for both teams. The player sent off keeps the clean-sheet value from before the card; only the -15% is added. Without this, buying the eleven-man team after a red card before 60' gained 1.5% on average; with it, about 0%.
+Multiply the ten-man team's `teamGoals` by 0.6 and the other team's by 1.45, in the clean-sheet probability at once and in drift from the next minute, stoppage minutes included. The clean-sheet revaluation therefore happens with the card itself, inside the order halt. Every further red card multiplies again, so ten against ten is 0.87 for both teams. The player sent off keeps the clean-sheet value that minute would have had without the card; only the -15% is added. Without this, buying the eleven-man team after a red card before 60' gained 1.5% on average; with it, about 0%.
 
 ### Clean sheets (DF and GK)
 
@@ -195,7 +195,7 @@ This shows that the rules tolerate imperfect inputs. It does not prove fairness 
 | 11. Strong-team and weak-team attackers and defenders | +/-1.0% |
 | 12. Players expected to score over 0.5 goals; booked players until full time | +/-1.0% |
 
-Teams with fewer than 10 earlier matches and neutral-rate results are reported separately without a limit. Intervals are 95%, resampled by match. A check passes when its interval lies inside the limit and fails when it lies wholly outside. Anything else is inconclusive and goes to the owner with the numbers. A failed check stops the switch.
+Teams with fewer than 10 earlier matches and neutral-rate results are reported separately without a limit. Intervals are 95%, resampled by match. A check passes when its interval lies inside the limit and fails when it lies wholly outside. Anything else, and any check with fewer than 30 matches, is inconclusive and goes to the owner with the numbers. A failed check stops the switch.
 
 ## Scoring data and order safety
 
@@ -280,7 +280,7 @@ Live prices change only in phase 5.
 2. **Backtest:** run the gate. Stop here if it fails.
 3. **Season data:** fix the two radar refresh bugs (a failing league starves the others; an empty middle page can store an incomplete list), load all eight supported leagues, store fixture rates.
 4. **Safe data:** scoring timeline, settled scores, stored halt times, data age, order freshness.
-5. **Switch:** move every consumer in one commit and update the frozen-engine section of `CLAUDE.md`. First confirm that no league is active. Consumers with static `p-*` players match the lineup by team as well as name, as `findPlayerSide` does, so namesakes cannot be mixed up.
+5. **Switch:** move every consumer in one commit and update the frozen-engine section of `CLAUDE.md`. First confirm that no league is active. Consumers with static `p-*` players resolve the player's team first and search only that side's lineup, so namesakes cannot be mixed up; `findPlayerSide` searches the home side by name first and must not be copied.
 6. **Faster refresh:** 20-second refresh and polling, shared call budget.
 7. **Live check:** one real match day: calls, response size, delay from goal to price, settled time, `409` and `503` rates, client-server price differences.
 
