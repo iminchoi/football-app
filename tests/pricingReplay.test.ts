@@ -50,6 +50,7 @@ interface MatchSpec {
   stats?: Record<number, { goals?: number; assists?: number; minutes?: number | null }>;
   round?: string;
   season?: number;
+  league?: number;
   /** Replaces starters by shirt number. */
   transfers?: Record<number, number>;
 }
@@ -73,7 +74,7 @@ function rawMatch(spec: MatchSpec): ApiFootballRawFixtureItem {
       date: new Date(spec.kickoffMs ?? START + id * WEEK_MS).toISOString(),
       status: { short: "FT", elapsed: 90 },
     },
-    league: { id: 39, season, round: spec.round ?? `Regular Season - ${id}` },
+    league: { id: spec.league ?? 39, season, round: spec.round ?? `Regular Season - ${id}` },
     teams: { home: team(home), away: team(away) },
     goals: score,
     score: { fulltime: score },
@@ -179,13 +180,13 @@ describe("rates of a replayed match", () => {
     assert.equal(goalRateAfter(3 * HOUR_MS), (2 + 8 * 0.34) / 9);
   });
 
-  it("start again with a new season", () => {
-    const season = oneSidedSeason(25);
-    const next = { id: 26, season: 2024 };
-    const { rates, hasHistory } = ratesOf([...season, next], 26);
-    assert.deepEqual(rates.teamGoals, { home: 1.4, away: 1.4 });
-    assert.equal(rates.players["af-p-109"].goalRate, 0.34);
-    assert.equal(hasHistory, false);
+  it("start again with a new season or another league", () => {
+    for (const next of [{ id: 26, season: 2024 }, { id: 26, league: 40 }]) {
+      const { rates, hasHistory } = ratesOf([...oneSidedSeason(25), next], 26);
+      assert.deepEqual(rates.teamGoals, { home: 1.4, away: 1.4 });
+      assert.equal(rates.players["af-p-109"].goalRate, 0.34);
+      assert.equal(hasHistory, false);
+    }
   });
 
   it("keep a player's goals for a former club", () => {
@@ -296,7 +297,8 @@ describe("trade samples", () => {
   });
 
   it("sell at the end of a window, not at full time", () => {
-    const late = replay([goal(45, 109), goal(80, 109)], { home: 2, away: 0 }).early;
+    const inStoppage = { ...goal(45, 109), time: { elapsed: 45, extra: 2 } };
+    const late = replay([inStoppage, goal(80, 109)], { home: 2, away: 0 }).early;
     assertSamples(late, "44-HT-back", [...times(5, 0.01), ...times(5, -0.02)]);
     assertSamples(late, "73-77-back", times(10, 0));
   });
@@ -324,6 +326,41 @@ describe("trade samples", () => {
     const { early } = replay([...goals, last], { home: 6, away: 1 });
     assertSamples(early, "buy-below-minus-10", [...times(30, 0.01 / 0.88), ...times(3, 0.08 / 0.88)]);
     assertSamples(early, "hold-above-plus-10", times(6, -0.02 / 1.27));
+  });
+
+  it("leave out players beyond 10% who are no longer on the pitch", () => {
+    const goals = [5, 10, 15, 20, 25, 28].map((minute) => goal(minute, 109));
+    const own = [...goals, substitution(40, 109, 112), card(50, 205, "Red Card")];
+    const { early } = replay(own, { home: 6, away: 0 });
+    // 109 is at the +30% limit at 30' only; 205 is at -12% at 30' and half-time only.
+    assertSamples(early, "hold-above-plus-10", [0]);
+    assertSamples(early, "buy-below-minus-10", [...times(30, 0), ...times(2, -0.15 / 0.88)]);
+  });
+
+  it("give no entry sample to a substitute who leaves in the entry slot", () => {
+    for (const leaving of [card(70, 112, "Red Card"), substitution(70, 112, 113)]) {
+      const { early } = replay([substitution(70, 109, 112), leaving], { home: 0, away: 0 });
+      assertSamples(early, "substitutes", leaving.type === "Card" ? [] : [0]);
+    }
+  });
+
+  it("give no booked sample to a player who leaves in the slot of the card", () => {
+    const yellow = card(60, 106, "Yellow Card");
+    for (const leaving of [card(60, 106, "Red Card"), substitution(60, 106, 114)]) {
+      assertSamples(replay([yellow, leaving], { home: 0, away: 0 }).early, "booked", []);
+    }
+  });
+
+  it("ignore a yellow card shown on the bench before the entry", () => {
+    const own = [
+      card(30, 112, "Yellow Card"),
+      substitution(60, 109, 112),
+      card(70, 112, "Yellow Card"),
+      goal(80, 112),
+    ];
+    const { early } = replay(own, { home: 1, away: 0 });
+    assertSamples(early, "booked", [0.08 / 0.975]);
+    assertSamples(early, "after-opponent-red", []);
   });
 
   it("give no red-card sample when both teams get their first in one slot", () => {

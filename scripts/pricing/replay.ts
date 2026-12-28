@@ -411,7 +411,7 @@ function collectTrades(
       add("booked", returns[player.bookedSlot].price);
     }
     if (!player.isStarter) {
-      add("substitutes", returns[player.entrySlot].price);
+      if (isPlayingAfter(player.entrySlot)) add("substitutes", returns[player.entrySlot].price);
       continue;
     }
 

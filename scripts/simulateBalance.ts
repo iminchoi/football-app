@@ -518,7 +518,9 @@ function collectTrades(world: World, rates: FixtureRates | undefined, report: Le
       if (isPlayingAfter(slot)) add("Eleven men after a red card", returns[slot].price, final);
     }
     if (!player.isStarter) {
-      add("Substitutes, entry to full time", returns[entrySlot].price, final);
+      if (isPlayingAfter(entrySlot)) {
+        add("Substitutes, entry to full time", returns[entrySlot].price, final);
+      }
       continue;
     }
 
