@@ -91,6 +91,8 @@ interface RosterEntry {
   entrySlot?: number;
   exitSlot?: number;
   bookedSlot?: number;
+  /** Clean-sheet value kept by a player sent off: that of the slot without the card. */
+  sentOffCleanSheet?: number;
 }
 
 interface SlotPosition {
@@ -117,6 +119,8 @@ interface Slot extends SlotPosition {
 
 interface PlayerEvent {
   slot: number;
+  /** Impact without its clean-sheet change, which the slot's clean-sheet value already holds. */
+  weight: number;
   priced: PricedEvent;
 }
 
@@ -451,17 +455,24 @@ export function createMatchPricer(
   const pricedEvents = new Map<RosterEntry, PlayerEvent[]>(
     roster.entries.map((entry) => [entry, []])
   );
-  const addEvent = (entry: RosterEntry, type: PricedEventType, slot: number, impact: number) => {
+  const addEvent = (
+    entry: RosterEntry,
+    type: PricedEventType,
+    slot: number,
+    weight: number,
+    cleanSheetChange = 0
+  ) => {
     const { phase, minute, stoppageMinute } = timing[slot];
     if (phase === "HT") return;
     pricedEvents.get(entry)?.push({
       slot,
+      weight,
       priced: {
         type,
         phase,
         minute,
         ...(stoppageMinute !== undefined ? { stoppageMinute } : {}),
-        impact,
+        impact: weight + (entry.keepsCleanSheet ? cleanSheetChange : 0),
       },
     });
   };
@@ -495,6 +506,28 @@ export function createMatchPricer(
   const kickoffCleanSheet = cleanSheetAt({ phase: "1H", minute: 0 });
   let cleanSheet = kickoffCleanSheet;
 
+  const sendOff = (player: RosterEntry, index: number) => {
+    const opponent = otherSide(player.side);
+    const before = cleanSheetAt(timing[index]);
+    player.exitSlot = index;
+    player.sentOffCleanSheet = before[player.side];
+    addEvent(player, "RED_CARD", index, weights.redCard);
+    state = {
+      ...state,
+      teamGoals: {
+        ...state.teamGoals,
+        [player.side]: state.teamGoals[player.side] * config.redCard.shortHanded,
+        [opponent]: state.teamGoals[opponent] * config.redCard.opponent,
+      },
+    };
+    const after = cleanSheetAt(timing[index]);
+    for (const entry of roster.entries) {
+      if (!isPlaying(entry) || entry.entrySlot === index) continue;
+      const type = entry.side === player.side ? "TEAM_RED_CARD" : "OPPONENT_RED_CARD";
+      addEvent(entry, type, index, 0, after[entry.side] - before[entry.side]);
+    }
+  };
+
   const slots: Slot[] = timing.map((slot, index) => {
     const stateBefore = state;
     const playerEvents = (playerEventsBySlot.get(index) ?? []).sort(
@@ -521,8 +554,7 @@ export function createMatchPricer(
         if (entry.side === side) {
           if (entry !== scorer) addEvent(entry, "TEAM_GOAL", index, weights.teamGoal);
         } else {
-          const impact = weights.conceded + (entry.keepsCleanSheet ? cleanSheetLoss : 0);
-          addEvent(entry, "CONCEDED", index, impact);
+          addEvent(entry, "CONCEDED", index, weights.conceded, cleanSheetLoss);
         }
       }
     }
@@ -536,8 +568,7 @@ export function createMatchPricer(
         player.bookedSlot = index;
         addEvent(player, "YELLOW_CARD", index, weights.yellowCard);
       } else {
-        player.exitSlot = index;
-        addEvent(player, "RED_CARD", index, weights.redCard);
+        sendOff(player, index);
       }
     }
     if (playerEvents.length > 0) state = { ...state, shares: computeShares() };
@@ -579,12 +610,13 @@ export function createMatchPricer(
         if (entry && entrySlot !== undefined && index >= entrySlot && index <= exitSlot) {
           if (index > entrySlot) total -= expectedReturn(entry, slot, index);
           for (; events[nextEvent]?.slot === index; nextEvent += 1) {
-            const { type, impact } = events[nextEvent].priced;
-            // The slot's clean-sheet change below already holds the part lost with a goal.
-            total += type === "CONCEDED" ? weights.conceded : impact;
+            total += events[nextEvent].weight;
           }
           if (entry.keepsCleanSheet) {
-            const value = slot.cleanSheet[entry.side];
+            const value =
+              index === exitSlot && entry.sentOffCleanSheet !== undefined
+                ? entry.sentOffCleanSheet
+                : slot.cleanSheet[entry.side];
             total += value - (previousCleanSheet ?? value);
             previousCleanSheet = value;
           }

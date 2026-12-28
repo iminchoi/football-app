@@ -524,3 +524,119 @@ describe("inputs", () => {
     }
   });
 });
+
+describe("red-card team effects", () => {
+  const NO_CARDS: MatchPricingConfig = {
+    ...REFERENCE_CONFIG,
+    cards: { firstHalfShare: 0.5, directRed: 0, bookedRed: 0 },
+    positionRates: {
+      ...REFERENCE_CONFIG.positionRates,
+      ST: { ...REFERENCE_CONFIG.positionRates.ST, yellowCards: 0 },
+    },
+  };
+  /** Goal drift of af-p-9 in one minute, scaled to a full match. */
+  const fullMatchDrift = (match: Match, minute: number) =>
+    (loss(price("af-p-9", match, { config: NO_CARDS }), minute) * 45) /
+    (minute <= 45 ? 0.43 : 0.5);
+  /** Clean-sheet value of a side without a goal against, at the end of a first-half minute. */
+  const cleanSheetAt = (minute: number, opponentGoals: number) => {
+    const untilHalfTime = (0.43 * (45 - minute)) / 45 + 0.02;
+    return (
+      0.02 * Math.exp(-opponentGoals * untilHalfTime) +
+      0.025 * Math.exp(-opponentGoals * (untilHalfTime + 0.5 * (30 / 45)))
+    );
+  };
+
+  it("raises the eleven-man team's drift from the next minute", () => {
+    const match = referenceMatch({ events: [event("RED_CARD", "af-p-104", 30)] });
+    close(fullMatchDrift(match, 30), GOAL_DRIFT);
+    close(fullMatchDrift(match, 31), 0.04004);
+    close(fullMatchDrift(match, 80), 0.04004);
+  });
+
+  it("treats ten against ten as 0.87", () => {
+    const rates = referenceRates();
+    for (const offset of [0, 100]) {
+      for (const number of [1, 3, 4, 5, 6, 7, 8, 10, 11]) {
+        rates.players[`af-p-${offset + number}`] =
+          number === 4
+            ? { goalRate: 0, assistRate: 0 }
+            : { goalRate: 0.7475 / 8, assistRate: 0.567 / 8 };
+      }
+    }
+    const match = referenceMatch({
+      pricingRates: rates,
+      events: [event("RED_CARD", "af-p-4", 30), event("RED_CARD", "af-p-104", 30)],
+    });
+    close(fullMatchDrift(match, 31), GOAL_DRIFT * 0.87);
+  });
+
+  it("passes a sent-off teammate's share on", () => {
+    const match = referenceMatch({
+      events: [event("RED_CARD", "af-p-4", 30), event("RED_CARD", "af-p-104", 30)],
+    });
+    close(fullMatchDrift(match, 31), 0.0118226);
+  });
+
+  it("multiplies again for nine men", () => {
+    const match = referenceMatch({
+      events: [event("RED_CARD", "af-p-104", 30), event("RED_CARD", "af-p-105", 50)],
+    });
+    close(fullMatchDrift(match, 51), 1.4 * 1.45 ** 2 * 0.028 - 1.4 * 0.6 ** 2 * 0.02);
+  });
+
+  it("revalues the clean sheet with the card", () => {
+    const match = referenceMatch({ events: [event("RED_CARD", "af-p-104", 30)] });
+    const [defender] = impacts(price("af-p-2", match), "OPPONENT_RED_CARD");
+    assert.ok(defender > 0);
+    close(defender, cleanSheetAt(30, 1.4 * 0.6) - cleanSheetAt(30, 1.4));
+    const [shortHanded] = impacts(price("af-p-102", match), "TEAM_RED_CARD");
+    close(shortHanded, cleanSheetAt(30, 1.4 * 1.45) - cleanSheetAt(30, 1.4));
+    assert.deepEqual(impacts(price("af-p-9", match), "OPPONENT_RED_CARD"), [0]);
+    assert.deepEqual(impacts(price("af-p-104", match), "TEAM_RED_CARD"), []);
+    const without = price("af-p-2");
+    const withCard = price("af-p-2", match);
+    close(at(withCard, 29), at(without, 29), 1e-12);
+    close(at(withCard, 30) - at(without, 30), defender, 1e-12);
+  });
+
+  it("does not revalue a clean sheet that is already lost", () => {
+    const match = referenceMatch({
+      scoringTimeline: [goal("AWAY", 30)],
+      events: [event("RED_CARD", "af-p-104", 30)],
+    });
+    assert.deepEqual(impacts(price("af-p-2", match), "OPPONENT_RED_CARD"), [0]);
+  });
+
+  it("applies a stoppage-time red to later stoppage minutes", () => {
+    const match = referenceMatch({
+      stoppagePlayed: { secondHalf: 5 },
+      events: [event("RED_CARD", "af-p-104", 90, { extraMinute: 1 })],
+    });
+    const result = price("af-p-9", match);
+    close(at(result, 90) - at(result, 90, 1), (GOAL_DRIFT * 0.05) / 6);
+    close(at(result, 90, 1) - at(result, 90, 2), (0.04004 * 0.05) / 6);
+    close(at(result, 90, 4) - at(result, 90, 5), (0.04004 * 0.05) / 6);
+  });
+
+  it("keeps the sent-off player's earlier clean-sheet value", () => {
+    const result = price("af-p-2", referenceMatch({ events: [event("RED_CARD", "af-p-2", 30)] }));
+    close(at(result, 30) - at(price("af-p-2"), 30), -0.15, 1e-12);
+    assert.equal(last(result), at(result, 30));
+  });
+
+  it("ignores cards for players who are not on the pitch", () => {
+    const events = sub("af-p-110", "af-p-112", 20);
+    const without = referenceMatch({ events });
+    for (const card of [
+      event("RED_CARD", "af-p-113", 30),
+      event("RED_CARD", "af-p-110", 30),
+      event("RED_CARD", "af-p-999", 30, { playerName: "Coach" }),
+    ]) {
+      const match = referenceMatch({ events: [...events, card] });
+      for (const id of ["af-p-9", "af-p-2", "af-p-102", "af-p-110", "af-p-113"]) {
+        assert.deepEqual(price(id, match), price(id, without));
+      }
+    }
+  });
+});
