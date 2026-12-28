@@ -10,6 +10,7 @@ import {
   computePlayerRate,
   computeTeamGoals,
 } from "../src/lib/matchRates.ts";
+import { REFERENCE_CONFIG } from "./support/matchPricingFixture.ts";
 
 const close = (a: number, b: number) => Math.abs(a - b) < 5e-5;
 const { positionRates, benchRates } = MATCH_PRICING_CONFIG;
@@ -19,7 +20,7 @@ const FORMATION_4231 = ["GK", "LB", "CB", "CB", "RB", "DM", "DM", "LAM", "CAM", 
 
 function eleven(positions: readonly string[]) {
   return positions.map((position, index) => {
-    const rates = getPositionRates({ position, grid: "1:1" });
+    const rates = getPositionRates({ position, grid: "1:1" }, REFERENCE_CONFIG);
     return { id: `af-p-${index + 1}`, goalRate: rates.goals, assistRate: rates.assists };
   });
 }
@@ -32,7 +33,8 @@ describe("team goals", () => {
     const g = computeTeamGoals(
       { matches: 10, scored: 20, conceded: 5 },
       { matches: 10, scored: 5, conceded: 20 },
-      league
+      league,
+      REFERENCE_CONFIG
     );
     assert.ok(close(g.home, 2.61751) && close(g.away, 0.40402), JSON.stringify(g));
   });
@@ -75,7 +77,7 @@ describe("team goals", () => {
 
 describe("player rates and shares", () => {
   it("pulls a player rate towards the position", () => {
-    assert.ok(close(computePlayerRate(9, 1350, 0.34), 0.50957));
+    assert.ok(close(computePlayerRate(9, 1350, 0.34, REFERENCE_CONFIG), 0.50957));
     assert.equal(computePlayerRate(0, 0, 0.34), 0.34);
   });
 
@@ -84,7 +86,7 @@ describe("player rates and shares", () => {
       .slice(0, 10)
       .map((player) => (player.id === "af-p-10" ? { ...player, goalRate: 0.9 } : player));
     for (const players of [eleven(FORMATION_433), eleven(FORMATION_4231), tenWithStar]) {
-      const shares = [...computeOnPitchShares(players).values()];
+      const shares = [...computeOnPitchShares(players, REFERENCE_CONFIG).values()];
       assert.equal(shares.length, players.length);
       assert.ok(Math.abs(shares.reduce((sum, s) => sum + s.goalShare, 0) - 0.97) < 1e-9);
       assert.ok(Math.abs(shares.reduce((sum, s) => sum + s.assistShare, 0) - 0.7) < 1e-9);
@@ -94,7 +96,7 @@ describe("player rates and shares", () => {
 
   it("splits equally when every rate is zero", () => {
     const players = eleven(FORMATION_433).map((p) => ({ ...p, goalRate: 0, assistRate: 0 }));
-    for (const share of computeOnPitchShares(players).values()) {
+    for (const share of computeOnPitchShares(players, REFERENCE_CONFIG).values()) {
       assert.ok(Math.abs(share.goalShare - 0.97 / 11) < 1e-12);
       assert.ok(Math.abs(share.assistShare - 0.7 / 11) < 1e-12);
     }

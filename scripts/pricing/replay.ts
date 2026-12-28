@@ -4,8 +4,9 @@
  */
 import {
   createMatchPricer,
-  type MatchPlayerPrice,
+  type MatchPricer,
   type MinuteReturn,
+  type PricingClock,
 } from "../../src/lib/matchPricing.ts";
 import {
   getPositionRates,
@@ -35,29 +36,34 @@ import {
 } from "../../src/types/index.ts";
 import type { TradeSample } from "./gate.ts";
 
-export const CHECK_IDS = [
-  "hold-ST",
-  "hold-AM",
-  "hold-CM",
-  "hold-DF-GK",
-  "substitutes",
-  "44-HT-back",
-  "44-HT-front",
-  "73-77-back",
-  "73-77-front",
-  "90-FT-back",
-  "90-FT-front",
-  "after-opponent-red",
-  "buy-below-minus-10",
-  "hold-above-plus-10",
-  "strong-attack",
-  "strong-defense",
-  "weak-attack",
-  "weak-defense",
-  "expected-over-0.5",
-  "booked",
-] as const;
-export type CheckId = (typeof CHECK_IDS)[number];
+const POSITION_LIMIT = 0.003;
+const WINDOW_LIMIT = 0.002;
+const WIDE_LIMIT = 0.01;
+/** Every check with the largest mean return that counts as fair. */
+export const CHECK_LIMITS = {
+  "hold-ST": POSITION_LIMIT,
+  "hold-AM": POSITION_LIMIT,
+  "hold-CM": POSITION_LIMIT,
+  "hold-DF-GK": POSITION_LIMIT,
+  substitutes: POSITION_LIMIT,
+  "44-HT-back": WINDOW_LIMIT,
+  "44-HT-front": WINDOW_LIMIT,
+  "73-77-back": WINDOW_LIMIT,
+  "73-77-front": WINDOW_LIMIT,
+  "90-FT-back": WINDOW_LIMIT,
+  "90-FT-front": WINDOW_LIMIT,
+  "after-opponent-red": WIDE_LIMIT,
+  "buy-below-minus-10": WIDE_LIMIT,
+  "hold-above-plus-10": WIDE_LIMIT,
+  "strong-attack": WIDE_LIMIT,
+  "strong-defense": WIDE_LIMIT,
+  "weak-attack": WIDE_LIMIT,
+  "weak-defense": WIDE_LIMIT,
+  "expected-over-0.5": WIDE_LIMIT,
+  booked: WIDE_LIMIT,
+} as const;
+export type CheckId = keyof typeof CHECK_LIMITS;
+export const CHECK_IDS = Object.keys(CHECK_LIMITS) as CheckId[];
 export type CheckSamples = Record<CheckId, TradeSample[]>;
 export type SkipReason = "lineup" | "unsettled" | "not-regular";
 
@@ -90,6 +96,7 @@ const LIKELY_SCORER_GOALS = 0.5;
 const EXTREME_RETURN = 0.1;
 /** High enough that rounding prices to 10 does not matter. */
 const BASE_PRICE = 1_000_000;
+const FULL_TIME: PricingClock = { phase: "FT", minute: 90 };
 
 const HOLD_CHECK: Record<PricingPositionGroup, CheckId> = {
   ST: "hold-ST",
@@ -264,7 +271,7 @@ export function prepareFixtures(
   return { prepared, skipped };
 }
 
-interface ReplayPlayer {
+export interface ReplayPlayer {
   id: string;
   entry: ApiLineupPlayer;
   isHome: boolean;
@@ -282,6 +289,14 @@ interface ReplayPlayer {
 }
 
 type FindSlot = (minute: number, stoppageMinute?: number) => number;
+
+/** The slots of a finished match and who played in them. */
+export interface MatchTrace {
+  timing: MinuteReturn[];
+  halfTimeSlot: number;
+  findSlot: FindSlot;
+  players: ReplayPlayer[];
+}
 
 /**
  * Everyone who played. Entries and exits come from the match events, not from the pricer, so
@@ -319,8 +334,35 @@ function listParticipants(match: Match, findSlot: FindSlot): ReplayPlayer[] {
   });
 }
 
+const BLANK_PLAYER = { id: "", name: "", position: "CM" } as const;
+
+export function traceMatch(
+  match: Match,
+  config: MatchPricingConfig,
+  pricer: MatchPricer = createMatchPricer(match, { clock: FULL_TIME }, config)
+): MatchTrace {
+  // Every player has the same slots.
+  const timing = pricer.price(BLANK_PLAYER, BASE_PRICE).minuteReturns;
+  const slots = new Map<string, number>();
+  timing.forEach(({ phase, minute, stoppageMinute = 0 }, index) => {
+    if (phase !== "HT") slots.set(`${minute}+${stoppageMinute}`, index);
+  });
+  const findSlot: FindSlot = (minute, stoppageMinute = 0) => {
+    const key = `${minute}+${minute === 45 || minute === 90 ? stoppageMinute : 0}`;
+    const slot = slots.get(key);
+    if (slot === undefined) throw new Error(`${match.id} has no slot ${key}`);
+    return slot;
+  };
+  return {
+    timing,
+    halfTimeSlot: timing.findIndex(({ phase }) => phase === "HT"),
+    findSlot,
+    players: listParticipants(match, findSlot),
+  };
+}
+
 /** The side and slot of the first red card, or null when there is none or both teams share it. */
-function findFirstRed(players: readonly ReplayPlayer[]): { isHome: boolean; slot: number } | null {
+export function findFirstRed(players: readonly ReplayPlayer[]): { isHome: boolean; slot: number } | null {
   const firstOf = (isHome: boolean) =>
     Math.min(...players.map((p) => (p.isHome === isHome ? (p.redSlot ?? Infinity) : Infinity)));
   const [home, away] = [firstOf(true), firstOf(false)];
@@ -356,40 +398,29 @@ function collectTrades(
 ): StarterResult[] {
   const pricer = createMatchPricer(
     { ...match, pricingRates },
-    { clock: { phase: "FT", minute: 90 } },
+    { clock: FULL_TIME },
     config
   );
-  const price = ({ id, entry }: Pick<ReplayPlayer, "id" | "entry">): MatchPlayerPrice =>
-    pricer.price({ id, name: entry.name, position: normalizeDetailedPosition(entry.position) }, BASE_PRICE);
-
-  // Every player has the same slots.
-  const timing: MinuteReturn[] = price({ id: "", entry: { name: "" } }).minuteReturns;
-  const slotIndex = new Map(
-    timing.map(({ phase, minute, stoppageMinute }, index) => [
-      phase === "HT" ? "HT" : `${minute}+${stoppageMinute ?? 0}`,
-      index,
-    ])
-  );
-  const slotOf = (key: string) => {
-    const slot = slotIndex.get(key);
-    if (slot === undefined) throw new Error(`${match.id} has no slot ${key}`);
-    return slot;
-  };
-  const players = listParticipants(match, (minute, stoppageMinute) =>
-    slotOf(`${minute}+${minute === 45 || minute === 90 ? (stoppageMinute ?? 0) : 0}`)
-  );
+  const { timing, halfTimeSlot, findSlot, players } = traceMatch(match, config, pricer);
   const firstRed = findFirstRed(players);
   const expectedGoals = getExpectedGoals(players, rates, config);
   const windows = [
-    { name: "44-HT", buy: slotOf("44+0"), sell: slotOf("HT") },
-    { name: "73-77", buy: slotOf("73+0"), sell: slotOf("77+0") },
-    { name: "90-FT", buy: slotOf("90+0"), sell: timing.length - 1 },
+    { name: "44-HT", buy: findSlot(44), sell: halfTimeSlot },
+    { name: "73-77", buy: findSlot(73), sell: findSlot(77) },
+    { name: "90-FT", buy: findSlot(90), sell: timing.length - 1 },
   ] as const;
-  const extremeSlots = [slotOf("30+0"), slotOf("HT"), slotOf("60+0")];
+  const extremeSlots = [findSlot(30), halfTimeSlot, findSlot(60)];
   const starters: StarterResult[] = [];
 
   for (const player of players) {
-    const { minuteReturns: returns, currentPrice: final } = price(player);
+    const { minuteReturns: returns, currentPrice: final } = pricer.price(
+      {
+        id: player.id,
+        name: player.entry.name,
+        position: normalizeDetailedPosition(player.entry.position),
+      },
+      BASE_PRICE
+    );
     const add = (check: CheckId, buyPrice: number, sellPrice = final) =>
       samples[check].push({ matchId: match.id, value: (sellPrice - buyPrice) / buyPrice });
     /** On the pitch at the end of the slot. */

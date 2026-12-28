@@ -51,6 +51,12 @@ export interface MatchPricingConfig {
   redCard: { shortHanded: number; opponent: number };
 }
 
+/**
+ * `goalTiming`, `shrinkage`, `playerShareOfGoals`, the two rate tables, `cards`, and `redCard`
+ * are measured by `scripts/backtestPricing.ts tune` on the 2,916 regular-season matches of
+ * 2023/24 in the eight leagues of `RADAR_SUPPORTED_LEAGUES`. Goalkeepers scored none of the
+ * goals, so their goal rate is an assumption. The other values are rules of the design.
+ */
 export const MATCH_PRICING_CONFIG: MatchPricingConfig = {
   version: "v3",
   priceLimit: 0.3,
@@ -64,31 +70,31 @@ export const MATCH_PRICING_CONFIG: MatchPricingConfig = {
   },
   cleanSheet: { halfTime: 0.02, minute75: 0.025 },
   goalTiming: {
-    firstHalf: 0.43,
-    firstHalfStoppage: 0.02,
-    secondHalf: 0.5,
-    secondHalfStoppage: 0.05,
+    firstHalf: 0.4044,
+    firstHalfStoppage: 0.0352,
+    secondHalf: 0.484,
+    secondHalfStoppage: 0.0764,
   },
   averageStoppageMinutes: { firstHalf: 3, secondHalf: 6 },
   neutralTeamGoals: 1.4,
   teamGoalsRange: { min: 0.4, max: 3.2 },
   minLeagueMatches: 20,
-  shrinkage: { team: 5, player: 8 },
-  playerShareOfGoals: { scored: 0.97, assisted: 0.7 },
+  shrinkage: { team: 8, player: 48 },
+  playerShareOfGoals: { scored: 0.971, assisted: 0.685 },
   positionRates: {
-    ST: { goals: 0.34, assists: 0.12, yellowCards: 0.1 },
-    AM: { goals: 0.21, assists: 0.16, yellowCards: 0.12 },
-    CM: { goals: 0.1, assists: 0.1, yellowCards: 0.15 },
-    DF: { goals: 0.035, assists: 0.055, yellowCards: 0.18 },
-    GK: { goals: 0.001, assists: 0.005, yellowCards: 0.02 },
+    ST: { goals: 0.388, assists: 0.121, yellowCards: 0.146 },
+    AM: { goals: 0.204, assists: 0.155, yellowCards: 0.167 },
+    CM: { goals: 0.0828, assists: 0.0914, yellowCards: 0.253 },
+    DF: { goals: 0.0431, assists: 0.0493, yellowCards: 0.215 },
+    GK: { goals: 0.001, assists: 0.00189, yellowCards: 0.0588 },
   },
   benchRates: {
-    FW: { goals: 0.275, assists: 0.14, yellowCards: 0.11 }, // mean of ST and AM
-    MF: { goals: 0.155, assists: 0.13, yellowCards: 0.135 }, // mean of AM and CM
-    DF: { goals: 0.035, assists: 0.055, yellowCards: 0.18 },
+    FW: { goals: 0.401, assists: 0.185, yellowCards: 0.246 },
+    MF: { goals: 0.186, assists: 0.166, yellowCards: 0.307 },
+    DF: { goals: 0.0633, assists: 0.102, yellowCards: 0.256 },
   },
-  cards: { firstHalfShare: 0.35, directRed: 0.003, bookedRed: 0.04 },
-  redCard: { shortHanded: 0.6, opponent: 1.45 },
+  cards: { firstHalfShare: 0.35, directRed: 0.00479, bookedRed: 0.0621 },
+  redCard: { shortHanded: 0.52, opponent: 1.63 },
 };
 
 export function getPricingPositionGroup(position: string): PricingPositionGroup {

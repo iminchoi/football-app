@@ -408,7 +408,7 @@ Estimate in this order, each step with the values already found:
 2. **Cards:** `cards.firstHalfShare` is the first-half share of yellow cards. Every other card value is events divided by exposure, where exposure is the sum of the card-timing weights of the minutes played in that state, the same weights the pricer charges. Stoppage cards count in the events and in their half's share. Yellow rates follow the starter and substitute split of step 1; the two red rates pool all players. First yellows and direct reds use unbooked minutes; `bookedRed` is reds after a yellow over booked minutes, never over booked players.
 3. **`shrinkage.team`** from 2, 3, 5, 8, 12, 20: highest Poisson log-likelihood of each team's goals given walk-forward `teamGoals`.
 4. **`redCard`:** goals from the slot after the first red card until the second one or full time, divided by the sum over the same matches of walk-forward `teamGoals` times the `goalTiming` share left in that span. Weak teams get more red cards, so a league average must not be the divisor.
-5. **`shrinkage.player`** from 4, 8, 12, 16, 24: highest sum of two Poisson log-likelihoods, for each player's goals and assists. The expectation is the sum over on-pitch slots of `teamGoals x share(slot) x goalShare`, and the same with `assistShare`.
+5. **`shrinkage.player`** from 4, 8, 12, 16, 24, 32, 48, 64: highest sum of two Poisson log-likelihoods, for each player's goals and assists. The expectation is the sum over on-pitch slots of `teamGoals x share(slot) x goalShare`, and the same with `assistShare`.
 
 Matches where either team has fewer than 10 earlier matches are left out of steps 3 to 5.
 
