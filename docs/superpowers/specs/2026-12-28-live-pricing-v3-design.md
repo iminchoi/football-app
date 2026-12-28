@@ -1,6 +1,6 @@
 # Live Pricing v3 Design
 
-Status: draft, awaiting owner approval. The owner has approved changing the frozen v2.5 pricing rules.
+Status: approved. Plan for phases 1 and 2: `docs/superpowers/plans/2026-12-28-live-pricing-v3-phase-1-2.md`.
 
 ## Intent
 
@@ -251,14 +251,15 @@ priceMatchPlayer(input: {
   basePrice: number;
   clock: { phase: "PRE" | "1H" | "HT" | "2H" | "FT"; minute: number; stoppageMinute?: number };
   asOfMs?: number; // ignores events and goals detected later
-}): { currentPrice; minuteReturns; events; onPitch }
+}): { currentPrice; minuteReturns; events; onPitch; isFinal }
 ```
 
 **Rates travel on the match.** One server helper attaches the stored rates as `Match.pricingRates`, as `attachListedBasePrices` does for base prices. The matches API, order verifier, and league valuation all use it. An absent field means neutral rates.
 
 | File | Change |
 | :-- | :-- |
-| `weights.ts`, `orderGate.ts`, `marketTick.ts`, `utils/tier.ts` | v3 weights, +/-30% limit, final-price rule, no volatility multiplier |
+| `matchPricingConfig.ts` (new) | Every v3 number, beside the current weights until the switch |
+| `orderGate.ts`, `marketTick.ts`, `utils/tier.ts` | +/-30% limit, final-price rule, no volatility multiplier |
 | `matchRates.ts` (new), `db/schema.ts`, `radarRefreshService.ts` | Rate formulas, `fixture_pricing_inputs`, season scores |
 | `ApiFootballProvider.ts`, `fixtureCacheRepository.ts`, `matchSync.ts`, `loadMatchesForDate.ts` | Timeline, stoppage minutes, regular-time close, freshness |
 | `syncMatchPlayers.ts` | Price every live match, also at 0-0 (today a match without events is skipped); set the halt time, which it never does today |
@@ -297,9 +298,7 @@ At the switch, unsold holdings in default wallets are revalued; cash, past trade
 - **Shots, key passes, and saves** as small live signals to fill quiet spells, after phase 7 shows how often the API updates and corrects them. They must pass the same backtest.
 - **Previous-season totals** as the starting point for early-season rates.
 
-## Owner decisions pending
-
-The design assumes yes to all three. The first two must be settled before phase 1, because they fix constants and gate limits.
+## Owner decisions
 
 1. Widen the price limit from +/-15% to +/-30%.
 2. Accept that a star's expected goals are priced in (see Known limits).
