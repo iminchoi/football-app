@@ -136,8 +136,9 @@ describe("collectSeason", () => {
   it("downloads a stored batch again when its fixtures do not match the list", async () => {
     await collectSeason(LEAGUE, SEASON, deps());
     const directory = path.join(rootDir, "39-2023");
+    // Batch 2 gets the right number of fixtures with the wrong ids.
+    await fs.copyFile(path.join(directory, "batch-1.json"), path.join(directory, "batch-2.json"));
     await fs.writeFile(path.join(directory, "batch-1.json"), "[]");
-    await fs.copyFile(path.join(directory, "batch-3.json"), path.join(directory, "batch-2.json"));
     assert.deepEqual(await collectSeason(LEAGUE, SEASON, deps()), { fixtures: 45, calls: 2 });
     assert.equal((await loadSeason(LEAGUE, SEASON, rootDir)).length, 45);
   });
@@ -286,6 +287,8 @@ describe("loadSeason", () => {
     await collectSeason(LEAGUE, SEASON, deps());
     const directory = path.join(rootDir, "39-2023");
     await fs.writeFile(path.join(directory, "batch-1.json"), "[]");
+    await assert.rejects(loadSeason(LEAGUE, SEASON, rootDir), /batch-1/);
+    await fs.copyFile(path.join(directory, "batch-2.json"), path.join(directory, "batch-1.json"));
     await assert.rejects(loadSeason(LEAGUE, SEASON, rootDir), /batch-1/);
     await fs.writeFile(path.join(directory, "list.json"), JSON.stringify({ fixtureIds: [] }));
     await assert.rejects(loadSeason(LEAGUE, SEASON, rootDir), /list\.json/);
