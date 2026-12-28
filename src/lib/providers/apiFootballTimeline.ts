@@ -19,7 +19,7 @@ interface TimedEvent {
   extraMinute?: number;
 }
 
-/** Season 2023 has only the first two; the API documentation also names the third. */
+/** Season 2023 has only the first two; `normalizeApiFootballEvents` also accepts the third. */
 const CARD_TYPES: Partial<Record<string, "YELLOW_CARD" | "RED_CARD">> = {
   "yellow card": "YELLOW_CARD",
   "red card": "RED_CARD",
