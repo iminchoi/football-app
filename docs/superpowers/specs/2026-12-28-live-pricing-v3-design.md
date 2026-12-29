@@ -232,6 +232,8 @@ The percentages below were calculated before the tuning.
 
 Teams with fewer than 10 earlier matches and neutral-rate results are reported separately without a limit. Intervals are 95%, resampled by match. A check passes when its interval lies inside the limit and fails when it lies wholly outside. Anything else, and any check with fewer than 30 matches, is inconclusive and goes to the owner with the numbers. A failed check stops the switch.
 
+The result for seasons 2024 and 2025 is in [PRICING_BACKTEST.md](../../PRICING_BACKTEST.md).
+
 ## Scoring data and order safety
 
 ### Settled scores
