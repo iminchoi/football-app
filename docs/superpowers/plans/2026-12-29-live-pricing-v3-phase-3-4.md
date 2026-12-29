@@ -206,9 +206,10 @@ interface PricingFacts {
 }
 /** Present only while waiting; orders are paused exactly as long. */
 interface UnsettledScore {
-  sinceMs: number; // when `missing` or `surplus` last changed
-  missing: { side: "HOME" | "AWAY"; clock: PricingClock }[]; // clock when first seen
-  surplus: { home: number; away: number };
+  sinceMs: number; // when `difference` last changed
+  difference: { home: number; away: number }; // above 0: goals missing; below 0: too many listed
+  seen: { side: "HOME" | "AWAY"; clock: PricingClock }[]; // score increases since the stored facts
+  isScoreMissing?: boolean; // the latest response had no usable score
 }
 // new optional Match fields: pricingFacts, unsettled, haltedAtMs, detailFetchedAtMs
 resolveMatchFacts(previous: Match | null, item: ApiFootballRawFixtureItem, nowMs: number):
@@ -225,34 +226,52 @@ resolveMatchFacts(previous: Match | null, item: ApiFootballRawFixtureItem, nowMs
 | `FT` | `score.fulltime`, else `goals` | `FT` |
 | anything else (`NS`, `TBD`, `PST`, `CANC`, `ABD`, `AWD`, `WO`) | not read | facts stay as stored, waiting ends |
 
-**Transitions.** The open difference is the score minus the listed goals, after leaving out ignored goals and counting inferred ones.
+**Matching.** With a known score, do this for each side on every snapshot, always starting from the stored facts:
+
+1. Slots are the goals of the stored facts, listed and inferred, plus `seen`. While there are more slots than the score, drop the latest `seen`; while there are fewer, add a `seen` slot at the present clock.
+2. Leave out the listed goals in `ignoredGoalIds`. If a listed goal of the stored facts has no match in the rest, and goals are still missing, take ignored goals of this side back, latest first, one for each. A score increase alone never takes one back: after a cancelled goal it is a new goal.
+3. Pair the listed goals with the slots one to one: equal ids first, then the closest in time. A corrected scorer has a new id and so stays on their own goal, and a late scorer takes the inferred goal of that minute.
+4. An inferred goal without a partner still counts. `difference` is the score minus the listed goals minus these inferred goals.
+
+Counting how many goals are new is not enough: when a 50' goal arrives together with its score, a count would let it replace the inferred goal of 30'.
+
+**Transitions**
 
 | Snapshot | Result |
 | :-- | :-- |
-| No open difference | Settled: facts take the new goals, cards, and clock; `unsettled` is removed. This includes a match with inferred goals, so later cards and minutes still arrive |
-| Open difference | Waiting: stored facts stay whole. `sinceMs` restarts only when the difference changes; goals already missing keep their clock |
-| Waiting for 5 minutes, or the clock is `FT` | The score wins: restore ignored goals, then add inferred goals at their `missing` clock; for surplus, remove inferred goals first, then ignore listed ones, latest first. Then settled |
-| Score missing, or no score for extra time | Waiting without an end while live; at `FT` the facts stay as stored |
+| `difference` is 0 on both sides | Settled: facts take the listed goals, the unpaired inferred ones, cards, and clock; `unsettled` is removed. Later cards and minutes still arrive in a match with inferred goals |
+| `difference` is not 0 | Waiting: stored facts stay whole. `sinceMs` restarts only when `difference` changes |
+| Waiting for 5 minutes, or the clock is `FT` | The score wins. Missing: unpaired slots that are not inferred, earliest first, become inferred goals at their own clock. Too many: remove inferred goals first, then ignore listed ones, latest first. Then settled |
+| No score, match not finished | Waiting without an end: `isScoreMissing` is set; `sinceMs`, `difference`, and `seen` stay as stored (now, 0, and empty if there was no wait) |
+| No score, match finished (`FT`, `AET`, `PEN`) | Facts stay as stored, or absent; `unsettled` is removed |
 
-A newly listed goal replaces the inferred goal of its side that is nearest in time. Without stored facts, a waiting match has no `pricingFacts` until it settles.
+Without stored facts, a waiting match has no `pricingFacts` until it settles.
 
 - [ ] Write one failing test per table row, and these sequences:
   - 1-0 without an event at 30', settled at 35', red card at 38': the card and the clock arrive, and there is no new wait.
   - The same match goes to 2-0 without an event at 40': exactly two goals after the wait, at 30' and 40'.
-  - The scorer of the 30' goal arrives at 42' instead: one listed and one missing goal, never three.
+  - The scorer of the 30' goal arrives at 37', before any other goal: settled at once, no new wait.
+  - It arrives at 42' instead, while the 40' goal waits: the wait goes on, then one listed and one inferred goal, never three. If the 40' scorer arrives at 42', it settles at once with the inferred 30' goal kept.
+  - Inferred goal at 30', then a 50' goal in score and list together: settled at once with both goals.
+  - Listed goal at 20' and inferred goal at 30'; the 20' scorer is corrected: both goals keep their minutes, no wait.
+  - Waiting since 30', no score at 32', score back at 33': settled at 35' with the goal at 30'.
+  - A goal is ignored after VAR; at 60' the same side scores without an event: inferred at 60', and the 60' scorer who arrives at 66' takes it. A goal of the other side does not bring the ignored one back either.
+  - Goals at 15' (cancelled, but still listed) and 16' (valid): the 16' goal is ignored first, and comes back when the provider removes the 15' goal.
+  - `FT` without a score while waiting: facts stay, `unsettled` is gone. The same as a first response leaves neither.
   - The provider first lists the goal, then the score drops (VAR), then a new goal follows.
   - Extra time at 105' with `goals` 2-1 and `fulltime` null after a stored 1-1 stays 1-1.
+- [ ] Add a seeded test with random score delays, late or corrected scorers, cancelled goals, and responses without a score: whenever a match is settled, its goals equal the score, and no wait lasts longer than 5 minutes after the last change while the score is known.
 - [ ] Write failing tests for halts: a goal added, removed, or given another side, scorer, or assist, and a red card added or removed, sets `haltedAtMs` to `nowMs` on a live match. Yellow cards and finished matches do not. An unchanged snapshot keeps the stored `haltedAtMs`. A live match without stored facts halts only when it already has a goal or a red card, so a 0-0 kickoff does not. `detectedAt` is inherited by id.
 - [ ] Write failing tests for stoppage: `extra` counts only in `1H` at minute 45, at `HT`, and in `2H` at minute 90, never in extra time; each half keeps the largest value, also after the finished response with `null`.
 - [ ] Implement. Describe the facts fields and both tables in the spec's Settled scores section. Finish as in Global Constraints.
 
 ### Task 18: Store facts atomically with their age
 
-**Files:** Modify `src/lib/repositories/fixtureCacheRepository.ts`, `src/lib/providers/ApiFootballProvider.ts`, `src/lib/matches/loadMatchesForDate.ts`, `src/app/api/matches/route.ts`; Test `tests/fixtureCacheRepository.test.ts`, `tests/apiFootballProvider.test.ts`, `tests/loadMatchesForDate.test.ts`
+**Files:** Modify `src/lib/matchFacts.ts`, `src/types/index.ts`, `src/lib/repositories/fixtureCacheRepository.ts`, `src/lib/providers/ApiFootballProvider.ts`, `src/lib/matches/loadMatchesForDate.ts`, `src/app/api/matches/route.ts`; Test `tests/fixtureCacheRepository.test.ts`, `tests/apiFootballProvider.test.ts`, `tests/loadMatchesForDate.test.ts`
 
 **Interfaces:**
 - Consumes: `resolveMatchFacts` (Task 17).
-- Produces: `FixtureCacheRepository.updateFixtureDetail({ fixtureId, fetchedAtMs, ttlMs, update: (stored: Match | null) => Match }): Promise<Match | null>`, which returns the row now stored, or null when storage failed. `toClientMatch(match: Match, nowMs: number): Match` in `src/lib/matchFacts.ts`, which removes `pricingFacts`, `unsettled`, `haltedAtMs`, `stoppagePlayed`, and `detailFetchedAtMs` and adds `isScoreSettling?: boolean` (`unsettled` is present) and `dataAgeMs?: number`. `loadMatchesForDate` (also used by the home page) and the `fixtureId` branch of `GET /api/matches` both use it.
+- Produces: `FixtureCacheRepository.updateFixtureDetail({ fixtureId, fetchedAtMs, ttlMs, update: (stored: Match | null) => Match }): Promise<Match | null>`, which returns the row now stored, or null when storage failed. `toClientMatch(match: Match, nowMs: number): Match` in `src/lib/matchFacts.ts`, which removes `pricingFacts`, `unsettled`, `haltedAtMs`, `stoppagePlayed`, `detailFetchedAtMs`, and `providerStatus` and adds `isScoreSettling?: boolean` (`unsettled` is present) and `dataAgeMs?: number`. New optional `Match` field `providerStatus` keeps the provider's short status (`NS`, `SUSP`, `ABD`), because `rawStatus` turns every unknown one into `SCHEDULED`. `loadMatchesForDate` (also used by the home page) and the `fixtureId` branch of `GET /api/matches` both use it.
 
 - [ ] Write failing tests: two writers that both start without a row end with one halt time and the newer data; a write older than the stored `detailFetchedAtMs` changes nothing and returns the stored match; the same holds per match for `patchFixtureInCachedDates` and `setMatchesByDate`; a match at 20:00 UTC is patched in the list of the next KST date, checked by key and not only through the memory repository; a detail reused in a new date list keeps its old `detailFetchedAtMs`, and a match known only from a date list has none; when storage fails, the page still shows the fetched match but process memory keeps no facts from it; after `clearCachesForTesting`-style loss of process memory but with the same repository, halt times and `detectedAt` are unchanged; responses contain none of the server-only fields; `events`, their inherited `detectedAt`, and today's price of a stored sample match are the same as before.
 - [ ] Implement. Each PostgreSQL write is one transaction that first takes `pg_advisory_xact_lock` on the cache key, because `SELECT ... FOR UPDATE` locks nothing while the row does not exist. It then reads the row, returns it unchanged when it is newer, and otherwise writes the updated match. `patchFixtureInCachedDates` looks up the KST date; today it uses the UTC date and misses two of three matches (1,962 of 2,926 in season 2025). `detailFetchedAtMs` is the time before the request is sent. Process memory and date lists hold the returned match.
@@ -264,25 +283,27 @@ A newly listed goal replaces the inferred goal of its side that is nearest in ti
 
 **Interfaces:**
 - Consumes: Task 18.
-- Produces: `ApiFootballProvider.fetchFreshFixtureDetail(fixtureId: number, maxAgeMs: number): Promise<Match | null>` (reads the stored row, not process memory; parallel calls for one fixture share a request); `OrderPriceVerifierDeps.refreshFixture?` with that signature; constants `MAX_ORDER_DATA_AGE_MS = 20_000`, `KICKOFF_GUARD_MS = 60_000`.
+- Produces: `ApiFootballProvider.fetchFreshFixtureDetail(fixtureId: number, maxAgeMs: number): Promise<Match | null>` (parallel calls for one fixture share a request). It reads the stored row, not process memory, and decides in this order: finished → return it; under 500 known remaining calls → null; at most `maxAgeMs` old → return it; otherwise request; `OrderPriceVerifierDeps.refreshFixture?` with that signature; constants `MAX_ORDER_DATA_AGE_MS = 20_000`, `KICKOFF_GUARD_MS = 60_000`.
+
+For a real match that is not finished, from 60 seconds before kickoff on, the verifier always calls `refreshFixture`. It never judges the age itself: its own copy may come from a date list, and a fresh copy would skip the call limit.
 
 | Case | Answer |
 | :-- | :-- |
 | Match already finished in storage | today's `FT` rejection, without a call |
 | Fresh data cannot be loaded or stored, or under 500 daily calls are known to be left, even if stored data is fresh | `503 QUOTE_STALE`, `실시간 시세를 갱신하고 있습니다. 잠시 후 다시 시도해주세요.` |
-| `INT`, `SUSP`, or `ABD` after kickoff: stored facts exist but the status reads upcoming | `503 QUOTE_STALE`, instead of today's order at the base price |
+| `providerStatus` is `INT`, `SUSP`, or `ABD`, with or without stored facts | `503 QUOTE_STALE`, instead of today's order at the base price |
 | `unsettled` is present | `422 SCORE_UNSETTLED`, `득점을 확인하고 있습니다. 잠시 후 다시 시도해주세요.` |
 | `haltedAtMs` within 30 seconds | today's halt answer, for players of both teams |
 
-- [ ] Write failing tests: data 20 seconds old is used, 20.001 seconds is refreshed; the guard starts exactly 60 seconds before kickoff; a stored `UPCOMING` match past its kickoff is refreshed and priced as live; a refresh that says `FT` rejects the order; a timeout, a 429, and under 500 remaining daily calls all give 503 with no ledger entry; a static `p-*` player in a real match follows the same rules; one left out of the refreshed lineup is not priced from that match; an `af-<id>` in the request that is not stored is loaded or answered with 503, never priced from a demo fixture; with an API key configured and no stored list for today, a static player's order gets 503; without a key, demo matches never call `refreshFixture`; orders pass again 30 seconds after a wait has ended; a client time cannot shorten a halt.
+- [ ] Write failing tests: data 20 seconds old is used, 20.001 seconds is refreshed; the guard starts exactly 60 seconds before kickoff; a stored `UPCOMING` match past its kickoff is refreshed and priced as live; a refresh that says `FT` rejects the order; a timeout, a 429, and under 500 remaining daily calls (also with a stored row that is 10 seconds old) all give 503 with no ledger entry; so does `ABD` as the first response ever stored for a match; a static `p-*` player in a real match follows the same rules; one left out of the refreshed lineup is not priced from that match; an `af-<id>` in the request that is not stored is loaded or answered with 503, never priced from a demo fixture; with an API key configured and no stored list for today, a static player's order gets 503; without a key, demo matches never call `refreshFixture`; orders pass again 30 seconds after a wait has ended; a client time cannot shorten a halt.
 - [ ] Implement as one step after the server match is resolved and before its status is read; run the same ownership checks again on the refreshed match, among them `isPlayerExcludedByConfirmedLineup`. Extend `RejectedOrderQuote` with the two codes and status 503. The call count is the one this process knows; the shared one is phase 6. Finish as in Global Constraints.
 
 ### Task 20: Show the waiting state and a correct minute
 
-**Files:** Modify `src/lib/matchSync.ts`, `src/store/slices/syncMatchPlayers.ts`, `src/store/slices/portfolioSlice.ts`, `src/components/PlayerOrderPanel.tsx`, `src/components/TradeBottomSheet.tsx`, `src/components/matches/MatchListParts.tsx` (`MatchCardHeader`), `src/components/market/MatchTimelineChart.tsx`; Test `tests/matchSync.test.ts`, `tests/tradeStoreSlices.test.ts`
+**Files:** Modify `src/lib/matchSync.ts`, `src/store/slices/syncMatchPlayers.ts`, `src/store/slices/portfolioSlice.ts`, `src/components/PlayerOrderPanel.tsx`, `src/components/TradeBottomSheet.tsx`, `src/components/matches/MatchListParts.tsx` (`MatchCardHeader`), `src/components/market/MatchTimelineChart.tsx`; Test `tests/matchSync.test.ts`, `tests/tradeStoreSlices.test.ts`, `tests/leagueStore.test.ts`
 
 - [ ] Write failing tests: `clockSyncedAtMs` is the receive time minus `dataAgeMs`, so a device clock that is 10 minutes wrong gives the same minute; minute 30 with an age of 2 minutes shows 32 at once; a response without `dataAgeMs` behaves as today; an older response does not move the minute back; `QUOTE_STALE` and `SCORE_UNSETTLED` leave points and holdings unchanged and show the server's message; so do an HTML 503 and a request without an answer, which today fill the order on the device only; `isScoreSettling` going from true to false alone updates the store.
-- [ ] Implement. While `isScoreSettling` is true, show `득점 확인 중` beside the score in both score headers and as the reason next to the disabled order buttons. Remove the device-only fill from the `catch` of `submitOrder`; the path without `window` stays.
+- [ ] Implement. While `isScoreSettling` is true, show `득점 확인 중` beside the score in both score headers and as the reason next to the disabled order buttons. Remove the device-only fill from the `catch` of `submitOrder`; the path without `window` stays. `tests/leagueStore.test.ts` expects that fill in its case (3); change it to a failed order with unchanged points and holdings.
 - [ ] Check 375x812 and 1440x900 in demo mode and with a stored live sample, with zero console errors after a full reload. Finish as in Global Constraints.
 
 ## Left for Phase 5

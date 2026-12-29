@@ -241,7 +241,7 @@ The result for seasons 2024 and 2025 is in [PRICING_BACKTEST.md](../../PRICING_B
 A snapshot is **settled** when its goal events add up to its score. After kickoff, a missing score or a goal whose side is unknown leaves it unsettled.
 
 - While unsettled (a goal without its scorer event, or a VAR cancellation in progress), prices stay on the last settled snapshot and orders for both teams are halted. The score display still updates, with a `득점 확인 중` label. This prevents buying a known scorer before the event arrives, and avoids guessing which goal was cancelled.
-- If this lasts 5 minutes, or the match ends first, the score wins. Missing goals are added without a scorer: team effects only, at the minute first seen. Surplus goals are removed, latest first. Orders resume unless the match is over. If the provider corrects its events later, the price follows and a new halt starts.
+- If this lasts 5 minutes, or the match ends first, the score wins. Missing goals are added without a scorer: team effects only, at the minute first seen. Surplus goals are removed, latest first. A scorer who arrives later takes the added goal closest in time. Orders resume unless the match is over. If the provider corrects its events later, the price follows and a new halt starts.
 - The waiting state and the last settled goals, cards, and clock are stored with the match in the database, so every instance sees the same state. The [plan](../plans/2026-12-29-live-pricing-v3-phase-3-4.md) (Task 17) defines each transition.
 - Any goal added, removed, or reattributed, and any red card, starts the existing 30-second halt for both teams.
 
