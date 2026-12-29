@@ -1,6 +1,6 @@
 # Live Pricing v3 Design
 
-Status: approved. Plan for phases 1 and 2: `docs/superpowers/plans/2026-12-28-live-pricing-v3-phase-1-2.md`.
+Status: approved. Plans: [phases 1 and 2](../plans/2026-12-28-live-pricing-v3-phase-1-2.md), [extra check and phases 3 and 4](../plans/2026-12-29-live-pricing-v3-phase-3-4.md).
 
 ## Intent
 
@@ -232,7 +232,7 @@ The percentages below were calculated before the tuning.
 
 Teams with fewer than 10 earlier matches and neutral-rate results are reported separately without a limit. Intervals are 95%, resampled by match. A check passes when its interval lies inside the limit and fails when it lies wholly outside. Anything else, and any check with fewer than 30 matches, is inconclusive and goes to the owner with the numbers. A failed check stops the switch.
 
-The result for seasons 2024 and 2025 is in [PRICING_BACKTEST.md](../../PRICING_BACKTEST.md).
+The result for seasons 2024 and 2025 is in [PRICING_BACKTEST.md](../../PRICING_BACKTEST.md): 19 checks pass and `buy-below-minus-10` is inconclusive. Before phase 5, that check alone is judged once more on unused seasons, with the same config and limit. The [plan](../plans/2026-12-29-live-pricing-v3-phase-3-4.md) fixes the method.
 
 ## Scoring data and order safety
 
