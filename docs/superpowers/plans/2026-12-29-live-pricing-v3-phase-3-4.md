@@ -27,7 +27,7 @@
 ## Review Focus
 
 1. **A goal arrives before its scorer, then a second goal follows:** the second goal starts its own 5-minute wait. Pinned in Task 17.
-2. **Two server instances store the same fixture at once:** the older response never replaces the newer one, and the halt time stays the earlier one. Pinned in Task 18.
+2. **Two server instances store the same fixture at once:** the older response never replaces the newer one, also when no row exists yet, and a halt time once stored is not moved. Pinned in Task 18.
 3. **A phone with a wrong clock:** the match minute is still right. Pinned in Task 20.
 4. **A player who changed clubs in winter:** both clubs' matches count, each once. Pinned in Task 14.
 5. **An order while API-Football does not answer:** a clear rejection, no trade, no points moved. Pinned in Task 19.
@@ -54,13 +54,14 @@ This section is fixed before any of its data is priced.
 - The config is the one printed in `docs/PRICING_BACKTEST.md`. The limit stays ±1.00%, with the same interval method, seed, 10-earlier-matches rule, and 30-match minimum.
 - Only `buy-below-minus-10` decides, from these seven seasons alone. Earlier samples are not added.
 - The other 19 checks are printed without a verdict. Older seasons had shorter stoppage time and mostly three substitutions, so the 2023 constants fit them less well. This also applies to the deciding check and is a known limit of the method.
-- It runs once. If over 2% of the matches are unusable, nothing is judged or shown except the counts.
+- It runs once. Whatever the verdict, this check is not judged again on more seasons or other leagues with the same config.
+- If over 2% of the matches are unusable, nothing is judged or shown except the counts. No season or league is dropped to get below 2%. A reading defect may be fixed and the command run again, because no price result was seen; otherwise the owner decides.
 
 | Verdict | Consequence |
 | :-- | :-- |
 | PASS | The fairness gate is complete; phase 5 may start after phases 3 and 4 |
 | FAIL | No switch. The owner decides on a rule change, which needs new unused matches to judge it |
-| INCONCLUSIVE | No switch without the owner's decision on the numbers |
+| INCONCLUSIVE | No switch without the owner's decision on the numbers. Likely if the true mean is near the limit: at +0.62% in 56% of cases, at +1.00% in 95% |
 
 ## File Map
 
@@ -83,11 +84,11 @@ This section is fixed before any of its data is priced.
 **Files:** Modify `scripts/pricing/seasonStore.ts`, `scripts/pricing/judge.ts`, `scripts/backtestPricing.ts`; Test `tests/pricingJudge.test.ts`
 
 **Interfaces:**
-- Produces: `BACKTEST_SEASONS.extra = [2016, 2017, 2018, 2019, 2020, 2021, 2022]`; `judgeOnce({ ..., decidingChecks: readonly CheckId[], method: string })`; command `judge-extra`, report `docs/PRICING_BACKTEST_EXTRA.md`, same exit codes as `judge`. `collect` accepts the extra seasons through `--season`.
+- Produces: `BACKTEST_SEASONS.extra = [2016, 2017, 2018, 2019, 2020, 2021, 2022]`; `judgeOnce({ ..., decidingChecks: readonly CheckId[], method: string })`; command `judge-extra`, report `docs/PRICING_BACKTEST_EXTRA.md`, same exit codes as `judge`. `collect` accepts an extra season only through `--season`; without it, it still loads the three original seasons.
 
-- [ ] Write failing tests: "only the deciding check gets a verdict" (another check far outside its limit does not change it); "an existing extra report stops the run with exit code 3 and loads nothing"; "more than 2% unusable matches shows only counts"; "the config equals the JSON block in docs/PRICING_BACKTEST.md" (`deepEqual` with `MATCH_PRICING_CONFIG`).
+- [ ] Write failing tests: "only the deciding check gets a verdict" (another check far outside its limit does not change it); "an existing extra report stops the run with exit code 3 and loads nothing"; "more than 2% unusable matches shows only counts"; "`collect` without `--season` never selects an extra season"; "the config equals the JSON block in docs/PRICING_BACKTEST.md" (`deepEqual` with `MATCH_PRICING_CONFIG`).
 - [ ] Run `node --experimental-strip-types --test tests/pricingJudge.test.ts`. Expected: the new tests fail.
-- [ ] Implement. `judge` passes all `CHECK_IDS`, so its report format does not change. The extra report states the rules above.
+- [ ] Implement. `judge` passes all `CHECK_IDS`, so its report format does not change. The extra report names its own command and all seven seasons, and states the rules above.
 - [ ] Run the test again. Expected: PASS. Finish as in Global Constraints. Do not price any extra season.
 
 ### Task 11: Run the extra check once
@@ -110,7 +111,7 @@ That branch already fixes both radar refresh bugs named in the spec and has its 
 
 The refresh already downloads each finished fixture once for its lineup. The same response has the score and every player's minutes, goals, and assists, so the records cost no extra calls. They replace `player_season_stats` as the source of rates, because `/players` repeats a transferred player's season total under each club.
 
-**Files:** Modify `src/db/schema.ts`, `src/lib/radarPercentile.ts` (type only), `src/lib/providers/ApiFootballProvider.ts`, `src/lib/radarRefreshService.ts`, `src/lib/repositories/playerSeasonStatsRepository.ts`; Create `scripts/migrations/2026-12-29-fixture-pricing.sql`; Test `tests/radarRefreshService.test.ts`, `tests/providerLedger.test.ts`
+**Files:** Modify `src/db/schema.ts`, `src/lib/radarPercentile.ts` (type only), `src/lib/providers/ApiFootballProvider.ts`, `src/lib/radarRefreshService.ts`, `src/lib/repositories/playerSeasonStatsRepository.ts`; Modify the spec and `docs/RADAR_PERCENTILE_RULES.md`; Create `scripts/migrations/2026-12-29-fixture-pricing.sql`; Test `tests/radarRefreshService.test.ts`, `tests/providerLedger.test.ts`
 
 **Interfaces:**
 - Produces:
@@ -129,8 +130,8 @@ extractSeasonFixtureRecord(item: ApiFootballRawFixtureItem): SeasonFixtureRecord
 
   `FixtureLineupStarts.record?: SeasonFixtureRecord`; column `season_fixture_lineups.record_json jsonb` (nullable); `PlayerSeasonStatsRepository.listSeasonFixtureRecords(apiLeagueId, season): Promise<SeasonFixtureRecord[]>`.
 
-- [ ] Write failing tests: a missing score, team id, kickoff, or player block gives `null`, never zeros; goals come from `score.fulltime`; a player without minutes is left out; a stored lineup without a record is requested again and then not a third time; a failed league stores no record.
-- [ ] Implement. A row counts as stored only when it has a lineup and a record, so the 160 Premier League rows are requested once more (8 calls).
+- [ ] Write failing tests: a missing score, team id, kickoff, or player block gives `null`, never zeros; goals come from `score.fulltime`; a player whose minutes are not a number is left out, as in `replay.ts`; a stored lineup without a record is requested again, and once the record is stored not anymore; **a fixture requested again counts once per player**, so the starts behind the detailed position do not double; a failed league stores no record.
+- [ ] Implement. A row counts as stored only when it has a lineup and a record, so the 160 Premier League rows are requested once more (8 calls). Merge stored and new lineups in a `Map` by `fixtureId`, the new one winning. A fixture that never gets player statistics is asked for in each daily refresh, like one without a lineup today; that costs at most one call per 20 such fixtures, and season 2025 has none in 2,926.
 - [ ] The migration only adds the column here and the table of Task 14. It is not applied yet. Update **Source** in the spec's Match rates and section 7 of `docs/RADAR_PERCENTILE_RULES.md`. Finish as in Global Constraints.
 
 ### Task 14: Rates of one fixture
@@ -161,7 +162,7 @@ interface FixturePricingInputsRepository {
   Table `fixture_pricing_inputs`, primary key `(fixture_id, pricing_version)`, RLS on, no `anon` or `authenticated` grants.
 
 - [ ] Save the output of `backtestPricing.ts check` first, as the comparison for the move.
-- [ ] Write failing tests: `null` for an unsupported league, a round other than `Regular Season - <n>`, a lineup without 11 starters on each side, and a finished match; only regular-round records whose kickoff is at least 3 hours before this kickoff count; a player with records at two clubs gets the sum of both; a bench player gets rates; a second insert leaves the first row unchanged.
+- [ ] Write failing tests: `null` for an unsupported league, a round other than `Regular Season - <n>`, a lineup without 11 starters on each side, and any status other than `NS`, `1H`, `HT`, and `2H`; only regular-round records whose kickoff is at least 3 hours before this kickoff count; a player with records at two clubs gets the sum of both; a bench player gets rates; a second insert leaves the first row unchanged.
 - [ ] Implement, with memory and Postgres repositories as in `playerSeasonStatsRepository.ts`.
 - [ ] Run `backtestPricing.ts check` again. Expected: output identical to the saved one, so backtest and app share one formula. Finish as in Global Constraints.
 
@@ -173,8 +174,9 @@ interface FixturePricingInputsRepository {
 - Consumes: Task 14.
 - Produces: `ApiFootballProvider.fetchFixturesByIds(ids: readonly number[]): Promise<ApiFootballRawFixtureItem[]>` (at most 20, stops at the 1,000-call floor); `storeKickoffRates(deps): Promise<{ checked: number; stored: number; apiCalls: number }>`; `handleKickoffCronRequest` takes `storeKickoffRates?` and reports a failure as `kickoffRates` in `failedJobs`.
 
-- [ ] Write failing tests: a supported-league fixture from 60 minutes before to 120 minutes after kickoff without a row is requested; one with a row, a cup match, or a match 61 minutes away is not; 21 fixtures take two calls; no lineup yet stores nothing and the next run asks again; a league season without any refresh run stores nothing, so near-neutral rates are never fixed by accident; a failure here still sends notifications and finalizes leagues.
-- [ ] Implement. Fixtures come from the stored date lists of today and tomorrow (KST). When today's list is missing or over 24 hours old, load it once through `fetchMatchesForDate`.
+- [ ] Write failing tests: a supported-league fixture from 60 minutes before to 120 minutes after kickoff without a row is requested; one with a row, a cup match, or a match 61 minutes away is not; 21 fixtures take two calls; no lineup yet stores nothing and the next run asks again; at 23:05 KST a match at 00:00 is found although nobody opened tomorrow's list; a league without a refresh run is skipped before any call; a fixture whose season differs from `LeagueRadarRun.season` stores nothing, so near-neutral rates are never fixed by accident; a failure here still sends notifications and finalizes leagues; the step also runs when `finalizeLeagues` is not given.
+- [ ] Implement. Fixtures come from the stored date lists of today and tomorrow (KST). The lists needed are the KST dates of now and of 60 minutes from now; one that is missing or over 24 hours old is loaded once through `fetchMatchesForDate`. One in seven matches of season 2025 kicked off between 00:00 and 00:59 KST.
+- [ ] Known difference from the backtest, to note in the spec: a league refreshes once a day, so a match that ended earlier the same day may be missing from the rates.
 - [ ] Finish as in Global Constraints.
 
 ### Task 16: Apply the migration and load eight leagues
@@ -189,44 +191,60 @@ Starts only when the owner says so; it changes the Supabase database. The migrat
 
 ### Task 17: Settled match facts
 
-**Files:** Create `src/lib/matchFacts.ts`; Modify `src/types/index.ts`, `src/lib/matchPricing.ts` (type import only), `src/lib/providers/apiFootballTimeline.ts`; Test `tests/matchFacts.test.ts`
-
-The facts stay apart from `Match.events`, so today's prices do not move. Phase 5 passes them to the pricer.
+**Files:** Create `src/lib/matchFacts.ts`; Modify `src/types/index.ts`, `src/lib/matchPricing.ts` (type import only), `src/lib/providers/apiFootballTimeline.ts`, the spec; Test `tests/matchFacts.test.ts`, `tests/apiFootballTimeline.test.ts`
 
 **Interfaces:**
-- Produces (`PricingClock` moves to `src/types/index.ts`; `ParsedTimeline` gains `isScoreKnown`):
+- Produces (`PricingClock` moves to `src/types/index.ts`; `ParsedTimeline` gains `isScoreKnown`; `ScoringEntry` gains `isInferred?: boolean`):
 
 ```ts
 interface PricingFacts {
-  scoringTimeline: ScoringEntry[];
+  scoringTimeline: ScoringEntry[]; // listed goals minus ignored ones, plus inferred ones
+  ignoredGoalIds?: string[]; // listed goals the score does not contain
   events: ApiMatchEvent[]; // cards and substitutions
   score: { home: number; away: number };
   clock: PricingClock;
-  stoppagePlayed?: { firstHalf?: number; secondHalf?: number };
 }
+/** Present only while waiting; orders are paused exactly as long. */
 interface UnsettledScore {
-  sinceMs: number;
-  clock: PricingClock; // when first seen
-  /** Score minus listed goals; null while the score is missing. */
-  missing: { home: number; away: number } | null;
-  isResolved: boolean;
+  sinceMs: number; // when `missing` or `surplus` last changed
+  missing: { side: "HOME" | "AWAY"; clock: PricingClock }[]; // clock when first seen
+  surplus: { home: number; away: number };
 }
 // new optional Match fields: pricingFacts, unsettled, haltedAtMs, detailFetchedAtMs
 resolveMatchFacts(previous: Match | null, item: ApiFootballRawFixtureItem, nowMs: number):
-  Pick<Match, "pricingFacts" | "unsettled" | "haltedAtMs">
+  Pick<Match, "pricingFacts" | "unsettled" | "haltedAtMs" | "stoppagePlayed">
 ```
 
-- [ ] Write failing tests for these rules:
-  - A settled snapshot replaces the facts and clears `unsettled`.
-  - An unsettled one keeps the previous facts whole, clock and cards included.
-  - After 5 minutes, or at once when regular time has ended, the score wins: missing goals are added without a scorer at `unsettled.clock`, surplus goals are removed latest first, and `isResolved` is true. The same mismatch in later snapshots does not start a new wait.
-  - A different mismatch starts a new wait and keeps goals added earlier.
-  - A missing score never times out while the match is live.
-  - A goal added, removed, or given another side, scorer, or assist, and a red card added or removed, sets `haltedAtMs` to `nowMs` on a live match. A yellow card, an unchanged snapshot, and a finished match do not.
-  - `detectedAt` is inherited by id. A live match without stored facts halts, because the age of its goals is unknown.
-  - Half-time stores `status.extra` as `stoppagePlayed.firstHalf`; each half keeps the largest `extra` seen, also after the finished response with `null`.
-  - `ET`, `BT`, `P`, `AET`, `PEN`, and `FT` give phase `FT`; `INT` and `SUSP` keep the previous clock.
-- [ ] Implement. Name the facts fields in the spec's Settled scores section. Finish as in Global Constraints.
+**Which score and clock count**
+
+| Status | Score | Clock |
+| :-- | :-- | :-- |
+| `1H`, `HT`, `2H` | `goals` | own phase and minute |
+| `INT`, `SUSP` | `goals` | as stored; without stored facts, `1H` up to minute 45, else `2H` |
+| `ET`, `BT`, `P`, `AET`, `PEN` | `score.fulltime`; if null, the stored facts' score; never `goals`, which can hold extra-time goals | `FT` |
+| `FT` | `score.fulltime`, else `goals` | `FT` |
+| anything else (`NS`, `TBD`, `PST`, `CANC`, `ABD`, `AWD`, `WO`) | not read | facts stay as stored, waiting ends |
+
+**Transitions.** The open difference is the score minus the listed goals, after leaving out ignored goals and counting inferred ones.
+
+| Snapshot | Result |
+| :-- | :-- |
+| No open difference | Settled: facts take the new goals, cards, and clock; `unsettled` is removed. This includes a match with inferred goals, so later cards and minutes still arrive |
+| Open difference | Waiting: stored facts stay whole. `sinceMs` restarts only when the difference changes; goals already missing keep their clock |
+| Waiting for 5 minutes, or the clock is `FT` | The score wins: restore ignored goals, then add inferred goals at their `missing` clock; for surplus, remove inferred goals first, then ignore listed ones, latest first. Then settled |
+| Score missing, or no score for extra time | Waiting without an end while live; at `FT` the facts stay as stored |
+
+A newly listed goal replaces the inferred goal of its side that is nearest in time. Without stored facts, a waiting match has no `pricingFacts` until it settles.
+
+- [ ] Write one failing test per table row, and these sequences:
+  - 1-0 without an event at 30', settled at 35', red card at 38': the card and the clock arrive, and there is no new wait.
+  - The same match goes to 2-0 without an event at 40': exactly two goals after the wait, at 30' and 40'.
+  - The scorer of the 30' goal arrives at 42' instead: one listed and one missing goal, never three.
+  - The provider first lists the goal, then the score drops (VAR), then a new goal follows.
+  - Extra time at 105' with `goals` 2-1 and `fulltime` null after a stored 1-1 stays 1-1.
+- [ ] Write failing tests for halts: a goal added, removed, or given another side, scorer, or assist, and a red card added or removed, sets `haltedAtMs` to `nowMs` on a live match. Yellow cards and finished matches do not. An unchanged snapshot keeps the stored `haltedAtMs`. A live match without stored facts halts only when it already has a goal or a red card, so a 0-0 kickoff does not. `detectedAt` is inherited by id.
+- [ ] Write failing tests for stoppage: `extra` counts only in `1H` at minute 45, at `HT`, and in `2H` at minute 90, never in extra time; each half keeps the largest value, also after the finished response with `null`.
+- [ ] Implement. Describe the facts fields and both tables in the spec's Settled scores section. Finish as in Global Constraints.
 
 ### Task 18: Store facts atomically with their age
 
@@ -234,10 +252,10 @@ resolveMatchFacts(previous: Match | null, item: ApiFootballRawFixtureItem, nowMs
 
 **Interfaces:**
 - Consumes: `resolveMatchFacts` (Task 17).
-- Produces: `FixtureCacheRepository.updateFixtureDetail({ fixtureId, fetchedAtMs, ttlMs, update: (stored: Match | null) => Match }): Promise<Match | null>`, which returns the row now stored, or null when storage failed. Response-only fields `Match.isScoreSettling?: boolean` and `Match.dataAgeMs?: number`.
+- Produces: `FixtureCacheRepository.updateFixtureDetail({ fixtureId, fetchedAtMs, ttlMs, update: (stored: Match | null) => Match }): Promise<Match | null>`, which returns the row now stored, or null when storage failed. `toClientMatch(match: Match, nowMs: number): Match` in `src/lib/matchFacts.ts`, which removes `pricingFacts`, `unsettled`, `haltedAtMs`, `stoppagePlayed`, and `detailFetchedAtMs` and adds `isScoreSettling?: boolean` (`unsettled` is present) and `dataAgeMs?: number`. `loadMatchesForDate` (also used by the home page) and the `fixtureId` branch of `GET /api/matches` both use it.
 
-- [ ] Write failing tests: a write older than the stored `detailFetchedAtMs` changes nothing and returns the stored match; the same holds for `patchFixtureInCachedDates` per match; a detail reused in a new date list keeps its old `detailFetchedAtMs`; after `clearCachesForTesting`-style loss of process memory but with the same repository, halt times and `detectedAt` are unchanged; responses contain neither `pricingFacts` nor `unsettled`; `events` and today's price of a stored sample match are the same as before.
-- [ ] Implement. PostgreSQL uses one transaction with `SELECT ... FOR UPDATE` and an upsert that applies only when `fetched_at` is not newer. The date list is patched in a transaction too. `detailFetchedAtMs` is the time before the request is sent. Process memory and date lists hold the returned match.
+- [ ] Write failing tests: two writers that both start without a row end with one halt time and the newer data; a write older than the stored `detailFetchedAtMs` changes nothing and returns the stored match; the same holds per match for `patchFixtureInCachedDates` and `setMatchesByDate`; a match at 20:00 UTC is patched in the list of the next KST date, checked by key and not only through the memory repository; a detail reused in a new date list keeps its old `detailFetchedAtMs`, and a match known only from a date list has none; when storage fails, the page still shows the fetched match but process memory keeps no facts from it; after `clearCachesForTesting`-style loss of process memory but with the same repository, halt times and `detectedAt` are unchanged; responses contain none of the server-only fields; `events`, their inherited `detectedAt`, and today's price of a stored sample match are the same as before.
+- [ ] Implement. Each PostgreSQL write is one transaction that first takes `pg_advisory_xact_lock` on the cache key, because `SELECT ... FOR UPDATE` locks nothing while the row does not exist. It then reads the row, returns it unchanged when it is newer, and otherwise writes the updated match. `patchFixtureInCachedDates` looks up the KST date; today it uses the UTC date and misses two of three matches (1,962 of 2,926 in season 2025). `detailFetchedAtMs` is the time before the request is sent. Process memory and date lists hold the returned match.
 - [ ] Check the transaction with two parallel writers on a local PostgreSQL. Without one, ask the owner before writing a test row to Supabase. Finish as in Global Constraints.
 
 ### Task 19: Orders only on fresh, settled data
@@ -250,19 +268,21 @@ resolveMatchFacts(previous: Match | null, item: ApiFootballRawFixtureItem, nowMs
 
 | Case | Answer |
 | :-- | :-- |
-| Fresh data cannot be loaded | `503 QUOTE_STALE`, `실시간 시세를 갱신하고 있습니다. 잠시 후 다시 시도해주세요.` |
-| Score not settled | `422 SCORE_UNSETTLED`, `득점을 확인하고 있습니다. 잠시 후 다시 시도해주세요.` |
+| Match already finished in storage | today's `FT` rejection, without a call |
+| Fresh data cannot be loaded or stored, or under 500 daily calls are known to be left, even if stored data is fresh | `503 QUOTE_STALE`, `실시간 시세를 갱신하고 있습니다. 잠시 후 다시 시도해주세요.` |
+| `INT`, `SUSP`, or `ABD` after kickoff: stored facts exist but the status reads upcoming | `503 QUOTE_STALE`, instead of today's order at the base price |
+| `unsettled` is present | `422 SCORE_UNSETTLED`, `득점을 확인하고 있습니다. 잠시 후 다시 시도해주세요.` |
 | `haltedAtMs` within 30 seconds | today's halt answer, for players of both teams |
 
-- [ ] Write failing tests: data 20 seconds old is used, 20.001 seconds is refreshed; the guard starts exactly 60 seconds before kickoff; a stored `UPCOMING` match past its kickoff is refreshed and priced as live; a refresh that says `FT` rejects the order; a timeout, a 429, and under 500 remaining daily calls all give 503 with no ledger entry; a static `p-*` player in a real match follows the same rules; a demo match never calls `refreshFixture`; a client time cannot shorten a halt.
-- [ ] Implement as one step after the server match is resolved and before its status is read; find the player again in the refreshed lineup. Finish as in Global Constraints.
+- [ ] Write failing tests: data 20 seconds old is used, 20.001 seconds is refreshed; the guard starts exactly 60 seconds before kickoff; a stored `UPCOMING` match past its kickoff is refreshed and priced as live; a refresh that says `FT` rejects the order; a timeout, a 429, and under 500 remaining daily calls all give 503 with no ledger entry; a static `p-*` player in a real match follows the same rules; one left out of the refreshed lineup is not priced from that match; an `af-<id>` in the request that is not stored is loaded or answered with 503, never priced from a demo fixture; with an API key configured and no stored list for today, a static player's order gets 503; without a key, demo matches never call `refreshFixture`; orders pass again 30 seconds after a wait has ended; a client time cannot shorten a halt.
+- [ ] Implement as one step after the server match is resolved and before its status is read; run the same ownership checks again on the refreshed match, among them `isPlayerExcludedByConfirmedLineup`. Extend `RejectedOrderQuote` with the two codes and status 503. The call count is the one this process knows; the shared one is phase 6. Finish as in Global Constraints.
 
 ### Task 20: Show the waiting state and a correct minute
 
-**Files:** Modify `src/lib/matchSync.ts`, `src/store/slices/syncMatchPlayers.ts`, `src/components/PlayerOrderPanel.tsx`, `src/components/TradeBottomSheet.tsx`, and the shared score header; Test `tests/matchSync.test.ts`, `tests/tradeStoreSlices.test.ts`
+**Files:** Modify `src/lib/matchSync.ts`, `src/store/slices/syncMatchPlayers.ts`, `src/store/slices/portfolioSlice.ts`, `src/components/PlayerOrderPanel.tsx`, `src/components/TradeBottomSheet.tsx`, `src/components/matches/MatchListParts.tsx` (`MatchCardHeader`), `src/components/market/MatchTimelineChart.tsx`; Test `tests/matchSync.test.ts`, `tests/tradeStoreSlices.test.ts`
 
-- [ ] Write failing tests: `clockSyncedAtMs` is the receive time minus `dataAgeMs`, so a device clock that is 10 minutes wrong gives the same minute; a response without `dataAgeMs` behaves as today; an older response does not move the minute back; `QUOTE_STALE` and `SCORE_UNSETTLED` leave points and holdings unchanged and show the server's message.
-- [ ] Implement. While `isScoreSettling` is true, show `득점 확인 중` beside the score and disable the order buttons.
+- [ ] Write failing tests: `clockSyncedAtMs` is the receive time minus `dataAgeMs`, so a device clock that is 10 minutes wrong gives the same minute; minute 30 with an age of 2 minutes shows 32 at once; a response without `dataAgeMs` behaves as today; an older response does not move the minute back; `QUOTE_STALE` and `SCORE_UNSETTLED` leave points and holdings unchanged and show the server's message; so do an HTML 503 and a request without an answer, which today fill the order on the device only; `isScoreSettling` going from true to false alone updates the store.
+- [ ] Implement. While `isScoreSettling` is true, show `득점 확인 중` beside the score in both score headers and as the reason next to the disabled order buttons. Remove the device-only fill from the `catch` of `submitOrder`; the path without `window` stays.
 - [ ] Check 375x812 and 1440x900 in demo mode and with a stored live sample, with zero console errors after a full reload. Finish as in Global Constraints.
 
 ## Left for Phase 5
