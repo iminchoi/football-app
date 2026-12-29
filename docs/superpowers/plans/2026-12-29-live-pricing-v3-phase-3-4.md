@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Task 10 is done. The owner starts each further task.
+**Status:** Tasks 10 and 11 are done; the extra check passes. The owner starts each further task.
 
 **Goal:** Settle the one open fairness check, then collect the season data and the reliable match data that the v3 pricer needs, without changing any price formula in use.
 
@@ -95,8 +95,8 @@ This section is fixed before any of its data is priced.
 
 Starts only when the owner says so.
 
-- [ ] Download with `backtestPricing.ts collect --season=<year>` for each of the seven years. Expected: 56 lines with `complete`.
-- [ ] Run `backtestPricing.ts judge-extra`. Commit the report whatever it says, add one line to the spec below the existing result, and tell the owner the verdict and its consequence.
+- [x] Download with `backtestPricing.ts collect --season=<year>` for each of the seven years. Expected: 56 lines with `complete`.
+- [x] Run `backtestPricing.ts judge-extra`. Commit the report whatever it says, add one line to the spec below the existing result, and tell the owner the verdict and its consequence.
 
 ## Phase 3: Season data
 
