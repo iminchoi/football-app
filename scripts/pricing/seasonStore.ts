@@ -13,7 +13,12 @@ import {
 } from "../../src/lib/providers/ApiFootballProvider.ts";
 
 /** API season = start year. */
-export const BACKTEST_SEASONS = { tune: 2023, judge: [2024, 2025] } as const;
+export const BACKTEST_SEASONS = {
+  tune: 2023,
+  judge: [2024, 2025],
+  /** Only for `judge-extra`. */
+  extra: [2016, 2017, 2018, 2019, 2020, 2021, 2022],
+} as const;
 /** Daily calls left for the app. */
 export const BACKTEST_MIN_REMAINING_QUOTA = 2000;
 
@@ -37,6 +42,15 @@ interface SeasonList {
 interface ApiBody {
   errors?: unknown[] | Record<string, unknown>;
   response?: ApiFootballRawFixtureItem[];
+}
+
+/** The requested season, or without a request all but the extra ones; null when it is unknown. */
+export function selectCollectSeasons(requested: string | undefined): readonly number[] | null {
+  const { tune, judge, extra } = BACKTEST_SEASONS;
+  const regular = [tune, ...judge];
+  if (requested === undefined) return regular;
+  const season = [...regular, ...extra].find((year) => String(year) === requested);
+  return season === undefined ? null : [season];
 }
 
 const seasonName = (leagueId: number, season: number) => `${leagueId}-${season}`;

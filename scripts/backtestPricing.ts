@@ -5,12 +5,13 @@
  * node --experimental-strip-types scripts/backtestPricing.ts tune    # prints the measured config
  * node --experimental-strip-types scripts/backtestPricing.ts check   # prints the checks
  * node --experimental-strip-types scripts/backtestPricing.ts judge   # once: writes docs/PRICING_BACKTEST.md
+ * node --experimental-strip-types scripts/backtestPricing.ts judge-extra   # once: writes docs/PRICING_BACKTEST_EXTRA.md
  *
- * `tune` and `check` read only the tuning season, `judge` only the two newer ones, of all leagues.
- * `judge` exits with 0 for PASS, 1 for FAIL, 2 for INCONCLUSIVE, and 3 when nothing was judged.
+ * `tune` and `check` read only the tuning season, `judge` only the two newer ones, `judge-extra`
+ * only the seven older ones, of all leagues. `collect` loads an older one only with `--season`.
+ * Both judgements exit with 0 for PASS, 1 for FAIL, 2 for INCONCLUSIVE, and 3 when nothing was judged.
  */
 import fs from "node:fs";
-import path from "node:path";
 import { parseArgs } from "node:util";
 import {
   ApiFootballProvider,
@@ -24,22 +25,28 @@ import {
   formatSummary,
   getOverallVerdict,
   judgeOnce,
+  JUDGEMENTS,
   NOT_JUDGED_EXIT_CODE,
+  type Judgement,
 } from "./pricing/judge.ts";
-import { replaySeason } from "./pricing/replay.ts";
-import { BACKTEST_SEASONS, collectSeason, loadSeason } from "./pricing/seasonStore.ts";
+import { CHECK_IDS, replaySeason } from "./pricing/replay.ts";
+import {
+  BACKTEST_SEASONS,
+  collectSeason,
+  loadSeason,
+  selectCollectSeasons,
+} from "./pricing/seasonStore.ts";
 import { estimateConfig } from "./pricing/tune.ts";
 
 const USAGE =
   "Usage: backtestPricing.ts collect [--league=<API-Football league id>] [--season=<start year>]\n" +
-  "       backtestPricing.ts tune | check | judge\n";
-const REPORT_FILE = path.join("docs", "PRICING_BACKTEST.md");
+  "       backtestPricing.ts tune | check | judge | judge-extra\n";
 const LEAGUES = RADAR_SUPPORTED_LEAGUES.map(({ apiLeagueId }) => apiLeagueId);
 
-/** The requested value alone, or all of them without a request; null when it is unknown. */
-function select(all: readonly number[], requested: string | undefined): readonly number[] | null {
-  if (requested === undefined) return all;
-  return all.includes(Number(requested)) ? [Number(requested)] : null;
+/** The requested league alone, or all of them without a request; null when it is unknown. */
+function selectLeagues(requested: string | undefined): readonly number[] | null {
+  if (requested === undefined) return LEAGUES;
+  return LEAGUES.includes(Number(requested)) ? [Number(requested)] : null;
 }
 
 async function collect(leagues: readonly number[], seasons: readonly number[]): Promise<number> {
@@ -88,17 +95,16 @@ async function tune(): Promise<number> {
 /** Fails when a check fails; the tuning season itself proves nothing about other seasons. */
 async function check(): Promise<number> {
   const replay = replaySeason((await loadSeasons([BACKTEST_SEASONS.tune])).flat());
-  const results = evaluateSamples(replay.main, true);
+  const results = evaluateSamples(replay.main, CHECK_IDS);
   process.stdout.write(`${formatChecks(results)}\n\n${formatSummary(replay)}\n`);
   return getOverallVerdict(results) === "FAIL" ? 1 : 0;
 }
 
-async function judge(): Promise<number> {
+async function judge(judgement: Judgement): Promise<number> {
   try {
     const { exitCode, output } = await judgeOnce({
-      reportFile: REPORT_FILE,
-      seasons: BACKTEST_SEASONS.judge,
-      loadFixtures: async () => (await loadSeasons(BACKTEST_SEASONS.judge)).flat(),
+      ...judgement,
+      loadFixtures: async () => (await loadSeasons(judgement.seasons)).flat(),
       config: MATCH_PRICING_CONFIG,
     });
     process.stdout.write(output);
@@ -114,8 +120,8 @@ async function main(): Promise<number> {
     allowPositionals: true,
     options: { league: { type: "string" }, season: { type: "string" } },
   });
-  const leagues = select(LEAGUES, values.league);
-  const seasons = select([BACKTEST_SEASONS.tune, ...BACKTEST_SEASONS.judge], values.season);
+  const leagues = selectLeagues(values.league);
+  const seasons = selectCollectSeasons(values.season);
   const [command] = positionals;
   if (positionals.length === 1 && command === "collect" && leagues && seasons) {
     return collect(leagues, seasons);
@@ -123,7 +129,7 @@ async function main(): Promise<number> {
   if (positionals.length === 1 && Object.keys(values).length === 0) {
     if (command === "tune") return tune();
     if (command === "check") return check();
-    if (command === "judge") return judge();
+    if (command === "judge" || command === "judge-extra") return judge(JUDGEMENTS[command]);
   }
   process.stderr.write(USAGE);
   return 1;

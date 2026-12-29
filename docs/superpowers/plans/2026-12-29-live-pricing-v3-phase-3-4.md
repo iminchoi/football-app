@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** waiting for the owner's approval. No task has started.
+**Status:** Task 10 is done. The owner starts each further task.
 
 **Goal:** Settle the one open fairness check, then collect the season data and the reliable match data that the v3 pricer needs, without changing any price formula in use.
 
@@ -84,12 +84,12 @@ This section is fixed before any of its data is priced.
 **Files:** Modify `scripts/pricing/seasonStore.ts`, `scripts/pricing/judge.ts`, `scripts/backtestPricing.ts`; Test `tests/pricingJudge.test.ts`
 
 **Interfaces:**
-- Produces: `BACKTEST_SEASONS.extra = [2016, 2017, 2018, 2019, 2020, 2021, 2022]`; `judgeOnce({ ..., decidingChecks: readonly CheckId[], method: string })`; command `judge-extra`, report `docs/PRICING_BACKTEST_EXTRA.md`, same exit codes as `judge`. `collect` accepts an extra season only through `--season`; without it, it still loads the three original seasons.
+- Produces: `BACKTEST_SEASONS.extra = [2016, 2017, 2018, 2019, 2020, 2021, 2022]`; `JUDGEMENTS` (report file, seasons, deciding checks, command name, and method text of `judge` and `judge-extra`) and `judgeOnce({ ...judgement, loadFixtures, config })`; command `judge-extra`, report `docs/PRICING_BACKTEST_EXTRA.md`, same exit codes as `judge`. `collect` accepts an extra season only through `--season`; without it, it still loads the three original seasons.
 
-- [ ] Write failing tests: "only the deciding check gets a verdict" (another check far outside its limit does not change it); "an existing extra report stops the run with exit code 3 and loads nothing"; "more than 2% unusable matches shows only counts"; "`collect` without `--season` never selects an extra season"; "the config equals the JSON block in docs/PRICING_BACKTEST.md" (`deepEqual` with `MATCH_PRICING_CONFIG`).
-- [ ] Run `node --experimental-strip-types --test tests/pricingJudge.test.ts`. Expected: the new tests fail.
-- [ ] Implement. `judge` passes all `CHECK_IDS`, so its report format does not change. The extra report names its own command and all seven seasons, and states the rules above.
-- [ ] Run the test again. Expected: PASS. Finish as in Global Constraints. Do not price any extra season.
+- [x] Write failing tests: "only the deciding check gets a verdict" (another check far outside its limit does not change it); "an existing extra report stops the run with exit code 3 and loads nothing"; "more than 2% unusable matches shows only counts"; "`collect` without `--season` never selects an extra season"; "the config equals the JSON block in docs/PRICING_BACKTEST.md" (`deepEqual` with `MATCH_PRICING_CONFIG`).
+- [x] Run `node --experimental-strip-types --test tests/pricingJudge.test.ts`. Expected: the new tests fail.
+- [x] Implement. `judge` passes all `CHECK_IDS`, so its report format does not change. The extra report names its own command and all seven seasons, and states the rules above.
+- [x] Run the test again. Expected: PASS. Finish as in Global Constraints. Do not price any extra season.
 
 ### Task 11: Run the extra check once
 
