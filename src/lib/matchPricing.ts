@@ -14,13 +14,8 @@ import {
   type ApiMatchEvent,
   type Match,
   type Position,
+  type PricingClock,
 } from "../types/index.ts";
-
-export interface PricingClock {
-  phase: "PRE" | "1H" | "HT" | "2H" | "FT";
-  minute: number;
-  stoppageMinute?: number;
-}
 
 export interface PricedPlayer {
   id: string;

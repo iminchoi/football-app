@@ -5,10 +5,15 @@ import {
   priceMatchPlayer,
   type MatchPlayerPrice,
   type PricedEventType,
-  type PricingClock,
 } from "../src/lib/matchPricing.ts";
 import type { MatchPricingConfig } from "../src/lib/matchPricingConfig.ts";
-import type { ApiMatchEvent, FixtureRates, Match, ScoringEntry } from "../src/types/index.ts";
+import type {
+  ApiMatchEvent,
+  FixtureRates,
+  Match,
+  PricingClock,
+  ScoringEntry,
+} from "../src/types/index.ts";
 import {
   REFERENCE_CONFIG,
   referenceMatch,

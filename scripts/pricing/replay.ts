@@ -6,7 +6,6 @@ import {
   createMatchPricer,
   type MatchPricer,
   type MinuteReturn,
-  type PricingClock,
 } from "../../src/lib/matchPricing.ts";
 import {
   computeFixtureRates,
@@ -33,6 +32,7 @@ import {
   normalizeDetailedPosition,
   type FixtureRates,
   type Match,
+  type PricingClock,
 } from "../../src/types/index.ts";
 import type { TradeSample } from "./gate.ts";
 

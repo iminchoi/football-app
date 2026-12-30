@@ -7,6 +7,8 @@ export interface ParsedTimeline {
   events: ApiMatchEvent[];
   /** Score without extra time and shootouts. */
   regularScore: { home: number; away: number };
+  /** False when the response lacks the score its status needs; `regularScore` is then 0-0. */
+  isScoreKnown: boolean;
   /** The score is known, every goal has a side, and the goals add up to the score. */
   isSettled: boolean;
 }
@@ -27,6 +29,24 @@ const CARD_TYPES: Partial<Record<string, "YELLOW_CARD" | "RED_CARD">> = {
 };
 
 const STATUSES_BEFORE_KICKOFF: readonly (string | undefined)[] = [undefined, "NS", "TBD"];
+
+/** Extra time and shootouts change `goals`, so only the full-time score counts. */
+const STATUSES_AFTER_REGULAR_TIME: readonly (string | undefined)[] = ["ET", "BT", "P", "AET", "PEN"];
+const RUNNING_STATUSES: readonly (string | undefined)[] = ["1H", "HT", "2H", "INT", "SUSP", "LIVE"];
+
+type RawScore = { home?: number | null; away?: number | null };
+
+function readRegularScore(item: ApiFootballRawFixtureItem): ParsedTimeline["regularScore"] | null {
+  const status = item.fixture?.status?.short;
+  const read = (score: RawScore | undefined) =>
+    typeof score?.home === "number" && typeof score.away === "number"
+      ? { home: score.home, away: score.away }
+      : null;
+  if (RUNNING_STATUSES.includes(status)) return read(item.goals);
+  const fullTime = read(item.score?.fulltime);
+  if (fullTime || STATUSES_AFTER_REGULAR_TIME.includes(status)) return fullTime;
+  return read(item.goals) ?? (STATUSES_BEFORE_KICKOFF.includes(status) ? { home: 0, away: 0 } : null);
+}
 
 const toPlayerId = (id: number | null | undefined) =>
   id === null || id === undefined ? undefined : `af-p-${id}`;
@@ -182,18 +202,15 @@ export function parseApiFootballTimeline(item: ApiFootballRawFixtureItem): Parse
     }
   }
 
-  const fullTime = item.score?.fulltime;
-  const homeScore = fullTime?.home ?? item.goals?.home;
-  const awayScore = fullTime?.away ?? item.goals?.away;
-  const isScoreKnown =
-    (typeof homeScore === "number" && typeof awayScore === "number") ||
-    STATUSES_BEFORE_KICKOFF.includes(item.fixture?.status?.short);
-  const regularScore = { home: homeScore ?? 0, away: awayScore ?? 0 };
+  const knownScore = readRegularScore(item);
+  const isScoreKnown = knownScore !== null;
+  const regularScore = knownScore ?? { home: 0, away: 0 };
   const countGoals = (side: Side) => scoringTimeline.filter((entry) => entry.side === side).length;
   return {
     scoringTimeline,
     events,
     regularScore,
+    isScoreKnown,
     isSettled:
       isScoreKnown &&
       !hasUnplacedGoal &&

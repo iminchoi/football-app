@@ -239,12 +239,47 @@ The result for seasons 2024 and 2025 is in [PRICING_BACKTEST.md](../../PRICING_B
 
 ### Settled scores
 
-A snapshot is **settled** when its goal events add up to its score. After kickoff, a missing score or a goal whose side is unknown leaves it unsettled.
+A snapshot is **settled** when its goal events add up to its score. After kickoff, a missing score leaves it unsettled. A goal whose side is unknown is not counted, so the score decides. `resolveMatchFacts` in `src/lib/matchFacts.ts` applies these rules.
 
 - While unsettled (a goal without its scorer event, or a VAR cancellation in progress), prices stay on the last settled snapshot and orders for both teams are halted. The score display still updates, with a `득점 확인 중` label. This prevents buying a known scorer before the event arrives, and avoids guessing which goal was cancelled.
 - If this lasts 5 minutes, or the match ends first, the score wins. Missing goals are added without a scorer: team effects only, at the minute first seen. Surplus goals are removed, latest first. A scorer who arrives later takes the added goal closest in time. Orders resume unless the match is over. If the provider corrects its events later, the price follows and a new halt starts.
-- The waiting state and the last settled goals, cards, and clock are stored with the match in the database, so every instance sees the same state. The [plan](../plans/2026-12-29-live-pricing-v3-phase-3-4.md) (Task 17) defines each transition.
-- Any goal added, removed, or reattributed, and any red card, starts the existing 30-second halt for both teams.
+- The waiting state and the last settled goals, cards, and clock are stored with the match in the database, so every instance sees the same state.
+- Any goal added, removed, or reattributed, and any red card, starts the existing 30-second halt for both teams. A goal moved to another minute counts as removed and added. Yellow cards, substitutions, and finished matches start none.
+
+These optional fields of `Match` hold the result (types in `src/types/index.ts`):
+
+| Field | Content |
+| :-- | :-- |
+| `pricingFacts` | Last settled `scoringTimeline` (listed goals minus ignored ones, plus inferred ones with `isInferred`), `ignoredGoalIds`, `events`, `score`, `clock`; absent until a first response settles |
+| `unsettled` | Only while waiting: `sinceMs`, `difference` (score minus goals per side), `seen` (score increases since the stored facts, with their clock), `isScoreMissing` |
+| `haltedAtMs` | When a goal or red card last changed the facts of the live match |
+| `stoppagePlayed` | Largest stoppage minute seen in each half |
+
+**Which score and clock count**
+
+| Status | Score | Clock |
+| :-- | :-- | :-- |
+| `1H`, `HT`, `2H` | `goals` | own phase and minute |
+| `INT`, `SUSP`, `LIVE` (no running clock) | `goals` | as stored; without stored facts, `1H` up to minute 45, else `2H` |
+| `ET`, `BT`, `P`, `AET`, `PEN` | `score.fulltime`; if null, the stored facts' score, but none while a goal is waiting, because that goal may be missing in it; never `goals`, which can hold extra-time goals | `FT` |
+| `FT` | `score.fulltime`, else `goals` | `FT` |
+| anything else | not read; facts stay as stored and a wait ends | as stored |
+
+**Transitions**
+
+| Snapshot | Result |
+| :-- | :-- |
+| Goals and score agree on both sides | Settled: facts take the goals, cards, and clock |
+| They differ | Waiting: stored facts stay whole; `sinceMs` restarts only when `difference` changes |
+| Waiting for 5 minutes, or the clock is `FT` | The score wins, then settled. Missing goals are inferred at the clock where each was first seen; for too many, inferred goals go first, then listed ones are ignored, latest first |
+| No score, match not finished | Waiting without an end (`isScoreMissing`); the rest of `unsettled` stays as stored |
+| No score, match finished | Facts stay as stored, or absent; a wait ends |
+
+**Matching goals with the score.** Each snapshot starts again from the stored facts, per side. The stored goals and `seen` are the goals of the score; each listed goal takes the closest one in time.
+
+- An inferred goal without a listed one still counts, so a new goal does not replace it.
+- A listed goal more than 2 minutes later than an inferred goal cannot be its scorer: nobody scores after the score has changed. At 45 and 90 without a stoppage minute the clock stands still, so any stoppage-time goal of that half can.
+- An ignored goal comes back only when a stored listed goal leaves the list while the score still has it. A score increase alone is a new goal.
 
 ### Scoring timeline
 

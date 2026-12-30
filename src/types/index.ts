@@ -376,7 +376,40 @@ export interface ScoringEntry {
   scorerId?: string;
   assistId?: string;
   isOwnGoal?: boolean;
+  /** The score has this goal, but the provider listed none; minute first seen, scorer unknown. */
+  isInferred?: boolean;
   detectedAt?: number;
+}
+
+export interface PricingClock {
+  phase: "PRE" | "1H" | "HT" | "2H" | "FT";
+  minute: number;
+  stoppageMinute?: number;
+}
+
+/** The last settled state of a match (`src/lib/matchFacts.ts`). */
+export interface PricingFacts {
+  /** Listed goals minus ignored ones, plus inferred ones; adds up to `score`. */
+  scoringTimeline: ScoringEntry[];
+  /** Listed goals that the score does not contain. */
+  ignoredGoalIds?: string[];
+  /** Cards and substitutions of regular time. */
+  events: ApiMatchEvent[];
+  /** Regular-time score. */
+  score: { home: number; away: number };
+  clock: PricingClock;
+}
+
+/** Present only while goals and score disagree; orders are paused exactly as long. */
+export interface UnsettledScore {
+  /** When `difference` last changed. */
+  sinceMs: number;
+  /** Score minus goals: above 0 goals are missing, below 0 too many are listed. */
+  difference: { home: number; away: number };
+  /** Score increases since the stored facts, with the clock at which each was first seen. */
+  seen: { side: "HOME" | "AWAY"; clock: PricingClock }[];
+  /** The latest response had no usable score. */
+  isScoreMissing?: boolean;
 }
 
 /** Expected scoring of one fixture, fixed before kickoff. */
@@ -435,8 +468,15 @@ export interface Match {
   scoringTimeline?: ScoringEntry[];
   /** Absent means neutral rates. */
   pricingRates?: FixtureRates;
-  /** Stoppage minutes actually played in each ended half. */
+  /** Largest stoppage minute seen in each half; the played length once the half has ended. */
   stoppagePlayed?: { firstHalf?: number; secondHalf?: number };
+  /** Absent until a first response settles. */
+  pricingFacts?: PricingFacts;
+  unsettled?: UnsettledScore;
+  /** When a goal or red card last changed the settled facts of the live match (ms). */
+  haltedAtMs?: number;
+  /** When the request for the stored detail was sent (ms). */
+  detailFetchedAtMs?: number;
 }
 
 export interface Holding {

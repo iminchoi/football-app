@@ -220,6 +220,36 @@ describe("settled score", () => {
     assert.equal(parseWith("TBD", none).isSettled, true);
   });
 
+  it("knows the score by status and never takes extra-time goals from the running one", () => {
+    const parseWith = (
+      short: string,
+      goals: { home: number | null; away: number | null },
+      fulltime: { home: number | null; away: number | null }
+    ) => {
+      const { regularScore, isScoreKnown } = parseApiFootballTimeline({
+        ...fixture([], fulltime, goals),
+        fixture: { id: 7, status: { short } },
+      });
+      return isScoreKnown ? [regularScore.home, regularScore.away] : null;
+    };
+    const none = { home: null, away: null };
+    const running = { home: 2, away: 1 };
+    const regular = { home: 1, away: 1 };
+    for (const short of ["1H", "HT", "2H", "INT", "SUSP", "LIVE"]) {
+      assert.deepEqual(parseWith(short, running, regular), [2, 1], short);
+      assert.equal(parseWith(short, none, regular), null, short);
+    }
+    for (const short of ["ET", "BT", "P", "AET", "PEN"]) {
+      assert.deepEqual(parseWith(short, running, regular), [1, 1], short);
+      assert.equal(parseWith(short, running, none), null, short);
+      assert.equal(parseWith(short, running, { home: 1, away: null }), null, short);
+    }
+    assert.deepEqual(parseWith("FT", running, regular), [1, 1]);
+    assert.deepEqual(parseWith("FT", running, none), [2, 1]);
+    assert.equal(parseWith("FT", none, none), null);
+    assert.deepEqual(parseWith("NS", none, none), [0, 0]);
+  });
+
   it("does not guess the side of a goal without a known team or player", () => {
     const unknown = goal(20, HOME, 99, { team: undefined });
     const against = (home: number, away: number) =>
@@ -257,6 +287,7 @@ describe("settled score", () => {
       scoringTimeline: [],
       events: [],
       regularScore: { home: 0, away: 0 },
+      isScoreKnown: true,
       isSettled: true,
     });
   });

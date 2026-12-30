@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Tasks 10 to 16 are done; the extra check passes. The owner starts each further task.
+**Status:** Tasks 10 to 17 are done; the extra check passes. The owner starts each further task.
 
 **Goal:** Settle the one open fairness check, then collect the season data and the reliable match data that the v3 pricer needs, without changing any price formula in use.
 
@@ -222,8 +222,8 @@ resolveMatchFacts(previous: Match | null, item: ApiFootballRawFixtureItem, nowMs
 | Status | Score | Clock |
 | :-- | :-- | :-- |
 | `1H`, `HT`, `2H` | `goals` | own phase and minute |
-| `INT`, `SUSP` | `goals` | as stored; without stored facts, `1H` up to minute 45, else `2H` |
-| `ET`, `BT`, `P`, `AET`, `PEN` | `score.fulltime`; if null, the stored facts' score; never `goals`, which can hold extra-time goals | `FT` |
+| `INT`, `SUSP`, `LIVE` | `goals` | as stored; without stored facts, `1H` up to minute 45, else `2H` |
+| `ET`, `BT`, `P`, `AET`, `PEN` | `score.fulltime`; if null, the stored facts' score, but none while a goal is waiting; never `goals`, which can hold extra-time goals | `FT` |
 | `FT` | `score.fulltime`, else `goals` | `FT` |
 | anything else (`NS`, `TBD`, `PST`, `CANC`, `ABD`, `AWD`, `WO`) | not read | facts stay as stored, waiting ends |
 
@@ -231,7 +231,7 @@ resolveMatchFacts(previous: Match | null, item: ApiFootballRawFixtureItem, nowMs
 
 1. Slots are the goals of the stored facts, listed and inferred, plus `seen`. While there are more slots than the score, drop the latest `seen`; while there are fewer, add a `seen` slot at the present clock.
 2. Leave out the listed goals in `ignoredGoalIds`. If a listed goal of the stored facts has no match in the rest, and goals are still missing, take ignored goals of this side back, latest first, one for each. A score increase alone never takes one back: after a cancelled goal it is a new goal.
-3. Pair the listed goals with the slots one to one: equal ids first, then the closest in time. A corrected scorer has a new id and so stays on their own goal, and a late scorer takes the inferred goal of that minute.
+3. Pair the listed goals with the slots one to one, the closest in time first. A goal more than 2 minutes later than an inferred or `seen` slot cannot take it, because the score had already counted that slot; a slot at 45 or 90 without a stoppage minute stays open until the end of the half. A corrected scorer has a new id and so stays on their own goal, and a late scorer takes the inferred goal of that minute.
 4. An inferred goal without a partner still counts. `difference` is the score minus the listed goals minus these inferred goals.
 
 Counting how many goals are new is not enough: when a 50' goal arrives together with its score, a count would let it replace the inferred goal of 30'.
@@ -248,7 +248,7 @@ Counting how many goals are new is not enough: when a 50' goal arrives together 
 
 Without stored facts, a waiting match has no `pricingFacts` until it settles.
 
-- [ ] Write one failing test per table row, and these sequences:
+- [x] Write one failing test per table row, and these sequences:
   - 1-0 without an event at 30', settled at 35', red card at 38': the card and the clock arrive, and there is no new wait.
   - The same match goes to 2-0 without an event at 40': exactly two goals after the wait, at 30' and 40'.
   - The scorer of the 30' goal arrives at 37', before any other goal: settled at once, no new wait.
@@ -261,10 +261,10 @@ Without stored facts, a waiting match has no `pricingFacts` until it settles.
   - `FT` without a score while waiting: facts stay, `unsettled` is gone. The same as a first response leaves neither.
   - The provider first lists the goal, then the score drops (VAR), then a new goal follows.
   - Extra time at 105' with `goals` 2-1 and `fulltime` null after a stored 1-1 stays 1-1.
-- [ ] Add a seeded test with random score delays, late or corrected scorers, cancelled goals, and responses without a score: whenever a match is settled, its goals equal the score, and no wait lasts longer than 5 minutes after the last change while the score is known.
-- [ ] Write failing tests for halts: a goal added, removed, or given another side, scorer, or assist, and a red card added or removed, sets `haltedAtMs` to `nowMs` on a live match. Yellow cards and finished matches do not. An unchanged snapshot keeps the stored `haltedAtMs`. A live match without stored facts halts only when it already has a goal or a red card, so a 0-0 kickoff does not. `detectedAt` is inherited by id.
-- [ ] Write failing tests for stoppage: `extra` counts only in `1H` at minute 45, at `HT`, and in `2H` at minute 90, never in extra time; each half keeps the largest value, also after the finished response with `null`.
-- [ ] Implement. Describe the facts fields and both tables in the spec's Settled scores section. Finish as in Global Constraints.
+- [x] Add a seeded test with random score delays, late or corrected scorers, cancelled goals, and responses without a score: whenever a match is settled, its goals equal the score, and no wait lasts longer than 5 minutes after the last change while the score is known.
+- [x] Write failing tests for halts: a goal added, removed, or given another side, scorer, or assist, and a red card added or removed, sets `haltedAtMs` to `nowMs` on a live match. Yellow cards and finished matches do not. An unchanged snapshot keeps the stored `haltedAtMs`. A live match without stored facts halts only when it already has a goal or a red card, so a 0-0 kickoff does not. `detectedAt` is inherited by id.
+- [x] Write failing tests for stoppage: `extra` counts only in `1H` at minute 45, at `HT`, and in `2H` at minute 90, never in extra time; each half keeps the largest value, also after the finished response with `null`.
+- [x] Implement. Describe the facts fields and both tables in the spec's Settled scores section. Finish as in Global Constraints.
 
 ### Task 18: Store facts atomically with their age
 
