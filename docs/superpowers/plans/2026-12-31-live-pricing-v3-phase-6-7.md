@@ -4,14 +4,14 @@
 
 **Goal:** A running match is at most about 20 seconds old on every screen, within the 7,500 daily API calls, and one real match day shows with numbers that prices, orders, and calls behave as designed.
 
-**Architecture:** A date list and the details in it get separate ages. The list is requested every 5 minutes; between two lists only the details of matches that can change are requested by id. The number of remaining calls, which the provider sends with every answer, sets the pace. The browser polls every 20 seconds. No database change.
+**Architecture:** A date list and the details in it get separate ages. The list is requested every 5 minutes; between two lists only the details of matches that can change are requested by id. The number of remaining calls, which the provider sends with every answer, sets the pace. The browser polls every 20 seconds. One small table, `api_provider_quotas`.
 
 **Tech stack:** unchanged. **Spec:** [live pricing v3 design](../specs/2026-12-28-live-pricing-v3-design.md), section Freshness.
 
 ## Global Constraints
 
 - Prices, the pricing config, and the backtest reports do not change.
-- No new package, no schema change, no write to the production database from a check.
+- No new package, no schema change except decision 4, no write to the production database from a check.
 - A request may only make data newer: the rules of phase 4 (older answers never win, facts continue under a lock, halts start once) hold on every new path.
 - Tests first; each key condition is broken once in a copy outside the repository.
 
@@ -26,7 +26,7 @@ While a match runs, the date list expires after 35 seconds. Each refresh costs o
 | 1 | Which matches are requested between two lists | `LIVE` ones that are not interrupted and kicked off at most 6 hours ago, so that a match stuck in the feed ends; and `UPCOMING` ones whose kickoff is at most 60 seconds away and at most 4 hours ago, unless their provider status is `TBD`, `PST`, `CANC`, or `ABD`. Extra time and shootouts are included, because the score goes on. The 5-minute list notices when an excluded match starts or goes on |
 | 2 | Interval on the server | 18 seconds, a little less than the browser's 20, counted from the moment the request was sent. With 20 on both sides, a poll that arrives a moment early gets the old answer, and the real pace becomes 40 seconds. At most 200 calls per hour for each group of 20, and 12 for the list |
 | 3 | Pace when few calls are left | Below 1,500: 35 seconds. Below 500: 60 seconds, and orders are refused as today, now also when the answer to the order's own request brings the news. At 0, nothing is requested until the next UTC day. Unknown counts as enough |
-| 4 | Sharing the number of remaining calls between instances | Deviation from the spec: no database row in this phase, because a new table needs the owner. The provider counts for the whole account and sends the number with every answer, so an instance that makes calls knows it after the first one. What stays open: a new instance that has not called yet does not know that few calls are left, so one order or one cron batch can pass the floor. The owner decides on the row before the launch (`STATUS.md`) |
+| 4 | Sharing the number of remaining calls between instances | One database row, `api_provider_quotas` (`scripts/migrations/2026-12-31-api-quota.sql`), approved by the owner and applied on 2026-12-31. The newest report wins. It is read at most every 10 seconds and only helps: without storage, each instance uses the number of its own last answer |
 | 5 | Database writes | As today, a refresh stores the detail rows and puts them into the stored list, now in one write for all of them. Every reader of the list (orders, notifications, kickoff rates, other instances) keeps seeing the newest details without a change. The list keeps its own age |
 | 6 | Previous day after midnight | Its list is requested again only while one of its matches is due or a finished one lacks its detail. A match postponed or interrupted before midnight that goes on after it is missed; accepted |
 | 7 | The provider refuses (429) or does not answer | Known data stays and is marked `staleFallback`, also when only the details fail. After a 429, lists and details pause for 60 seconds when calls are left for the day (300 per minute), else for 5 minutes, and the remaining batches are not sent. Orders still try once and are refused without fresh data |
@@ -79,4 +79,4 @@ While a match runs, the date list expires after 35 seconds. Each refresh costs o
 
 ## Rollback
 
-Each task is one commit without a database change; stored rows keep their format.
+Each task can be reverted on its own; the code also works without the table of decision 4, and stored rows keep their format.

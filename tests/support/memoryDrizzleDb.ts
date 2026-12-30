@@ -361,7 +361,7 @@ export class MemoryDrizzleDb {
     conflict:
       | { mode: "plain" }
       | { mode: "nothing"; targetKeys?: string[] }
-      | { mode: "update"; targetKeys: string[]; set: MemoryRow }
+      | { mode: "update"; targetKeys: string[]; set: MemoryRow; setWhere?: SQL }
   ): MemoryRow | null {
     const row = this.applyDefaults(table, input);
     const allSpecs = this.uniqueSpecs.get(table) ?? [];
@@ -376,6 +376,7 @@ export class MemoryDrizzleDb {
       if (!matchesTarget) throw new UniqueViolationError(found.spec.name);
       if (conflict.mode === "nothing") return null;
       if (conflict.mode === "update") {
+        if (!this.evaluate(conflict.setWhere, new Map([[table, found.existing]]))) return null;
         for (const [key, value] of Object.entries(conflict.set)) {
           found.existing[key] = this.resolveSetValue(value, table, found.existing, row);
         }
@@ -518,7 +519,7 @@ export class MemoryDrizzleDb {
           conflict:
             | { mode: "plain" }
             | { mode: "nothing"; targetKeys?: string[] }
-            | { mode: "update"; targetKeys: string[]; set: MemoryRow }
+            | { mode: "update"; targetKeys: string[]; set: MemoryRow; setWhere?: SQL }
         ): MemoryRow[] =>
           list
             .map((value) => this.insertRow(table, value, conflict))
@@ -538,11 +539,16 @@ export class MemoryDrizzleDb {
           ...thenable({ mode: "plain" }),
           onConflictDoNothing: (config?: { target?: Column | Column[] }) =>
             thenable({ mode: "nothing", targetKeys: keysOf(config?.target) }),
-          onConflictDoUpdate: (config: { target: Column | Column[]; set: MemoryRow }) =>
+          onConflictDoUpdate: (config: {
+            target: Column | Column[];
+            set: MemoryRow;
+            setWhere?: SQL;
+          }) =>
             thenable({
               mode: "update",
               targetKeys: keysOf(config.target) ?? [],
               set: config.set,
+              setWhere: config.setWhere,
             }),
         };
       },

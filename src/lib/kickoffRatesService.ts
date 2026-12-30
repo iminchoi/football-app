@@ -43,7 +43,7 @@ export interface KickoffRatesDeps {
   fixtureCache?: FixtureCacheRepository;
   seasonStats?: PlayerSeasonStatsRepository;
   pricingInputs?: FixturePricingInputsRepository;
-  provider?: Pick<ApiFootballProvider, "fetchMatchesForDate" | "fetchFixturesByIds">;
+  provider?: Pick<ApiFootballProvider, "fetchMatchesForDate" | "fetchFixturesByIds" | "syncRemainingQuota">;
   /** Internal clock override for unit tests; never wired from HTTP requests. */
   nowMs?: number;
 }
@@ -99,6 +99,7 @@ export async function storeKickoffRates(
     let matches = list?.matches;
     const isOutdated = !list || nowMs - list.fetchedAtMs > MAX_LIST_AGE_MS;
     // Below the floor the fixtures of a new list could not be requested either.
+    if (isOutdated) await provider.syncRemainingQuota();
     const remaining = getApiFootballRemainingQuota(nowMs);
     if (isOutdated && (remaining === null || remaining >= RADAR_MIN_REMAINING_QUOTA)) {
       // Default options, because the list also serves the match pages and order checks.

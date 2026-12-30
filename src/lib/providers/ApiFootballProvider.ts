@@ -38,6 +38,11 @@ import {
   formatDisplayLeagueMeta,
   SUSPENDED_RAW_STATUS,
 } from "../matchSync.ts";
+import {
+  getDefaultApiQuotaRepository,
+  type ApiQuotaRepository,
+  type ApiQuotaSnapshot,
+} from "../repositories/apiQuotaRepository.ts";
 import { getLiveRefreshMs, isListDue, listDueFixtureIds } from "./refreshPlan.ts";
 import {
   PLAYER_PROFILE_DAILY_CALL_LIMIT,
@@ -277,12 +282,6 @@ interface CacheRecord<T> {
   expiresAt: number;
 }
 
-/** Latest `x-ratelimit-requests-remaining` seen on the UTC day `dayKey`. */
-interface RemainingQuotaSnapshot {
-  dayKey: string;
-  remaining: number;
-}
-
 /** Profile calls this process sent on the UTC day `dayKey`, including failed ones. */
 interface ProfileCallCounter {
   dayKey: string;
@@ -291,6 +290,8 @@ interface ProfileCallCounter {
 
 /** Orders stop below this many known remaining daily calls, so that scores stay up to date. */
 const ORDER_MIN_REMAINING_QUOTA = 500;
+const QUOTA_SYNC_MS = 10_000;
+const QUOTA_STORAGE_TIMEOUT_MS = 2_000;
 
 const REMAINING_QUOTA_SYMBOL = Symbol.for("pitchtrade.apiFootballRemainingQuota");
 const PROFILE_CALL_COUNTER_SYMBOL = Symbol.for(
@@ -300,27 +301,45 @@ const PROFILE_CALL_COUNTER_SYMBOL = Symbol.for(
 // Shared through `globalThis` so every route bundle sees the same quota state.
 const quotaSlots = globalThis as Record<
   symbol,
-  RemainingQuotaSnapshot | ProfileCallCounter | undefined
+  ApiQuotaSnapshot | ProfileCallCounter | undefined
 >;
 
-/** Record the daily remaining-call header; ignores missing or non-numeric values. */
+/** Just after midnight the provider may still report the day before by its own clock. */
+const QUOTA_RESET_MARGIN_MS = 2 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+
+function getQuotaSnapshot(): ApiQuotaSnapshot | undefined {
+  return quotaSlots[REMAINING_QUOTA_SYMBOL] as ApiQuotaSnapshot | undefined;
+}
+
+/** Keeps the newer of two reports. */
+function rememberQuota(snapshot: ApiQuotaSnapshot): void {
+  const known = getQuotaSnapshot();
+  if (!known || snapshot.observedAtMs >= known.observedAtMs) {
+    quotaSlots[REMAINING_QUOTA_SYMBOL] = snapshot;
+  }
+}
+
+/**
+ * Record the daily remaining-call header and return what was recorded; ignores missing or
+ * non-numeric values, and the first two minutes of a day, because a low number of the day
+ * before would stop every call of the new one.
+ */
 export function recordApiFootballRemainingQuota(
   headerValue: string | null,
   nowMs: number
-): void {
-  if (headerValue === null || !/^\d+$/.test(headerValue.trim())) return;
-  quotaSlots[REMAINING_QUOTA_SYMBOL] = {
-    dayKey: getUtcDayKey(nowMs),
-    remaining: Number(headerValue.trim()),
-  };
+): ApiQuotaSnapshot | null {
+  if (headerValue === null || !/^\d+$/.test(headerValue.trim())) return null;
+  if (nowMs % DAY_MS < QUOTA_RESET_MARGIN_MS) return null;
+  const snapshot = { remaining: Number(headerValue.trim()), observedAtMs: nowMs };
+  rememberQuota(snapshot);
+  return snapshot;
 }
 
 /** Remaining daily calls last reported today (UTC), or `null` when none was seen yet. */
 export function getApiFootballRemainingQuota(nowMs: number): number | null {
-  const snapshot = quotaSlots[REMAINING_QUOTA_SYMBOL] as
-    | RemainingQuotaSnapshot
-    | undefined;
-  return snapshot && snapshot.dayKey === getUtcDayKey(nowMs)
+  const snapshot = getQuotaSnapshot();
+  return snapshot && getUtcDayKey(snapshot.observedAtMs) === getUtcDayKey(nowMs)
     ? snapshot.remaining
     : null;
 }
@@ -1527,6 +1546,8 @@ export class ApiFootballProvider implements MatchDataProvider {
   >();
   /** Last request of each detail that brought nothing, by fixture id. */
   private static failedDetailsAtMs = new Map<number, number>();
+  /** Last look at the number of remaining calls that other instances stored. */
+  private static quotaRead: { atMs: number; work: Promise<void> } | null = null;
   /** Until then the provider refuses calls, so lists and details are not requested. */
   private static pausedUntilMs = 0;
 
@@ -1534,17 +1555,20 @@ export class ApiFootballProvider implements MatchDataProvider {
   private readonly fetchImpl: typeof fetch;
   private readonly nowFn: () => number;
   private readonly cacheRepo: FixtureCacheRepository;
+  private readonly quotaRepo: ApiQuotaRepository | null;
 
   constructor(options?: {
     apiKey?: string;
     fetchImpl?: typeof fetch;
     nowFn?: () => number;
     cacheRepo?: FixtureCacheRepository;
+    quotaRepo?: ApiQuotaRepository;
   }) {
     this.apiKey = (options?.apiKey ?? process.env.API_FOOTBALL_KEY ?? "").trim();
     this.fetchImpl = options?.fetchImpl ?? fetch;
     this.nowFn = options?.nowFn ?? (() => Date.now());
     this.cacheRepo = options?.cacheRepo ?? getDefaultFixtureCacheRepository();
+    this.quotaRepo = options?.quotaRepo ?? getDefaultApiQuotaRepository();
   }
 
   static isConfigured(rawKey = process.env.API_FOOTBALL_KEY): boolean {
@@ -1564,6 +1588,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     ApiFootballProvider.inFlightFreshDetails = new WeakMap();
     ApiFootballProvider.failedDetailsAtMs.clear();
     ApiFootballProvider.pausedUntilMs = 0;
+    ApiFootballProvider.quotaRead = null;
     clearDefaultFixtureCacheRepositoryForTesting();
     clearApiFootballQuotaStateForTesting();
   }
@@ -1582,6 +1607,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     if (!ApiFootballProvider.isConfigured(this.apiKey)) {
       return { status: "SKIPPED", reason: "NOT_CONFIGURED" };
     }
+    await this.syncRemainingQuota();
     const nowMs = this.nowFn();
     const remaining = getApiFootballRemainingQuota(nowMs);
     if (remaining !== null && remaining < PLAYER_PROFILE_MIN_REMAINING_QUOTA) {
@@ -1608,7 +1634,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     apiLeagueId: number,
     options: SeasonFetchOptions = {}
   ): Promise<LeagueSeasonMeta> {
-    this.assertSeasonFetchAllowed(options);
+    await this.assertSeasonFetchAllowed(options);
     const items = await this.requestJson<ApiFootballRawLeagueItem[]>(
       `/leagues?id=${apiLeagueId}`
     );
@@ -1628,7 +1654,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     page: number,
     options: SeasonFetchOptions = {}
   ): Promise<LeaguePlayersPage> {
-    this.assertSeasonFetchAllowed(options);
+    await this.assertSeasonFetchAllowed(options);
     const { response, paging } = await this.requestBody<ApiFootballRawSeasonPlayerItem[]>(
       `/players?league=${apiLeagueId}&season=${season}&page=${page}`
     );
@@ -1653,7 +1679,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     season: number,
     options: SeasonFetchOptions = {}
   ): Promise<number[]> {
-    this.assertSeasonFetchAllowed(options);
+    await this.assertSeasonFetchAllowed(options);
     const items = await this.requestJson<ApiFootballRawFixtureItem[]>(
       `/fixtures?league=${apiLeagueId}&season=${season}&status=FT`
     );
@@ -1674,7 +1700,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     if (fixtureIds.length > API_FOOTBALL_BATCH_IDS_LIMIT) {
       throw new RangeError(`At most ${API_FOOTBALL_BATCH_IDS_LIMIT} fixtures per call`);
     }
-    this.assertSeasonFetchAllowed(options);
+    await this.assertSeasonFetchAllowed(options);
     return this.requestJson<ApiFootballRawFixtureItem[]>(
       `/fixtures?ids=${fixtureIds.join("-")}`
     );
@@ -1697,10 +1723,52 @@ export class ApiFootballProvider implements MatchDataProvider {
     });
   }
 
-  private assertSeasonFetchAllowed(options: SeasonFetchOptions): void {
+  /**
+   * Learn the number of remaining calls that another instance stored, unless it was looked up
+   * or reported here within the last 10 seconds. Without storage nothing changes.
+   */
+  async syncRemainingQuota(): Promise<void> {
+    if (!this.quotaRepo) return;
+    const now = this.nowFn();
+    const isRecent = (atMs: number | undefined) =>
+      atMs !== undefined && now >= atMs && now - atMs < QUOTA_SYNC_MS;
+    const last = ApiFootballProvider.quotaRead;
+    if (isRecent(last?.atMs)) return last?.work;
+    if (isRecent(getQuotaSnapshot()?.observedAtMs)) return;
+    const { quotaRepo } = this;
+    const work = this.tryQuotaStorage(async () => {
+      const stored = await quotaRepo.read();
+      if (stored) rememberQuota(stored);
+    });
+    ApiFootballProvider.quotaRead = { atMs: now, work };
+    return work;
+  }
+
+  private async shareQuota(snapshot: ApiQuotaSnapshot): Promise<void> {
+    const { quotaRepo } = this;
+    if (quotaRepo) await this.tryQuotaStorage(() => quotaRepo.record(snapshot));
+  }
+
+  /** The number is a help, not a condition: a failing or slow storage must not stop the feed. */
+  private async tryQuotaStorage(act: () => Promise<void>): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("no answer")), QUOTA_STORAGE_TIMEOUT_MS);
+    });
+    try {
+      await Promise.race([act(), timeout]);
+    } catch (err) {
+      console.error("[api_provider_quotas] remaining calls were not shared", err);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async assertSeasonFetchAllowed(options: SeasonFetchOptions): Promise<void> {
     if (!ApiFootballProvider.isConfigured(this.apiKey)) {
       throw new Error("API_FOOTBALL_KEY_MISSING_OR_INVALID");
     }
+    await this.syncRemainingQuota();
     const floor = options.minRemainingQuota ?? RADAR_MIN_REMAINING_QUOTA;
     const remaining = getApiFootballRemainingQuota(this.nowFn());
     if (remaining !== null && remaining < floor) {
@@ -1721,6 +1789,7 @@ export class ApiFootballProvider implements MatchDataProvider {
   ): Promise<{ response: T; paging?: { current?: number; total?: number } }> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), API_FOOTBALL_TIMEOUT_MS);
+    let quota: ApiQuotaSnapshot | null = null;
     try {
       const res = await this.fetchImpl(
         `${API_FOOTBALL_BASE_URL}${endpointWithQuery}`,
@@ -1732,7 +1801,7 @@ export class ApiFootballProvider implements MatchDataProvider {
           signal: controller.signal,
         }
       );
-      recordApiFootballRemainingQuota(
+      quota = recordApiFootballRemainingQuota(
         res.headers.get("x-ratelimit-requests-remaining"),
         this.nowFn()
       );
@@ -1820,6 +1889,7 @@ export class ApiFootballProvider implements MatchDataProvider {
       throw err;
     } finally {
       clearTimeout(timer);
+      if (quota) await this.shareQuota(quota);
     }
   }
 
@@ -2006,6 +2076,7 @@ export class ApiFootballProvider implements MatchDataProvider {
       return { match: markDetailFetched(dbCached.match), fromCache: true };
     }
 
+    await this.syncRemainingQuota();
     if (!this.canRefresh()) {
       if (cached) {
         return { match: markDetailFetched(cached.value), fromCache: true };
@@ -2065,6 +2136,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     const stored = (await this.cacheRepo.getStaleFixtureDetail(fixtureId))?.match;
     if (stored?.status === "FT") return stored;
 
+    await this.syncRemainingQuota();
     const now = this.nowFn();
     const isKnown = getApiFootballRemainingQuota(now) !== null;
     if (this.hasTooFewCallsForOrders()) return null;
@@ -2316,6 +2388,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     }
 
     // Another instance may have stored a newer list or newer details meanwhile.
+    await this.syncRemainingQuota();
     const dbCached = await this.cacheRepo.getMatchesByDate(targetDate, now);
     if (dbCached) {
       this.rememberDateList(

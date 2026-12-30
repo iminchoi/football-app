@@ -13,6 +13,7 @@ import {
   RADAR_SUPPORTED_LEAGUES,
   type SeasonFixtureRecord,
 } from "../src/lib/radarPercentile.ts";
+import type { ApiQuotaSnapshot } from "../src/lib/repositories/apiQuotaRepository.ts";
 import { MemoryFixtureCacheRepository } from "../src/lib/repositories/fixtureCacheRepository.ts";
 import { MemoryFixturePricingInputsRepository } from "../src/lib/repositories/fixturePricingInputsRepository.ts";
 import { MemoryPlayerSeasonStatsRepository } from "../src/lib/repositories/playerSeasonStatsRepository.ts";
@@ -95,7 +96,12 @@ function createWorld(items: ApiFootballRawFixtureItem[]) {
   const fixtureCache = new MemoryFixtureCacheRepository();
   const seasonStats = new CountingSeasonStats();
   const pricingInputs = new MemoryFixturePricingInputsRepository();
-  const state = { items, nowMs: NOW_MS };
+  const state = {
+    items,
+    nowMs: NOW_MS,
+    /** Remaining calls that another server instance stored. */
+    sharedQuota: null as ApiQuotaSnapshot | null,
+  };
   return Object.assign(state, {
     calls,
     /** Parts of a URL whose request answers 500. */
@@ -149,6 +155,10 @@ function createWorld(items: ApiFootballRawFixtureItem[]) {
       const provider = new ApiFootballProvider({
         apiKey: "test-key-0123456789",
         cacheRepo: fixtureCache,
+        quotaRepo: {
+          read: async () => state.sharedQuota,
+          record: async () => {},
+        },
         nowFn: () => state.nowMs,
         fetchImpl: (async (input: string | URL | Request) => {
           const url = String(input);
@@ -374,6 +384,14 @@ describe("storeKickoffRates: failures", () => {
     assert.deepEqual(world.calls, []);
     recordApiFootballRemainingQuota("1000", NOW_MS);
     assert.deepEqual(await world.run(), { checked: 1, stored: 1, apiCalls: 1 });
+  });
+
+  it("loads no date list when another instance saw fewer calls than the floor", async () => {
+    const world = await readyWorld([rawItem(101)]);
+    world.fixtureCache.clear();
+    world.sharedQuota = { remaining: 999, observedAtMs: NOW_MS };
+    assert.deepEqual(await world.run(), { checked: 0, stored: 0, apiCalls: 0 });
+    assert.deepEqual(world.calls, []);
   });
 
   it("loads no date list below that floor, and keeps using an old one", async () => {

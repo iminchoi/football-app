@@ -616,6 +616,13 @@ export const fixturePricingInputs = pgTable(
   ]
 ).enableRLS();
 
+/** Calls left for the day at a data provider, as reported with its last answer. */
+export const apiProviderQuotas = pgTable("api_provider_quotas", {
+  provider: text("provider").primaryKey(),
+  remaining: integer("remaining").notNull(),
+  observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+}).enableRLS();
+
 export type FixtureCacheRow = typeof fixturesCache.$inferSelect;
 export type NewFixtureCacheRow = typeof fixturesCache.$inferInsert;
 export type DbUser = typeof users.$inferSelect;
