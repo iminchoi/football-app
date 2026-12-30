@@ -27,6 +27,7 @@ import type {
   RadarPositionGroup,
   RadarProfileKey,
   RadarRawStats,
+  SeasonFixtureRecord,
   RadarStatus,
 } from "../lib/radarPercentile.ts";
 
@@ -569,8 +570,8 @@ export const leagueRadarRuns = pgTable("league_radar_runs", {
 }).enableRLS();
 
 /**
- * Starting positions of finished league fixtures (`season_fixture_lineups`). A stored
- * fixture is never requested again.
+ * Starting positions and records of finished league fixtures (`season_fixture_lineups`). A
+ * fixture is requested again until it has both.
  */
 export const seasonFixtureLineups = pgTable(
   "season_fixture_lineups",
@@ -579,6 +580,7 @@ export const seasonFixtureLineups = pgTable(
     apiLeagueId: integer("api_league_id").notNull(),
     season: integer("season").notNull(),
     startsJson: jsonb("starts_json").$type<LineupStart[]>().notNull(),
+    recordJson: jsonb("record_json").$type<SeasonFixtureRecord>(),
     fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
   },
   (table) => [

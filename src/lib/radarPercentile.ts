@@ -112,9 +112,24 @@ export interface LineupStart {
   position: DetailedPosition;
 }
 
+/** Regular-time result of one finished league fixture and the players who took part. */
+export interface SeasonFixtureRecord {
+  fixtureId: number;
+  kickoffMs: number;
+  /** `Regular Season - <n>`; play-offs carry other names. */
+  round: string;
+  home: { teamId: number; goals: number };
+  away: { teamId: number; goals: number };
+  /** API-Football player ids; one entry per player. */
+  players: { id: number; minutes: number; goals: number; assists: number }[];
+}
+
 export interface FixtureLineupStarts {
   fixtureId: number;
+  /** Empty while the provider has no lineup. */
   starts: LineupStart[];
+  /** Absent while the provider's result or player statistics are incomplete. */
+  record?: SeasonFixtureRecord;
 }
 
 export type RadarAxisKey =

@@ -93,8 +93,9 @@ does not provide them, so no axis may approximate them.
    with no detailed position uses the default profile for the group: `GK`, `CB`, `CM`, `ST`.
 
 Lineups come from `GET /fixtures?league={id}&season={year}&status=FT` for the finished
-fixtures, then `GET /fixtures?ids={id-id-...}` in batches of 20 for those not stored yet.
-A fixture without a published lineup is not stored and is retried on the next refresh.
+fixtures, then `GET /fixtures?ids={id-id-...}` in batches of 20 for those that lack a stored
+lineup or record (section 7). A fixture without a published lineup is asked for again on the
+next refresh.
 Positions follow the formation grid (`normalizeApiFootballLineupList`); without a grid only
 the goalkeeper is used, because the normalizer fills outfield positions by list order.
 
@@ -149,10 +150,19 @@ Every radar, season summary, and career row uses this label instead of a hardcod
 |---|---|---|
 | `player_season_stats` | `(player_id, api_league_id, season)` | Season totals, profile, pool label and size, and the value and percentile of each axis |
 | `league_radar_runs` | league | Season, counts, and time of the last completed refresh |
-| `season_fixture_lineups` | fixture | Starting positions; a stored fixture is never requested again |
+| `season_fixture_lineups` | fixture | Starting positions (`starts_json`) and the fixture record (`record_json`); a fixture is requested again until it has both |
 
 Players below `RADAR_MIN_MINUTES` keep their season totals with `radar_status =
 INSUFFICIENT_MINUTES` and no radar. `PARTIAL` marks a player with an axis that has no value.
+
+**Fixture records.** The lineup response also holds the result and the player statistics, so
+`extractSeasonFixtureRecord` keeps kickoff, round, regular-time goals of both teams, and the
+minutes, goals, and assists of everyone who played. Live pricing v3 sums them into its rates,
+because `/players` can repeat a transferred player's season total under each club. A record is
+stored only when it is complete: a score, both team ids, the kickoff, the round, and at least
+seven players with minutes per team. Otherwise the fixture is asked for again on every daily
+refresh, one call per 20 such fixtures; seasons 2022 to 2025 have none in 11,813. A new
+response that lacks one part never removes the stored one.
 
 **Refresh.** `/api/cron/radar-refresh` runs hourly and refreshes at most one league. A
 league is due when it was never refreshed or is at least `RADAR_REFRESH_INTERVAL_HOURS`
@@ -177,7 +187,7 @@ rejected only when the season has finished fixtures.
 **Budget.** Before each call the job checks the last `x-ratelimit-requests-remaining` and
 stops below `RADAR_MIN_REMAINING_QUOTA`. The first Premier League load (2026-12-22, 556
 players, 160 fixtures) took 38 calls: season 1, fixture list 1, lineups 8, player pages 28.
-Later refreshes only request lineups of newly finished fixtures.
+Later refreshes only request newly finished fixtures and those without a lineup or record.
 
 **Transferred players.** A player who moved between leagues has one row per league. Pass
 the player's current league to `findLatestForPlayer`: its latest season wins. Without a row

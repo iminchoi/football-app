@@ -11,6 +11,7 @@ import {
   roundToTwoDecimals,
   type FixtureLineupStarts,
   type PlayerRadarSnapshot,
+  type SeasonFixtureRecord,
 } from "../radarPercentile.ts";
 
 /** Last completed refresh of one league; `lastRefreshedAt` is epoch milliseconds. */
@@ -37,6 +38,7 @@ export interface LeagueSeasonSnapshotInput {
   run: LeagueRadarRun;
   /** Every player of `run.apiLeagueId` and `run.season`; stored rows not listed are deleted. */
   snapshots: readonly PlayerRadarSnapshot[];
+  /** Each replaces the stored row of its fixture. */
   newLineups: readonly FixtureLineupStarts[];
 }
 
@@ -54,6 +56,11 @@ export interface PlayerSeasonStatsRepository {
     apiLeagueId: number,
     season: number
   ): Promise<FixtureLineupStarts[]>;
+  /** Records of the season's finished fixtures; one without a record is left out. */
+  listSeasonFixtureRecords(
+    apiLeagueId: number,
+    season: number
+  ): Promise<SeasonFixtureRecord[]>;
   /**
    * Latest season of `preferredCanonicalLeagueId` when the player has one there
    * (a transferred player has rows in several leagues), otherwise the latest season
@@ -64,6 +71,9 @@ export interface PlayerSeasonStatsRepository {
     preferredCanonicalLeagueId?: string
   ): Promise<PlayerSeasonStatsRecord | null>;
 }
+
+const selectRecords = (lineups: readonly FixtureLineupStarts[]): SeasonFixtureRecord[] =>
+  lineups.flatMap(({ record }) => (record ? [record] : []));
 
 function pickLatest(
   records: readonly PlayerSeasonStatsRecord[],
@@ -132,7 +142,16 @@ export class MemoryPlayerSeasonStatsRepository implements PlayerSeasonStatsRepos
   ): Promise<FixtureLineupStarts[]> {
     return [...this.lineups.values()]
       .filter((row) => row.apiLeagueId === apiLeagueId && row.season === season)
-      .map(({ fixtureId, starts }) => structuredClone({ fixtureId, starts }));
+      .map(({ fixtureId, starts, record }) =>
+        structuredClone({ fixtureId, starts, ...(record ? { record } : {}) })
+      );
+  }
+
+  async listSeasonFixtureRecords(
+    apiLeagueId: number,
+    season: number
+  ): Promise<SeasonFixtureRecord[]> {
+    return selectRecords(await this.listSeasonFixtureLineups(apiLeagueId, season));
   }
 
   async findLatestForPlayer(
@@ -254,11 +273,12 @@ export class PostgresPlayerSeasonStatsRepository implements PlayerSeasonStatsRep
         await tx
           .insert(seasonFixtureLineups)
           .values(
-            lineups.map(({ fixtureId, starts }) => ({
+            lineups.map(({ fixtureId, starts, record }) => ({
               fixtureId,
               apiLeagueId,
               season,
               startsJson: starts,
+              recordJson: record ?? null,
               fetchedAt: refreshedAt,
             }))
           )
@@ -339,6 +359,7 @@ export class PostgresPlayerSeasonStatsRepository implements PlayerSeasonStatsRep
       .select({
         fixtureId: seasonFixtureLineups.fixtureId,
         starts: seasonFixtureLineups.startsJson,
+        record: seasonFixtureLineups.recordJson,
       })
       .from(seasonFixtureLineups)
       .where(
@@ -347,7 +368,18 @@ export class PostgresPlayerSeasonStatsRepository implements PlayerSeasonStatsRep
           eq(seasonFixtureLineups.season, season)
         )
       );
-    return rows;
+    return rows.map(({ fixtureId, starts, record }) => ({
+      fixtureId,
+      starts,
+      ...(record ? { record } : {}),
+    }));
+  }
+
+  async listSeasonFixtureRecords(
+    apiLeagueId: number,
+    season: number
+  ): Promise<SeasonFixtureRecord[]> {
+    return selectRecords(await this.listSeasonFixtureLineups(apiLeagueId, season));
   }
 
   async findLatestForPlayer(

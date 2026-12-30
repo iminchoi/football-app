@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Tasks 10 to 12 are done; the extra check passes. The owner starts each further task.
+**Status:** Tasks 10 to 13 are done; the extra check passes. The owner starts each further task.
 
 **Goal:** Settle the one open fairness check, then collect the season data and the reliable match data that the v3 pricer needs, without changing any price formula in use.
 
@@ -111,7 +111,7 @@ That branch already fixes both radar refresh bugs named in the spec and has its 
 
 The refresh already downloads each finished fixture once for its lineup. The same response has the score and every player's minutes, goals, and assists, so the records cost no extra calls. They replace `player_season_stats` as the source of rates, because `/players` repeats a transferred player's season total under each club.
 
-**Files:** Modify `src/db/schema.ts`, `src/lib/radarPercentile.ts` (type only), `src/lib/providers/ApiFootballProvider.ts`, `src/lib/radarRefreshService.ts`, `src/lib/repositories/playerSeasonStatsRepository.ts`; Modify the spec and `docs/RADAR_PERCENTILE_RULES.md`; Create `scripts/migrations/2026-12-29-fixture-pricing.sql`; Test `tests/radarRefreshService.test.ts`, `tests/providerLedger.test.ts`
+**Files:** Modify `src/db/schema.ts`, `src/lib/radarPercentile.ts` (type only), `src/lib/providers/ApiFootballProvider.ts`, `src/lib/radarRefreshService.ts`, `src/lib/repositories/playerSeasonStatsRepository.ts`; Modify the spec and `docs/RADAR_PERCENTILE_RULES.md`; Create `scripts/migrations/2026-12-29-fixture-pricing.sql`; Test `tests/radarRefreshService.test.ts`, `tests/seasonFixtureRecord.test.ts`
 
 **Interfaces:**
 - Produces:
@@ -130,9 +130,9 @@ extractSeasonFixtureRecord(item: ApiFootballRawFixtureItem): SeasonFixtureRecord
 
   `FixtureLineupStarts.record?: SeasonFixtureRecord`; column `season_fixture_lineups.record_json jsonb` (nullable); `PlayerSeasonStatsRepository.listSeasonFixtureRecords(apiLeagueId, season): Promise<SeasonFixtureRecord[]>`.
 
-- [ ] Write failing tests: a missing score, team id, kickoff, or player block gives `null`, never zeros; goals come from `score.fulltime`; a player whose minutes are not a number is left out, as in `replay.ts`; a stored lineup without a record is requested again, and once the record is stored not anymore; **a fixture requested again counts once per player**, so the starts behind the detailed position do not double; a failed league stores no record.
-- [ ] Implement. A row counts as stored only when it has a lineup and a record, so the 160 Premier League rows are requested once more (8 calls). Merge stored and new lineups in a `Map` by `fixtureId`, the new one winning. A fixture that never gets player statistics is asked for in each daily refresh, like one without a lineup today; that costs at most one call per 20 such fixtures, and season 2025 has none in 2,926.
-- [ ] The migration only adds the column here and the table of Task 14. It is not applied yet. Update **Source** in the spec's Match rates and section 7 of `docs/RADAR_PERCENTILE_RULES.md`. Finish as in Global Constraints.
+- [x] Write failing tests: a missing score, team id, kickoff, or player block gives `null`, never zeros; goals come from `score.fulltime`; a player whose minutes are not a number is left out, as in `replay.ts`; a stored lineup without a record is requested again, and once the record is stored not anymore; **a fixture requested again counts once per player**, so the starts behind the detailed position do not double; a failed league stores no record.
+- [x] Implement. A row counts as stored only when it has a lineup and a record, so the 160 Premier League rows are requested once more (8 calls). Merge stored and new lineups in a `Map` by `fixtureId`, the new one winning. A fixture that never gets player statistics is asked for in each daily refresh, like one without a lineup today; that costs at most one call per 20 such fixtures, and season 2025 has none in 2,926.
+- [x] The migration only adds the column here and the table of Task 14. It is not applied yet. Update **Source** in the spec's Match rates and section 7 of `docs/RADAR_PERCENTILE_RULES.md`. Finish as in Global Constraints.
 
 ### Task 14: Rates of one fixture
 

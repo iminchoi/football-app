@@ -128,6 +128,24 @@ function unusableLeagueData(detail: string): ApiFootballError {
   );
 }
 
+/** One entry per fixture; a part missing from the new response keeps its stored value. */
+function mergeLineups(
+  stored: readonly FixtureLineupStarts[],
+  fetched: readonly FixtureLineupStarts[]
+): FixtureLineupStarts[] {
+  const byFixture = new Map(stored.map((lineup) => [lineup.fixtureId, lineup]));
+  for (const { fixtureId, starts, record } of fetched) {
+    const earlier = byFixture.get(fixtureId);
+    const known = record ?? earlier?.record;
+    byFixture.set(fixtureId, {
+      fixtureId,
+      starts: starts.length > 0 ? starts : (earlier?.starts ?? []),
+      ...(known ? { record: known } : {}),
+    });
+  }
+  return [...byFixture.values()];
+}
+
 function groupStartsByPlayer(
   lineups: readonly FixtureLineupStarts[]
 ): Map<number, DetailedPosition[]> {
@@ -160,17 +178,21 @@ async function collectAndStoreLeague(
   const storedLineups = await fromRepositoryRead(
     repo.listSeasonFixtureLineups(apiLeagueId, season)
   );
-  const storedIds = new Set(storedLineups.map((lineup) => lineup.fixtureId));
-  const missingIds = finishedIds.filter((id) => !storedIds.has(id));
-  const newLineups: FixtureLineupStarts[] = [];
+  const completeIds = new Set(
+    storedLineups
+      .filter(({ starts, record }) => starts.length > 0 && record)
+      .map(({ fixtureId }) => fixtureId)
+  );
+  const missingIds = finishedIds.filter((id) => !completeIds.has(id));
+  const fetched: FixtureLineupStarts[] = [];
   for (let i = 0; i < missingIds.length; i += API_FOOTBALL_BATCH_IDS_LIMIT) {
     const batch = await counted(
       fetcher.fetchFixtureLineupStartsBatch(
         missingIds.slice(i, i + API_FOOTBALL_BATCH_IDS_LIMIT)
       )
     );
-    // A fixture without a published lineup stays unstored, so the next refresh retries it.
-    newLineups.push(...batch.filter((lineup) => lineup.starts.length > 0));
+    // The next refresh asks again for a fixture that still lacks its lineup or record.
+    fetched.push(...batch.filter(({ starts, record }) => starts.length > 0 || record));
   }
 
   const collected: LeagueSeasonPlayer[] = [];
@@ -199,14 +221,16 @@ async function collectAndStoreLeague(
     throw unusableLeagueData(`NO_PLAYERS_FOR_LEAGUE_${apiLeagueId}`);
   }
 
-  const lineups = [...storedLineups, ...newLineups];
+  const merged = mergeLineups(storedLineups, fetched);
+  const fetchedIds = new Set(fetched.map(({ fixtureId }) => fixtureId));
+  const newLineups = merged.filter(({ fixtureId }) => fetchedIds.has(fixtureId));
   const seasonLabel = resolveSeasonLabel(meta.start, meta.end, season);
   const snapshots = computeLeagueRadarSnapshots({
     league,
     season,
     seasonLabel,
     players: mergeRepeatedPlayers(collected),
-    startsByPlayer: groupStartsByPlayer(lineups),
+    startsByPlayer: groupStartsByPlayer(merged),
   });
   const run: LeagueRadarRun = {
     ...league,
@@ -215,7 +239,7 @@ async function collectAndStoreLeague(
     playerCount: snapshots.length,
     qualifiedCount: snapshots.filter((s) => s.stats.minutes >= RADAR_MIN_MINUTES).length,
     pagesFetched,
-    lineupFixturesCount: lineups.length,
+    lineupFixturesCount: merged.filter(({ starts }) => starts.length > 0).length,
     lastRefreshedAt: nowMs,
   };
   await repo.replaceLeagueSeasonSnapshot({ run, snapshots, newLineups });

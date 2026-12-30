@@ -39,6 +39,7 @@ import {
 import {
   RADAR_MIN_REMAINING_QUOTA,
   type FixtureLineupStarts,
+  type SeasonFixtureRecord,
   type LeagueSeasonPlayer,
   type LineupStart,
   type RadarPositionGroup,
@@ -617,6 +618,66 @@ function normalizeSeasonPlayer(
  * Starting positions of one fixture. Without a formation grid the lineup normalizer
  * assigns outfield positions by list order, so only goalkeepers are kept from it.
  */
+/** The laws of the game let no match go on with fewer players in a team. */
+const MIN_TEAM_PLAYERS = 7;
+
+/**
+ * Result and player totals of a finished fixture, or null when any part is missing, so that
+ * a gap never counts as zero goals or minutes. The provider sends null for a player's zero
+ * goals or assists and null minutes for an unused one. Id 0 stands for an unidentified
+ * player. Seasons 2018 and 2019 list a few ids twice in one fixture; the first entry counts.
+ */
+export function extractSeasonFixtureRecord(
+  item: ApiFootballRawFixtureItem
+): SeasonFixtureRecord | null {
+  const fixtureId = item.fixture?.id;
+  const kickoffMs = Date.parse(item.fixture?.date ?? "");
+  const round = item.league?.round;
+  const homeId = item.teams?.home?.id;
+  const awayId = item.teams?.away?.id;
+  const homeGoals = item.score?.fulltime?.home;
+  const awayGoals = item.score?.fulltime?.away;
+  if (
+    typeof fixtureId !== "number" ||
+    Number.isNaN(kickoffMs) ||
+    !round ||
+    typeof homeId !== "number" ||
+    typeof awayId !== "number" ||
+    typeof homeGoals !== "number" ||
+    typeof awayGoals !== "number"
+  ) {
+    return null;
+  }
+
+  const players = new Map<number, SeasonFixtureRecord["players"][number]>();
+  for (const teamId of [homeId, awayId]) {
+    const countBefore = players.size;
+    const entries = (item.players ?? [])
+      .filter(({ team }) => team?.id === teamId)
+      .flatMap((team) => team.players ?? []);
+    for (const { player, statistics } of entries) {
+      const stat = statistics?.[0];
+      const minutes = stat?.games?.minutes;
+      if (!player?.id || players.has(player.id) || typeof minutes !== "number") continue;
+      players.set(player.id, {
+        id: player.id,
+        minutes,
+        goals: stat?.goals?.total ?? 0,
+        assists: stat?.goals?.assists ?? 0,
+      });
+    }
+    if (players.size - countBefore < MIN_TEAM_PLAYERS) return null;
+  }
+  return {
+    fixtureId,
+    kickoffMs,
+    round,
+    home: { teamId: homeId, goals: homeGoals },
+    away: { teamId: awayId, goals: awayGoals },
+    players: [...players.values()],
+  };
+}
+
 function extractLineupStarts(item: ApiFootballRawFixtureItem): LineupStart[] {
   return (item.lineups ?? []).flatMap((lineup) =>
     (normalizeApiFootballLineupList(lineup.startXI, lineup.team?.name ?? "", false) ?? [])
@@ -1529,8 +1590,8 @@ export class ApiFootballProvider implements MatchDataProvider {
   }
 
   /**
-   * Starting positions of up to `API_FOOTBALL_BATCH_IDS_LIMIT` fixtures. A fixture
-   * without a published lineup has no starts; one missing upstream is left out.
+   * Starting positions and records of up to `API_FOOTBALL_BATCH_IDS_LIMIT` fixtures. A
+   * fixture without a published lineup has no starts; one missing upstream is left out.
    */
   async fetchFixtureLineupStartsBatch(
     fixtureIds: readonly number[],
@@ -1545,9 +1606,9 @@ export class ApiFootballProvider implements MatchDataProvider {
     );
     return items.flatMap((item) => {
       const fixtureId = item.fixture?.id;
-      return typeof fixtureId === "number"
-        ? [{ fixtureId, starts: extractLineupStarts(item) }]
-        : [];
+      if (typeof fixtureId !== "number") return [];
+      const record = extractSeasonFixtureRecord(item);
+      return [{ fixtureId, starts: extractLineupStarts(item), ...(record ? { record } : {}) }];
     });
   }
 

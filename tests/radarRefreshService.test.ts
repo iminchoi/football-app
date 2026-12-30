@@ -17,6 +17,7 @@ import {
   computeLeagueRadarSnapshots,
   type LeagueSeasonPlayer,
   type PlayerRadarSnapshot,
+  type SeasonFixtureRecord,
 } from "../src/lib/radarPercentile.ts";
 import {
   refreshLeagueRadarStats,
@@ -82,12 +83,30 @@ function rawPlayer(id: number, options: RawPlayerOptions = {}) {
   };
 }
 
+const KICKOFF = "2026-09-12T14:00:00+00:00";
+
+/** One team of a fixture's `players`: 90 minutes for each of `count` players. */
+function rawPlayerStats(teamId: number, firstPlayerId: number, count = 11) {
+  return {
+    team: { id: teamId },
+    players: Array.from({ length: count }, (_, i) => ({
+      player: { id: firstPlayerId + i, name: `Player ${firstPlayerId + i}` },
+      statistics: [{ games: { minutes: 90 }, goals: { total: null, assists: null } }],
+    })),
+  };
+}
+
 /** One `/fixtures?ids=` item whose first team lines up 4-3-3 with players `firstPlayerId`..`+10`. */
 function rawFixture(id: number, firstPlayerId = 1, withGrid = true) {
   const grid = ["1:1", "2:4", "2:3", "2:2", "2:1", "3:3", "3:2", "3:1", "4:3", "4:2", "4:1"];
   const pos = ["G", "D", "D", "D", "D", "M", "M", "M", "F", "F", "F"];
   return {
-    fixture: { id, status: { short: "FT" } },
+    fixture: { id, date: KICKOFF, status: { short: "FT" } },
+    league: { id: EPL, season: 2026, round: "Regular Season - 5" },
+    teams: { home: { id: 42 }, away: { id: 43 } },
+    goals: { home: 2, away: 1 },
+    score: { fulltime: { home: 2, away: 1 } },
+    players: [rawPlayerStats(42, firstPlayerId), rawPlayerStats(43, 700)],
     lineups: [
       {
         team: { id: 42, name: "Arsenal" },
@@ -443,6 +462,110 @@ describe("refreshLeagueRadarStats", () => {
     });
     await refresh(upstream, repo, EPL);
     assert.deepEqual(await repo.listSeasonFixtureLineupIds(EPL, 2026), [501]);
+  });
+
+  it("stores the record of every new fixture with its lineup", async () => {
+    const upstream = createUpstream({ pages: [[rawPlayer(1)]], fixtureIds: [501, 502] });
+    const repo = new MemoryPlayerSeasonStatsRepository();
+    await refresh(upstream, repo, EPL);
+    const records = await repo.listSeasonFixtureRecords(EPL, 2026);
+    assert.deepEqual(records.map(({ fixtureId }) => fixtureId), [501, 502]);
+    assert.equal(records[0].kickoffMs, Date.parse(KICKOFF));
+    assert.deepEqual(records[0].home, { teamId: 42, goals: 2 });
+    assert.equal(records[0].players.length, 22);
+  });
+
+  describe("a stored fixture that lacks its record or lineup", () => {
+    const starts = [{ externalPlayerId: 1, position: "CB" as const }];
+    const storeOld = async (lineup: { starts: typeof starts; record?: SeasonFixtureRecord }) => {
+      const repo = new MemoryPlayerSeasonStatsRepository();
+      await repo.replaceLeagueSeasonSnapshot({
+        run: run(),
+        snapshots: [],
+        newLineups: [{ fixtureId: 501, ...lineup }],
+      });
+      return repo;
+    };
+    const record: SeasonFixtureRecord = {
+      fixtureId: 501,
+      kickoffMs: 1,
+      round: "Regular Season - 1",
+      home: { teamId: 42, goals: 3 },
+      away: { teamId: 43, goals: 0 },
+      players: [],
+    };
+    const upstreamWith = (fixture?: object, pages = [[rawPlayer(1)]]) =>
+      createUpstream({
+        pages,
+        fixtureIds: [501],
+        ...(fixture ? { fixtures: { 501: { ...rawFixture(501), ...fixture } } } : {}),
+      });
+    const requested = (upstream: Upstream) => upstream.calls.some((call) => call.includes("ids="));
+
+    it("is requested again until the record is stored", async () => {
+      const repo = await storeOld({ starts });
+      const first = upstreamWith();
+      await refresh(first, repo, EPL);
+      assert.equal(requested(first), true);
+      assert.equal((await repo.listSeasonFixtureRecords(EPL, 2026)).length, 1);
+      const second = upstreamWith();
+      await refresh(second, repo, EPL);
+      assert.equal(requested(second), false);
+      assert.equal((await repo.listSeasonFixtureRecords(EPL, 2026)).length, 1);
+    });
+
+    it("counts its starts once", async () => {
+      const repo = new MemoryPlayerSeasonStatsRepository();
+      // Two starts are below the three a detailed position needs; counted twice they are not.
+      const old = [501, 502].map((fixtureId) => ({
+        fixtureId,
+        starts: [{ externalPlayerId: 2, position: "RB" as const }],
+      }));
+      await repo.replaceLeagueSeasonSnapshot({ run: run(), snapshots: [], newLineups: old });
+      const result = await refresh(
+        createUpstream({ pages: [[rawPlayer(2)]], fixtureIds: [501, 502] }),
+        repo,
+        EPL
+      );
+      assert.equal(result.status === "REFRESHED" && result.run.lineupFixturesCount, 2);
+      assert.equal((await repo.findLatestForPlayer("af-p-2"))?.detailedPosition, null);
+    });
+
+    it("keeps its lineup when the new response has none", async () => {
+      const repo = await storeOld({ starts });
+      const result = await refresh(upstreamWith({ lineups: [] }), repo, EPL);
+      assert.equal(result.status === "REFRESHED" && result.run.lineupFixturesCount, 1);
+      const [stored] = await repo.listSeasonFixtureLineups(EPL, 2026);
+      assert.deepEqual(stored.starts, starts);
+      assert.equal(stored.record?.home.goals, 2);
+    });
+
+    it("keeps its record when the new response has none", async () => {
+      const repo = await storeOld({ starts: [], record });
+      const upstream = upstreamWith({ players: [] });
+      const result = await refresh(upstream, repo, EPL);
+      assert.equal(requested(upstream), true);
+      assert.equal(result.status === "REFRESHED" && result.run.lineupFixturesCount, 1);
+      assert.deepEqual(await repo.listSeasonFixtureRecords(EPL, 2026), [record]);
+    });
+
+    it("stores a record without a lineup and does not count it as a lineup", async () => {
+      const repo = new MemoryPlayerSeasonStatsRepository();
+      const result = await refresh(upstreamWith({ lineups: [] }), repo, EPL);
+      assert.equal(result.status === "REFRESHED" && result.run.lineupFixturesCount, 0);
+      assert.equal((await repo.listSeasonFixtureRecords(EPL, 2026)).length, 1);
+    });
+
+    it("gets no record from a refresh that fails", async () => {
+      const repo = await storeOld({ starts });
+      const upstream = createUpstream({
+        pages: [[rawPlayer(1)], [rawPlayer(2)]],
+        fixtureIds: [501],
+        failOn: "page=2",
+      });
+      await assert.rejects(refresh(upstream, repo, EPL));
+      assert.deepEqual(await repo.listSeasonFixtureRecords(EPL, 2026), []);
+    });
   });
 
   it("does not trust outfield positions of a lineup without a formation grid", async () => {
@@ -860,6 +983,32 @@ for (const [kind, createRepo] of [
         { externalPlayerId: 1, position: "LB" },
       ]);
       assert.deepEqual(await repo.listSeasonFixtureLineupIds(EPL, 2025), []);
+    });
+
+    it("returns the records of one league season unchanged", async () => {
+      const record: SeasonFixtureRecord = {
+        fixtureId: 501,
+        kickoffMs: Date.parse(KICKOFF),
+        round: "Regular Season - 5",
+        home: { teamId: 42, goals: 2 },
+        away: { teamId: 43, goals: 0 },
+        players: [{ id: 7, minutes: 63, goals: 2, assists: 0 }],
+      };
+      const repo = createRepo();
+      const starts = [{ externalPlayerId: 1, position: "CB" as const }];
+      await repo.replaceLeagueSeasonSnapshot({
+        run: run(),
+        snapshots: [],
+        newLineups: [{ fixtureId: 501, starts, record }, { fixtureId: 502, starts }],
+      });
+      await repo.replaceLeagueSeasonSnapshot({
+        run: run({ season: 2025 }),
+        snapshots: [],
+        newLineups: [{ fixtureId: 401, starts, record: { ...record, fixtureId: 401 } }],
+      });
+      assert.deepEqual(await repo.listSeasonFixtureRecords(EPL, 2026), [record]);
+      const lineups = await repo.listSeasonFixtureLineups(EPL, 2026);
+      assert.deepEqual(lineups, [{ fixtureId: 501, starts, record }, { fixtureId: 502, starts }]);
     });
 
     it("returns the stored radar and totals unchanged", async () => {
