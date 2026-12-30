@@ -322,7 +322,7 @@ Live prices change only in phase 5.
 
 1. **Engine and response samples:** `matchPricing.ts`, `matchRates.ts`, simulator, unit tests, real API samples.
 2. **Backtest:** run the gate. Stop here if it fails.
-3. **Season data:** fix the two radar refresh bugs (a failing league starves the others; an empty middle page can store an incomplete list), load all eight supported leagues, store fixture rates.
+3. **Season data:** load all eight supported leagues, store fixture rates.
 4. **Safe data:** scoring timeline, settled scores, stored halt times, data age, order freshness.
 5. **Switch:** move every consumer in one commit and update the frozen-engine section of `CLAUDE.md`. First confirm that no league is active. Consumers with static `p-*` players resolve the player's team first and search only that side's lineup, so namesakes cannot be mixed up; `findPlayerSide` searches the home side by name first and must not be copied.
 6. **Faster refresh:** 20-second refresh and polling, shared call budget.

@@ -1019,7 +1019,7 @@ test("6. Private ended league: logged-out (401) and non-member (403) reads never
 // 7. Cron handler
 // ---------------------------------------------------------------------------
 
-test("7. Cron handler runs league finalization isolated from kickoff reminders", async () => {
+test("7. Cron handler runs league finalization isolated from kickoff reminders", async (t) => {
   const kickoff: KickoffDispatchSummary = {
     fixturesChecked: 2,
     notificationsCreated: 1,
@@ -1044,6 +1044,8 @@ test("7. Cron handler runs league finalization isolated from kickoff reminders",
   });
   assert.equal(both.status, 200);
   assert.deepEqual(both.body, { success: true, ...kickoff, leagueFinalization: leagueSummary });
+
+  const errorLog = t.mock.method(console, "error", () => {});
 
   let finalizeCalls = 0;
   const kickoffFails = await handleKickoffCronRequest({
@@ -1073,6 +1075,11 @@ test("7. Cron handler runs league finalization isolated from kickoff reminders",
   assert.equal(leaguesFail.body.notificationsCreated, 1);
   assert.deepEqual(leaguesFail.body.failedJobs, ["leagueFinalization"]);
   assert.equal(leaguesFail.body.leagueFinalization, null);
+  assert.deepEqual(
+    errorLog.mock.calls.map((call) => (call.arguments[1] as Error).message),
+    ["push provider down", "db down"]
+  );
+  errorLog.mock.restore();
 
   let unauthorizedCalls = 0;
   const unauthorized = await handleKickoffCronRequest({

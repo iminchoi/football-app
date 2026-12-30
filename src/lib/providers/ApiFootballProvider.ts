@@ -76,7 +76,7 @@ export class ApiFootballError extends Error {
 }
 
 /**
- * Differential cache TTLs to protect the free plan (100 calls/day):
+ * Differential cache TTLs to protect the Pro plan quota (7,500 calls/day):
  * - Live fixtures / live events: 35 seconds (within 30-45s window)
  * - Upcoming or finished fixtures: 7 minutes (within 5-10m window)
  * - Confirmed lineups / finished events: 30 minutes
@@ -403,6 +403,8 @@ export interface LeaguePlayersPage {
   players: LeagueSeasonPlayer[];
   page: number;
   totalPages: number;
+  /** Items in the response, including those that normalize to no player. */
+  itemCount: number;
 }
 
 export interface SeasonFetchOptions {
@@ -1477,10 +1479,12 @@ export class ApiFootballProvider implements MatchDataProvider {
       `/leagues?id=${apiLeagueId}`
     );
     const season = items[0]?.seasons?.find((s) => s.current === true);
-    if (!season?.year || !season.start || !season.end) {
+    // A malformed year would fail a storage read, which ends the run for every league.
+    const year = season?.year;
+    if (!year || !Number.isInteger(year) || year < 0 || !season.start || !season.end) {
       throw unusableSeasonResponse(`LEAGUE_${apiLeagueId}_HAS_NO_CURRENT_SEASON`);
     }
-    return { year: season.year, start: season.start, end: season.end };
+    return { year, start: season.start, end: season.end };
   }
 
   /** One page of season statistics; entries of other competitions are dropped. */
@@ -1494,16 +1498,18 @@ export class ApiFootballProvider implements MatchDataProvider {
     const { response, paging } = await this.requestBody<ApiFootballRawSeasonPlayerItem[]>(
       `/players?league=${apiLeagueId}&season=${season}&page=${page}`
     );
-    // Without the page count a partial league would look complete.
-    if (typeof paging?.total !== "number") {
-      throw unusableSeasonResponse("PLAYERS_PAGING_MISSING");
+    // Without a whole page count a partial league would look complete.
+    const totalPages = paging?.total;
+    if (totalPages === undefined || !Number.isInteger(totalPages) || totalPages < 0) {
+      throw unusableSeasonResponse("PLAYERS_PAGING_INVALID");
     }
     return {
       players: response
         .map((item) => normalizeSeasonPlayer(item, apiLeagueId))
         .filter((player): player is LeagueSeasonPlayer => player !== null),
       page,
-      totalPages: paging.total,
+      totalPages,
+      itemCount: response.length,
     };
   }
 

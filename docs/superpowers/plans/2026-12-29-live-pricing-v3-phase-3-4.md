@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Tasks 10 and 11 are done; the extra check passes. The owner starts each further task.
+**Status:** Tasks 10 to 12 are done; the extra check passes. The owner starts each further task.
 
 **Goal:** Settle the one open fairness check, then collect the season data and the reliable match data that the v3 pricer needs, without changing any price formula in use.
 
@@ -104,8 +104,8 @@ Starts only when the owner says so.
 
 That branch already fixes both radar refresh bugs named in the spec and has its own QA. Fixing them again here would create two versions.
 
-- [ ] Merge it into `claude/confident-cray-cvyhub`. A trial merge conflicts only in `README.md` and `STATUS.md`. Keep that branch's three-language README and add this branch's backtest commands to each language; combine both states in `STATUS.md`.
-- [ ] Run all checks. Expected: the tests of both branches pass, among them `tests/radarRefreshService.test.ts`, `tests/playerSeasonStats.test.ts`, and `tests/pricingJudge.test.ts`.
+- [x] Merge it into `claude/confident-cray-cvyhub`. A trial merge conflicts only in `README.md` and `STATUS.md`. Keep that branch's three-language README and add this branch's backtest commands to each language; combine both states in `STATUS.md`.
+- [x] Run all checks. Expected: the tests of both branches pass, among them `tests/radarRefreshService.test.ts`, `tests/playerSeasonStats.test.ts`, and `tests/pricingJudge.test.ts`.
 
 ### Task 13: One record per finished fixture
 

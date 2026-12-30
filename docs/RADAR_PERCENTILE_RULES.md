@@ -3,16 +3,18 @@
 Rules for the six-axis player radar (hexagon) in the player detail modal. Each axis is a
 player's percentile against comparable players in the same league and season.
 
-**Status: in progress.** The API-Football Pro plan is active (7,500 calls/day, 300/minute),
-which serves the current season's `/players` data. Calculation, collection, storage, and
-the hourly refresh are implemented; the player detail modal does not show the radar yet.
-It never shows estimated values.
+**Status: implemented.** The API-Football Pro plan is active (7,500 calls/day, 300/minute),
+which serves the current season's `/players` data. An hourly job collects and stores the
+statistics, and the player detail modal shows the stored season summary and radar. It never
+shows estimated values.
 
 | Part | Location |
 |---|---|
 | Calculation (pure) | `src/lib/radarPercentile.ts` |
 | Collection and refresh | `src/lib/radarRefreshService.ts`, `src/lib/providers/ApiFootballProvider.ts` |
 | Storage | `src/lib/repositories/playerSeasonStatsRepository.ts`, `scripts/migrations/2026-12-22-player-season-stats.sql` |
+| Read API (stored data only) | `src/app/api/players/[id]/season-stats/route.ts`, `src/lib/playerSeasonStatsService.ts` |
+| Player detail modal | `src/components/player/SeasonStatsSection.tsx`, `src/components/player/SeasonRadarChart.tsx`, `src/lib/radarGeometry.ts` (pure) |
 | Schedule and manual runs | `src/app/api/cron/radar-refresh/route.ts`, `scripts/refreshRadarStats.ts` |
 
 ## 1. Constants
@@ -152,14 +154,25 @@ Every radar, season summary, and career row uses this label instead of a hardcod
 Players below `RADAR_MIN_MINUTES` keep their season totals with `radar_status =
 INSUFFICIENT_MINUTES` and no radar. `PARTIAL` marks a player with an axis that has no value.
 
-**Refresh.** `/api/cron/radar-refresh` runs hourly and refreshes at most one league: one
-never refreshed, otherwise the oldest that is at least `RADAR_REFRESH_INTERVAL_HOURS` old.
-Eight leagues therefore stay about a day old. `?league={id}` or
-`scripts/refreshRadarStats.ts --league={id}` refreshes one league regardless of its age.
+**Refresh.** `/api/cron/radar-refresh` runs hourly and refreshes at most one league. A
+league is due when it was never refreshed or is at least `RADAR_REFRESH_INTERVAL_HOURS`
+old; due leagues are tried from most to least overdue until one is refreshed. Eight
+leagues therefore stay about a day old. A league that fails to be collected or stored is
+logged, listed in `failedLeagueIds`, and followed by the next due one. No failure state is
+stored, so it stays most overdue and is tried first again without blocking the others. A
+failure to read storage ends the run at once, reaching the quota floor ends it as skipped,
+and the run fails when every due league failed. `?league={id}` or
+`scripts/refreshRadarStats.ts --league={id}` refreshes only that league, regardless of its
+age.
 
 **All or nothing.** The job collects the season, missing lineups, and every player page in
 memory, then replaces the league's season in one transaction. A failed call, an unusable
-response, or a quota stop leaves the previous snapshot untouched.
+response, or a quota stop leaves the previous snapshot untouched. A page count that is not
+a non-negative integer is unusable. A player page after the first is unusable when it has
+no items or reports fewer total pages than the page before it; a growing page count is
+followed. The first page is unusable when it has items but reports fewer than one page, or
+has none but reports more than one. An empty first page that reports 0 or 1 pages is
+rejected only when the season has finished fixtures.
 
 **Budget.** Before each call the job checks the last `x-ratelimit-requests-remaining` and
 stops below `RADAR_MIN_REMAINING_QUOTA`. The first Premier League load (2026-12-22, 556
@@ -169,3 +182,6 @@ Later refreshes only request lineups of newly finished fixtures.
 **Transferred players.** A player who moved between leagues has one row per league. Pass
 the player's current league to `findLatestForPlayer`: its latest season wins. Without a row
 there, the latest season wins, then the row with most minutes.
+`GET /api/players/[id]/season-stats?leagueId={canonical id}` takes the league of the match
+the player is shown in. A value outside `RADAR_SUPPORTED_LEAGUES` (cups, national teams,
+unknown ids) is ignored, so the same order applies as without the parameter.

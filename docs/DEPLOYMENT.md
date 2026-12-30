@@ -64,7 +64,7 @@ Create new tables as `postgres` (migrations or `drizzle-kit`). Default privilege
 
 ## 3. Cron and Vercel plans
 
-`vercel.json` calls `/api/cron/kickoff-notifications` every 5 minutes (`*/5 * * * *`) to send kickoff reminders and finalize ended leagues, and `/api/cron/radar-refresh` every hour (`0 * * * *`) to refresh the season statistics of the most overdue league ([rules](RADAR_PERCENTILE_RULES.md), up to 300 seconds). Vercel runs cron jobs on production deployments only and sends `Authorization: Bearer <CRON_SECRET>` ([docs](https://vercel.com/docs/cron-jobs/manage-cron-jobs)).
+`vercel.json` calls `/api/cron/kickoff-notifications` every 5 minutes (`*/5 * * * *`) to send kickoff reminders and finalize ended leagues, and `/api/cron/radar-refresh` every hour (`0 * * * *`) to refresh the season statistics of one due league, most overdue first ([rules](RADAR_PERCENTILE_RULES.md), up to 300 seconds). Vercel runs cron jobs on production deployments only and sends `Authorization: Bearer <CRON_SECRET>` ([docs](https://vercel.com/docs/cron-jobs/manage-cron-jobs)).
 
 - **Pro**: works as configured.
 - **Hobby**: cron jobs are limited to once per day, and a more frequent expression [fails the deployment](https://vercel.com/docs/cron-jobs/usage-and-pricing). Remove `vercel.json` and have an external scheduler call the routes at the same intervals with the same header:
