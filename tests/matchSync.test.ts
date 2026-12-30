@@ -892,6 +892,112 @@ test("stampProviderClock never moves a shown clock back for an older cached snap
   assert.equal(fresh.clockSyncedAtMs, t0 + 5 * 60_000);
 });
 
+test("stampProviderClock counts the age of the data from the moment it is received", () => {
+  const t0 = Date.parse("2026-12-13T15:41:00Z");
+  const response = makeMatch({ id: "af-1", rawStatus: "1H", minute: 30, dataAgeMs: 2 * 60_000 });
+  for (const deviceErrorMs of [0, 10 * 60_000, -10 * 60_000]) {
+    const nowMs = t0 + deviceErrorMs;
+    const stamped = stampProviderClock(response, undefined, nowMs);
+    assert.equal(stamped.clockSyncedAtMs, nowMs - 2 * 60_000);
+    assert.equal(stamped.providerMinute, 30);
+    assert.equal(stamped.minute, 32);
+    assert.equal(extrapolateProviderMinute(stamped, nowMs + 60_000), 33);
+  }
+
+  const beforeHalfTime = makeMatch({ id: "af-2", rawStatus: "1H", minute: 44, dataAgeMs: 5 * 60_000 });
+  assert.equal(stampProviderClock(beforeHalfTime, undefined, t0).minute, 45);
+
+  const withoutAge = stampProviderClock(makeMatch({ id: "af-3", rawStatus: "1H", minute: 30 }), undefined, t0);
+  assert.equal(withoutAge.minute, 30);
+  assert.equal(withoutAge.clockSyncedAtMs, t0);
+});
+
+test("stampProviderClock compares the minute a response stands for now with the shown one", () => {
+  const t0 = Date.parse("2026-12-13T15:41:00Z");
+  const shown = stampProviderClock(
+    makeMatch({ id: "af-1", rawStatus: "2H", minute: 60, dataAgeMs: 0 }),
+    undefined,
+    t0
+  );
+
+  const older = stampProviderClock(
+    makeMatch({ id: "af-1", rawStatus: "2H", minute: 58, dataAgeMs: 2 * 60_000 }),
+    shown,
+    t0 + 10_000
+  );
+  assert.equal(older.minute, 60);
+  assert.equal(older.clockSyncedAtMs, t0);
+
+  // 60' read three minutes ago stands for 63', ahead of the shown 62'.
+  const ahead = stampProviderClock(
+    makeMatch({ id: "af-1", rawStatus: "2H", minute: 60, dataAgeMs: 3 * 60_000 }),
+    shown,
+    t0 + 2 * 60_000
+  );
+  assert.equal(ahead.minute, 63);
+  assert.equal(ahead.clockSyncedAtMs, t0 - 60_000);
+});
+
+test("an older response from an earlier phase leaves the stored match as it is", () => {
+  const t0 = Date.parse("2026-12-13T15:41:00Z");
+  const secondHalf = stampProviderClock(
+    makeMatch({ id: "af-1", rawStatus: "2H", minute: 46, dataAgeMs: 1_000 }),
+    undefined,
+    t0
+  );
+  const halfTime = (dataAgeMs?: number) =>
+    makeMatch({ id: "af-1", rawStatus: "HT", minute: 45, ...(dataAgeMs === undefined ? {} : { dataAgeMs }) });
+
+  assert.equal(stampProviderClock(halfTime(90_000), secondHalf, t0 + 10_000), secondHalf);
+
+  // A newer phase is accepted, and so is one whose age is not known on both sides.
+  const firstHalf = stampProviderClock(
+    makeMatch({ id: "af-1", rawStatus: "1H", minute: 45, dataAgeMs: 60_000 }),
+    undefined,
+    t0
+  );
+  assert.equal(stampProviderClock(halfTime(0), firstHalf, t0 + 10_000).rawStatus, "HT");
+  assert.equal(stampProviderClock(halfTime(), secondHalf, t0 + 10_000).rawStatus, "HT");
+  const listed = stampProviderClock(makeMatch({ id: "af-1", rawStatus: "1H", minute: 44 }), undefined, t0);
+  assert.equal(stampProviderClock(halfTime(30_000), listed, t0 + 10_000).rawStatus, "HT");
+});
+
+test("the store follows the settling state of a match when nothing else changes", async () => {
+  const { computeMatchPlayerSync } = await import("../src/store/slices/syncMatchPlayers.ts");
+  const t0 = Date.parse("2026-12-13T15:41:00Z");
+  const sync = (stored: Match, incoming: Match, nowMs: number) =>
+    computeMatchPlayerSync({
+      incomingMatches: [incoming],
+      players: [],
+      playerPrices: {},
+      matches: [stored],
+      todayMatches: [stored],
+      activeMatchContext: null,
+      todayStr: "2026-12-14",
+      nowMs,
+    });
+  const response = makeMatch({
+    id: "af-77",
+    rawStatus: "2H",
+    minute: 80,
+    utcDate: LATE_KICKOFF_UTC,
+    dataAgeMs: 0,
+  });
+  const settled = stampProviderClock(response, undefined, t0);
+  const settling = { ...settled, isScoreSettling: true };
+
+  const cleared = sync(settling, { ...response, dataAgeMs: 10_000 }, t0 + 10_000);
+  assert.equal(cleared?.matches?.length, 1);
+  assert.equal(cleared?.matches?.[0].isScoreSettling, undefined);
+  assert.equal(cleared?.todayMatches?.[0].isScoreSettling, undefined);
+
+  const started = sync(settled, { ...response, isScoreSettling: true }, t0 + 10_000);
+  assert.equal(started?.matches?.[0].isScoreSettling, true);
+  assert.equal(started?.todayMatches?.[0].isScoreSettling, true);
+
+  assert.equal(sync(settled, { ...response, dataAgeMs: 10_000 }, t0 + 10_000), null);
+});
+
 test("hasLiveApiMatch polls only for real matches that are live or past kickoff", () => {
   const now = Date.parse("2026-12-13T15:41:00Z");
   assert.equal(hasLiveApiMatch([makeMatch({ id: "m-demo-live" })], now), false);

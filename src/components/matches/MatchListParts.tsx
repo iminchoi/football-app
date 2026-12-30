@@ -611,6 +611,11 @@ export function MatchCardHeader({
               <span>{score.awayScore}</span>
             </div>
           )}
+          {!clock.isUpcoming && match.isScoreSettling && (
+            <p className="mt-1 whitespace-nowrap text-[12px] font-extrabold text-amber-800">
+              득점 확인 중
+            </p>
+          )}
         </div>
 
         {/* Away Team */}

@@ -141,7 +141,7 @@ function withMockBrowserGlobals(
 }
 
 describe("L2B league wallet store & auth callback helpers", () => {
-  it("submitOrder blocks local buyPlayer/sellPlayer fallback on network errors for league wallets or mid-flight wallet switches", async () => {
+  it("submitOrder never fills an order locally on network errors, for any wallet or a mid-flight wallet switch", async () => {
     const store = createTestStore();
 
     await withMockBrowserGlobals(
@@ -246,16 +246,21 @@ describe("L2B league wallet store & auth callback helpers", () => {
           {}
         );
 
-        // (3) Default wallet without switching still allows offline demo fallback
+        // (3) Default wallet without switching -> NO local fallback either
         globalThis.fetch = (async () => {
           throw new Error("Offline");
         }) as typeof fetch;
         store.getState().setActiveWalletId(null);
-        const fallbackRes = await store
+        const defaultRes = await store
           .getState()
           .submitOrder("BUY", "p-son", 1);
-        assert.equal(fallbackRes.success, true);
-        assert.equal(store.getState().holdings["p-son"]?.quantity, 1);
+        assert.equal(defaultRes.success, false);
+        assert.equal(
+          defaultRes.message,
+          "네트워크 오류로 주문을 처리하지 못했습니다. 다시 시도해주세요."
+        );
+        assert.equal(store.getState().cash, 90_000);
+        assert.deepEqual(store.getState().holdings, {});
       }
     );
   });

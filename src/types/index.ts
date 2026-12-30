@@ -449,7 +449,7 @@ export interface Match {
   minute?: number;
   /** Live minute as last reported by the provider (API-backed matches only). */
   providerMinute?: number;
-  /** Client time (ms) when `providerMinute` was received; `minute` advances from it. */
+  /** Client time (ms) at which `providerMinute` was true: receipt minus `dataAgeMs`; `minute` advances from it. */
   clockSyncedAtMs?: number;
   kickoffTime: string;
   homeTeam: TeamInfo;

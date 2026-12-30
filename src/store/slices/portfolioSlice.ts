@@ -833,6 +833,14 @@ export function createPortfolioSlice(
         );
       };
 
+      const reloadOrderWallet = (): void => {
+        const walletId = requestWalletId ?? get().defaultWalletId;
+        void get().hydratePortfolioFromServer(
+          undefined,
+          walletId ? { walletId } : undefined
+        );
+      };
+
       const player = players.find((p) => p.id === playerId);
       if (!player) {
         return { success: false, message: "선수 정보를 찾을 수 없습니다." };
@@ -927,11 +935,7 @@ export function createPortfolioSlice(
               data.code === "INSUFFICIENT_HOLDINGS") &&
             isCurrentUserMatchingRequest()
           ) {
-            const staleWalletId = requestWalletId ?? get().defaultWalletId;
-            void get().hydratePortfolioFromServer(
-              undefined,
-              staleWalletId ? { walletId: staleWalletId } : undefined
-            );
+            reloadOrderWallet();
           } else if (
             data.code === "PRICE_MISMATCH" &&
             typeof data.executedPrice === "number" &&
@@ -1055,20 +1059,13 @@ export function createPortfolioSlice(
             message: "사용자 세션이 변경되어 주문을 취소했습니다.",
           };
         }
-        // Never execute a local fallback fill for league wallets or after switching wallets.
-        if (
-          requestWalletId !== null ||
-          get().activeWalletId !== requestWalletId
-        ) {
-          return {
-            success: false,
-            message:
-              "네트워크 오류로 주문을 처리하지 못했습니다. 다시 시도해주세요.",
-          };
-        }
-        return side === "BUY"
-          ? get().buyPlayer(playerId, quantity)
-          : get().sellPlayer(playerId, quantity);
+        // Only the server fills orders, and it may have filled this one before its answer was lost.
+        reloadOrderWallet();
+        return {
+          success: false,
+          message:
+            "네트워크 오류로 주문을 처리하지 못했습니다. 다시 시도해주세요.",
+        };
       }
     },
 

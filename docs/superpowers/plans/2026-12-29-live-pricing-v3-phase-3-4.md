@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Tasks 10 to 19 are done; the extra check passes.
+**Status:** Tasks 10 to 20 are done; the extra check passes.
 
 **Goal:** Settle the one open fairness check, then collect the season data and the reliable match data that the v3 pricer needs, without changing any price formula in use.
 
@@ -305,9 +305,9 @@ For a real match that is not finished, from 60 seconds before kickoff on, the ve
 
 **Files:** Modify `src/lib/matchSync.ts`, `src/store/slices/syncMatchPlayers.ts`, `src/store/slices/portfolioSlice.ts`, `src/components/PlayerOrderPanel.tsx`, `src/components/TradeBottomSheet.tsx`, `src/components/matches/MatchListParts.tsx` (`MatchCardHeader`), `src/components/market/MatchTimelineChart.tsx`; Test `tests/matchSync.test.ts`, `tests/tradeStoreSlices.test.ts`, `tests/leagueStore.test.ts`
 
-- [ ] Write failing tests: `clockSyncedAtMs` is the receive time minus `dataAgeMs`, so a device clock that is 10 minutes wrong gives the same minute; minute 30 with an age of 2 minutes shows 32 at once; a response without `dataAgeMs` behaves as today; an older response does not move the minute back; `QUOTE_STALE` and `SCORE_UNSETTLED` leave points and holdings unchanged and show the server's message; so do an HTML 503 and a request without an answer, which today fill the order on the device only; `isScoreSettling` going from true to false alone updates the store.
-- [ ] Implement. While `isScoreSettling` is true, show `득점 확인 중` beside the score in both score headers and as the reason next to the disabled order buttons. Remove the device-only fill from the `catch` of `submitOrder`; the path without `window` stays. `tests/leagueStore.test.ts` expects that fill in its case (3); change it to a failed order with unchanged points and holdings.
-- [ ] Check 375x812 and 1440x900 in demo mode and with a stored live sample, with zero console errors after a full reload. Finish as in Global Constraints.
+- [x] Write failing tests: `clockSyncedAtMs` is the receive time minus `dataAgeMs`, so a device clock that is 10 minutes wrong gives the same minute; minute 30 with an age of 2 minutes shows 32 at once; a response without `dataAgeMs` behaves as today; an older response does not move the minute back; `QUOTE_STALE` and `SCORE_UNSETTLED` leave points and holdings unchanged and show the server's message; so do an HTML 503 and a request without an answer, which today fill the order on the device only; `isScoreSettling` going from true to false alone updates the store.
+- [x] Implement. While `isScoreSettling` is true, show `득점 확인 중` beside the score in both score headers and as the reason next to the disabled order buttons. Remove the device-only fill from the `catch` of `submitOrder`; the path without `window` stays. `tests/leagueStore.test.ts` expects that fill in its case (3); change it to a failed order with unchanged points and holdings.
+- [x] Check 375x812 and 1440x900 in demo mode and with a stored live sample, with zero console errors after a full reload. Finish as in Global Constraints.
 
 ## Left for Phase 5
 

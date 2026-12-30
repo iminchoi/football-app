@@ -477,6 +477,110 @@ describe("P2 TradeStore domain slices", () => {
     }
   });
 
+  it("portfolioSlice: a rejected or unanswered order never changes points or holdings on the device", async () => {
+    const store = createTestStore({
+      matches: [makeMatch({ id: "m-live-1", status: "LIVE", minute: 55 })],
+      players: [makePlayer({ id: "p-son", matchId: "m-live-1", basePrice: 10_000 })],
+    });
+    store.getState().signup("OrderUser", "pass1234", "주문유저");
+    assert.equal(store.getState().buyPlayer("p-son", 2).success, true);
+    const { cash, holdings, transactions } = store.getState();
+
+    const rejection = (status: number, code: string, message: string) => async () =>
+      new Response(JSON.stringify({ success: false, code, message }), { status });
+    const networkMessage =
+      "네트워크 오류로 주문을 처리하지 못했습니다. 다시 시도해주세요.";
+    const answers: Array<{ answer: () => Promise<Response>; message: string }> = [
+      {
+        answer: rejection(503, "QUOTE_STALE", "최신 시세를 확인하지 못했습니다."),
+        message: "최신 시세를 확인하지 못했습니다.",
+      },
+      {
+        answer: rejection(422, "SCORE_UNSETTLED", "득점을 확인하고 있습니다."),
+        message: "득점을 확인하고 있습니다.",
+      },
+      {
+        answer: async () =>
+          new Response("<!DOCTYPE html><title>503</title>", { status: 503 }),
+        message: networkMessage,
+      },
+      {
+        answer: async () => {
+          throw new TypeError("Failed to fetch");
+        },
+        message: networkMessage,
+      },
+    ];
+
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: { removeItem: () => {} } },
+      configurable: true,
+    });
+    try {
+      for (const { answer, message } of answers) {
+        globalThis.fetch = answer;
+        for (const side of ["BUY", "SELL"] as const) {
+          const result = await store.getState().submitOrder(side, "p-son", 1);
+          assert.equal(result.success, false);
+          assert.equal(result.message, message);
+          assert.equal(store.getState().cash, cash);
+          assert.deepEqual(store.getState().holdings, holdings);
+          assert.deepEqual(store.getState().transactions, transactions);
+        }
+      }
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it("portfolioSlice: an order whose answer was lost reloads the points and holdings of the server", async () => {
+    const store = createTestStore({
+      matches: [makeMatch({ id: "m-live-1", status: "LIVE", minute: 55 })],
+      players: [makePlayer({ id: "p-son", matchId: "m-live-1", basePrice: 10_000 })],
+    });
+    store.getState().signup("OrderUser", "pass1234", "주문유저");
+
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: { removeItem: () => {} } },
+      configurable: true,
+    });
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).startsWith("/api/orders")) {
+        throw new TypeError("Failed to fetch");
+      }
+      return new Response(
+        JSON.stringify({
+          success: true,
+          walletId: "w-default",
+          cashBalance: 90_000,
+          holdings: { "p-son": { playerId: "p-son", quantity: 1, avgBuyPrice: 10_000 } },
+          entries: [],
+        })
+      );
+    }) as typeof fetch;
+    try {
+      const result = await store.getState().submitOrder("BUY", "p-son", 1);
+      assert.equal(result.success, false);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.equal(store.getState().cash, 90_000);
+      assert.equal(store.getState().holdings["p-son"]?.quantity, 1);
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      globalThis.fetch = prevFetch;
+    }
+  });
+
   it("squadSlice: publishes 11-player owned squad, manages comments, and enforces author-only deletion", () => {
     const players = makeSquad11Players();
     const store = createTestStore({

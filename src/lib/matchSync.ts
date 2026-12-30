@@ -1686,7 +1686,7 @@ function getProviderHalfEnd(match: Match, minute: number): number {
 
 /**
  * Display minute of a live API-backed match: the provider's last reported minute
- * plus whole minutes of wall-clock time since it was received, held at the end of
+ * plus whole minutes of wall-clock time since it was true, held at the end of
  * the current half (or at the reported minute once it is already past that, as in
  * stoppage or extra time) until the next provider refresh. Every view reads the
  * same stored match, so the today list and the date tab always agree.
@@ -1710,9 +1710,11 @@ export function extrapolateProviderMinute(
 }
 
 /**
- * Record an incoming provider snapshot's live minute. Cached snapshots can be older
- * than the clock already shown, so the stored clock wins while the incoming status
- * is unchanged and its minute is not ahead of the stored display minute.
+ * Record an incoming provider snapshot's live minute, which was true `dataAgeMs` ago;
+ * without an age it counts as current. Cached snapshots can be older than the clock
+ * already shown, so the stored clock wins while the incoming status is unchanged and
+ * its minute is not ahead of the stored display minute. With another status, a
+ * snapshot known to be older leaves the stored match as it is.
  */
 export function stampProviderClock(
   incoming: Match,
@@ -1722,12 +1724,22 @@ export function stampProviderClock(
   if (incoming.minute === undefined || !resolveMatchClock(incoming).isLive) {
     return incoming;
   }
-  if (
-    previous?.clockSyncedAtMs !== undefined &&
-    previous.rawStatus === incoming.rawStatus
-  ) {
+  const stamped: Match = {
+    ...incoming,
+    providerMinute: incoming.minute,
+    clockSyncedAtMs: nowMs - (incoming.dataAgeMs ?? 0),
+  };
+  const minute = extrapolateProviderMinute(stamped, nowMs) ?? incoming.minute;
+  if (previous?.clockSyncedAtMs !== undefined) {
+    if (previous.rawStatus !== incoming.rawStatus) {
+      const isKnownOlder =
+        incoming.dataAgeMs !== undefined &&
+        previous.dataAgeMs !== undefined &&
+        nowMs - incoming.dataAgeMs < previous.clockSyncedAtMs;
+      return isKnownOlder ? previous : { ...stamped, minute };
+    }
     const shown = extrapolateProviderMinute(previous, nowMs) ?? 0;
-    if (incoming.minute <= shown) {
+    if (minute <= shown) {
       return {
         ...incoming,
         minute: shown,
@@ -1736,11 +1748,7 @@ export function stampProviderClock(
       };
     }
   }
-  return {
-    ...incoming,
-    providerMinute: incoming.minute,
-    clockSyncedAtMs: nowMs,
-  };
+  return { ...stamped, minute };
 }
 
 /**

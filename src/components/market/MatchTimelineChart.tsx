@@ -627,6 +627,11 @@ export default function MatchTimelineChart({
               <span>{playerDisplayName} · 매치 타임라인 시세</span>
             )}
           </p>
+          {playerMatch?.isScoreSettling && (
+            <span className="shrink-0 whitespace-nowrap rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[12px] font-extrabold text-amber-900">
+              득점 확인 중
+            </span>
+          )}
           {hasSimulatedEvents && (
             <span className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-extrabold text-amber-900">
               시뮬레이션 이벤트 포함

@@ -247,6 +247,7 @@ export default function PlayerOrderPanel({
   const isAtUpperLimit = displayPrice >= capPrice;
   const isAtLowerLimit = displayPrice <= floorPrice;
   const isCircuitLocked = cbRemainingSec > 0;
+  const isScoreSettling = !isMatchFinished && priceMatch?.isScoreSettling === true;
 
   const maxBuyQty =
     user && displayPrice > 0 ? Math.floor(cash / Math.max(1, displayPrice)) : 0;
@@ -499,6 +500,13 @@ export default function PlayerOrderPanel({
             </div>
           )}
 
+          {isScoreSettling && (
+            <div className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-[12px] font-bold text-amber-900">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>득점 확인 중 · 확정되면 주문할 수 있습니다</span>
+            </div>
+          )}
+
           {!isMatchFinished && isCircuitLocked && (
             <div className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-[12px] font-bold text-amber-900 tabular-nums">
               <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -630,6 +638,7 @@ export default function PlayerOrderPanel({
               disabled={
                 isSubmittingOrder ||
                 isMatchFinished ||
+                isScoreSettling ||
                 isCircuitLocked ||
                 (tradeType === "BUY" && isAtUpperLimit) ||
                 (tradeType === "SELL" && (isAtLowerLimit || holdingQty <= 0))

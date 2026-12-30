@@ -1158,6 +1158,7 @@ export function computeMatchPlayerSync(
         prev.rawStatus !== inc.rawStatus ||
         prev.minute !== nextMinute ||
         prev.clockSyncedAtMs !== inc.clockSyncedAtMs ||
+        prev.isScoreSettling !== inc.isScoreSettling ||
         prev.homeTeam.score !== nextHomeScore ||
         prev.awayTeam.score !== nextAwayScore ||
         (inc.events?.length ?? 0) !== (prev.events?.length ?? 0) ||

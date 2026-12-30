@@ -370,9 +370,10 @@ function TradeBottomSheetInner({
   const isBuyBlockedByCap = tradeType === "BUY" && isAtUpperLimit;
   const isSellBlockedByFloor = tradeType === "SELL" && isAtLowerLimit;
   const isMatchFinished = effectiveStatus === "FT";
+  const isScoreSettling = !isMatchFinished && playerMatch?.isScoreSettling === true;
   const isPriceLimitLocked = isBuyBlockedByCap || isSellBlockedByFloor;
   const isQuantityLocked =
-    isMatchFinished || isCircuitLocked || isPriceLimitLocked;
+    isMatchFinished || isScoreSettling || isCircuitLocked || isPriceLimitLocked;
   const matchRating = player.stats?.rating;
   const hasMatchRating =
     !quote.isPreMatch && matchRating !== undefined && matchRating > 0;
@@ -399,7 +400,7 @@ function TradeBottomSheetInner({
     ? false
     : !user
     ? true
-    : isSubmittingOrder || isCircuitLocked || isPriceLimitLocked
+    : isSubmittingOrder || isScoreSettling || isCircuitLocked || isPriceLimitLocked
     ? false
     : quantity >= 1 &&
       (tradeType === "BUY" ? totalAmount <= cash : quantity <= ownedQty);
@@ -996,6 +997,12 @@ function TradeBottomSheetInner({
               </div>
             )}
 
+            {isScoreSettling && (
+              <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-1.5 text-[12px] font-bold text-amber-900">
+                득점 확인 중 · 확정되면 주문할 수 있습니다
+              </div>
+            )}
+
             {/* 30s Circuit Breaker Banner */}
             {!isMatchFinished && isCircuitLocked && (
               <div className="flex items-center justify-between rounded-xl bg-amber-50 border border-amber-300 px-3 py-1.5 text-[12px] font-bold text-amber-900 tabular-nums">
@@ -1021,7 +1028,7 @@ function TradeBottomSheetInner({
             {feedback && feedback.type === "error" && (
               <div className="flex items-center gap-2 rounded-xl bg-[#FFF1F2] border border-[#FDA4AF] px-3 py-1.5 text-[12px] font-bold text-[#BE123C]">
                 <AlertCircle className="h-4 w-4 shrink-0" />
-                <span className="truncate">{feedback.text}</span>
+                <span className="min-w-0">{feedback.text}</span>
               </div>
             )}
 
