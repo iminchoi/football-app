@@ -285,6 +285,9 @@ interface ProfileCallCounter {
   count: number;
 }
 
+/** Orders stop below this many known remaining daily calls, so that scores stay up to date. */
+const ORDER_MIN_REMAINING_QUOTA = 500;
+
 const REMAINING_QUOTA_SYMBOL = Symbol.for("pitchtrade.apiFootballRemainingQuota");
 const PROFILE_CALL_COUNTER_SYMBOL = Symbol.for(
   "pitchtrade.apiFootballProfileCallCounter"
@@ -1491,6 +1494,10 @@ export class ApiFootballProvider implements MatchDataProvider {
     FixtureCacheRepository,
     Map<string, Promise<MatchesForDateResult>>
   >();
+  private static inFlightFreshDetails = new WeakMap<
+    FixtureCacheRepository,
+    Map<number, Promise<Match | null>>
+  >();
 
   private readonly apiKey: string;
   private readonly fetchImpl: typeof fetch;
@@ -1523,6 +1530,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     ApiFootballProvider.playersByFixtureCache.clear();
     ApiFootballProvider.batchIdsSupported = null;
     ApiFootballProvider.inFlightDateRequests = new WeakMap();
+    ApiFootballProvider.inFlightFreshDetails = new WeakMap();
     clearDefaultFixtureCacheRepositoryForTesting();
     clearApiFootballQuotaStateForTesting();
   }
@@ -1794,7 +1802,11 @@ export class ApiFootballProvider implements MatchDataProvider {
   private patchCachedDateLists(details: readonly Match[]): void {
     for (const [date, rec] of ApiFootballProvider.fixturesByDateCache) {
       const value = details.reduce((list, match) => patchDateList(list, match) ?? list, rec.value);
-      if (value !== rec.value) ApiFootballProvider.fixturesByDateCache.set(date, { ...rec, value });
+      if (value === rec.value) continue;
+      // A list kept for good expires again once one of its matches is running.
+      const expiresAt =
+        rec.value.expiresAtMs === null ? (value.expiresAtMs ?? rec.expiresAt) : rec.expiresAt;
+      ApiFootballProvider.fixturesByDateCache.set(date, { value, expiresAt });
     }
   }
 
@@ -1939,27 +1951,16 @@ export class ApiFootballProvider implements MatchDataProvider {
     }
 
     try {
-      const requestedAtMs = this.nowFn();
-      const items = await this.requestJson<ApiFootballRawFixtureItem[]>(
-        `/fixtures?id=${encodeURIComponent(String(fixtureId))}`
-      );
-      const raw = items[0];
-      if (!raw) {
-        if (cached) {
-          return { match: markDetailFetched(cached.value), fromCache: true };
-        }
-        const staleDb = await this.cacheRepo.getStaleFixtureDetail(fixtureId);
-        return {
-          match: staleDb ? markDetailFetched(staleDb.match) : null,
-          fromCache: Boolean(staleDb),
-        };
+      const match = await this.requestFixtureDetail(fixtureId);
+      if (match) return { match, fromCache: false };
+      if (cached) {
+        return { match: markDetailFetched(cached.value), fromCache: true };
       }
-      const match = await this.storeFixtureDetail(raw, requestedAtMs);
-      if (match) {
-        this.patchCachedDateLists([match]);
-        await this.cacheRepo.patchFixtureInCachedDates(match);
-      }
-      return { match, fromCache: false };
+      const staleDb = await this.cacheRepo.getStaleFixtureDetail(fixtureId);
+      return {
+        match: staleDb ? markDetailFetched(staleDb.match) : null,
+        fromCache: Boolean(staleDb),
+      };
     } catch (err) {
       if (cached) {
         return { match: markDetailFetched(cached.value), fromCache: true };
@@ -1970,6 +1971,65 @@ export class ApiFootballProvider implements MatchDataProvider {
       }
       throw err;
     }
+  }
+
+  /** Request and store one detail; null when the provider does not know the fixture. */
+  private async requestFixtureDetail(fixtureId: number): Promise<Match | null> {
+    const requestedAtMs = this.nowFn();
+    const [item] = await this.requestJson<ApiFootballRawFixtureItem[]>(
+      `/fixtures?id=${encodeURIComponent(String(fixtureId))}`
+    );
+    const match = item ? await this.storeFixtureDetail(item, requestedAtMs) : null;
+    if (match) {
+      this.patchCachedDateLists([match]);
+      await this.cacheRepo.patchFixtureInCachedDates(match);
+    }
+    return match;
+  }
+
+  /**
+   * The stored detail that an order may be priced on: a finished match, or data at most
+   * `maxAgeMs` old, requested when needed. Null when that cannot be loaded or stored. The
+   * order of the checks counts: a finished match needs no call, and with too few known
+   * calls left even fresh data is refused. Process memory is not read, because another
+   * instance may have stored newer data.
+   */
+  async fetchFreshFixtureDetail(fixtureId: number, maxAgeMs: number): Promise<Match | null> {
+    const stored = (await this.cacheRepo.getStaleFixtureDetail(fixtureId))?.match;
+    if (stored?.status === "FT") return stored;
+
+    const now = this.nowFn();
+    const remaining = getApiFootballRemainingQuota(now);
+    if (remaining !== null && remaining < ORDER_MIN_REMAINING_QUOTA) return null;
+    if (stored && now - (stored.detailFetchedAtMs ?? -Infinity) <= maxAgeMs) return stored;
+    if (!ApiFootballProvider.isConfigured(this.apiKey)) return null;
+    return this.runSharedDetailRequest(fixtureId);
+  }
+
+  /** Concurrent orders for the same fixture share one request. */
+  private runSharedDetailRequest(fixtureId: number): Promise<Match | null> {
+    const inFlight =
+      ApiFootballProvider.inFlightFreshDetails.get(this.cacheRepo) ??
+      new Map<number, Promise<Match | null>>();
+    ApiFootballProvider.inFlightFreshDetails.set(this.cacheRepo, inFlight);
+    const existing = inFlight.get(fixtureId);
+    if (existing) return existing;
+    const work = this.loadAndReadStoredDetail(fixtureId).finally(() => inFlight.delete(fixtureId));
+    inFlight.set(fixtureId, work);
+    return work;
+  }
+
+  /** Request a detail and read it back, so that a failed write does not count. */
+  private async loadAndReadStoredDetail(fixtureId: number): Promise<Match | null> {
+    const requestedAtMs = this.nowFn();
+    try {
+      await this.requestFixtureDetail(fixtureId);
+    } catch (err) {
+      console.error(`[API-Football] fixture ${fixtureId} was not loaded for an order`, err);
+      return null;
+    }
+    const stored = (await this.cacheRepo.getStaleFixtureDetail(fixtureId))?.match;
+    return stored && (stored.detailFetchedAtMs ?? -Infinity) >= requestedAtMs ? stored : null;
   }
 
   /** Request and store the details of `fixtureIds`; one that cannot be loaded is left out. */

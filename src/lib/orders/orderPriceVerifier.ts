@@ -50,6 +50,13 @@ export const MAX_PRICE_SLIPPAGE_RATIO = 0.02;
 export const MAX_PRICE_SLIPPAGE_MIN_POINTS = 200;
 /** Tolerance for 10P rounding differences on pinned base prices. */
 export const BASE_PRICE_TOLERANCE_POINTS = 10;
+/** Oldest data of a running match that an order may be priced on. */
+export const MAX_ORDER_DATA_AGE_MS = 20_000;
+/** Fresh data is needed from this long before the scheduled kickoff, as a match may start early. */
+export const KICKOFF_GUARD_MS = 60_000;
+
+/** Provider statuses of a match that has stopped without an end; `Match.status` reads `UPCOMING`. */
+const INTERRUPTED_STATUSES: ReadonlySet<string> = new Set(["INT", "SUSP", "ABD"]);
 
 const CIRCUIT_BREAKER_EVENT_TYPES = new Set<string>([
   "GOAL",
@@ -88,11 +95,24 @@ export interface VerifiedOrderQuote {
 
 export interface RejectedOrderQuote {
   ok: false;
-  status: 409 | 422;
-  code: "PRICE_MISMATCH" | "PLAYER_NOT_FOUND";
+  status: 409 | 422 | 503;
+  code: "PRICE_MISMATCH" | "PLAYER_NOT_FOUND" | "QUOTE_STALE" | "SCORE_UNSETTLED";
   message: string;
   executedPrice?: number;
 }
+
+const QUOTE_STALE: RejectedOrderQuote = {
+  ok: false,
+  status: 503,
+  code: "QUOTE_STALE",
+  message: "실시간 시세를 갱신하고 있습니다. 잠시 후 다시 시도해주세요.",
+};
+const SCORE_UNSETTLED: RejectedOrderQuote = {
+  ok: false,
+  status: 422,
+  code: "SCORE_UNSETTLED",
+  message: "득점을 확인하고 있습니다. 잠시 후 다시 시도해주세요.",
+};
 
 export type OrderPriceVerificationResult =
   | VerifiedOrderQuote
@@ -111,6 +131,13 @@ export interface OrderPriceVerifierDeps {
   staticPlayers: readonly Player[];
   staticMatches: readonly Match[];
   resolveKstTodayStr?: () => string;
+  /**
+   * The stored API-Football fixture, at most `maxAgeMs` old unless it is finished, or null
+   * when that cannot be had. Without it, stored matches are used whatever their age.
+   */
+  refreshFixture?: (fixtureId: number, maxAgeMs: number) => Promise<Match | null>;
+  /** Whether matches come from API-Football. A missing list for today is then an outage, not demo mode. */
+  hasRealFeed?: boolean;
 }
 
 const KST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
@@ -137,6 +164,14 @@ function extractNumericFixtureId(matchId?: string): number | null {
   if (!m) return null;
   const parsed = Number(m[1]);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+/** Id of a real match that may be running by now, whatever its stored status says; else null. */
+function getRunningFixtureId(match: Match | null, nowMs: number): number | null {
+  if (!match) return null;
+  const { isFinished, isLive } = resolveMatchClock(match);
+  const isBeforeKickoff = nowMs < Date.parse(match.utcDate ?? "") - KICKOFF_GUARD_MS;
+  return isFinished || (isBeforeKickoff && !isLive) ? null : extractNumericFixtureId(match.id);
 }
 
 function clampToCap(price: number, basePrice: number): number {
@@ -485,9 +520,9 @@ export function createOrderPriceVerifier(
     return computeListingBasePrice(candidate.facts);
   }
 
+  /** The stored match `matchId`, else the first one with the live-API player `playerId`. */
   async function findMatchInFixtureCache(
-    matchId: string | undefined,
-    playerId: string,
+    { matchId, playerId = "" }: { matchId?: string; playerId?: string },
     nowMs: number
   ): Promise<{ match: Match; fromCache: true } | null> {
     const cache = deps.fixtureCache;
@@ -551,11 +586,12 @@ export function createOrderPriceVerifier(
   ): Promise<{
     match: Match | null;
     rosterMatch: MatchedLineupEntry | null;
+    hasTodayList: boolean;
     hasTodayRealFeed: boolean;
   }> {
     const cache = deps.fixtureCache;
     if (!cache) {
-      return { match: null, rosterMatch: null, hasTodayRealFeed: false };
+      return { match: null, rosterMatch: null, hasTodayList: false, hasTodayRealFeed: false };
     }
 
     const today = getKstToday();
@@ -563,13 +599,17 @@ export function createOrderPriceVerifier(
     const yesterdayRec = await cache.getStaleMatchesByDate(
       shiftDateString(today, -1)
     );
-    const overnightLive = (yesterdayRec?.matches ?? []).filter(
-      (m) => resolveMatchClock(m).isLive && isWithinInPlayWindow(m, nowMs)
+    // The stored list may be older than the kickoff, so an upcoming match counts as well.
+    const overnightMatches = (yesterdayRec?.matches ?? []).filter(
+      (m) => !resolveMatchClock(m).isFinished && isWithinInPlayWindow(m, nowMs)
     );
-    const activeMatches = [...(todayRec?.matches ?? []), ...overnightLive];
-    const hasTodayRealFeed = Boolean(todayRec || overnightLive.length > 0);
+    const activeMatches = [...(todayRec?.matches ?? []), ...overnightMatches];
+    const feed = {
+      hasTodayList: todayRec !== null,
+      hasTodayRealFeed: Boolean(todayRec || overnightMatches.length > 0),
+    };
     if (activeMatches.length === 0) {
-      return { match: null, rosterMatch: null, hasTodayRealFeed };
+      return { match: null, rosterMatch: null, ...feed };
     }
 
     const hydrateMatch = async (m: Match): Promise<Match> => {
@@ -596,7 +636,7 @@ export function createOrderPriceVerifier(
       hydrated.push(m);
       const roster = findPlayerInMatchRoster(m, staticPlayer.id, staticPlayer);
       if (roster) {
-        return { match: m, rosterMatch: roster, hasTodayRealFeed };
+        return { match: m, rosterMatch: roster, ...feed };
       }
     }
 
@@ -605,11 +645,11 @@ export function createOrderPriceVerifier(
         doesStaticPlayerBelongToMatch(staticPlayer, m) &&
         !isPlayerExcludedByConfirmedLineup(staticPlayer, m)
       ) {
-        return { match: m, rosterMatch: null, hasTodayRealFeed };
+        return { match: m, rosterMatch: null, ...feed };
       }
     }
 
-    return { match: null, rosterMatch: null, hasTodayRealFeed };
+    return { match: null, rosterMatch: null, ...feed };
   }
 
   return {
@@ -627,6 +667,30 @@ export function createOrderPriceVerifier(
         ? await findActiveRealMatchForStaticPlayer(staticPlayer, nowMs)
         : null;
       const hasTodayRealFeed = Boolean(activeRealForStatic?.hasTodayRealFeed);
+      const activeRealMatch = activeRealForStatic?.match ?? null;
+      // Their match may be running without this server knowing it.
+      if (
+        deps.hasRealFeed &&
+        activeRealForStatic &&
+        !activeRealForStatic.hasTodayList &&
+        !activeRealMatch
+      ) {
+        return QUOTE_STALE;
+      }
+
+      /** How the player takes part in `match`, or null when they do not. */
+      const findPlayerIn = (match: Match) => {
+        const roster = findPlayerInMatchRoster(match, playerId, staticPlayer);
+        const pitchPlayer =
+          !roster && !staticPlayer
+            ? findSyntheticPitchPlayer(match, playerId)?.player ?? null
+            : null;
+        const isSquadPlayer =
+          staticPlayer !== undefined &&
+          doesStaticPlayerBelongToMatch(staticPlayer, match) &&
+          !isPlayerExcludedByConfirmedLineup(staticPlayer, match);
+        return roster || pitchPlayer || isSquadPlayer ? { roster, pitchPlayer } : null;
+      };
 
       // 1. Resolve candidate match from requestedMatchId, verifying player ownership!
       let serverMatch: Match | null = null;
@@ -634,7 +698,12 @@ export function createOrderPriceVerifier(
       let rosterMatch: MatchedLineupEntry | null = null;
       let syntheticPitchPlayer: Player | null = null;
 
-      if (requestedMatchId) {
+      if (getRunningFixtureId(activeRealMatch, nowMs) !== null) {
+        // A running match sets the price, also when the request names a later one.
+        serverMatch = activeRealMatch;
+        matchFromCache = true;
+        rosterMatch = activeRealForStatic?.rosterMatch ?? null;
+      } else if (requestedMatchId) {
         // When today's real API-Football feed is live on the server, all static demo
         // fixtures (including m-new-ars) are inactive and must not be accepted.
         const staticCandidate = staticMatchById.get(requestedMatchId) ?? null;
@@ -643,43 +712,24 @@ export function createOrderPriceVerifier(
         let candidateFromCache = false;
 
         if (!candidateMatch) {
-          const cached = await findMatchInFixtureCache(
-            requestedMatchId,
-            playerId,
-            nowMs
-          );
+          const cached = await findMatchInFixtureCache({ matchId: requestedMatchId }, nowMs);
+          const fixtureId = extractNumericFixtureId(requestedMatchId);
           if (cached) {
             candidateMatch = cached.match;
+            candidateFromCache = true;
+          } else if (deps.refreshFixture && fixtureId !== null) {
+            candidateMatch = await deps.refreshFixture(fixtureId, MAX_ORDER_DATA_AGE_MS);
+            if (!candidateMatch) return QUOTE_STALE;
             candidateFromCache = true;
           }
         }
 
-        if (candidateMatch) {
-          const candidateRoster = findPlayerInMatchRoster(
-            candidateMatch,
-            playerId,
-            staticPlayer
-          );
-          const candidatePitch =
-            !candidateRoster && !staticPlayer
-              ? findSyntheticPitchPlayer(candidateMatch, playerId)
-              : null;
-          const belongsToCandidate =
-            candidateRoster !== null ||
-            candidatePitch !== null ||
-            (Boolean(staticPlayer) &&
-              doesStaticPlayerBelongToMatch(staticPlayer!, candidateMatch) &&
-              !isPlayerExcludedByConfirmedLineup(
-                staticPlayer!,
-                candidateMatch
-              ));
-
-          if (belongsToCandidate) {
-            serverMatch = candidateMatch;
-            matchFromCache = candidateFromCache;
-            rosterMatch = candidateRoster;
-            syntheticPitchPlayer = candidatePitch?.player ?? null;
-          }
+        const candidatePlayer = candidateMatch && findPlayerIn(candidateMatch);
+        if (candidatePlayer) {
+          serverMatch = candidateMatch;
+          matchFromCache = candidateFromCache;
+          rosterMatch = candidatePlayer.roster;
+          syntheticPitchPlayer = candidatePlayer.pitchPlayer;
         }
       }
 
@@ -689,10 +739,10 @@ export function createOrderPriceVerifier(
       // - In demo mode (no real today feed), enforce the player's own static fixture.
       if (!serverMatch && staticPlayer) {
         if (hasTodayRealFeed) {
-          if (activeRealForStatic?.match) {
-            serverMatch = activeRealForStatic.match;
+          if (activeRealMatch) {
+            serverMatch = activeRealMatch;
             matchFromCache = true;
-            rosterMatch = activeRealForStatic.rosterMatch;
+            rosterMatch = activeRealForStatic?.rosterMatch ?? null;
           }
         } else if (staticPlayer.matchId) {
           const ownStaticMatch =
@@ -720,7 +770,7 @@ export function createOrderPriceVerifier(
         !serverMatch &&
         (playerId.startsWith("af-p-") || playerId.startsWith("api-p-"))
       ) {
-        const cached = await findMatchInFixtureCache(undefined, playerId, nowMs);
+        const cached = await findMatchInFixtureCache({ playerId }, nowMs);
         if (cached) {
           const cachedRoster = findPlayerInMatchRoster(
             cached.match,
@@ -733,6 +783,21 @@ export function createOrderPriceVerifier(
             rosterMatch = cachedRoster;
           }
         }
+      }
+
+      // A match that may be running is priced on fresh data only. The checks follow this order:
+      // fresh data, player still in the match, finished (FT lock below), interrupted, unsettled.
+      const runningFixtureId = getRunningFixtureId(serverMatch, nowMs);
+      if (deps.refreshFixture && runningFixtureId !== null) {
+        const fresh = await deps.refreshFixture(runningFixtureId, MAX_ORDER_DATA_AGE_MS);
+        if (!fresh) return QUOTE_STALE;
+        const freshPlayer = findPlayerIn(fresh);
+        serverMatch = freshPlayer ? fresh : null;
+        rosterMatch = freshPlayer?.roster ?? null;
+      }
+      if (serverMatch && !resolveMatchClock(serverMatch).isFinished) {
+        if (INTERRUPTED_STATUSES.has(serverMatch.providerStatus ?? "")) return QUOTE_STALE;
+        if (serverMatch.unsettled) return SCORE_UNSETTLED;
       }
 
       // 2. Reject unknown players not backed by server static catalog, cached fixture roster, or deterministic pitch lineup
@@ -902,7 +967,7 @@ export function createOrderPriceVerifier(
           basePrice: authoritativeBasePrice,
           currentPrice: authoritativeCurrentPrice,
           lastMajorEventAt: mergeLastMajorEventAt(
-            serverMajorTs,
+            Math.max(serverMajorTs ?? 0, serverMatch.haltedAtMs ?? 0),
             req.lastMajorEventAt,
             nowMs
           ),

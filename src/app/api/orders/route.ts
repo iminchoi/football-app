@@ -7,6 +7,7 @@ import {
 import { getAuthRequestContext } from "../../../lib/supabase/server.ts";
 import { getDefaultLedgerRepository } from "../../../lib/repositories/ledgerRepository.ts";
 import { getDefaultFixtureCacheRepository } from "../../../lib/repositories/fixtureCacheRepository.ts";
+import { ApiFootballProvider } from "../../../lib/providers/ApiFootballProvider.ts";
 import { getDefaultPlayerListingRepository } from "../../../lib/repositories/playerListingRepository.ts";
 import {
   createOrderPriceVerifier,
@@ -32,6 +33,9 @@ function getServerOrderPriceVerifier(): OrderPriceVerifier {
     playerListings: getDefaultPlayerListingRepository(),
     staticPlayers: INITIAL_PLAYERS,
     staticMatches: STATIC_MATCHES,
+    refreshFixture: (fixtureId, maxAgeMs) =>
+      new ApiFootballProvider().fetchFreshFixtureDetail(fixtureId, maxAgeMs),
+    hasRealFeed: ApiFootballProvider.isConfigured(),
   });
   verifierByCache.set(fixtureCache, created);
   return created;

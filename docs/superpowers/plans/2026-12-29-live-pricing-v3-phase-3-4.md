@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Tasks 10 to 18 are done; the extra check passes. The owner starts each further task.
+**Status:** Tasks 10 to 19 are done; the extra check passes.
 
 **Goal:** Settle the one open fairness check, then collect the season data and the reliable match data that the v3 pricer needs, without changing any price formula in use.
 
@@ -22,7 +22,7 @@
 - Imports inside `src/lib`, `scripts`, and `tests` are relative with a `.ts` extension. No `any`, no `@ts-ignore`, no `eslint-disable`.
 - Repository text is English and describes the current state only. User-facing text is Korean.
 - The API key is never printed, committed, or pasted. Downloaded API data stays in `.cache/`. Committed samples have invented names and ids.
-- Each task checks its code against `docs/MISTAKES.md` and ends with `npx tsc --noEmit --incremental false` clean, all of `tests/*.test.ts` passing, an updated `STATUS.md` (at most about 30 lines), and one commit with a plain Korean message, pushed. Then the owner runs the QA prompt.
+- Each task checks its code against `docs/MISTAKES.md` and ends with `npx tsc --noEmit --incremental false` clean, all of `tests/*.test.ts` passing, an updated `STATUS.md` (at most about 30 lines), and one commit with a plain Korean message, pushed. An independent read-only QA follows; the next task starts after its approval.
 
 ## Review Focus
 
@@ -282,11 +282,11 @@ Without stored facts, a waiting match has no `pricingFacts` until it settles.
 
 ### Task 19: Orders only on fresh, settled data
 
-**Files:** Modify `src/lib/providers/ApiFootballProvider.ts`, `src/lib/orders/orderPriceVerifier.ts`, `src/app/api/orders/route.ts`; Test `tests/apiValidationAndPriceVerification.test.ts`
+**Files:** Modify `src/lib/providers/ApiFootballProvider.ts`, `src/lib/orders/orderPriceVerifier.ts`, `src/app/api/orders/route.ts`; Test `tests/apiValidationAndPriceVerification.test.ts`, `tests/apiFootballProvider.test.ts`
 
 **Interfaces:**
 - Consumes: Task 18.
-- Produces: `ApiFootballProvider.fetchFreshFixtureDetail(fixtureId: number, maxAgeMs: number): Promise<Match | null>` (parallel calls for one fixture share a request). It reads the stored row, not process memory, and decides in this order: finished → return it; under 500 known remaining calls → null; at most `maxAgeMs` old → return it; otherwise request; `OrderPriceVerifierDeps.refreshFixture?` with that signature; constants `MAX_ORDER_DATA_AGE_MS = 20_000`, `KICKOFF_GUARD_MS = 60_000`.
+- Produces: `ApiFootballProvider.fetchFreshFixtureDetail(fixtureId: number, maxAgeMs: number): Promise<Match | null>` (parallel calls for one fixture share a request). It reads the stored row, not process memory, and decides in this order: finished → return it; under 500 known remaining calls → null; at most `maxAgeMs` old → return it; otherwise request; `OrderPriceVerifierDeps.refreshFixture?` with that signature and `hasRealFeed?` (an API key is configured); constants `MAX_ORDER_DATA_AGE_MS = 20_000`, `KICKOFF_GUARD_MS = 60_000`.
 
 For a real match that is not finished, from 60 seconds before kickoff on, the verifier always calls `refreshFixture`. It never judges the age itself: its own copy may come from a date list, and a fresh copy would skip the call limit.
 
@@ -298,8 +298,8 @@ For a real match that is not finished, from 60 seconds before kickoff on, the ve
 | `unsettled` is present | `422 SCORE_UNSETTLED`, `득점을 확인하고 있습니다. 잠시 후 다시 시도해주세요.` |
 | `haltedAtMs` within 30 seconds | today's halt answer, for players of both teams |
 
-- [ ] Write failing tests: data 20 seconds old is used, 20.001 seconds is refreshed; the guard starts exactly 60 seconds before kickoff; a stored `UPCOMING` match past its kickoff is refreshed and priced as live; a refresh that says `FT` rejects the order; a timeout, a 429, and under 500 remaining daily calls (also with a stored row that is 10 seconds old) all give 503 with no ledger entry; so does `ABD` as the first response ever stored for a match; a static `p-*` player in a real match follows the same rules; one left out of the refreshed lineup is not priced from that match; an `af-<id>` in the request that is not stored is loaded or answered with 503, never priced from a demo fixture; with an API key configured and no stored list for today, a static player's order gets 503; without a key, demo matches never call `refreshFixture`; orders pass again 30 seconds after a wait has ended; a client time cannot shorten a halt.
-- [ ] Implement as one step after the server match is resolved and before its status is read; run the same ownership checks again on the refreshed match, among them `isPlayerExcludedByConfirmedLineup`. Extend `RejectedOrderQuote` with the two codes and status 503. The call count is the one this process knows; the shared one is phase 6. Finish as in Global Constraints.
+- [x] Write failing tests: data 20 seconds old is used, 20.001 seconds is refreshed; the guard starts exactly 60 seconds before kickoff; a stored `UPCOMING` match past its kickoff is refreshed and priced as live; a refresh that says `FT` rejects the order; a timeout, a 429, and under 500 remaining daily calls (also with a stored row that is 10 seconds old) all give 503 with no ledger entry; so does `ABD` as the first response ever stored for a match; a static `p-*` player in a real match follows the same rules; one left out of the refreshed lineup is not priced from that match; an `af-<id>` in the request that is not stored is loaded or answered with 503, never priced from a demo fixture; with an API key configured and no stored list for today, a static player's order gets 503; without a key, demo matches never call `refreshFixture`; orders pass again 30 seconds after a wait has ended; a client time cannot shorten a halt.
+- [x] Implement as one step after the server match is resolved and before its status is read; run the same ownership checks again on the refreshed match, among them `isPlayerExcludedByConfirmedLineup`. Extend `RejectedOrderQuote` with the two codes and status 503. The call count is the one this process knows; the shared one is phase 6. Finish as in Global Constraints.
 
 ### Task 20: Show the waiting state and a correct minute
 
