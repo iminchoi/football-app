@@ -39,7 +39,6 @@ import { getTeamCode } from "@/lib/teamCode";
 import MatchEventTimeline from "@/components/MatchEventTimeline";
 import {
   ChartEventMarker,
-  ChartEventType,
   Match,
   Player,
   PricePoint,
@@ -79,52 +78,6 @@ const OVERALL_PERIOD_TABS: {
   { key: "1W", label: "주", desc: "최근 12주 주간 시세 흐름" },
   { key: "1M_MONTH", label: "월", desc: "최근 6개월 시즌 월간 추이" },
 ];
-
-export const EVENT_PIN_CONFIG: Record<
-  ChartEventType,
-  {
-    icon: string;
-    shortTitle: string;
-    fill: string;
-    stroke: string;
-    ring: string;
-    chipBg: string;
-    chipText: string;
-    chipBorder: string;
-  }
-> = {
-  ...EVENT_TYPE_META,
-  SUB_OUT: {
-    icon: "🔄",
-    shortTitle: "교체 아웃",
-    fill: "#A8B2BC",
-    stroke: "#cbd5e1",
-    ring: "rgba(168, 178, 188, 0.22)",
-    chipBg: "bg-slate-100",
-    chipText: "text-slate-700",
-    chipBorder: "border-slate-300",
-  },
-  SUB_IN: {
-    icon: "🔄",
-    shortTitle: "교체 투입",
-    fill: "#00985F",
-    stroke: "#a7f3d0",
-    ring: "rgba(0, 152, 95, 0.22)",
-    chipBg: "bg-[#ECFDF5]",
-    chipText: "text-[#007A4D]",
-    chipBorder: "border-[#6EE7B7]",
-  },
-  SUB: {
-    icon: "🔄",
-    shortTitle: "교체",
-    fill: "#A8B2BC",
-    stroke: "#cbd5e1",
-    ring: "rgba(168, 178, 188, 0.22)",
-    chipBg: "bg-slate-100",
-    chipText: "text-slate-700",
-    chipBorder: "border-slate-300",
-  },
-};
 
 function buildOverallSeries(
   player: Player,
@@ -815,7 +768,7 @@ export default function MatchTimelineChart({
                       <ReferenceLine
                         x={activeEventPoint.minute}
                         stroke={
-                          EVENT_PIN_CONFIG[activeEventPoint.event.type]?.fill ??
+                          EVENT_TYPE_META[activeEventPoint.event.type]?.fill ??
                           "#00985F"
                         }
                         strokeDasharray="2 2"
@@ -837,7 +790,7 @@ export default function MatchTimelineChart({
                         const up = diff > 0;
                         const down = diff < 0;
                         const ev = pt.event;
-                        const pinCfg = ev ? EVENT_PIN_CONFIG[ev.type] : null;
+                        const pinCfg = ev ? EVENT_TYPE_META[ev.type] : null;
 
                         return (
                           <div className="rounded-xl border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3 py-2 text-[#0F172A] shadow-lg backdrop-blur-sm">
@@ -906,7 +859,7 @@ export default function MatchTimelineChart({
 
                         if (ev) {
                           const cfg =
-                            EVENT_PIN_CONFIG[ev.type] ?? EVENT_PIN_CONFIG.GOAL;
+                            EVENT_TYPE_META[ev.type] ?? EVENT_TYPE_META.GOAL;
                           const isSelected =
                             activeEventPoint?.minute === payload.minute;
 

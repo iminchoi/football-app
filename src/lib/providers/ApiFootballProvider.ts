@@ -33,7 +33,7 @@ import type {
   ScoreSnapshot,
 } from "./types.ts";
 import { resolveMatchFacts } from "../matchFacts.ts";
-import { formatDisplayLeagueMeta } from "../matchSync.ts";
+import { formatDisplayLeagueMeta, SUSPENDED_RAW_STATUS } from "../matchSync.ts";
 import {
   PLAYER_PROFILE_DAILY_CALL_LIMIT,
   PLAYER_PROFILE_MIN_REMAINING_QUOTA,
@@ -516,16 +516,31 @@ export function mapApiFootballStatus(
   if (code === "FT" || code === "AET" || code === "PEN" || code === "AWD" || code === "WO") {
     return { status: "FT", rawStatus: "FINISHED", phase: "FT", minute: 90 };
   }
-  if (code === "HT" || code === "BT") {
+  if (code === "HT") {
     return { status: "LIVE", rawStatus: "HT", phase: "HT", minute: 45 };
   }
   if (code === "1H") {
     const min = Math.max(1, Math.min(45, Math.round(elapsed ?? 25)));
     return { status: "LIVE", rawStatus: "1H", phase: "1H", minute: min };
   }
-  if (code === "2H" || code === "ET" || code === "P" || code === "LIVE") {
+  if (code === "2H") {
     const min = Math.max(46, Math.min(95, Math.round(elapsed ?? 65)));
     return { status: "LIVE", rawStatus: "2H", phase: "2H", minute: min };
+  }
+  if (code === "ET" || code === "BT" || code === "P") {
+    const min = Math.max(90, Math.min(95, Math.round(elapsed ?? 90)));
+    return { status: "LIVE", rawStatus: code, phase: "2H", minute: min };
+  }
+  // `ABD` with a minute was abandoned after kickoff, without one called off before.
+  const isInterrupted = code === "INT" || code === "SUSP" || (code === "ABD" && Boolean(elapsed));
+  if (isInterrupted || code === "LIVE") {
+    const min = typeof elapsed === "number" ? Math.max(1, Math.min(95, Math.round(elapsed))) : undefined;
+    return {
+      status: "LIVE",
+      rawStatus: isInterrupted ? SUSPENDED_RAW_STATUS : code,
+      phase: (min ?? 0) <= 45 ? "1H" : "2H",
+      minute: min,
+    };
   }
   return { status: "UPCOMING", rawStatus: "SCHEDULED", phase: "PRE", minute: undefined };
 }
@@ -1417,6 +1432,10 @@ function carriesDetail(item: ApiFootballRawFixtureItem): boolean {
   return Boolean(item.lineups?.length) && (isBeforeKickoff || Boolean(item.events?.length));
 }
 
+/** Whether the match changes from minute to minute; an interrupted one can stay so for hours. */
+const isMatchRunning = ({ status, rawStatus }: Match): boolean =>
+  status === "LIVE" && rawStatus !== SUSPENDED_RAW_STATUS;
+
 /** Fixture-detail cache entries always come from a per-fixture detail response. */
 function markDetailFetched(match: Match): Match {
   return match.detailFetched ? match : { ...match, detailFetched: true };
@@ -1846,7 +1865,7 @@ export class ApiFootballProvider implements MatchDataProvider {
       expiresAt: now + lineupTtl,
     });
 
-    // An interrupted match is `UPCOMING` too, but has events.
+    // A match called off is `UPCOMING` too, but can have events.
     if (status !== "UPCOMING" || item.events?.length) {
       const eventTtl =
         status === "LIVE"
@@ -1868,15 +1887,14 @@ export class ApiFootballProvider implements MatchDataProvider {
     return match;
   }
 
-  private getFixtureDetailTtlMs(status: MatchStatus): number {
-    if (status === "LIVE") return CACHE_TTL_MS.LIVE_EVENTS;
-    if (status === "UPCOMING") return CACHE_TTL_MS.PRE_LINEUPS;
-    return CACHE_TTL_MS.LOCKED_LINEUPS_OR_FT_EVENTS;
+  private getFixtureDetailTtlMs(match: Match): number {
+    if (match.status === "FT") return CACHE_TTL_MS.LOCKED_LINEUPS_OR_FT_EVENTS;
+    return isMatchRunning(match) ? CACHE_TTL_MS.LIVE_EVENTS : CACHE_TTL_MS.PRE_LINEUPS;
   }
 
-  private getFixtureDetailDbTtlMs(status: MatchStatus): number | null {
+  private getFixtureDetailDbTtlMs(match: Match): number | null {
     // Permanent retention in DB cache
-    return status === "FT" ? null : this.getFixtureDetailTtlMs(status);
+    return match.status === "FT" ? null : this.getFixtureDetailTtlMs(match);
   }
 
   /**
@@ -1895,7 +1913,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     const stored = await this.cacheRepo.updateFixtureDetail({
       fixtureId,
       fetchedAtMs,
-      ttlMs: this.getFixtureDetailDbTtlMs(match.status),
+      ttlMs: this.getFixtureDetailDbTtlMs(match),
       update: (previous) => {
         const now = this.nowFn();
         return {
@@ -1910,7 +1928,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     if (current && holdsNewerDetail(current, result.detailFetchedAtMs)) return current;
     ApiFootballProvider.fixtureDetailCache.set(fixtureId, {
       value: result,
-      expiresAt: now + this.getFixtureDetailTtlMs(result.status),
+      expiresAt: now + this.getFixtureDetailTtlMs(result),
     });
     return result;
   }
@@ -2374,7 +2392,7 @@ export class ApiFootballProvider implements MatchDataProvider {
       };
       const normalized = await Promise.all(selectedRaw.map(toListMatch));
 
-      const hasLive = normalized.some((m) => m.status === "LIVE");
+      const hasLive = normalized.some(isMatchRunning);
       const ttl = hasLive
         ? CACHE_TTL_MS.LIVE_FIXTURES
         : CACHE_TTL_MS.STATIC_FIXTURES;

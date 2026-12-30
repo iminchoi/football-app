@@ -32,6 +32,7 @@ import {
 } from "../providers/index.ts";
 import { filterDisplayableMatches } from "../matchDisplayFilter.ts";
 import { toClientMatch } from "../matchFacts.ts";
+import { attachPricingRates } from "../repositories/fixturePricingInputsRepository.ts";
 import { applyPlayerListings } from "../repositories/playerListingRepository.ts";
 import { resolveMatchTeamColors } from "../teamColors.ts";
 
@@ -647,7 +648,8 @@ export interface LoadMatchesForDateOptions {
 
 /**
  * Load the match list for `targetDate` (`YYYY-MM-DD`, KST). Never throws: falls back to demo fixtures.
- * Live-API lineup players are listed (`player_listings`) and carry their stored `basePrice`.
+ * Live-API lineup players are listed (`player_listings`) and carry their stored `basePrice`;
+ * started matches carry their pricing rates.
  * The matches are ready for the client (`toClientMatch`).
  */
 export async function loadMatchesForDate(
@@ -657,7 +659,7 @@ export async function loadMatchesForDate(
   const payload = await loadUnlistedMatchesForDate(targetDate, options);
   // Also drops minor-league rows already stored in `fixtures_cache` by older code.
   const displayable = filterDisplayableMatches(payload.matches);
-  const listed = await applyPlayerListings(displayable);
+  const listed = await attachPricingRates(await applyPlayerListings(displayable));
   const nowMs = Date.now();
   return {
     ...payload,

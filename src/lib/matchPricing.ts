@@ -17,11 +17,15 @@ import {
   type PricingClock,
 } from "../types/index.ts";
 
+type Side = "HOME" | "AWAY";
+
 export interface PricedPlayer {
   id: string;
   name: string;
   englishName?: string;
   position: Position;
+  /** Limits the search by name to one lineup, so that namesakes stay apart. */
+  side?: Side;
 }
 
 export interface MinuteReturn {
@@ -67,7 +71,6 @@ export interface MatchPricer {
   price(player: PricedPlayer, basePrice: number): MatchPlayerPrice;
 }
 
-type Side = "HOME" | "AWAY";
 type PerSide<T> = Record<Side, T>;
 
 const SIDES: readonly Side[] = ["HOME", "AWAY"];
@@ -163,7 +166,8 @@ function normalizeId(id: string | number): string {
   return /^(?:api-p-|af-p-)?(\d+)$/.exec(text)?.[1] ?? text;
 }
 
-function hasTwoFullLineups(match: Match): boolean {
+/** Whether both teams have a real lineup of eleven; prices need it. */
+export function hasTwoFullLineups(match: Match): boolean {
   return (
     !match.usesDummyLineup &&
     match.providerMode !== "SCORE_ONLY" &&
@@ -217,7 +221,8 @@ class Roster {
     if (byId) return byId;
     const lineupEntry = findLineupEntryForPlayer(
       { id: player.id, name: player.name, englishName: player.englishName ?? "" },
-      this.match
+      this.match,
+      player.side
     );
     return lineupEntry && this.byLineupEntry.get(lineupEntry);
   }

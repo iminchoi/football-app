@@ -10,6 +10,7 @@ import {
   loadMatchesForDate,
 } from "@/lib/matches/loadMatchesForDate";
 import { toClientMatch } from "@/lib/matchFacts";
+import { attachPricingRates } from "@/lib/repositories/fixturePricingInputsRepository";
 import { applyPlayerListings } from "@/lib/repositories/playerListingRepository";
 import { parseMatchesGetQuery } from "@/lib/validation/apiSchemas";
 
@@ -50,9 +51,11 @@ export async function GET(request: NextRequest) {
       const afProvider = new ApiFootballProvider();
       const detail = await afProvider.fetchFixtureDetail(numericFixtureId);
       const [listedMatch] = detail.match
-        ? await applyPlayerListings([
-            enrichMatchMetadata(detail.match, Boolean(detail.match.isInternational)),
-          ])
+        ? await attachPricingRates(
+            await applyPlayerListings([
+              enrichMatchMetadata(detail.match, Boolean(detail.match.isInternational)),
+            ])
+          )
         : [null];
       return NextResponse.json({
         source: "API_FOOTBALL",

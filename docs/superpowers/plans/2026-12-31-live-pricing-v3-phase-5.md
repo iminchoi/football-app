@@ -48,7 +48,7 @@
 
 **Clock.** The facts clock moves on by whole minutes since the data was true (`dataAtMs` on the client, `detailFetchedAtMs` on the server), up to 45 or 90. It moves only while `rawStatus` equals its phase (`1H` or `2H`), it has no stoppage minute, the age is known, and the score is settled. So half-time, stoppage time, interruptions, and waiting scores stand still on both sides. League rankings and past views pass their own clock, with half-time and stoppage time.
 
-**Facts stay.** A date list can be newer than the last detail and carry no facts. Merging such a row into a match with facts keeps the facts, `stoppagePlayed`, and rates, so the price stays where it was.
+**Facts stay.** A date list can be newer than the last detail and carry no facts. When the client merges such a row into a match with facts, it keeps the facts, `stoppagePlayed`, and rates, so the price stays where it was. The server never mixes them: an order needs a fresh detail.
 
 **One match per player.** A player listed in two matches of a day follows one of them on both sides: the running one, else the player's own `matchId`, else the first one. National-team matches price their players too, although they do not rebind `matchId`.
 
@@ -81,7 +81,7 @@
 | `src/lib/matchMarket.ts` (new) | `resolvePricingClock`, `createMatchMarket`, `isRegularTimeOver`, `resolveTradingStatus`, `buildCandles` |
 | `src/lib/matchPricing.ts` | `PricedPlayer.side` limits the search by name |
 | `src/lib/repositories/fixturePricingInputsRepository.ts` | `attachPricingRates(matches, repo)` |
-| `src/lib/matchFacts.ts`, `src/lib/matchSync.ts`, `src/types/index.ts` | Client fields, halt time, facts kept in `enrichMatchFromFixture`, labels of interrupted matches and extra time |
+| `src/lib/matchFacts.ts`, `src/lib/matchSync.ts`, `src/types/index.ts` | Client fields, halt time, labels of interrupted matches and extra time |
 | `src/lib/providers/ApiFootballProvider.ts` | `mapApiFootballStatus` for `INT`, `SUSP`, `ABD`, `LIVE`, `ET`, `BT`, `P`; refresh pace of interrupted matches |
 | `src/lib/weights.ts`, `priceEngine.ts`, `orderGate.ts`, `marketTick.ts`, `src/utils/tier.ts` | One limit constant, final-price rule, no multiplier, no invented candles |
 | `src/store/slices/syncMatchPlayers.ts`, `marketSlice.ts`, `marketHelpers.ts`, `portfolioSlice.ts`, `adminEventSimulator.ts` | Real matches use `createMatchMarket` |
@@ -98,7 +98,7 @@
 
 ### Task 21: One price source and its data
 
-No displayed or executed price changes in this task.
+No displayed or executed price changes in this task, except that an interrupted match keeps its price instead of showing the base price.
 
 **Interfaces**
 
@@ -131,10 +131,10 @@ export function createMatchMarket(
 - `Match` gains `haltAgeMs` (client only, under 30 seconds) and `areRatesUnknown`. `pricingFacts` and `stoppagePlayed` leave the server-only fields of `toClientMatch`; only `ignoredGoalIds` is taken out of the facts.
 - `buildCandles(points, minutes)` groups points; open is the close before, high and low are real prices.
 
-- [ ] Failing tests in `tests/matchMarket.test.ts`: every row of the table above; the clock moves by whole minutes, stops at 45 and 90, and stands still at half-time, in stoppage time, while settling, and while suspended; the same match as stored on the server and as received by a client whose clock is 10 minutes off gives the same price; namesakes on both sides; a transferred catalog player; final state after a substitution and a red card; two events in one minute; candles of 1, 3, 15 minutes and the whole match.
-- [ ] Failing tests for `attachPricingRates` (stored row, absent row, read failure), `toClientMatch`, the halt time in `stampProviderClock`, facts kept in `enrichMatchFromFixture`, and `INT`/`SUSP`/`ABD`/`LIVE`/`ET`/`BT`/`P` in `mapApiFootballStatus`, `resolveMatchClock`, and `extrapolateProviderMinute`.
-- [ ] Implement, then break each key condition in a copy outside the repository and confirm that a test fails.
-- [ ] Type check, lint, all tests, documents, commit, push.
+- [x] Failing tests in `tests/matchMarket.test.ts`: every row of the table above; the clock moves by whole minutes, stops at 45 and 90, and stands still at half-time, in stoppage time, while settling, and while suspended; the same match as stored on the server and as received by a client whose clock is 10 minutes off gives the same price; namesakes on both sides; a transferred catalog player; final state after a substitution and a red card; two events in one minute; candles of 1, 3, 15 minutes and the whole match.
+- [x] Failing tests for `attachPricingRates` (stored row, absent row, read failure), `toClientMatch`, the halt time in `stampProviderClock`, and `INT`/`SUSP`/`ABD`/`LIVE`/`ET`/`BT`/`P` in `mapApiFootballStatus`, `resolveMatchClock`, and `extrapolateProviderMinute`.
+- [x] Implement, then break each key condition in a copy outside the repository and confirm that a test fails.
+- [x] Type check, lint, all tests, documents, commit, push.
 
 ### Task 22: The switch
 
@@ -144,7 +144,7 @@ One commit. The old and the new engine never price the same real match.
 - [ ] Failing agreement test, `tests/pricingAgreement.test.ts`: one fixture with a goal, an own goal, a red card, a substitution, and stoppage time. Client sync, tick, order verifier, past-match snapshot, and league ranking give the same price for starters, a substitute, a substituted player, and a catalog player at 0', 30', 45+2', half-time, 60', 90+4', and full time, also after the season statistics change.
 - [ ] Failing tests for the gate: limit from one constant, final price (sale allowed at the floor, purchase refused), in the ledger as well as before it, with an answer that is not read as missing points.
 - [ ] Failing tests for the verifier: no client halt hint, no facts, no rates, no lineups, extra time, interrupted match; minute 0 is not 45.
-- [ ] Failing tests for the store: a goalless live match moves; a removed goal takes its effect back; missing facts keep the price; a halt reaches every player of both teams; old localStorage entries do not reach a real match; no store update when nothing changed; a change of only the facts, the rates, or the halt is noticed; a national-team match; a player in two matches of one day; goals, assists, cards, and the last event come from the facts while the provider sends no player statistics.
+- [ ] Failing tests for the store: a goalless live match moves; a removed goal takes its effect back; missing facts keep the price; a halt reaches every player of both teams; old localStorage entries do not reach a real match; no store update when nothing changed; a change of only the facts, the rates, or the halt is noticed; a list row without facts keeps those the client has; a national-team match; a player in two matches of one day; goals, assists, cards, and the last event come from the facts while the provider sends no player statistics.
 - [ ] Failing tests for rankings: facts at `endsAt`, half-time and first-half stoppage at `endsAt`, a goal detected after `endsAt`.
 - [ ] Failing tests for league creation (API and form default).
 - [ ] Move the consumers; change old-rate tests to v3 values without dropping an assertion.

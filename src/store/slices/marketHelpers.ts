@@ -1,5 +1,5 @@
 import {
-  type ChartEventType,
+  type ListedEventType,
   type Match,
   type MatchEvent,
   type PersistedPlayerPrice,
@@ -323,7 +323,7 @@ export function normalizeInitialPlayers(
   });
 }
 
-export function isCardOrSubEventType(type: ChartEventType): boolean {
+export function isCardOrSubEventType(type: ListedEventType): boolean {
   return (
     type === "YELLOW_CARD" ||
     type === "RED_CARD" ||

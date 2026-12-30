@@ -168,6 +168,13 @@ export type MatchEventType =
 
 export type ChartEventType = MatchEventType | "SUB_OUT" | "SUB_IN" | "SUB";
 
+/** Kinds of events in a player's list and chart; the team events come from `src/lib/matchMarket.ts`. */
+export type ListedEventType =
+  | ChartEventType
+  | "TEAM_GOAL"
+  | "TEAM_RED_CARD"
+  | "OPPONENT_RED_CARD";
+
 export type EventSource = "REAL" | "SIMULATED";
 
 export type ProviderMode =
@@ -180,7 +187,9 @@ export interface MatchEvent {
   id: string;
   playerId: string;
   minute: number;
-  type: MatchEventType;
+  /** Stoppage minute after 45 or 90, as in `ApiMatchEvent`. */
+  extraMinute?: number;
+  type: ListedEventType;
   description: string;
   priceImpactPercent: number;
   triggeredAt?: number; // Epoch ms when major event occurred (for 30s circuit breaker)
@@ -197,7 +206,7 @@ export interface MatchEvent {
 }
 
 export interface ChartEventMarker {
-  type: ChartEventType;
+  type: ListedEventType;
   label: string; // 예: "⚽ 득점 (+8.5%)"
   impactPercent: number;
   source?: EventSource;
@@ -205,6 +214,8 @@ export interface ChartEventMarker {
 
 export interface PricePoint {
   minute: number; // X축 고정 좌표 (0 ~ 90, 후반 추가시간은 90+ 표시)
+  /** Real matches: 0 at kickoff, then one per minute, stoppage time and half-time included. */
+  slot?: number;
   timeLabel?: string; // 예: "0'", "45'", "67'", "90+"
   price: number;
   changePercentFromOpen?: number; // 시가(openPrice) 대비 등락률(%)
@@ -444,7 +455,7 @@ export interface Match {
   isInternational?: boolean;
   status: MatchStatus;
   rawStatus?: string; // Original API status e.g. 'TIMED', 'SCHEDULED', 'IN_PLAY', 'FINISHED'
-  /** API-Football's short status, such as `SUSP` or `ABD`, which `rawStatus` turns into `SCHEDULED`. */
+  /** API-Football's short status; `rawStatus` puts several of them together, such as `INT` and `SUSP`. */
   providerStatus?: string;
   minute?: number;
   /** Live minute as last reported by the provider (API-backed matches only). */
@@ -468,15 +479,19 @@ export interface Match {
   detailFetched?: boolean;
   /** Every goal in order; absent on matches stored without it. */
   scoringTimeline?: ScoringEntry[];
-  /** Absent means neutral rates. */
+  /** Absent means neutral rates, unless `areRatesUnknown`. */
   pricingRates?: FixtureRates;
+  /** The stored rates could not be read, so the match cannot be priced now. */
+  areRatesUnknown?: boolean;
   /** Largest stoppage minute seen in each half; the played length once the half has ended. */
   stoppagePlayed?: { firstHalf?: number; secondHalf?: number };
   /** Absent until a first response settles. */
   pricingFacts?: PricingFacts;
   unsettled?: UnsettledScore;
-  /** When a goal or red card last changed the settled facts of the live match (ms). */
+  /** When a goal or red card last changed the settled facts of the live match (ms, own clock). */
   haltedAtMs?: number;
+  /** Client only: age of the halt when the server answered (ms), while it lasts. */
+  haltAgeMs?: number;
   /** When the request for the stored detail was sent (ms); absent on a match known only from a list. */
   detailFetchedAtMs?: number;
   /** Client only: goals and score disagree, so orders are paused. */

@@ -34,6 +34,7 @@ import {
 } from "@/store/useTradeStore";
 import { requestLogin } from "@/lib/auth/loginRequest";
 import {
+  EVENT_TYPE_META,
   calculateChangePercentFromOpen,
   calculateDiffFromOpen,
   deriveCandlesFromEvents,
@@ -55,13 +56,12 @@ import { getPositionFullLabel } from "@/lib/positionLabel";
 import {
   CandleData,
   CandleTimeframe,
-  ChartEventType,
+  ListedEventType,
   Match,
   MatchEvent,
   Player,
   TradeType,
 } from "@/types";
-import { EVENT_PIN_CONFIG } from "./MatchTimelineChart";
 
 type ChartDisplayMode = "CANDLE" | "LINE";
 
@@ -91,26 +91,12 @@ const TIMEFRAME_TABS: { key: CandleTimeframe; label: string }[] = [
   { key: "1D", label: "전체" },
 ];
 
-function getEventMarkerText(type: ChartEventType, minute: number): string {
-  const labelMap: Record<ChartEventType, string> = {
-    GOAL: `⚽ ${minute}'`,
-    ASSIST: `🅰️ ${minute}'`,
-    YELLOW_CARD: `🟨 ${minute}'`,
-    RED_CARD: `🟥 ${minute}'`,
-    SAVE: `🧤 ${minute}'`,
-    CONCEDED: `🥅 ${minute}'`,
-    DEFENSIVE_ACTION: `🛡️ ${minute}'`,
-    KEY_PLAY: `🎯 ${minute}'`,
-    BIG_CHANCE_MISS: `😣 ${minute}'`,
-    SUB_OUT: `🔄 ${minute}'`,
-    SUB_IN: `🔄 ${minute}'`,
-    SUB: `🔄 ${minute}'`,
-  };
-  return labelMap[type] ?? `• ${minute}'`;
+function getEventMarkerText(type: ListedEventType, minute: number): string {
+  return `${EVENT_TYPE_META[type]?.icon ?? "•"} ${minute}'`;
 }
 
-function getEventChipLabel(type: ChartEventType): string {
-  const map: Record<ChartEventType, string> = {
+function getEventChipLabel(type: ListedEventType): string {
+  const map: Partial<Record<ListedEventType, string>> = {
     GOAL: "GOAL",
     ASSIST: "ASSIST",
     YELLOW_CARD: "CARD",
@@ -124,7 +110,7 @@ function getEventChipLabel(type: ChartEventType): string {
     SUB_IN: "SUB",
     SUB: "SUB",
   };
-  return map[type] ?? EVENT_PIN_CONFIG[type]?.shortTitle ?? type;
+  return map[type] ?? EVENT_TYPE_META[type]?.shortTitle ?? type;
 }
 
 function formatAxisMatchMinute(candle: CandleData, timeframe: CandleTimeframe): string {
@@ -223,7 +209,7 @@ const CrosshairHud = React.memo(function CrosshairHud({
       </div>
       {hoveredCandle.matchEvent && (
         <span className="shrink-0 font-semibold text-[#007A4D]">
-          {EVENT_PIN_CONFIG[hoveredCandle.matchEvent.type]?.icon ?? "⚽"}{" "}
+          {EVENT_TYPE_META[hoveredCandle.matchEvent.type]?.icon ?? "⚽"}{" "}
           {hoveredCandle.matchEvent.minute}&apos;
         </span>
       )}
@@ -1237,7 +1223,7 @@ export default function FullScreenCandleChartModal({
               {sortedEventsAsc.length > 0 && (
                 <div className="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                   {sortedEventsAsc.map((ev) => {
-                    const cfg = EVENT_PIN_CONFIG[ev.type] ?? EVENT_PIN_CONFIG.GOAL;
+                    const cfg = EVENT_TYPE_META[ev.type] ?? EVENT_TYPE_META.GOAL;
                     const isSelected = selectedEventMinute === ev.minute;
                     const impact = ev.priceImpactPercent;
 

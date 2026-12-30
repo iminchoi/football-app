@@ -875,6 +875,42 @@ test("extrapolateProviderMinute advances a live provider minute by wall-clock ti
   assert.equal(extrapolateProviderMinute(stoppage, synced + 5 * 60_000), 93);
 });
 
+test("a match without a running clock has its own label, and its minute stands still", () => {
+  const synced = Date.parse("2026-12-13T15:41:00Z");
+  for (const [rawStatus, minute, cardLabel] of [
+    ["SUSPENDED", 30, "경기 중단"],
+    ["ET", 95, "연장전"],
+    ["BT", 90, "연장 휴식"],
+    ["P", 95, "승부차기"],
+    ["LIVE", 30, "전반 30'"],
+  ] as const) {
+    const match = makeMatch({ id: "af-1", rawStatus, minute, providerMinute: minute, clockSyncedAtMs: synced });
+    const clock = resolveMatchClock(match);
+    assert.equal(clock.cardLabel, cardLabel);
+    assert.deepEqual([clock.status, clock.isLive, clock.isHalfTime, clock.minute], ["LIVE", true, false, minute]);
+    assert.equal(extrapolateProviderMinute(match, synced + 10 * 60_000), minute, rawStatus);
+  }
+});
+
+test("stampProviderClock turns the age of a halt into the client's own time", () => {
+  const t0 = Date.parse("2026-12-13T15:41:00Z");
+  const response = makeMatch({ id: "af-1", rawStatus: "1H", minute: 30, dataAgeMs: 2_000, haltAgeMs: 5_000 });
+  for (const nowMs of [t0, t0 + 10 * 60_000, t0 - 10 * 60_000]) {
+    assert.equal(stampProviderClock(response, undefined, nowMs).haltedAtMs, nowMs - 5_000);
+  }
+  const halted = stampProviderClock(response, undefined, t0);
+  const listed = stampProviderClock(makeMatch({ id: "af-1", rawStatus: "1H", minute: 30 }), halted, t0 + 1_000);
+  assert.equal(listed.haltedAtMs, t0 - 5_000, "a response without a detail does not end a halt");
+  const later = stampProviderClock(
+    makeMatch({ id: "af-1", rawStatus: "1H", minute: 30, dataAgeMs: 0 }),
+    halted,
+    t0 + 1_000
+  );
+  assert.equal("haltedAtMs" in later, false, "the server knows of no halt any more");
+  const halfTime = makeMatch({ id: "af-1", rawStatus: "HT", minute: 45, dataAgeMs: 0, haltAgeMs: 1_000 });
+  assert.equal(stampProviderClock(halfTime, halted, t0 + 1_000).haltedAtMs, t0);
+});
+
 test("stampProviderClock never moves a shown clock back for an older cached snapshot", () => {
   const t0 = Date.parse("2026-12-13T15:41:00Z");
   const first = stampProviderClock(makeMatch({ id: "af-1", rawStatus: "2H", minute: 80 }), undefined, t0);

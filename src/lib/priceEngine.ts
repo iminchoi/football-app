@@ -3,6 +3,7 @@ import type {
   CandleTimeframe,
   ChartEventMarker,
   ChartEventType,
+  ListedEventType,
   Match,
   MatchEvent,
   MatchEventType,
@@ -722,7 +723,7 @@ export function buildPriceSeries(
 // ============================================================================
 
 export const EVENT_TYPE_META: Record<
-  MatchEventType,
+  ListedEventType,
   {
     icon: string;
     shortTitle: string;
@@ -844,6 +845,78 @@ export const EVENT_TYPE_META: Record<
     chipBorder: "border-amber-300",
     badgeStyle: "bg-amber-50 text-amber-800 border border-amber-200",
   },
+  TEAM_GOAL: {
+    icon: "⚽",
+    shortTitle: "팀 득점",
+    defaultDescription: "출전 중 소속팀 득점",
+    fill: "#00985F",
+    stroke: "#6EE7B7",
+    ring: "rgba(0, 152, 95, 0.25)",
+    chipBg: "bg-[#ECFDF5]",
+    chipText: "text-[#007A4D]",
+    chipBorder: "border-[#6EE7B7]",
+    badgeStyle: "bg-[#ECFDF5] text-[#007A4D] border border-[#6EE7B7]",
+  },
+  TEAM_RED_CARD: {
+    icon: "🟥",
+    shortTitle: "팀 퇴장",
+    defaultDescription: "동료 퇴장으로 수적 열세",
+    fill: "#E11D48",
+    stroke: "#FDA4AF",
+    ring: "rgba(225, 29, 72, 0.25)",
+    chipBg: "bg-[#FFF1F2]",
+    chipText: "text-[#BE123C]",
+    chipBorder: "border-[#FDA4AF]",
+    badgeStyle: "bg-[#FFF1F2] text-[#BE123C] border border-[#FDA4AF]",
+  },
+  OPPONENT_RED_CARD: {
+    icon: "🟥",
+    shortTitle: "상대 퇴장",
+    defaultDescription: "상대 선수 퇴장으로 수적 우위",
+    fill: "#00985F",
+    stroke: "#6EE7B7",
+    ring: "rgba(0, 152, 95, 0.25)",
+    chipBg: "bg-[#ECFDF5]",
+    chipText: "text-[#007A4D]",
+    chipBorder: "border-[#6EE7B7]",
+    badgeStyle: "bg-[#ECFDF5] text-[#007A4D] border border-[#6EE7B7]",
+  },
+  SUB_OUT: {
+    icon: "🔄",
+    shortTitle: "교체 아웃",
+    defaultDescription: "교체로 경기장을 떠나 시세 확정",
+    fill: "#A8B2BC",
+    stroke: "#cbd5e1",
+    ring: "rgba(168, 178, 188, 0.22)",
+    chipBg: "bg-slate-100",
+    chipText: "text-slate-700",
+    chipBorder: "border-slate-300",
+    badgeStyle: "bg-slate-100 text-slate-700 border border-slate-300",
+  },
+  SUB_IN: {
+    icon: "🔄",
+    shortTitle: "교체 투입",
+    defaultDescription: "교체로 경기 투입",
+    fill: "#00985F",
+    stroke: "#a7f3d0",
+    ring: "rgba(0, 152, 95, 0.22)",
+    chipBg: "bg-[#ECFDF5]",
+    chipText: "text-[#007A4D]",
+    chipBorder: "border-[#6EE7B7]",
+    badgeStyle: "bg-[#ECFDF5] text-[#007A4D] border border-[#6EE7B7]",
+  },
+  SUB: {
+    icon: "🔄",
+    shortTitle: "교체",
+    defaultDescription: "선수 교체",
+    fill: "#A8B2BC",
+    stroke: "#cbd5e1",
+    ring: "rgba(168, 178, 188, 0.22)",
+    chipBg: "bg-slate-100",
+    chipText: "text-slate-700",
+    chipBorder: "border-slate-300",
+    badgeStyle: "bg-slate-100 text-slate-700 border border-slate-300",
+  },
 };
 
 export const POSITION_EVENT_WHITELIST: Record<PositionLine, MatchEventType[]> = {
@@ -899,7 +972,7 @@ export function sanitizeEventForPosition(
   position: string | undefined
 ): MatchEvent {
   const type = sanitizeEventTypeForPosition(
-    ev.type,
+    normalizeMatchEventType(ev.type, ev.priceImpactPercent),
     position,
     ev.priceImpactPercent
   );
@@ -939,8 +1012,9 @@ export function calculateDiffFromOpen(
   return roundToTen(currentPrice) - roundToTen(openPrice);
 }
 
-export function formatMinuteLabel(minute: number): string {
+export function formatMinuteLabel(minute: number, extraMinute?: number): string {
   const safeMin = Math.max(0, Math.round(minute));
+  if (extraMinute) return `${safeMin}+${extraMinute}'`;
   if (safeMin > 90) {
     return `90+${safeMin - 90}'`;
   }

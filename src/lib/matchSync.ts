@@ -1546,6 +1546,17 @@ function formatClockMinute(minute: number): string {
   return `${safe}'`;
 }
 
+/** `rawStatus` of an interrupted or abandoned match. */
+export const SUSPENDED_RAW_STATUS = "SUSPENDED";
+
+/** Labels of the live states in which no minute is shown. */
+const LIVE_STATE_LABELS: Readonly<Record<string, string>> = {
+  [SUSPENDED_RAW_STATUS]: "경기 중단",
+  ET: "연장전",
+  BT: "연장 휴식",
+  P: "승부차기",
+};
+
 /**
  * Single source of truth for match clock (PRE / 1H / HT / 2H / FT) across
  * schedule cards, lineup/pitch view, market overview, charts, and header.
@@ -1659,6 +1670,7 @@ export function resolveMatchClock(
   const minute = Math.max(1, Math.min(95, Math.round(rawMin)));
   const phase: MatchClockPhase = minute <= 45 ? "1H" : "2H";
   const minText = formatClockMinute(minute);
+  const stateLabel = LIVE_STATE_LABELS[rawStatus];
 
   return {
     status: "LIVE",
@@ -1669,9 +1681,9 @@ export function resolveMatchClock(
     isHalfTime: false,
     isFinished: false,
     isUpcoming: false,
-    shortLabel: `${phase} ${minText}`,
-    cardLabel: phase === "1H" ? `전반 ${minText}` : `후반 ${minText}`,
-    chartLabel: `LIVE ${phase} ${minText}`,
+    shortLabel: stateLabel ?? `${phase} ${minText}`,
+    cardLabel: stateLabel ?? (phase === "1H" ? `전반 ${minText}` : `후반 ${minText}`),
+    chartLabel: stateLabel ?? `LIVE ${phase} ${minText}`,
   };
 }
 
@@ -1688,8 +1700,9 @@ function getProviderHalfEnd(match: Match, minute: number): number {
  * Display minute of a live API-backed match: the provider's last reported minute
  * plus whole minutes of wall-clock time since it was true, held at the end of
  * the current half (or at the reported minute once it is already past that, as in
- * stoppage or extra time) until the next provider refresh. Every view reads the
- * same stored match, so the today list and the date tab always agree.
+ * stoppage time) until the next provider refresh. It stands still while the provider
+ * gives no running clock. Every view reads the same stored match, so the today list
+ * and the date tab always agree.
  */
 export function extrapolateProviderMinute(
   match: Match,
@@ -1700,7 +1713,10 @@ export function extrapolateProviderMinute(
     return match.minute;
   }
   const clock = resolveMatchClock({ ...match, minute: base });
-  if (!clock.isLive || clock.isHalfTime) return base;
+  const rawStatus = (match.rawStatus ?? "").toUpperCase();
+  if (!clock.isLive || clock.isHalfTime || rawStatus in LIVE_STATE_LABELS || rawStatus === "LIVE") {
+    return base;
+  }
   const elapsed = Math.max(
     0,
     Math.floor((nowMs - match.clockSyncedAtMs) / MINUTE_MS)
@@ -1713,7 +1729,7 @@ export function extrapolateProviderMinute(
  * Record an incoming provider snapshot's live minute, which was true `dataAgeMs` ago;
  * without an age it counts as current. A snapshot known to be older leaves the stored
  * match as it is. Otherwise the stored clock wins while the status is unchanged and the
- * incoming minute is not ahead of the stored display minute.
+ * incoming minute is not ahead of the stored display minute. A halt is kept as client time.
  */
 export function stampProviderClock(
   incoming: Match,
@@ -1731,7 +1747,17 @@ export function stampProviderClock(
   ) {
     return previous;
   }
-  const received: Match = dataAtMs === undefined ? incoming : { ...incoming, dataAtMs };
+  const haltedAtMs =
+    incoming.haltAgeMs !== undefined
+      ? nowMs - incoming.haltAgeMs
+      : incoming.dataAgeMs === undefined
+        ? previous?.haltedAtMs
+        : undefined;
+  const received: Match = {
+    ...incoming,
+    ...(dataAtMs !== undefined ? { dataAtMs } : {}),
+    ...(haltedAtMs !== undefined ? { haltedAtMs } : {}),
+  };
   if (incoming.minute === undefined || !resolveMatchClock(incoming).isLive) {
     return received;
   }

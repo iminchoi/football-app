@@ -80,7 +80,7 @@ describe("Market Tick Balance & Upper-Limit Crowding Prevention (marketTick)", (
           assert.notEqual(evalRes.event.type, "RED_CARD");
           const line = getPositionLine(p.position);
           assert.ok(
-            POSITION_EVENT_WHITELIST[line].includes(evalRes.event.type),
+            POSITION_EVENT_WHITELIST[line].some((type) => type === evalRes.event?.type),
             `${evalRes.event.type} must stay within ${line} whitelist`
           );
         }

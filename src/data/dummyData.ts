@@ -10,6 +10,7 @@ import {
   derivePlayerMarketData,
   deriveStatsFromEvents,
   extractInitialMatchEvents,
+  normalizeMatchEventType,
   type PlayerEvent,
 } from "../lib/priceEngine.ts";
 import { resolveClubPrimaryColor } from "../lib/teamColors.ts";
@@ -2837,7 +2838,7 @@ function finalizeDummyPlayer(
     id: ev.id,
     playerId: ev.playerId,
     minute: ev.minute,
-    type: ev.type,
+    type: normalizeMatchEventType(ev.type, ev.priceImpactPercent),
     source: ev.source ?? "REAL",
     description: ev.description,
   }));

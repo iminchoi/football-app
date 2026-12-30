@@ -13,6 +13,7 @@ import type {
   ScoringEntry,
   UnsettledScore,
 } from "../types/index.ts";
+import { API_LATENCY_BUFFER_SEC } from "./orderGate.ts";
 import type { ApiFootballRawFixtureItem } from "./providers/ApiFootballProvider.ts";
 import { parseApiFootballTimeline } from "./providers/apiFootballTimeline.ts";
 
@@ -346,23 +347,30 @@ export function resolveMatchFacts(
 }
 
 const SERVER_ONLY_FIELDS = [
-  "pricingFacts",
   "unsettled",
   "haltedAtMs",
-  "stoppagePlayed",
   "detailFetchedAtMs",
   "providerStatus",
 ] as const;
 
-/** The match as sent to clients at `nowMs`: the facts stay on the server, their state and age go along. */
+/**
+ * The match as sent to clients at `nowMs`. Times go along as ages, because the client's clock
+ * may be wrong.
+ */
 export function toClientMatch(match: Match, nowMs: number): Match {
+  const ageOf = (timeMs: number) => Math.max(0, nowMs - timeMs);
+  const isHalted =
+    match.haltedAtMs !== undefined && ageOf(match.haltedAtMs) < API_LATENCY_BUFFER_SEC * 1000;
   const client: Match = {
     ...match,
     ...(match.unsettled ? { isScoreSettling: true } : {}),
-    ...(match.detailFetchedAtMs !== undefined
-      ? { dataAgeMs: Math.max(0, nowMs - match.detailFetchedAtMs) }
-      : {}),
+    ...(match.detailFetchedAtMs !== undefined ? { dataAgeMs: ageOf(match.detailFetchedAtMs) } : {}),
+    ...(match.haltedAtMs !== undefined && isHalted ? { haltAgeMs: ageOf(match.haltedAtMs) } : {}),
   };
+  if (match.pricingFacts) {
+    client.pricingFacts = { ...match.pricingFacts };
+    delete client.pricingFacts.ignoredGoalIds;
+  }
   for (const field of SERVER_ONLY_FIELDS) delete client[field];
   return client;
 }

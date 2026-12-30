@@ -57,6 +57,27 @@ test("1. API-Football status, lineup, and event normalization maps to PRE/1H/HT/
     phase: "FT",
     minute: 90,
   });
+  for (const [short, elapsed, rawStatus, phase, minute] of [
+    ["INT", 30, "SUSPENDED", "1H", 30],
+    ["SUSP", 46, "SUSPENDED", "2H", 46],
+    ["ABD", 62, "SUSPENDED", "2H", 62],
+    ["INT", null, "SUSPENDED", "1H", undefined],
+    ["LIVE", 30, "LIVE", "1H", 30],
+    ["LIVE", 70, "LIVE", "2H", 70],
+    ["ET", 104, "ET", "2H", 95],
+    ["BT", 90, "BT", "2H", 90],
+    ["P", 120, "P", "2H", 95],
+    ["P", null, "P", "2H", 90],
+  ] as const) {
+    assert.deepEqual(
+      mapApiFootballStatus(short, elapsed),
+      { status: "LIVE", rawStatus, phase, minute },
+      `${short} ${elapsed}`
+    );
+  }
+  for (const elapsed of [null, undefined, 0]) {
+    assert.equal(mapApiFootballStatus("ABD", elapsed).status, "UPCOMING", "called off before kickoff");
+  }
 
   const rawEvents: ApiFootballRawEvent[] = [
     {
@@ -1471,6 +1492,23 @@ describe("stored facts and their age", () => {
     }
   });
 
+  it("asks for an interrupted match no more often than for an upcoming one", async () => {
+    for (const short of ["INT", "SUSP", "ABD"]) {
+      ApiFootballProvider.clearCachesForTesting();
+      const world = createWorld();
+      world.item = fixture(40, [1, 0], [goal(35, 1005)], short);
+      assert.equal((await world.list()).status, "LIVE");
+      world.requests.length = 0;
+      world.nowMs += CACHE_TTL_MS.PRE_LINEUPS - 1;
+      await world.list();
+      await world.detail();
+      assert.deepEqual(world.requests, [], short);
+      world.nowMs += CACHE_TTL_MS.STATIC_FIXTURES;
+      world.item = fixture(41, [1, 0], [goal(35, 1005)]);
+      assert.equal((await world.list()).rawStatus, "1H", "until it goes on");
+    }
+  });
+
   it("reuses a finished detail that has no provider status", async () => {
     const world = createWorld();
     world.item = fixture(90, [1, 0], [goal(35, 1005)], "FT");
@@ -1749,8 +1787,13 @@ describe("stored facts and their age", () => {
         fixture: { ...item.fixture, status: { short, elapsed: 40 } },
       });
     };
-    for (const short of ["NS", "SUSP", "INT", "ABD"]) {
-      assert.equal(statusOf(short).rawStatus, "SCHEDULED");
+    for (const [short, rawStatus] of [
+      ["NS", "SCHEDULED"],
+      ["SUSP", "SUSPENDED"],
+      ["INT", "SUSPENDED"],
+      ["ABD", "SUSPENDED"],
+    ]) {
+      assert.equal(statusOf(short).rawStatus, rawStatus);
       assert.equal(statusOf(short).providerStatus, short);
     }
     assert.equal(statusOf(" ht ").providerStatus, "HT");

@@ -878,10 +878,8 @@ describe("played stoppage", () => {
 
 describe("client match", () => {
   const SERVER_ONLY = [
-    "pricingFacts",
     "unsettled",
     "haltedAtMs",
-    "stoppagePlayed",
     "detailFetchedAtMs",
     "providerStatus",
   ] as const;
@@ -902,9 +900,34 @@ describe("client match", () => {
     for (const key of SERVER_ONLY) assert.notEqual(stored[key], undefined, key);
     const before = structuredClone(stored);
     const client = toClientMatch(stored, since(45) + 1_500);
-    assert.deepEqual(client, { ...shown, isScoreSettling: true, dataAgeMs: 1_500 });
+    assert.deepEqual(client, {
+      ...shown,
+      stoppagePlayed: stored.stoppagePlayed,
+      pricingFacts: stored.pricingFacts,
+      isScoreSettling: true,
+      dataAgeMs: 1_500,
+    });
     for (const key of SERVER_ONLY) assert.equal(key in client, false, key);
     assert.deepEqual(stored, before, "the stored match stays");
+  });
+
+  it("sends the settled facts without the goals that do not count", () => {
+    const { pricingFacts } = createGame().at(30, { goals: [1, 0], events: [goal(20, 9)] });
+    assert.ok(pricingFacts);
+    const stored: Match = {
+      ...referenceMatch(),
+      pricingFacts: { ...pricingFacts, ignoredGoalIds: ["ignored"] },
+    };
+    assert.deepEqual(toClientMatch(stored, START_MS).pricingFacts, pricingFacts);
+    assert.deepEqual(stored.pricingFacts?.ignoredGoalIds, ["ignored"], "the stored match stays");
+  });
+
+  it("sends the age of a halt while it lasts", () => {
+    const stored: Match = { ...referenceMatch(), haltedAtMs: START_MS };
+    assert.equal(toClientMatch(stored, START_MS).haltAgeMs, 0);
+    assert.equal(toClientMatch(stored, START_MS + 29_999).haltAgeMs, 29_999);
+    assert.equal("haltAgeMs" in toClientMatch(stored, START_MS + 30_000), false);
+    assert.equal(toClientMatch(stored, START_MS - 1).haltAgeMs, 0, "server clocks may differ");
   });
 
   it("adds nothing to a match without a stored detail", () => {
