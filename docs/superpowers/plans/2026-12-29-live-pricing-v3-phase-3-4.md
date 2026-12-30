@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Tasks 10 to 15 are done; the extra check passes. The owner starts each further task.
+**Status:** Tasks 10 to 16 are done; the extra check passes. The owner starts each further task.
 
 **Goal:** Settle the one open fairness check, then collect the season data and the reliable match data that the v3 pricer needs, without changing any price formula in use.
 
@@ -184,9 +184,9 @@ interface FixturePricingInputsRepository {
 
 Starts only when the owner says so; it changes the Supabase database. The migration only adds a nullable column and a new table.
 
-- [ ] Apply `scripts/migrations/2026-12-29-fixture-pricing.sql` and check RLS and grants of the new table.
-- [ ] Run `node --experimental-strip-types scripts/refreshRadarStats.ts --all`. Expected: eight leagues `REFRESHED`. The first Premier League load took 38 calls, so expect 300 to 400 in total.
-- [ ] Compare one league's sums with its real table: team goals and matches must be equal. Record counts and calls in `STATUS.md`.
+- [x] Apply `scripts/migrations/2026-12-29-fixture-pricing.sql` and check RLS and grants of the new table.
+- [x] Run `node --experimental-strip-types scripts/refreshRadarStats.ts --all`. Expected: eight leagues `REFRESHED`. The first Premier League load took 38 calls, so expect 300 to 400 in total.
+- [x] Compare one league's sums with its real table: team goals and matches must be equal. Record counts and calls in `STATUS.md`.
 
 ## Phase 4: Safe data
 

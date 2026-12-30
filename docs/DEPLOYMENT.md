@@ -41,7 +41,7 @@ Set these in the Vercel project. `.env.example` shows the expected formats. `NEX
 
 ### Database
 
-Run the files in `scripts/migrations/` in date order against `DIRECT_URL`, as `postgres`, before deploying code that depends on them. `npx drizzle-kit push` must then report `No changes detected`.
+Run the files in `scripts/migrations/` in date order against `DIRECT_URL`, as `postgres`, before deploying code that depends on them. `npx drizzle-kit push` must then report `No changes detected`, except for `league_radar_runs.last_attempted_at` and the nullable `last_refreshed_at` (`STATUS.md`, Known Issues); never confirm a push that drops a column.
 
 Check RLS and privileges in the SQL editor:
 

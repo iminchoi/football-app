@@ -248,7 +248,7 @@ describe("storeKickoffRates: which fixtures are requested", () => {
     await world.fixtureCache.setMatchesByDate({
       date: TODAY,
       // The provider's id 0 means unknown.
-      matches: ["af-0", "m-101", "af-101-x"].map((id) => ({ ...match, id })),
+      matches: ["af-0", "m-101", "x-af-101", "af-101-x"].map((id) => ({ ...match, id })),
       status: "PRE",
       fetchedAtMs: NOW_MS,
       ttlMs: null,
