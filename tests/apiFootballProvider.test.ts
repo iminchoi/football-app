@@ -76,7 +76,9 @@ test("1. API-Football status, lineup, and event normalization maps to PRE/1H/HT/
     );
   }
   for (const elapsed of [null, undefined, 0]) {
-    assert.equal(mapApiFootballStatus("ABD", elapsed).status, "UPCOMING", "called off before kickoff");
+    const { status, rawStatus } = mapApiFootballStatus("ABD", elapsed);
+    // The client learns from `rawStatus` that orders are refused.
+    assert.deepEqual([status, rawStatus], ["UPCOMING", "SUSPENDED"], "called off before kickoff");
   }
 
   const rawEvents: ApiFootballRawEvent[] = [
@@ -2091,4 +2093,13 @@ describe("stored facts and their age", () => {
       assert.deepEqual(world.requests, ["detail"]);
     });
   });
+});
+
+test("resolveHoldingPlayer reads a stored price without a series", () => {
+  const holding = { playerId: "af-p-77", quantity: 1, avgBuyPrice: 9_000 };
+  // localStorage can hold what an older or a broken version wrote.
+  const saved = JSON.parse('{"af-p-77":{"currentPrice":9500,"previousPrice":9400}}');
+  const player = resolveHoldingPlayer(holding, [], [], saved);
+  assert.equal(player.currentPrice, 9_500);
+  assert.equal(player.priceHistory.length, 1);
 });

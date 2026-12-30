@@ -1077,7 +1077,8 @@ export function FormationPitchContent({
       const idx = findStorePlayerIndex(storePlayersForPrice, p);
       if (idx === -1) continue;
       const stored = storePlayersForPrice[idx];
-      if (!stored.matchId || stored.matchId === syncedMatch.id || stored.matchId === match.id) {
+      const pricedMatchId = stored.pricedMatchId ?? stored.matchId;
+      if (!pricedMatchId || pricedMatchId === syncedMatch.id || pricedMatchId === match.id) {
         continue;
       }
       const priceMatch = resolveMatchForPlayerView({

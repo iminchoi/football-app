@@ -78,7 +78,8 @@ export function shouldUseHistoricalPricing(params: {
 }): boolean {
   if (resolveMatchClock(params.match).status !== "FT") return false;
   if (!params.isInActivePool) return true;
-  return !params.storePlayer || params.storePlayer.matchId !== params.match.id;
+  const { storePlayer } = params;
+  return !storePlayer || (storePlayer.pricedMatchId ?? storePlayer.matchId) !== params.match.id;
 }
 
 function expandSubstitutionEvents(events: readonly ApiMatchEvent[]): ApiMatchEvent[] {

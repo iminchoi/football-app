@@ -329,6 +329,12 @@ describe("store isolation", () => {
       shouldUseHistoricalPricing({ match: todayLive, isInActivePool: true, storePlayer: livePlayer }),
       false
     );
+    // The match that priced the player counts, not the one the player is bound to.
+    const priced = { ...livePlayer, matchId: "af-club", pricedMatchId: todayFt.id };
+    const isRebuilt = (match: Match) =>
+      shouldUseHistoricalPricing({ match, isInActivePool: true, storePlayer: priced });
+    assert.equal(isRebuilt(todayFt), false);
+    assert.equal(isRebuilt({ ...todayFt, id: "af-club" }), true);
   });
 
   it("builds view snapshots only for players the live market does not price here", () => {

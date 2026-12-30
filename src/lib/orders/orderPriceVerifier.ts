@@ -934,6 +934,10 @@ export function createOrderPriceVerifier(
             id: playerId,
             name: rosterMatch?.entry.name ?? playerId,
             position: rosterMatch?.position ?? "CM",
+            // Decides between namesakes whose lineup entries carry no id.
+            teamId: rosterMatch?.team.id,
+            teamName: rosterMatch?.team.name,
+            teamShort: rosterMatch?.team.shortName,
           },
           authoritativeBasePrice
         );

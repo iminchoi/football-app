@@ -31,8 +31,9 @@ const unavailable = (label: string, whenOpen: string): OrderBlock => ({
 });
 
 /** What the server would refuse because of the match, or null. */
-function resolveMatchBlock(match: Match): OrderBlock | null {
+function resolveMatchBlock(match: Match, status: MatchStatus): OrderBlock | null {
   if (match.rawStatus === SUSPENDED_RAW_STATUS) return unavailable("경기 중단", "재개되면");
+  if (status !== "LIVE") return null;
   if (isApiBackedMatch(match)) {
     if (!hasTwoFullLineups(match)) return unavailable("선발 명단 확인 중", "확인되면");
     if (!hasPricingData(match)) return unavailable("시세 확인 중", "확인되면");
@@ -52,7 +53,7 @@ export function resolveOrderBlock(input: OrderBlockInput): OrderBlock | null {
       match && isRegularTimeOver(match) ? "정규시간 종료 · 거래 마감" : "경기 종료 · 거래 마감";
     return { reason: "CLOSED", notice: label, button: label };
   }
-  const matchBlock = status === "LIVE" && match ? resolveMatchBlock(match) : null;
+  const matchBlock = match ? resolveMatchBlock(match, status) : null;
   if (matchBlock) return matchBlock;
 
   if (input.isPriceFinal) {

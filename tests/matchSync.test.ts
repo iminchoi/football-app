@@ -1145,6 +1145,27 @@ test("the store follows the settling state of a match when nothing else changes"
   assert.equal(sync(settled, { ...response, dataAgeMs: 10_000 }, t0 + 10_000), null);
 });
 
+test("a player's own fixture gives way only to a running real match that lists the player", () => {
+  const lineup = [{ id: "7", name: "Bukayo Saka", position: "RW" }];
+  const listed = (overrides: Partial<Match>): Match => {
+    const match = makeMatch({ rawStatus: "2H", minute: 60, ...overrides });
+    return { ...match, awayTeam: { ...match.awayTeam, lineup } };
+  };
+  const player = makePlayer({ id: "p-saka", name: "Bukayo Saka", englishName: "Bukayo Saka", teamId: "ars", teamName: "Arsenal", teamShort: "ARS", matchId: "own" });
+  const pick = (...storeMatches: Match[]) =>
+    resolveMatchForPlayerView({ player, storeMatches })?.id;
+  const upcoming = (id: string) => listed({ id, status: "UPCOMING", rawStatus: "TIMED", minute: undefined });
+
+  assert.equal(pick(upcoming("own"), listed({ id: "af-2" })), "af-2");
+  assert.equal(pick(listed({ id: "own" }), listed({ id: "af-2" })), "own", "both run");
+  assert.equal(pick(upcoming("own"), listed({ id: "m-2" })), "own", "a demo match");
+  assert.equal(
+    pick(upcoming("own"), makeMatch({ id: "af-2", rawStatus: "2H", minute: 60 })),
+    "own",
+    "no lineup"
+  );
+});
+
 test("the market badge shows the age of real data and a countdown for demo matches only", () => {
   const nowMs = Date.UTC(2026, 11, 31, 20);
   const live = (id: string, ageSec?: number): Match =>

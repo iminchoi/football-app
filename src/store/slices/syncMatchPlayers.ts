@@ -231,6 +231,10 @@ export function computeMatchPlayerSync(
     const current = realMatchById.get(currentMatchId);
     return !current || (resolveMatchClock(match).isLive && !resolveMatchClock(current).isLive);
   };
+  const isListedBy = ({ lineup = [], bench = [] }: TeamInfo, player: Player): boolean =>
+    [...lineup, ...bench].some(({ id, externalId, name }) =>
+      doesIdentityMatchPlayer(player, id ?? externalId, name)
+    );
   /** Lineup entries of real matches by match id and player index. */
   const realEntries = new Map<string, Map<number, ApiLineupPlayer>>();
 
@@ -286,14 +290,12 @@ export function computeMatchPlayerSync(
           if (incomingId && hasConflictingAuthoritativeIds(p.id, incomingId)) {
             return false;
           }
-          if (
-            p.matchId === match.id &&
+          // A namesake on the other side; without one there, the player has changed clubs.
+          return !(
             doesPlayerBelongToTeam(p, oppositeTeam, isAMatch) &&
-            !doesPlayerBelongToTeam(p, team, isAMatch)
-          ) {
-            return false;
-          }
-          return true;
+            !doesPlayerBelongToTeam(p, team, isAMatch) &&
+            (p.matchId === match.id || isListedBy(oppositeTeam, p))
+          );
         };
 
         let existingIdx = -1;
@@ -1045,8 +1047,9 @@ export function computeMatchPlayerSync(
   }
   const replacedIdMap = new Map<string, string>();
   let matchesChanged = false;
-  for (const inc of incomingMatches) {
-    const prev = existingMatchMap.get(inc.id);
+  for (const received of incomingMatches) {
+    const prev = existingMatchMap.get(received.id);
+    const inc = prev ? keepPricingData(received, prev) : received;
     if (!prev) {
       const pairKey = getCanonicalTeamPairKey(inc);
       const candidateIds = existingIdsByPairKey.get(pairKey);
@@ -1144,7 +1147,7 @@ export function computeMatchPlayerSync(
           inc.id,
           enrichMatchFromFixture(
             {
-              ...keepPricingData(inc, prev),
+              ...inc,
               minute: nextMinute,
               homeTeam: {
                 ...inc.homeTeam,

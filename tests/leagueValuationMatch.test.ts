@@ -199,6 +199,22 @@ describe("ranking prices of a real match", () => {
     assert.ok((await with25()).price > without.price);
   });
 
+  it("close a finished match without what was detected after the end of the league", async () => {
+    const at = { endsAtMs: FACTS_AT_MS, nowMs: FACTS_AT_MS + 180 * MINUTE };
+    const priceWith = async (late?: number) => {
+      const extra = late === undefined ? [] : [goal(90, STRIKER, { extraMinute: 4, detectedAt: late })];
+      const match = referenceMatch({
+        utcDate: kickoffBefore(130),
+        scoringTimeline: [...goals, ...extra],
+      });
+      const { price, source } = await rank(match, at);
+      assert.equal(source, "FT_CLOSE");
+      return price;
+    };
+    assert.equal(await priceWith(FACTS_AT_MS + 5 * MINUTE), await priceWith());
+    assert.ok((await priceWith(FACTS_AT_MS - 5 * MINUTE)) > (await priceWith()));
+  });
+
   it("keep a substituted player's price until the end", async () => {
     const events = [event("SUB_OUT", STRIKER, 60), event("SUB_IN", "af-p-12", 60)];
     const match = (minute: number) =>

@@ -542,7 +542,13 @@ export function mapApiFootballStatus(
       minute: min,
     };
   }
-  return { status: "UPCOMING", rawStatus: "SCHEDULED", phase: "PRE", minute: undefined };
+  return {
+    status: "UPCOMING",
+    // The client learns from this that orders are refused.
+    rawStatus: code === "ABD" ? SUSPENDED_RAW_STATUS : "SCHEDULED",
+    phase: "PRE",
+    minute: undefined,
+  };
 }
 
 function parseNonNegativeInt(val: unknown): number | undefined {

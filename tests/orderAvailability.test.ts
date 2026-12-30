@@ -49,6 +49,11 @@ test("an interrupted match takes no orders", () => {
   }
 });
 
+test("a match abandoned before kickoff takes no orders either", () => {
+  const match = live({ status: "UPCOMING", rawStatus: "SUSPENDED", pricingFacts: undefined });
+  assert.equal(blockOf(match, { currentPrice: 10_000 })?.reason, "UNAVAILABLE");
+});
+
 test("a real running match needs both full lineups", () => {
   const { awayTeam } = live();
   const block = blockOf(live({ awayTeam: { ...awayTeam, lineup: awayTeam.lineup?.slice(1) } }));

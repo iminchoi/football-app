@@ -209,6 +209,7 @@ function createClient() {
         matches: [response],
       }),
     tick: () => store.getState().tickMarket(),
+    players: () => store.getState().players,
     player: (id: string) => {
       const found = store.getState().players.find((player) => player.id === id);
       assert.ok(found, id);
@@ -262,6 +263,31 @@ describe("one price for a real match", () => {
       if (clock.minute > 0) assert.ok(new Set(prices).size > 4, "players must differ in price");
     });
   }
+
+  it("of two namesakes whose lineups carry no ids", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: FACTS_AT_MS });
+    const match = matchAt({ phase: "2H", minute: 60 });
+    const withKim = (team: Match["homeTeam"]) => ({
+      ...team,
+      lineup: team.lineup?.map((entry, index) =>
+        index === 7 ? { name: "Kim", position: entry.position, grid: entry.grid } : entry
+      ),
+    });
+    const server = await createServer({
+      ...match,
+      homeTeam: withKim(match.homeTeam),
+      awayTeam: withKim(match.awayTeam),
+    });
+    const client = createClient();
+    client.receive(await server.respond(FACTS_AT_MS), FACTS_AT_MS);
+    const kims = client.players().filter(({ name }) => name === "Kim");
+    assert.deepEqual(kims.map(({ teamName }) => teamName).sort(), ["Away FC", "Home FC"]);
+    assert.notEqual(kims[0].currentPrice, kims[1].currentPrice);
+    for (const kim of kims) {
+      const order = await server.orderPrice(kim, FACTS_AT_MS);
+      assert.equal(order.currentPrice, kim.currentPrice, kim.teamName);
+    }
+  });
 
   it("between two responses", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: FACTS_AT_MS });

@@ -436,7 +436,10 @@ export function createLeagueValuationService(
     if (isApiBackedMatch(match)) {
       const market =
         pricing.kind === "close"
-          ? createMatchMarket({ ...match, status: "FT", rawStatus: "FINISHED" }, { nowMs: asOfMs })
+          ? createMatchMarket(
+              { ...match, status: "FT", rawStatus: "FINISHED" },
+              { nowMs: asOfMs, asOfMs }
+            )
           : createMatchMarket(match, {
               nowMs: asOfMs,
               ...(pricing.clock ? { clock: pricing.clock, asOfMs } : {}),

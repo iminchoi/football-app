@@ -153,7 +153,7 @@ export function resolveHoldingPlayer(
     initialPrice: fallbackBase,
     currentPrice: fallbackCurrent,
     previousPrice: roundToTen(savedPrice?.previousPrice ?? fallbackCurrent),
-    priceHistory: savedPrice?.priceHistory.length
+    priceHistory: savedPrice?.priceHistory?.length
       ? savedPrice.priceHistory
       : [{ minute: 0, timeLabel: "0'", price: fallbackBase, changePercentFromOpen: 0 }],
     lastEvent: {

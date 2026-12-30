@@ -248,7 +248,8 @@ describe("client sync of real matches", () => {
     assert.equal(restored.currentPrice, 11_230);
     assert.equal(restored.highPrice, 11_300);
     assert.deepEqual(restored.events, []);
-    assert.ok(restored.priceHistory.length > 0);
+    // The base price is no point of its chart.
+    assert.deepEqual(restored.priceHistory, []);
     assert.equal(reload("af-2").currentPrice, BASE);
     assert.equal(reload(undefined).currentPrice, BASE);
   });
@@ -304,6 +305,9 @@ describe("client sync of real matches", () => {
     const other = createDevice();
     assert.ok(other.receive(finished));
     assert.equal(other.receive(finished, FACTS_AT_MS + 7), null);
+    // A list row without facts and rates says nothing new either.
+    device.receive(withoutFacts(match));
+    assert.equal(device.receive(withoutFacts(match)), null);
   });
 
   it("notices a change of only the facts, the rates, or the halt", () => {
@@ -385,6 +389,74 @@ describe("client sync of real matches", () => {
       assert.equal(star.stats.goals, 1);
       assert.equal(device.sync(received, FACTS_AT_MS), null);
     }
+  });
+
+  it("follows a running national-team match before the player's club match, and only until it ends", () => {
+    const toNations = (match: Match): Match => ({
+      ...match,
+      isInternational: true,
+      homeTeam: { ...match.homeTeam, id: "kor", name: "대한민국", shortName: "KOR" },
+      awayTeam: { ...match.awayTeam, id: "jpn", name: "일본", shortName: "JPN" },
+    });
+    const facts = { goals: [goal(20, "af-p-9")] };
+    const running = toNations(at(60, facts));
+    const finished = toNations(referenceMatch({ scoringTimeline: facts.goals }));
+    const clubMatches = [
+      referenceMatch({ id: "af-100", status: "UPCOMING", rawStatus: "TIMED", minute: undefined }),
+      referenceMatch({ id: "af-100" }),
+    ];
+    for (const club of clubMatches) {
+      const device = createDevice([catalogStriker({ nationalTeam: "대한민국" })]);
+      device.sync([club, running].map((match) => toClientMatch(match, FACTS_AT_MS)), FACTS_AT_MS);
+      const star = device.player("p-star");
+      assert.equal(star.matchId, "af-100");
+      assert.equal(star.pricedMatchId, "af-1");
+      assert.equal(star.currentPrice, serverPrice(running, star), club.status);
+      assert.notEqual(star.currentPrice, serverPrice(club, star));
+
+      device.receive(finished);
+      const later = device.player("p-star");
+      assert.equal(later.pricedMatchId, "af-100");
+      assert.equal(later.currentPrice, serverPrice(club, later));
+    }
+  });
+
+  it("keeps a catalog player on their own side when the other team has a namesake", () => {
+    const match = at(60, { goals: [goal(20, "af-p-109")] });
+    match.homeTeam = patchLineup(match.homeTeam, "af-p-9", { name: "Same Name" });
+    match.awayTeam = patchLineup(match.awayTeam, "af-p-109", { name: "Same Name" });
+    const device = createDevice([
+      catalogStriker({
+        name: "Same Name",
+        englishName: "Same Name",
+        teamId: "away",
+        teamName: "Away FC",
+        teamShort: "AWY",
+      }),
+    ]);
+    device.receive(match);
+    const star = device.player("p-star");
+    assert.equal(star.teamName, "Away FC");
+    assert.equal(star.stats.goals, 1);
+    assert.equal(star.currentPrice, serverPrice(match, star));
+    assert.equal(device.player("af-p-9").teamName, "Home FC");
+  });
+
+  it("still moves a catalog player who changed to the other club", () => {
+    const match = at(60);
+    match.homeTeam = patchLineup(match.homeTeam, "af-p-9", { name: "Moved Player" });
+    const device = createDevice([
+      catalogStriker({
+        name: "Moved Player",
+        englishName: "Moved Player",
+        teamId: "away",
+        teamName: "Away FC",
+        teamShort: "AWY",
+      }),
+    ]);
+    device.receive(match);
+    assert.equal(device.player("p-star").teamName, "Home FC");
+    assert.equal(device.state.players.filter(({ name }) => name === "Moved Player").length, 1);
   });
 
   it("counts goals, assists, and cards from the facts until player statistics arrive", () => {
@@ -592,6 +664,8 @@ describe("store with real matches", () => {
     const match = at(60);
     seed({ ...match, areRatesUnknown: true });
     assert.equal(player("p-star").currentPrice, 11_230);
+    // The base price is not a point of this match's chart.
+    assert.deepEqual(player("p-star").priceHistory, []);
     seed(match);
     assert.equal(player("p-star").currentPrice, serverPrice(match, player("p-star")));
   });

@@ -118,6 +118,8 @@ function restorePrices(basePrice: number, saved: PersistedPlayerPrice) {
     lowPrice,
     closePrice,
     isPriceFinal,
+    // Not known yet; the base price is no point of this match's chart.
+    priceHistory: [],
   };
 }
 

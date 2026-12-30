@@ -1528,6 +1528,20 @@ export function resolveMatchForPlayerView(params: {
 
   const direct = storeMatches.find((m) => m.id === player.matchId);
 
+  // A running real match that lists the player sets the price, as it does for orders. The
+  // player's own fixture can be another one: national-team matches never rebind `matchId`.
+  if (!direct || !resolveMatchClock(direct).isLive) {
+    const running = storeMatches.find(
+      (m) =>
+        isApiBackedMatch(m) &&
+        resolveMatchClock(m).isLive &&
+        [m.homeTeam, m.awayTeam].some(({ lineup }) => lineup?.length) &&
+        matcher(player, m) &&
+        !isPlayerExcludedByConfirmedLineup(player, m)
+    );
+    if (running) return running;
+  }
+
   if (activeMatchContext) {
     const byCtx = resolveSyncedMatchFromContext(
       activeMatchContext,

@@ -932,9 +932,11 @@ export default function FullScreenCandleChartModal({
               </div>
             )}
 
-            {chart.points.length === 0 && (
+            {!isPreWaiting && candles.length === 0 && (
               <p className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[#FFFFFF] px-4 text-center text-xs font-semibold text-[#475569]">
-                시세 확인 중 · 위 가격은 마지막으로 확인된 시세입니다
+                {chart.points.length === 0
+                  ? "시세 확인 중 · 위 가격은 마지막으로 확인된 시세입니다"
+                  : "첫 캔들은 1분 뒤에 표시됩니다"}
               </p>
             )}
 
