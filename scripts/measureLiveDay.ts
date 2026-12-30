@@ -88,7 +88,7 @@ async function loadMatches(): Promise<{ bytes: number; isStale: boolean; loadMs:
   if (body.source !== "API_FOOTBALL") throw new Error(`No real feed: ${body.source}`);
   const nowMs = Date.now();
   Object.assign(store, computeMatchPlayerSync({ ...store, incomingMatches: body.matches, nowMs }));
-  return { bytes: text.length, isStale: body.staleFallback === true, loadMs: nowMs - startedAtMs };
+  return { bytes: Buffer.byteLength(text), isStale: body.staleFallback === true, loadMs: nowMs - startedAtMs };
 }
 
 const shownPlayer = (id: string) => store.players.find((player) => player.id === id);

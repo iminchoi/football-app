@@ -1,6 +1,6 @@
 # Live Pricing v3 Design
 
-Status: approved; phases 1 to 6 are in the code. Plans: [phases 1 and 2](../plans/2026-12-28-live-pricing-v3-phase-1-2.md), [extra check and phases 3 and 4](../plans/2026-12-29-live-pricing-v3-phase-3-4.md), [phase 5](../plans/2026-12-31-live-pricing-v3-phase-5.md), [phases 6 and 7](../plans/2026-12-31-live-pricing-v3-phase-6-7.md).
+Status: approved; all phases are in the code, and [one match evening](../../LIVE_DAY_REPORT.md) was measured. Plans: [phases 1 and 2](../plans/2026-12-28-live-pricing-v3-phase-1-2.md), [extra check and phases 3 and 4](../plans/2026-12-29-live-pricing-v3-phase-3-4.md), [phase 5](../plans/2026-12-31-live-pricing-v3-phase-5.md), [phases 6 and 7](../plans/2026-12-31-live-pricing-v3-phase-6-7.md).
 
 ## Intent
 
@@ -219,7 +219,7 @@ The percentages below were calculated before the tuning.
 - **Collection:** a longer timeout than the app's 8 seconds, with resumable local files that are not committed.
 - **No hindsight:** rates use only earlier matches, accumulated from per-match statistics. Compared with them, `/players` for Premier League 2023 has 4.1% more goals, 8.0% more assists, and 2.5% more minutes: a transferred player can have the same season total under each club (12 goals and 2,454 minutes at one club, 12 and 2,453 at the other). Goals differ for 12 of 570 players, assists for 26, minutes for 261.
 - **Returns** are measured as a trade: (sale price - buy price) / buy price. An entry after an event uses the price with that event and its revaluation included.
-- **Stoppage:** finished matches lack the played length, so the backtest tests the average amounts. Phase 7 measures real lengths.
+- **Stoppage:** finished matches lack the played length, so the backtest tests the average amounts. The [live day report](../../LIVE_DAY_REPORT.md) has the real lengths of eight matches.
 
 | Check | Limit on the mean |
 | :-- | --: |
@@ -384,7 +384,7 @@ At the switch, unsold holdings in default wallets are revalued; cash, past trade
 
 ## Later
 
-- **Shots, key passes, and saves** as small live signals to fill quiet spells, after phase 7 shows how often the API updates and corrects them. They must pass the same backtest.
+- **Shots, key passes, and saves** as small live signals to fill quiet spells, after a measurement shows how often the API updates and corrects them. They must pass the same backtest.
 - **Previous-season totals** as the starting point for early-season rates.
 
 ## Owner decisions

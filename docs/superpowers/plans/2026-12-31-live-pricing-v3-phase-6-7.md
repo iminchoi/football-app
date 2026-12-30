@@ -67,10 +67,10 @@ While a match runs, the date list expires after 35 seconds. Each refresh costs o
 
 ### Task 25: One real match day (phase 7)
 
-- [ ] `scripts/measureLiveDay.ts`: polls a running app like a browser, prices the players with the store code, orders at the shown price with throwaway demo users, and writes one line for each poll. It runs only against `localhost` and stops unless the server answers an order request without a login, which only an app without a login provider does; so it never writes into the production database. Tests for its pure parts (summary, matching a goal to its price change).
-- [ ] Run it against a local server with the real feed and without a database, for all matches of one evening.
-- [ ] `docs/LIVE_DAY_REPORT.md`: calls per hour, response size, time from the first sight of a goal in the score to the settled price, time spent settling, rates of `409`, `422`, and `503` by reason, and every price difference between screen and order. It states that rates are neutral without a database. Targets: no price difference without a change of minute or event between the two; under 2% of orders refused with `503`; at most 250 calls per hour with up to 20 matches.
-- [ ] Findings become fixes with a test, or an entry under Known Issues with its numbers.
+- [x] `scripts/measureLiveDay.ts`: polls a running app like a browser, prices the players with the store code, orders at the shown price with throwaway demo users, and writes one line for each poll. It runs only against `localhost` and stops unless the server answers an order request without a login, which only an app without a login provider does; so it never writes into the production database. Tests for its pure parts (summary, matching a goal to its price change).
+- [x] Run it against a local server with the real feed and without a database, for the live matches of one evening. Result: 105 minutes, 8 matches, 3,372 orders.
+- [x] `docs/LIVE_DAY_REPORT.md`: calls per hour, response size, time from the first sight of a goal in the score to the settled price, time spent settling, rates of `409`, `422`, and `503` by reason, and every price difference between screen and order. It states that rates are neutral without a database. Targets: no price difference without a change of minute or event between the two; under 2% of orders refused with `503`; at most 250 calls per hour with up to 20 matches. All met.
+- [x] Findings become fixes with a test, or an entry under Known Issues with its numbers. Result: no finding in the app.
 
 ## Not covered
 
