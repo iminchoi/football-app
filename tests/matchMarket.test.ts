@@ -438,6 +438,8 @@ describe("candles", () => {
       [1, labels.slice(1)],
       [3, [...Array(15).keys()].map((index) => `${index * 3 + 1}'`).concat("45+1'", "46'", "49'")],
       [15, ["1'", "16'", "31'", "45+1'", "46'"]],
+      // The whole match: one candle for each half.
+      [history.length, ["1'", "46'"]],
     ] as const) {
       const candles = buildCandles(history, minutes);
       assert.deepEqual(candles.map(({ label }) => label), expected, `${minutes} minutes`);

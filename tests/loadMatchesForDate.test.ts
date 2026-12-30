@@ -96,7 +96,16 @@ describe("loadMatchesForDate payload", () => {
     }
   });
 
-  it("sends the waiting state and the data age, but no server-only field", async () => {
+  const SERVER_ONLY = [
+    "unsettled",
+    "haltedAtMs",
+    "detailFetchedAtMs",
+    "providerStatus",
+    "ignoredGoalIds",
+  ];
+
+  /** The list of a day with one match at 90+2' whose events hold one goal of the home team. */
+  async function loadMatch(homeGoals: number) {
     for (const key of ENV_KEYS) delete process.env[key];
     process.env.API_FOOTBALL_KEY = FAKE_KEY;
     ApiFootballProvider.clearCachesForTesting();
@@ -106,15 +115,23 @@ describe("loadMatchesForDate payload", () => {
       fixture: {
         id: 7001,
         date: `${DATE}T12:00:00+00:00`,
-        status: { short: "2H", elapsed: 60, extra: null },
+        status: { short: "2H", elapsed: 90, extra: 2 },
       },
       league: { id: 39, name: "Premier League", country: "England" },
       teams: { home: HOME, away: { id: 40, name: "Liverpool" } },
-      // The score has a goal that no event explains.
-      goals: { home: 1, away: 0 },
+      goals: { home: homeGoals, away: 0 },
       score: { fulltime: { home: null, away: null } },
       lineups: [{ team: HOME, formation: "4-3-3", startXI: [{ player }], substitutes: [] }],
-      events: [],
+      events: [
+        {
+          time: { elapsed: 20, extra: null },
+          team: HOME,
+          player: { id: player.id, name: player.name },
+          assist: { id: null, name: null },
+          type: "Goal",
+          detail: "Normal Goal",
+        },
+      ],
     };
     globalThis.fetch = async () =>
       new Response(JSON.stringify({ errors: [], response: [item] }), { status: 200 });
@@ -123,20 +140,23 @@ describe("loadMatchesForDate payload", () => {
     const { matches } = await loadMatchesForDate(DATE);
     assert.equal(matches.length, 1);
     const [match] = matches;
-    assert.equal(match.homeTeam.score, 1);
-    assert.equal(match.isScoreSettling, true);
+    assert.equal(match.homeTeam.score, homeGoals);
     assert.ok(match.dataAgeMs !== undefined && match.dataAgeMs >= 0);
     assert.ok(match.dataAgeMs <= Date.now() - startedAt);
     const body = JSON.stringify(matches);
-    for (const key of [
-      "pricingFacts",
-      "unsettled",
-      "haltedAtMs",
-      "stoppagePlayed",
-      "detailFetchedAtMs",
-      "providerStatus",
-    ]) {
-      assert.equal(body.includes(`"${key}"`), false, key);
-    }
+    for (const key of SERVER_ONLY) assert.equal(body.includes(`"${key}"`), false, key);
+    return match;
+  }
+
+  it("sends the facts and the stoppage time, but no server-only field", async () => {
+    const match = await loadMatch(1);
+    assert.equal(match.isScoreSettling, undefined);
+    assert.equal(match.pricingFacts?.scoringTimeline.length, 1);
+    assert.deepEqual(match.pricingFacts?.clock, { phase: "2H", minute: 90, stoppageMinute: 2 });
+    assert.deepEqual(match.stoppagePlayed, { secondHalf: 2 });
+  });
+
+  it("sends the waiting state while no event explains a goal of the score", async () => {
+    assert.equal((await loadMatch(2)).isScoreSettling, true);
   });
 });

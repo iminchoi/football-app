@@ -61,7 +61,10 @@ export const MAX_ORDER_DATA_AGE_MS = 20_000;
 /** Fresh data is needed from this long before the scheduled kickoff, as a match may start early. */
 export const KICKOFF_GUARD_MS = 60_000;
 
-/** Provider statuses of a match that has stopped without an end; `Match.status` reads `UPCOMING`. */
+/**
+ * Provider statuses of a match that has stopped without an end. `Match.status` reads `LIVE`, or
+ * `UPCOMING` for one abandoned without a minute.
+ */
 const INTERRUPTED_STATUSES: ReadonlySet<string> = new Set(["INT", "SUSP", "ABD"]);
 
 const CIRCUIT_BREAKER_EVENT_TYPES = new Set<string>([
