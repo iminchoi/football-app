@@ -776,7 +776,7 @@ describe("atomic writes", () => {
       listInput(T0, [match(7, { minute: 1 }), boundary, evening], "2026-12-26")
     );
     for (const changed of [match(7), boundary, evening]) {
-      await repo.patchFixtureInCachedDates({ ...changed, minute: 40 });
+      await repo.patchFixtureInCachedDates({ ...changed, minute: 40, detailFetchedAtMs: T0 });
     }
     assert.deepEqual(minutes((await repo.getStaleMatchesByDate(DATE))?.matches), [40, 40, 1]);
     assert.deepEqual(
@@ -787,10 +787,12 @@ describe("atomic writes", () => {
 
   onBoth("patches nothing for an unknown match, date, or kickoff", async (repo) => {
     await repo.setMatchesByDate(listInput(T0, [match(7, { minute: 1 })]));
-    await repo.patchFixtureInCachedDates(match(8));
-    await repo.patchFixtureInCachedDates(match(7, { utcDate: "2027-01-05T12:00:00+00:00" }));
-    await repo.patchFixtureInCachedDates(match(7, { utcDate: undefined }));
-    await repo.patchFixtureInCachedDates(match(7, { utcDate: "unknown" }));
+    const patch = (id: number, over: Partial<Match>) =>
+      repo.patchFixtureInCachedDates(match(id, { detailFetchedAtMs: T0, ...over }));
+    await patch(8, {});
+    await patch(7, { utcDate: "2027-01-05T12:00:00+00:00" });
+    await patch(7, { utcDate: undefined });
+    await patch(7, { utcDate: "unknown" });
     assert.deepEqual(minutes((await repo.getStaleMatchesByDate(DATE))?.matches), [1]);
     assert.equal(await repo.getStaleMatchesByDate("2027-01-05"), null);
   });
@@ -800,22 +802,32 @@ describe("atomic writes", () => {
     const patch = (at: number, minute: number) =>
       repo.patchFixtureInCachedDates(match(7, { minute, detailFetchedAtMs: at }));
     const current = async () => minutes((await repo.getStaleMatchesByDate(DATE))?.matches);
-    await patch(T0 - SECOND, 29);
-    assert.deepEqual(await current(), [29], "a detail replaces a match known only from the list");
+    await patch(T0 - 1, 29);
+    assert.deepEqual(await current(), [1], "a match without a detail is as old as its list");
     await patch(T0, 30);
     await patch(T0 - 1, 31);
     assert.deepEqual(await current(), [30]);
   });
 
-  onBoth("keeps a finished list for good, and no other one", async (repo) => {
+  onBoth("keeps the expiry of a list, but no unfinished list for good", async (repo) => {
     const read = async () => {
       const record = await repo.getStaleMatchesByDate(DATE);
       return [record?.status, record?.expiresAtMs, record?.fetchedAtMs];
     };
-    await repo.setMatchesByDate(listInput(T0, [match(7), match(8, { status: "FT" })]));
-    await repo.patchFixtureInCachedDates(match(7, { status: "FT", detailFetchedAtMs: T0 + 1 }));
+    const patch = (at: number, status: Match["status"]) =>
+      repo.patchFixtureInCachedDates(match(7, { status, detailFetchedAtMs: at }));
+    const finished = match(8, { status: "FT" });
+    const expiresAtMs = T0 + 35 * SECOND;
+    await repo.setMatchesByDate(listInput(T0, [match(7), finished]));
+    await patch(T0 + 1, "FT");
+    assert.deepEqual(await read(), ["FT", expiresAtMs, T0], "af-8 still has no detail");
+    await repo.setMatchesByDate({
+      ...listInput(T0, [match(7, { status: "FT" }), finished]),
+      ttlMs: null,
+    });
+    await patch(T0 + 2, "FT");
     assert.deepEqual(await read(), ["FT", null, T0]);
-    await repo.patchFixtureInCachedDates(match(7, { status: "LIVE", detailFetchedAtMs: T0 + 2 }));
+    await patch(T0 + 3, "LIVE");
     assert.deepEqual(await read(), ["LIVE", T0, T0]);
   });
 
@@ -834,14 +846,14 @@ describe("atomic writes", () => {
         detail(11, T0 + SECOND, 58),
       ])
     );
-    assert.deepEqual(stored?.map(({ id, minute }) => [id, minute]), [
+    assert.deepEqual(stored?.matches.map(({ id, minute }) => [id, minute]), [
       ["af-7", 70],
       ["af-8", 61],
       ["af-9", 60],
       ["af-11", 58],
     ]);
     const record = await repo.getStaleMatchesByDate(DATE);
-    assert.deepEqual(record?.matches, stored);
+    assert.deepEqual(record, stored);
     assert.deepEqual(
       [record?.fetchedAtMs, record?.expiresAtMs],
       [T0 + 10 * SECOND, T0 + 45 * SECOND]
@@ -854,6 +866,7 @@ describe("atomic writes", () => {
         match(7, { minute: 50 }),
         match(8, { minute: 50 }),
         match(9, { minute: 50, detailFetchedAtMs: T0 - SECOND }),
+        match(10, { minute: 50 }),
       ])
     );
     const late = await repo.setMatchesByDate(
@@ -861,24 +874,52 @@ describe("atomic writes", () => {
         match(7, { minute: 45 }),
         match(8, { minute: 46, detailFetchedAtMs: T0 - 4 * SECOND }),
         match(9, { minute: 46, detailFetchedAtMs: T0 - 4 * SECOND }),
-        match(10, { minute: 46, detailFetchedAtMs: T0 - 4 * SECOND }),
+        match(10, { minute: 51, detailFetchedAtMs: T0 + SECOND }),
+        match(11, { minute: 51, detailFetchedAtMs: T0 + SECOND }),
       ])
     );
-    assert.deepEqual(late?.map(({ id, minute }) => [id, minute]), [
+    assert.deepEqual(late?.matches.map(({ id, minute }) => [id, minute]), [
       ["af-7", 50],
-      ["af-8", 46],
+      ["af-8", 50],
       ["af-9", 50],
+      ["af-10", 51],
     ]);
     const record = await repo.getStaleMatchesByDate(DATE);
-    assert.deepEqual(record?.matches, late);
+    assert.deepEqual(record, late);
     assert.deepEqual([record?.fetchedAtMs, record?.expiresAtMs], [T0, T0 + 35 * SECOND]);
   });
+
+  for (const [name, older] of [
+    ["a detail", { detailFetchedAtMs: T0 }],
+    ["a match without a detail", {}],
+  ] as const) {
+    onBoth(`never takes a finished match back to ${name} from before`, async (repo) => {
+      const finished = match(7, { status: "FT", minute: 90 });
+      const before = match(7, { minute: 60, ...older });
+      const writes = [
+        () => repo.setMatchesByDate(listInput(T0 + 40 * SECOND, [finished])),
+        () => repo.setMatchesByDate(listInput(T0, [before])),
+        () => repo.patchFixtureInCachedDates(before),
+      ];
+      for (const order of [[0, 1, 2], [1, 2, 0], [1, 0, 2]]) {
+        repo.clear?.();
+        await repo.setMatchesByDate(listInput(T0 - SECOND, [match(7)]));
+        for (const index of order) await writes[index]();
+        const record = await repo.getStaleMatchesByDate(DATE);
+        assert.deepEqual([record?.status, record?.matches[0].minute], ["FT", 90], `${order}`);
+      }
+    });
+  }
 
   onBoth("replaces a list of the same time", async (repo) => {
     await repo.setMatchesByDate(listInput(T0, [match(7, { minute: 50 })]));
     const stored = await repo.setMatchesByDate(listInput(T0, [match(7, { minute: 51 }), match(8)]));
-    assert.deepEqual(stored?.map(({ id }) => id), ["af-7", "af-8"]);
-    assert.equal(stored?.[0].minute, 51);
+    assert.deepEqual(stored?.matches.map(({ id }) => id), ["af-7", "af-8"]);
+    assert.equal(stored?.matches[0].minute, 51);
+    const detail = (minute: number) => match(7, { minute, detailFetchedAtMs: T0 + SECOND });
+    await repo.setMatchesByDate(listInput(T0, [detail(52)]));
+    const again = await repo.setMatchesByDate(listInput(T0, [detail(53)]));
+    assert.equal(again?.matches[0].minute, 53);
   });
 
   onBoth("loses no patch while the list is stored", async (repo) => {

@@ -19,6 +19,11 @@ import {
   deriveDateMatchesStatus,
   getDefaultFixtureCacheRepository,
   holdsNewerDetail,
+  mergeDateList,
+  patchDateList,
+  toDateListRecord,
+  type CachedMatchesByDateRecord,
+  type DateListInput,
   type FixtureCacheRepository,
 } from "../repositories/fixtureCacheRepository.ts";
 import type {
@@ -1387,11 +1392,16 @@ const MAJOR_CIRCUIT_BREAKER_EVENT_TYPES = new Set<string>([
   "PENALTY",
 ]);
 
-/** Whether a list item still shows the status and score of a detail, so that the detail can stand for it. */
+/**
+ * Whether a list item still shows the status and score of a detail, so that the detail can stand
+ * for it. `status` alone is too coarse: `NS` and `ABD` are both `UPCOMING`, `1H` and `HT` both
+ * `LIVE`. A stored detail without a provider status is judged by the rest.
+ */
 function isStateOf(detail: Match, item: ApiFootballRawFixtureItem): boolean {
   const listed = normalizeApiFootballFixture(item);
   return (
     detail.status === listed.status &&
+    (detail.providerStatus ?? listed.providerStatus) === listed.providerStatus &&
     detail.homeTeam.score === listed.homeTeam.score &&
     detail.awayTeam.score === listed.awayTeam.score
   );
@@ -1399,8 +1409,9 @@ function isStateOf(detail: Match, item: ApiFootballRawFixtureItem): boolean {
 
 /** Whether a list item already has what a detail response adds; before kickoff there are no events. */
 function carriesDetail(item: ApiFootballRawFixtureItem): boolean {
-  const { status } = mapApiFootballStatus(item.fixture?.status?.short, item.fixture?.status?.elapsed);
-  return Boolean(item.lineups?.length) && (status === "UPCOMING" || Boolean(item.events?.length));
+  const providerStatus = item.fixture?.status?.short?.trim().toUpperCase();
+  const isBeforeKickoff = providerStatus === "NS" || providerStatus === "TBD";
+  return Boolean(item.lineups?.length) && (isBeforeKickoff || Boolean(item.events?.length));
 }
 
 /** Fixture-detail cache entries always come from a per-fixture detail response. */
@@ -1453,7 +1464,7 @@ export class ApiFootballProvider implements MatchDataProvider {
 
   private static readonly fixturesByDateCache = new Map<
     string,
-    CacheRecord<Match[]>
+    CacheRecord<CachedMatchesByDateRecord>
   >();
   private static readonly fixtureDetailCache = new Map<
     number,
@@ -1767,23 +1778,23 @@ export class ApiFootballProvider implements MatchDataProvider {
     }
   }
 
-  /** Put matches into the date lists in memory, unless a list holds a newer detail. */
-  private patchCachedDateLists(updatedByMatchId: ReadonlyMap<string, Match>): void {
-    if (updatedByMatchId.size === 0) return;
-    for (const [dateKey, rec] of ApiFootballProvider.fixturesByDateCache.entries()) {
-      let nextList: Match[] | null = null;
-      for (let i = 0; i < rec.value.length; i += 1) {
-        const replacement = updatedByMatchId.get(rec.value[i].id);
-        if (!replacement || holdsNewerDetail(rec.value[i], replacement.detailFetchedAtMs)) continue;
-        if (!nextList) nextList = [...rec.value];
-        nextList[i] = replacement;
-      }
-      if (nextList) {
-        ApiFootballProvider.fixturesByDateCache.set(dateKey, {
-          ...rec,
-          value: nextList,
-        });
-      }
+  /** Keep a date list in memory by the rules of the stored one, and return the list now there. */
+  private rememberDateList(list: CachedMatchesByDateRecord, expiresAt: number): Match[] {
+    const known = ApiFootballProvider.fixturesByDateCache.get(list.date);
+    const value = mergeDateList(known?.value ?? null, list);
+    const isKnownNewer = known !== undefined && known.value.fetchedAtMs > list.fetchedAtMs;
+    ApiFootballProvider.fixturesByDateCache.set(list.date, {
+      value,
+      expiresAt: isKnownNewer ? known.expiresAt : expiresAt,
+    });
+    return value.matches;
+  }
+
+  /** Put details into the date lists in memory, unless a list shows newer data. */
+  private patchCachedDateLists(details: readonly Match[]): void {
+    for (const [date, rec] of ApiFootballProvider.fixturesByDateCache) {
+      const value = details.reduce((list, match) => patchDateList(list, match) ?? list, rec.value);
+      if (value !== rec.value) ApiFootballProvider.fixturesByDateCache.set(date, { ...rec, value });
     }
   }
 
@@ -1797,6 +1808,15 @@ export class ApiFootballProvider implements MatchDataProvider {
   ): Promise<Match | null> {
     const fId = item.fixture?.id;
     if (!fId) return null;
+
+    const match = await this.persistFixtureDetail(
+      fId,
+      item,
+      { ...normalizeApiFootballFixture(item), detailFetched: true },
+      fetchedAtMs
+    );
+    // The raw parts below stand in while details cannot be loaded; a late answer must not.
+    if (match.detailFetchedAtMs !== fetchedAtMs) return match;
 
     const now = this.nowFn();
     const { status } = mapApiFootballStatus(
@@ -1814,7 +1834,8 @@ export class ApiFootballProvider implements MatchDataProvider {
       expiresAt: now + lineupTtl,
     });
 
-    if (status !== "UPCOMING") {
+    // An interrupted match is `UPCOMING` too, but has events.
+    if (status !== "UPCOMING" || item.events?.length) {
       const eventTtl =
         status === "LIVE"
           ? CACHE_TTL_MS.LIVE_EVENTS
@@ -1832,12 +1853,7 @@ export class ApiFootballProvider implements MatchDataProvider {
       });
     }
 
-    return this.persistFixtureDetail(
-      fId,
-      item,
-      { ...normalizeApiFootballFixture(item), detailFetched: true },
-      fetchedAtMs
-    );
+    return match;
   }
 
   private getFixtureDetailTtlMs(status: MatchStatus): number {
@@ -1940,7 +1956,7 @@ export class ApiFootballProvider implements MatchDataProvider {
       }
       const match = await this.storeFixtureDetail(raw, requestedAtMs);
       if (match) {
-        this.patchCachedDateLists(new Map([[match.id, match]]));
+        this.patchCachedDateLists([match]);
         await this.cacheRepo.patchFixtureInCachedDates(match);
       }
       return { match, fromCache: false };
@@ -2018,7 +2034,7 @@ export class ApiFootballProvider implements MatchDataProvider {
       }
     }
 
-    this.patchCachedDateLists(new Map([...result.values()].map((match) => [match.id, match])));
+    this.patchCachedDateLists([...result.values()]);
 
     return result;
   }
@@ -2084,7 +2100,7 @@ export class ApiFootballProvider implements MatchDataProvider {
 
     const cached = ApiFootballProvider.fixturesByDateCache.get(targetDate);
     if (cached) {
-      return isRevalidatable(cached.expiresAt) ? cached.value : null;
+      return isRevalidatable(cached.expiresAt) ? cached.value.matches : null;
     }
     const staleDb = await this.cacheRepo.getStaleMatchesByDate(targetDate);
     if (!staleDb || staleDb.expiresAtMs === null) return null;
@@ -2124,7 +2140,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     const cached = ApiFootballProvider.fixturesByDateCache.get(targetDate);
     if (cached && now < cached.expiresAt) {
       return {
-        matches: cached.value,
+        matches: cached.value.matches,
         fromCache: true,
         staleFallback: false,
       };
@@ -2132,13 +2148,11 @@ export class ApiFootballProvider implements MatchDataProvider {
 
     const dbCached = await this.cacheRepo.getMatchesByDate(targetDate, now);
     if (dbCached) {
-      ApiFootballProvider.fixturesByDateCache.set(targetDate, {
-        value: dbCached.matches,
-        expiresAt:
-          dbCached.expiresAtMs ?? now + CACHE_TTL_MS.LOCKED_LINEUPS_OR_FT_EVENTS,
-      });
       return {
-        matches: dbCached.matches,
+        matches: this.rememberDateList(
+          dbCached,
+          dbCached.expiresAtMs ?? now + CACHE_TTL_MS.LOCKED_LINEUPS_OR_FT_EVENTS
+        ),
         fromCache: true,
         staleFallback: false,
       };
@@ -2152,7 +2166,7 @@ export class ApiFootballProvider implements MatchDataProvider {
 
     if (!ApiFootballProvider.isConfigured(this.apiKey)) {
       if (cached) {
-        return { matches: cached.value, fromCache: true, staleFallback: true };
+        return { matches: cached.value.matches, fromCache: true, staleFallback: true };
       }
       const staleDb = await this.cacheRepo.getStaleMatchesByDate(targetDate);
       if (staleDb) {
@@ -2273,6 +2287,11 @@ export class ApiFootballProvider implements MatchDataProvider {
         const detail = fId ? details.get(fId) : undefined;
         if (detail) return markDetailFetched(detail);
 
+        if (carriesDetail(item)) {
+          const own = await this.storeFixtureDetail(item, now);
+          if (own) return own;
+        }
+
         // No usable detail: the list item, with the last known lineups, events, and statistics.
         const known = fId
           ? {
@@ -2288,12 +2307,9 @@ export class ApiFootballProvider implements MatchDataProvider {
           ...(!item.players?.length && known.players?.length ? { players: known.players } : {}),
         };
         const match = normalizeApiFootballFixture(mergedItem);
-        if (fId && carriesDetail(item)) {
-          return this.persistFixtureDetail(fId, mergedItem, match, now);
-        }
         const previous =
           (fId ? ApiFootballProvider.fixtureDetailCache.get(fId)?.value : undefined) ??
-          cached?.value.find((m) => m.id === match.id);
+          cached?.value.matches.find((m) => m.id === match.id);
         return stampDetectedAtOnMatchEvents(match, [previous], now);
       };
       const normalized = await Promise.all(selectedRaw.map(toListMatch));
@@ -2303,25 +2319,23 @@ export class ApiFootballProvider implements MatchDataProvider {
         ? CACHE_TTL_MS.LIVE_FIXTURES
         : CACHE_TTL_MS.STATIC_FIXTURES;
       const dateStatus = deriveDateMatchesStatus(normalized);
-      const dbDateTtlMs =
-        dateStatus === "FT" && explicitEnrichLimit !== 0 ? null : ttl;
+      // A finished match without its detail would otherwise never get lineups and events.
+      const isFinal =
+        dateStatus === "FT" && normalized.every(({ detailFetched }) => detailFetched);
 
       ApiFootballProvider.planWindowErrorCache.delete(targetDate);
-      ApiFootballProvider.fixturesByDateCache.set(targetDate, {
-        value: normalized,
-        expiresAt: now + ttl,
-      });
-      const stored = await this.cacheRepo.setMatchesByDate({
+      const list: DateListInput = {
         date: targetDate,
         matches: normalized,
         status: dateStatus,
         fetchedAtMs: now,
-        ttlMs: dbDateTtlMs,
-      });
-      if (stored) this.patchCachedDateLists(new Map(stored.map((match) => [match.id, match])));
+        ttlMs: isFinal ? null : ttl,
+      };
+      const shown = this.rememberDateList(toDateListRecord(list), now + ttl);
+      const stored = await this.cacheRepo.setMatchesByDate(list);
 
       return {
-        matches: stored ?? normalized,
+        matches: stored ? this.rememberDateList(stored, stored.expiresAtMs ?? now + ttl) : shown,
         fromCache: false,
         staleFallback: false,
       };
@@ -2330,13 +2344,10 @@ export class ApiFootballProvider implements MatchDataProvider {
         // Out of quota: keep serving the last snapshot without retrying upstream
         // on every request (live-score polling would otherwise retry each time).
         if (err instanceof ApiFootballError && err.code === "RATE_LIMIT") {
-          ApiFootballProvider.fixturesByDateCache.set(targetDate, {
-            value: cached.value,
-            expiresAt: now + CACHE_TTL_MS.STATIC_FIXTURES,
-          });
+          this.rememberDateList(cached.value, now + CACHE_TTL_MS.STATIC_FIXTURES);
         }
         return {
-          matches: cached.value,
+          matches: cached.value.matches,
           fromCache: true,
           staleFallback: true,
         };
@@ -2344,10 +2355,7 @@ export class ApiFootballProvider implements MatchDataProvider {
       const staleDb = await this.cacheRepo.getStaleMatchesByDate(targetDate);
       if (staleDb) {
         if (err instanceof ApiFootballError && err.code === "RATE_LIMIT") {
-          ApiFootballProvider.fixturesByDateCache.set(targetDate, {
-            value: staleDb.matches,
-            expiresAt: now + CACHE_TTL_MS.STATIC_FIXTURES,
-          });
+          this.rememberDateList(staleDb, now + CACHE_TTL_MS.STATIC_FIXTURES);
         }
         return {
           matches: staleDb.matches,

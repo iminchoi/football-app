@@ -111,7 +111,7 @@ export interface FixtureCacheRepository {
    * Stores a date list and returns the one now stored, or null when storage failed. Newer
    * details in the stored list stay; a list older than the stored one only adds its newer details.
    */
-  setMatchesByDate(input: DateListInput): Promise<Match[] | null>;
+  setMatchesByDate(input: DateListInput): Promise<CachedMatchesByDateRecord | null>;
   getFixtureDetail(
     fixtureId: number,
     nowMs?: number
@@ -129,7 +129,7 @@ export interface FixtureCacheRepository {
    * the stored one changes nothing; the stored one is returned.
    */
   updateFixtureDetail(input: FixtureDetailUpdate): Promise<Match | null>;
-  /** Puts `match` into the stored list of its date, unless that list holds a newer detail. */
+  /** Puts the detail `match` into the stored list of its date, unless that list shows newer data. */
   patchFixtureInCachedDates(match: Match): Promise<void>;
   listRecentCachedMatches?(limit?: number): Promise<Match[]>;
   /**
@@ -197,7 +197,7 @@ export function holdsNewerDetail(match: Match, fetchedAtMs: number | undefined):
   return (match.detailFetchedAtMs ?? -Infinity) > (fetchedAtMs ?? -Infinity);
 }
 
-/** The list with other matches; only a finished one is kept for good. */
+/** The list with other matches. Its expiry stays, but only a finished list is kept for good. */
 function withMatches(
   list: CachedMatchesByDateRecord,
   matches: Match[]
@@ -207,43 +207,50 @@ function withMatches(
     ...list,
     matches,
     status,
-    expiresAtMs: status === "FT" ? null : (list.expiresAtMs ?? list.fetchedAtMs),
+    expiresAtMs: status === "FT" ? list.expiresAtMs : (list.expiresAtMs ?? list.fetchedAtMs),
   };
 }
 
-/** The list to store for `input`; `stored` itself when nothing changes. */
-function mergeDateList(
-  stored: CachedMatchesByDateRecord | null,
-  input: DateListInput
-): CachedMatchesByDateRecord {
-  const incoming: CachedMatchesByDateRecord = {
+export function toDateListRecord(input: DateListInput): CachedMatchesByDateRecord {
+  return {
     date: input.date.trim(),
     matches: input.matches,
     status: input.status,
     fetchedAtMs: input.fetchedAtMs,
     expiresAtMs: input.ttlMs === null ? null : input.fetchedAtMs + input.ttlMs,
   };
+}
+
+/**
+ * The newer list with the newer details of the older one; `stored` itself when nothing changes.
+ * A match without a detail is as old as its list.
+ */
+export function mergeDateList(
+  stored: CachedMatchesByDateRecord | null,
+  incoming: CachedMatchesByDateRecord
+): CachedMatchesByDateRecord {
   if (!stored) return incoming;
-  const isLate = stored.fetchedAtMs > incoming.fetchedAtMs;
-  const [base, other] = isLate ? [stored, incoming] : [incoming, stored];
+  const [base, other] =
+    stored.fetchedAtMs > incoming.fetchedAtMs ? [stored, incoming] : [incoming, stored];
   const others = new Map(other.matches.map((match) => [match.id, match]));
   const matches = base.matches.map((match) => {
     const candidate = others.get(match.id);
-    // A match without a detail is as old as its list, but a detail tells more than a stored list.
-    const fetchedAtMs = match.detailFetchedAtMs ?? (isLate ? undefined : base.fetchedAtMs);
-    return candidate && holdsNewerDetail(candidate, fetchedAtMs) ? candidate : match;
+    const shownAtMs = match.detailFetchedAtMs ?? base.fetchedAtMs;
+    return candidate && holdsNewerDetail(candidate, shownAtMs) ? candidate : match;
   });
   const isChanged = matches.some((match, index) => match !== base.matches[index]);
   return isChanged ? withMatches(base, matches) : base;
 }
 
-/** The list with `match` in it, or null when it is missing there or the list holds a newer detail. */
-function patchDateList(
+/** The list with the detail `match` in it, or null when it is missing there or the list is newer. */
+export function patchDateList(
   list: CachedMatchesByDateRecord,
   match: Match
 ): CachedMatchesByDateRecord | null {
   const index = list.matches.findIndex(({ id }) => id === match.id);
-  if (index === -1 || holdsNewerDetail(list.matches[index], match.detailFetchedAtMs)) return null;
+  if (index === -1) return null;
+  const shownAtMs = list.matches[index].detailFetchedAtMs ?? list.fetchedAtMs;
+  if (shownAtMs > (match.detailFetchedAtMs ?? -Infinity)) return null;
   return withMatches(list, list.matches.with(index, match));
 }
 
@@ -272,11 +279,11 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
     return this.byDate.get(date.trim()) ?? null;
   }
 
-  async setMatchesByDate(input: DateListInput): Promise<Match[] | null> {
-    const date = input.date.trim();
-    const list = mergeDateList(this.byDate.get(date) ?? null, input);
-    this.byDate.set(date, list);
-    return list.matches;
+  async setMatchesByDate(input: DateListInput): Promise<CachedMatchesByDateRecord | null> {
+    const incoming = toDateListRecord(input);
+    const list = mergeDateList(this.byDate.get(incoming.date) ?? null, incoming);
+    this.byDate.set(incoming.date, list);
+    return list;
   }
 
   async getFixtureDetail(
@@ -493,13 +500,13 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
     }
   }
 
-  async setMatchesByDate(input: DateListInput): Promise<Match[] | null> {
+  async setMatchesByDate(input: DateListInput): Promise<CachedMatchesByDateRecord | null> {
     const row = await this.changeRow(dateCacheKey(input.date), (stored) => {
       const current = toDateRecord(stored);
-      const list = mergeDateList(current, input);
+      const list = mergeDateList(current, toDateListRecord(input));
       return list === current ? null : toDateRow(list);
     });
-    return toDateRecord(row ?? undefined)?.matches ?? null;
+    return toDateRecord(row ?? undefined);
   }
 
   async getFixtureDetail(
