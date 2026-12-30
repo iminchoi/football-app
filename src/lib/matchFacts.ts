@@ -221,11 +221,18 @@ function letScoreWin(
   };
 }
 
-/** Goals and red cards; a change of any of them halts trading. */
+/**
+ * Goals and red cards; a change of any of them halts trading. Beside the id stands every field
+ * that prices read and a correction can change without a new id.
+ */
 function listHaltingFacts(facts: PricingFacts | undefined): string {
-  const goals = facts?.scoringTimeline.map(({ id, assistId }) => `${id}|${assistId ?? ""}`) ?? [];
-  const reds = facts?.events.filter(({ type }) => type === "RED_CARD").map(({ id }) => id) ?? [];
-  return JSON.stringify([goals.sort(), reds.sort()]);
+  const goals = facts?.scoringTimeline.map(({ id, assistId, isOwnGoal }) =>
+    JSON.stringify([id, assistId, isOwnGoal])
+  );
+  const reds = facts?.events
+    .filter(({ type }) => type === "RED_CARD")
+    .map(({ id, teamName }) => JSON.stringify([id, teamName]));
+  return JSON.stringify([goals?.sort() ?? [], reds?.sort() ?? []]);
 }
 
 /**
@@ -255,14 +262,24 @@ export function resolveMatchFacts(
 
   const isOver = clock.phase === "FT";
   const timeline = parseApiFootballTimeline(item);
-  let score = timeline.isScoreKnown ? timeline.regularScore : undefined;
   const wait = previous?.unsettled;
-  if (!score) {
-    if (FINISHED_STATUSES.includes(status?.short ?? "")) return toResult(facts);
-    // Extra time does not change the regular score, but a goal still waiting may be missing in it.
-    if (isOver && !wait) score = facts?.score;
+  const matchScore = (score: PricingFacts["score"]) => {
+    const matchOne = (side: Side, goals: number) =>
+      matchSide(side, timeline.scoringTimeline, goals, clock, previous, stoppagePlayed);
+    const home = matchOne("HOME", score.home);
+    const away = matchOne("AWAY", score.away);
+    const difference = { home: home.difference, away: away.difference };
+    const isAgreed = difference.home === 0 && difference.away === 0;
+    return { score, home, away, difference, isAgreed };
+  };
+  let matched = timeline.isScoreKnown ? matchScore(timeline.regularScore) : undefined;
+  if (!matched && isOver && facts && !wait) {
+    // A goal scored since the stored facts is not in their score, so that score never overrules goals.
+    const stored = matchScore(facts.score);
+    if (stored.isAgreed) matched = stored;
   }
-  if (!score) {
+  if (!matched) {
+    if (FINISHED_STATUSES.includes(status?.short ?? "")) return toResult(facts);
     const { sinceMs, difference, seen } = wait ?? {
       sinceMs: nowMs,
       difference: { home: 0, away: 0 },
@@ -271,12 +288,8 @@ export function resolveMatchFacts(
     return toResult(facts, { sinceMs, difference, seen, isScoreMissing: true });
   }
 
-  const matchOne = (side: Side, goals: number) =>
-    matchSide(side, timeline.scoringTimeline, goals, clock, previous, stoppagePlayed);
-  const home = matchOne("HOME", score.home);
-  const away = matchOne("AWAY", score.away);
-  const difference = { home: home.difference, away: away.difference };
-  if (difference.home !== 0 || difference.away !== 0) {
+  const { score, home, away, difference, isAgreed } = matched;
+  if (!isAgreed) {
     const isSame =
       wait?.difference.home === difference.home && wait.difference.away === difference.away;
     const sinceMs = isSame ? wait.sinceMs : nowMs;

@@ -223,9 +223,11 @@ resolveMatchFacts(previous: Match | null, item: ApiFootballRawFixtureItem, nowMs
 | :-- | :-- | :-- |
 | `1H`, `HT`, `2H` | `goals` | own phase and minute |
 | `INT`, `SUSP`, `LIVE` | `goals` | as stored; without stored facts, `1H` up to minute 45, else `2H` |
-| `ET`, `BT`, `P`, `AET`, `PEN` | `score.fulltime`; if null, the stored facts' score, but none while a goal is waiting; never `goals`, which can hold extra-time goals | `FT` |
+| `ET`, `BT`, `P`, `AET`, `PEN` | `score.fulltime`; never `goals`, which can hold extra-time goals | `FT` |
 | `FT` | `score.fulltime`, else `goals` | `FT` |
 | anything else (`NS`, `TBD`, `PST`, `CANC`, `ABD`, `AWD`, `WO`) | not read | facts stay as stored, waiting ends |
+
+After regular time without a score, the stored facts' score counts when nothing is waiting and the listed goals agree with it; otherwise there is no score.
 
 **Matching.** With a known score, do this for each side on every snapshot, always starting from the stored facts:
 
@@ -262,7 +264,7 @@ Without stored facts, a waiting match has no `pricingFacts` until it settles.
   - The provider first lists the goal, then the score drops (VAR), then a new goal follows.
   - Extra time at 105' with `goals` 2-1 and `fulltime` null after a stored 1-1 stays 1-1.
 - [x] Add a seeded test with random score delays, late or corrected scorers, cancelled goals, and responses without a score: whenever a match is settled, its goals equal the score, and no wait lasts longer than 5 minutes after the last change while the score is known.
-- [x] Write failing tests for halts: a goal added, removed, or given another side, scorer, or assist, and a red card added or removed, sets `haltedAtMs` to `nowMs` on a live match. Yellow cards and finished matches do not. An unchanged snapshot keeps the stored `haltedAtMs`. A live match without stored facts halts only when it already has a goal or a red card, so a 0-0 kickoff does not. `detectedAt` is inherited by id.
+- [x] Write failing tests for halts: a goal added, removed, or given another side, scorer, or assist, or changed to or from an own goal, and a red card added, removed, or given to the other team, sets `haltedAtMs` to `nowMs` on a live match. Yellow cards and finished matches do not. An unchanged snapshot keeps the stored `haltedAtMs`. A live match without stored facts halts only when it already has a goal or a red card, so a 0-0 kickoff does not. `detectedAt` is inherited by id.
 - [x] Write failing tests for stoppage: `extra` counts only in `1H` at minute 45, at `HT`, and in `2H` at minute 90, never in extra time; each half keeps the largest value, also after the finished response with `null`.
 - [x] Implement. Describe the facts fields and both tables in the spec's Settled scores section. Finish as in Global Constraints.
 

@@ -166,6 +166,54 @@ describe("score and clock by status", () => {
     assert.equal(extra.unsettled, undefined);
   });
 
+  it("closes a match without a score on the stored one when its goals agree", () => {
+    for (const status of ["ET", "BT", "P", "AET", "PEN", "FT"]) {
+      const game = createGame();
+      const events = [goal(10, 9), goal(20, 109)];
+      game.at(89, { goals: [1, 1], events });
+      const over = game.at(120, { status, events: [...events, card(90, 101), goal(105, 9)] });
+      assert.deepEqual(over.pricingFacts?.score, { home: 1, away: 1 }, status);
+      assert.deepEqual(over.pricingFacts?.clock, { phase: "FT", minute: 90 }, status);
+      assert.deepEqual(goalsOf(over), ["10 9", "20 109"], status);
+      assert.equal(redCards(over), 1, status);
+      assert.equal(over.unsettled, undefined, status);
+    }
+  });
+
+  it("does not ignore a late goal because the stored score is older", () => {
+    for (const status of ["ET", "BT", "P", "AET", "PEN", "FT"]) {
+      const game = createGame();
+      const first = [goal(10, 9), goal(20, 109)];
+      const all = [...first, goal([90, 2], 8)];
+      const stored = game.at(89, { goals: [1, 1], events: first });
+      for (const minute of [96, 97]) {
+        const over = game.at(minute, { status, events: all });
+        assert.deepEqual(over.pricingFacts, stored.pricingFacts, status);
+        const isFinished = ["AET", "PEN", "FT"].includes(status);
+        assert.equal(over.unsettled?.isScoreMissing, isFinished ? undefined : true, status);
+      }
+      const known = game.at(98, { status, goals: [2, 1], fulltime: [2, 1], events: all });
+      assert.deepEqual(goalsOf(known), ["10 9", "20 109", "90+2 8"], status);
+      assert.equal(known.pricingFacts?.ignoredGoalIds, undefined, status);
+    }
+  });
+
+  it("does not ignore a waiting goal when a finished match repeats without a score", () => {
+    for (const status of ["AET", "PEN", "FT"]) {
+      const game = createGame();
+      const all = [goal(10, 9), goal(88, 8)];
+      const stored = game.at(87, { goals: [1, 0], events: all.slice(0, 1) });
+      assert.ok(game.at(89, { goals: [1, 0], events: all }).unsettled, status);
+      for (const minute of [120, 121]) {
+        const over = game.at(minute, { status, events: all });
+        assert.deepEqual(over.pricingFacts, stored.pricingFacts, status);
+        assert.equal(over.unsettled, undefined, status);
+      }
+      const known = game.at(122, { status, goals: [2, 0], fulltime: [2, 0], events: all });
+      assert.deepEqual(goalsOf(known), ["10 9", "88 8"], status);
+    }
+  });
+
   it("does not drop a goal that was waiting when extra time began", () => {
     const game = createGame();
     const first = [goal(10, 9), goal(20, 109), goal(30, 109)];
@@ -716,6 +764,14 @@ describe("halts and detection times", () => {
       assert.equal(halt(base, [...after]), "now", name);
     }
     assert.equal(halt([card(20, 101)], []), "now", "red card removed");
+    assert.equal(halt([card(20, 101)], [card(20, 102)]), "now", "red card for another player");
+  });
+
+  it("halts for corrections that keep the id, as in responses without lineups", () => {
+    const ownGoal = { ...goal(10, 9), detail: "Own Goal" };
+    assert.equal(halt([goal(10, 9)], [ownGoal]), "now", "own goal");
+    assert.equal(halt([ownGoal], [goal(10, 9)]), "now", "no own goal");
+    assert.equal(halt([{ ...card(20, 101), team: HOME }], [card(20, 101)]), "now", "card team");
   });
 
   it("keeps the stored halt time for yellow cards, substitutions, and repeats", () => {

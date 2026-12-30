@@ -244,7 +244,7 @@ A snapshot is **settled** when its goal events add up to its score. After kickof
 - While unsettled (a goal without its scorer event, or a VAR cancellation in progress), prices stay on the last settled snapshot and orders for both teams are halted. The score display still updates, with a `득점 확인 중` label. This prevents buying a known scorer before the event arrives, and avoids guessing which goal was cancelled.
 - If this lasts 5 minutes, or the match ends first, the score wins. Missing goals are added without a scorer: team effects only, at the minute first seen. Surplus goals are removed, latest first. A scorer who arrives later takes the added goal closest in time. Orders resume unless the match is over. If the provider corrects its events later, the price follows and a new halt starts.
 - The waiting state and the last settled goals, cards, and clock are stored with the match in the database, so every instance sees the same state.
-- Any goal added, removed, or reattributed, and any red card, starts the existing 30-second halt for both teams. A goal moved to another minute counts as removed and added. Yellow cards, substitutions, and finished matches start none.
+- Any goal added, removed, or reattributed, and any red card, starts the existing 30-second halt for both teams. A goal moved to another minute counts as removed and added. A goal that becomes or stops being an own goal, and a red card given to the other team, also start one, although their ids can stay the same. Yellow cards, substitutions, and finished matches start none.
 
 These optional fields of `Match` hold the result (types in `src/types/index.ts`):
 
@@ -261,9 +261,11 @@ These optional fields of `Match` hold the result (types in `src/types/index.ts`)
 | :-- | :-- | :-- |
 | `1H`, `HT`, `2H` | `goals` | own phase and minute |
 | `INT`, `SUSP`, `LIVE` (no running clock) | `goals` | as stored; without stored facts, `1H` up to minute 45, else `2H` |
-| `ET`, `BT`, `P`, `AET`, `PEN` | `score.fulltime`; if null, the stored facts' score, but none while a goal is waiting, because that goal may be missing in it; never `goals`, which can hold extra-time goals | `FT` |
+| `ET`, `BT`, `P`, `AET`, `PEN` | `score.fulltime`; never `goals`, which can hold extra-time goals | `FT` |
 | `FT` | `score.fulltime`, else `goals` | `FT` |
 | anything else | not read; facts stay as stored and a wait ends | as stored |
+
+After regular time without a score, the stored facts' score counts, but only when nothing is waiting and the listed goals agree with it. Otherwise there is no score: a goal scored since the stored facts is missing in their score and must not be ignored for that.
 
 **Transitions**
 
