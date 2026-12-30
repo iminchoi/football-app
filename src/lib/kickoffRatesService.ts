@@ -9,10 +9,15 @@ import {
   API_FOOTBALL_BATCH_IDS_LIMIT,
   ApiFootballError,
   ApiFootballProvider,
+  getApiFootballRemainingQuota,
   type ApiFootballRawFixtureItem,
 } from "./providers/ApiFootballProvider.ts";
 import { kstDateKey } from "./push/kickoffNotificationService.ts";
-import { RADAR_SUPPORTED_LEAGUES, type SeasonFixtureRecord } from "./radarPercentile.ts";
+import {
+  RADAR_MIN_REMAINING_QUOTA,
+  RADAR_SUPPORTED_LEAGUES,
+  type SeasonFixtureRecord,
+} from "./radarPercentile.ts";
 import {
   getDefaultFixtureCacheRepository,
   type FixtureCacheRepository,
@@ -92,7 +97,10 @@ export async function storeKickoffRates(
   const collectDue = async (date: string): Promise<void> => {
     const list = await fixtureCache.getStaleMatchesByDate(date);
     let matches = list?.matches;
-    if (!list || nowMs - list.fetchedAtMs > MAX_LIST_AGE_MS) {
+    const isOutdated = !list || nowMs - list.fetchedAtMs > MAX_LIST_AGE_MS;
+    // Below the floor the fixtures of a new list could not be requested either.
+    const remaining = getApiFootballRemainingQuota(nowMs);
+    if (isOutdated && (remaining === null || remaining >= RADAR_MIN_REMAINING_QUOTA)) {
       // Default options, because the list also serves the match pages and order checks.
       const loaded = await provider.fetchMatchesForDate(date);
       if (!loaded.fromCache) summary.apiCalls += 1;

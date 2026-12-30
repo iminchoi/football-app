@@ -242,6 +242,21 @@ describe("storeKickoffRates: which fixtures are requested", () => {
     assert.deepEqual(await world.run(), { checked: 8, stored: 8, apiCalls: 1 });
   });
 
+  it("ignores listed matches without an API-Football fixture id", async () => {
+    const world = await readyWorld([]);
+    const match = normalizeApiFootballFixture(rawItem(101, { hasLineups: false }));
+    await world.fixtureCache.setMatchesByDate({
+      date: TODAY,
+      // The provider's id 0 means unknown.
+      matches: ["af-0", "m-101", "af-101-x"].map((id) => ({ ...match, id })),
+      status: "PRE",
+      fetchedAtMs: NOW_MS,
+      ttlMs: null,
+    });
+    assert.deepEqual(await world.run(), { checked: 0, stored: 0, apiCalls: 0 });
+    assert.deepEqual(world.calls, []);
+  });
+
   it("requests 20 fixtures per call", async () => {
     const world = await readyWorld(Array.from({ length: 21 }, (_, i) => rawItem(101 + i)));
     assert.deepEqual(await world.run(), { checked: 21, stored: 21, apiCalls: 2 });
@@ -358,6 +373,24 @@ describe("storeKickoffRates: failures", () => {
     assert.deepEqual(await world.run(), { checked: 1, stored: 1, apiCalls: 1 });
   });
 
+  it("loads no date list below that floor, and keeps using an old one", async () => {
+    const kickoffMs = Date.UTC(2026, 11, 26, 15);
+    const world = await readyWorld([
+      rawItem(101, { kickoffMs: kickoffMs - 30 * MINUTE }),
+      rawItem(102, { kickoffMs }),
+    ]);
+    world.nowMs = kickoffMs - 55 * MINUTE;
+    await world.storeList(TODAY, 2 * DAY);
+    recordApiFootballRemainingQuota("999", world.nowMs);
+    // Today's list is too old and tomorrow's is missing.
+    assert.deepEqual(await world.run(), { checked: 1, stored: 0, apiCalls: 0 });
+    assert.deepEqual(world.calls, []);
+
+    recordApiFootballRemainingQuota("1000", world.nowMs);
+    assert.equal((await world.run()).stored, 2);
+    assert.deepEqual(world.dateCalls(), [TODAY, TOMORROW]);
+  });
+
   it("goes on after failures and then reports the first one", async () => {
     const world = await readyWorld(Array.from({ length: 22 }, (_, i) => rawItem(101 + i)));
     world.failing.add("ids=101-");
@@ -389,7 +422,7 @@ describe("storeKickoffRates: failures", () => {
 });
 
 describe("ApiFootballProvider.fetchFixturesByIds", () => {
-  it("refuses more than 20 ids before any call", async () => {
+  it("sends nothing without ids and refuses more than 20", async () => {
     let calls = 0;
     const provider = new ApiFootballProvider({
       apiKey: "test-key-0123456789",
@@ -399,6 +432,7 @@ describe("ApiFootballProvider.fetchFixturesByIds", () => {
         return Response.json({ response: [] });
       }) as typeof fetch,
     });
+    assert.deepEqual(await provider.fetchFixturesByIds([]), []);
     await assert.rejects(
       provider.fetchFixturesByIds(Array.from({ length: 21 }, (_, i) => i + 1)),
       RangeError

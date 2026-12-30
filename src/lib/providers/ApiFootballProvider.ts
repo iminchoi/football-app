@@ -1597,6 +1597,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     fixtureIds: readonly number[],
     options: SeasonFetchOptions = {}
   ): Promise<ApiFootballRawFixtureItem[]> {
+    if (fixtureIds.length === 0) return [];
     if (fixtureIds.length > API_FOOTBALL_BATCH_IDS_LIMIT) {
       throw new RangeError(`At most ${API_FOOTBALL_BATCH_IDS_LIMIT} fixtures per call`);
     }
