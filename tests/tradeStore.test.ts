@@ -5,8 +5,8 @@ import { WEIGHTS } from "../src/lib/weights.ts";
 
 describe("tradeStore order guards (validateTradeOrder)", () => {
   const BASE = 10_000;
-  const CAP = Math.round((BASE * (1 + WEIGHTS.CAP_LIMIT)) / 10) * 10; // 11,500 (+15%)
-  const FLOOR = Math.round((BASE * (1 - WEIGHTS.CAP_LIMIT)) / 10) * 10; // 8,500 (-15%)
+  const CAP = Math.round((BASE * (1 + WEIGHTS.CAP_LIMIT)) / 10) * 10; // 13,000
+  const FLOOR = Math.round((BASE * (1 - WEIGHTS.CAP_LIMIT)) / 10) * 10; // 7,000
 
   it("blocks both BUY and SELL when match status is FT", () => {
     const buyRes = validateTradeOrder({
@@ -32,7 +32,7 @@ describe("tradeStore order guards (validateTradeOrder)", () => {
     assert.match(sellRes.message ?? "", /거래 마감/);
   });
 
-  it("blocks BUY at +15% upper limit while allowing SELL", () => {
+  it("blocks BUY at the upper limit while allowing SELL", () => {
     const buyRes = validateTradeOrder({
       side: "BUY",
       matchStatus: "LIVE",
@@ -55,7 +55,7 @@ describe("tradeStore order guards (validateTradeOrder)", () => {
     assert.equal(sellRes.allowed, true);
   });
 
-  it("blocks SELL at -15% lower limit while allowing BUY", () => {
+  it("blocks SELL at the lower limit while allowing BUY", () => {
     const sellRes = validateTradeOrder({
       side: "SELL",
       matchStatus: "LIVE",

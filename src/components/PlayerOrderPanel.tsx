@@ -26,6 +26,8 @@ import {
   doesPlayerBelongToMatch,
 } from "@/store/useTradeStore";
 import { requestLogin } from "@/lib/auth/loginRequest";
+import { resolveTradingStatus } from "@/lib/matchMarket";
+import { resolveOrderBlock, type OrderBlock } from "@/lib/orderAvailability";
 import { getCircuitBreakerRemainingSec } from "@/lib/orderGate";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
@@ -44,11 +46,11 @@ import {
 } from "@/lib/positionLabel";
 import type { PlayerMatchLineupStatus } from "@/lib/lineupStatus";
 import {
+  PRICE_UNAVAILABLE_TEXT,
   resolveTodayTradableQuote,
   type HistoricalMatchView,
 } from "@/lib/historicalMatchPricing";
 import { hasRealPlayerMatchStats } from "@/lib/playerMatchStats";
-import { WEIGHTS } from "@/lib/weights";
 import { getTierConfig } from "@/utils/tier";
 import {
   LazyMatchTimelineChart,
@@ -90,6 +92,13 @@ export interface PlayerOrderPanelProps {
    */
   historicalView?: HistoricalMatchView | null;
 }
+
+const ORDER_NOTICE_STYLES: Record<OrderBlock["reason"], string> = {
+  CLOSED: "border-[#D5DDE5] bg-[#EFF4F2] text-[#475569]",
+  UNAVAILABLE: "border-amber-300 bg-amber-50 text-amber-900",
+  FINAL: "border-amber-300 bg-amber-50 text-amber-900",
+  LIMIT: "border-[#FDA4AF] bg-[#FFF1F2] text-[#BE123C]",
+};
 
 /**
  * Shared desktop order panel body mounted inside both `RightTradeDockPanel`
@@ -197,7 +206,7 @@ export default function PlayerOrderPanel({
   );
 
   const priceStatus: MatchStatus = useMemo(() => {
-    if (priceMatch) return resolveMatchClock(priceMatch).status;
+    if (priceMatch) return resolveTradingStatus(priceMatch);
     if (fallbackMatchStatus) return fallbackMatchStatus;
     return resolveMatchClock(undefined, effectiveMatchContext).status;
   }, [priceMatch, fallbackMatchStatus, effectiveMatchContext]);
@@ -240,14 +249,18 @@ export default function PlayerOrderPanel({
   const basePrice = roundToTen(
     player.basePrice ?? player.initialPrice ?? player.currentPrice
   );
-  const capPrice = roundToTen(basePrice * (1 + WEIGHTS.CAP_LIMIT));
-  const floorPrice = roundToTen(basePrice * (1 - WEIGHTS.CAP_LIMIT));
-  const isMatchFinished = priceStatus === "FT";
   const displayPrice = quote.currentPrice;
-  const isAtUpperLimit = displayPrice >= capPrice;
-  const isAtLowerLimit = displayPrice <= floorPrice;
-  const isCircuitLocked = cbRemainingSec > 0;
-  const isScoreSettling = !isMatchFinished && priceMatch?.isScoreSettling === true;
+  const isPriceUnavailable = historicalView?.isPriceUnavailable === true;
+  const orderBlock = resolveOrderBlock({
+    match: priceMatch,
+    status: priceStatus,
+    side: tradeType,
+    basePrice,
+    currentPrice: displayPrice,
+    isPriceFinal: player.isPriceFinal,
+  });
+  const isTradingClosed = orderBlock?.reason === "CLOSED";
+  const isCircuitLocked = !isTradingClosed && cbRemainingSec > 0;
 
   const maxBuyQty =
     user && displayPrice > 0 ? Math.floor(cash / Math.max(1, displayPrice)) : 0;
@@ -292,19 +305,8 @@ export default function PlayerOrderPanel({
       setFeedback({ type: "error", text: "1주 이상 입력해주세요." });
       return;
     }
-    if (isMatchFinished) {
-      setFeedback({
-        type: "error",
-        text: "경기 종료 · 거래 마감된 종목은 주문할 수 없습니다.",
-      });
-      return;
-    }
-    if (tradeType === "BUY" && isAtUpperLimit) {
-      setFeedback({ type: "error", text: "상한가(+15%) 도달 · 매수 제한" });
-      return;
-    }
-    if (tradeType === "SELL" && isAtLowerLimit) {
-      setFeedback({ type: "error", text: "하한가(-15%) 도달 · 매도 제한" });
+    if (orderBlock) {
+      setFeedback({ type: "error", text: orderBlock.notice });
       return;
     }
 
@@ -410,34 +412,40 @@ export default function PlayerOrderPanel({
         </div>
 
         {/* Fixed Current Price Card */}
-        <div className="mt-2 flex items-baseline justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-1.5">
-          <div className="whitespace-nowrap tabular-nums">
-            {quote.isPreMatch && (
-              <span className="mr-1.5 text-[12px] font-extrabold text-[#475569]">
-                기준가
+        {isPriceUnavailable ? (
+          <p className="mt-2 rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2 text-[13px] font-bold text-[#475569]">
+            {PRICE_UNAVAILABLE_TEXT}
+          </p>
+        ) : (
+          <div className="mt-2 flex items-baseline justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-1.5">
+            <div className="whitespace-nowrap tabular-nums">
+              {quote.isPreMatch && (
+                <span className="mr-1.5 text-[12px] font-extrabold text-[#475569]">
+                  기준가
+                </span>
+              )}
+              <span className="font-mono text-[20px] font-black tracking-tight text-[#0F172A]">
+                {displayPrice.toLocaleString()}
+              </span>
+              <span className="ml-0.5 text-[12px] font-extrabold text-[#475569]">
+                P
+              </span>
+            </div>
+            {quote.isPreMatch ? (
+              <span className="shrink-0 whitespace-nowrap rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] px-2 py-0.5 text-[12px] font-extrabold text-[#475569]">
+                킥오프 전 · 변동 없음
+              </span>
+            ) : (
+              <span
+                className={`shrink-0 whitespace-nowrap rounded-lg px-2 py-0.5 font-mono text-[12px] font-black tabular-nums ${heat.pillClass}`}
+              >
+                {quote.diff > 0 ? "+" : ""}
+                {quote.diff.toLocaleString()}P ({quote.changePct > 0 ? "+" : ""}
+                {quote.changePct.toFixed(2)}%)
               </span>
             )}
-            <span className="font-mono text-[20px] font-black tracking-tight text-[#0F172A]">
-              {displayPrice.toLocaleString()}
-            </span>
-            <span className="ml-0.5 text-[12px] font-extrabold text-[#475569]">
-              P
-            </span>
           </div>
-          {quote.isPreMatch ? (
-            <span className="shrink-0 whitespace-nowrap rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] px-2 py-0.5 text-[12px] font-extrabold text-[#475569]">
-              킥오프 전 · 변동 없음
-            </span>
-          ) : (
-            <span
-              className={`shrink-0 whitespace-nowrap rounded-lg px-2 py-0.5 font-mono text-[12px] font-black tabular-nums ${heat.pillClass}`}
-            >
-              {quote.diff > 0 ? "+" : ""}
-              {quote.diff.toLocaleString()}P ({quote.changePct > 0 ? "+" : ""}
-              {quote.changePct.toFixed(2)}%)
-            </span>
-          )}
-        </div>
+        )}
 
         {todayTradable && (
           <p
@@ -494,20 +502,18 @@ export default function PlayerOrderPanel({
             </button>
           </div>
 
-          {isMatchFinished && (
-            <div className="rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-3 py-1.5 text-[12px] font-bold text-[#475569]">
-              경기 종료 · 거래 마감 (주문 불가)
+          {orderBlock && (
+            <div
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-bold tabular-nums ${
+                ORDER_NOTICE_STYLES[orderBlock.reason]
+              }`}
+            >
+              {!isTradingClosed && <AlertTriangle className="h-4 w-4 shrink-0" />}
+              <span>{orderBlock.notice}</span>
             </div>
           )}
 
-          {isScoreSettling && (
-            <div className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-[12px] font-bold text-amber-900">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>득점 확인 중 · 확정되면 주문할 수 있습니다</span>
-            </div>
-          )}
-
-          {!isMatchFinished && isCircuitLocked && (
+          {isCircuitLocked && (
             <div className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-[12px] font-bold text-amber-900 tabular-nums">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
@@ -516,19 +522,6 @@ export default function PlayerOrderPanel({
               </span>
             </div>
           )}
-
-          {!isMatchFinished &&
-            ((tradeType === "BUY" && isAtUpperLimit) ||
-              (tradeType === "SELL" && isAtLowerLimit)) && (
-              <div className="flex items-center gap-1.5 rounded-xl border border-[#FDA4AF] bg-[#FFF1F2] px-3 py-1.5 text-[12px] font-bold text-[#BE123C] tabular-nums">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>
-                  {tradeType === "BUY"
-                    ? `상한가(+15%, ${capPrice.toLocaleString()}P) 도달 · 매수 제한`
-                    : `하한가(-15%, ${floorPrice.toLocaleString()}P) 도달 · 매도 제한`}
-                </span>
-              </div>
-            )}
 
           {/* Quantity Stepper */}
           <div className="flex items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-1.5">
@@ -608,7 +601,7 @@ export default function PlayerOrderPanel({
             <div className="flex justify-between border-t border-[#D5DDE5] pt-1 text-[13px] font-black text-[#0F172A]">
               <span>예상 주문 금액</span>
               <span className="font-mono text-[14px] tabular-nums">
-                {totalAmount.toLocaleString()}P
+                {isPriceUnavailable ? "-" : `${totalAmount.toLocaleString()}P`}
               </span>
             </div>
           </div>
@@ -630,18 +623,16 @@ export default function PlayerOrderPanel({
             </div>
           )}
 
-          {/* A finished match closes trading for everyone, so FT shows the disabled
-              order button even when logged out instead of the login CTA. */}
-          {user || isMatchFinished ? (
+          {/* Closed trading is closed for everyone, so the disabled order button
+              replaces the login CTA even when logged out. */}
+          {user || isTradingClosed ? (
             <button
               type="button"
               disabled={
                 isSubmittingOrder ||
-                isMatchFinished ||
-                isScoreSettling ||
+                orderBlock !== null ||
                 isCircuitLocked ||
-                (tradeType === "BUY" && isAtUpperLimit) ||
-                (tradeType === "SELL" && (isAtLowerLimit || holdingQty <= 0))
+                (tradeType === "SELL" && holdingQty <= 0)
               }
               onClick={handleSubmitOrder}
               className={`flex h-10 w-full items-center justify-center rounded-xl text-[13px] font-black text-white shadow-sm transition active:scale-[0.99] disabled:opacity-45 ${
@@ -650,15 +641,8 @@ export default function PlayerOrderPanel({
                   : "bg-[#E11D48] hover:bg-[#BE123C]"
               }`}
             >
-              {isMatchFinished
-                ? "경기 종료 · 거래 마감"
-                : tradeType === "BUY"
-                ? isAtUpperLimit
-                  ? "상한가 도달 · 매수 제한"
-                  : `${pitchName} · ${quantity}주 즉시 매수`
-                : isAtLowerLimit
-                ? "하한가 도달 · 매도 제한"
-                : `${pitchName} · ${quantity}주 즉시 매도`}
+              {orderBlock?.button ??
+                `${pitchName} · ${quantity}주 즉시 ${tradeType === "BUY" ? "매수" : "매도"}`}
             </button>
           ) : (
             <button
@@ -674,12 +658,14 @@ export default function PlayerOrderPanel({
         </div>
 
         {/* 3. Compact Inline Match Timeline Chart */}
-        <LazyMatchTimelineChart
-          player={player}
-          compact
-          onOpenFullScreenCandle={() => setIsCandleModalOpen(true)}
-          fixedMatch={historicalView?.match}
-        />
+        {!isPriceUnavailable && (
+          <LazyMatchTimelineChart
+            player={player}
+            compact
+            onOpenFullScreenCandle={() => setIsCandleModalOpen(true)}
+            fixedMatch={historicalView?.match}
+          />
+        )}
 
         {/* 4. Measured Same-Day Match Stats (3-Cell Grid; Hidden in PRE or when no stats exist) */}
         {hasMeasuredMatchStats && (

@@ -13,16 +13,20 @@ import {
 import { createMatchPricer } from "../src/lib/matchPricing.ts";
 import { stampProviderClock } from "../src/lib/matchSync.ts";
 import type {
-  ApiMatchEvent,
   Match,
   PricePoint,
   PricingClock,
-  ScoringEntry,
 } from "../src/types/index.ts";
-import { referenceMatch } from "./support/matchPricingFixture.ts";
+import {
+  event,
+  FACTS_AT_MS as NOW,
+  goal,
+  liveMatch as live,
+  referenceMatch,
+  type FactsInput,
+} from "./support/matchPricingFixture.ts";
 
 const MINUTE = 60_000;
-const NOW = Date.UTC(2026, 11, 31, 20);
 const BASE = 10_000;
 const FT: PricingClock = { phase: "FT", minute: 90 };
 
@@ -34,49 +38,6 @@ const player = (id: string, extra: Partial<MarketPlayer> = {}): MarketPlayer => 
 });
 const STRIKER = player("af-p-9");
 const DEFENDER = player("af-p-2", { position: "CB" });
-
-const goal = (minute: number, scorerId: string, extra: Partial<ScoringEntry> = {}): ScoringEntry => ({
-  id: `g-${minute}-${scorerId}`,
-  minute,
-  side: Number(scorerId.slice(5)) > 100 ? "AWAY" : "HOME",
-  scorerId,
-  ...extra,
-});
-const event = (
-  type: ApiMatchEvent["type"],
-  playerId: string,
-  minute: number,
-  extra: Partial<ApiMatchEvent> = {}
-): ApiMatchEvent => ({ id: `${type}-${playerId}-${minute}`, minute, type, playerId, playerName: playerId, ...extra });
-
-interface FactsInput {
-  goals?: ScoringEntry[];
-  events?: ApiMatchEvent[];
-}
-
-/** A stored live match whose settled state is `clock`, read from the provider at `NOW`. */
-function live(clock: PricingClock, facts: FactsInput = {}, overrides: Partial<Match> = {}): Match {
-  const goals = facts.goals ?? [];
-  return referenceMatch({
-    status: "LIVE",
-    rawStatus: clock.phase === "FT" ? "ET" : clock.phase,
-    minute: clock.minute,
-    // What the last response listed; only settled facts may count.
-    events: [event("GOAL", "af-p-109", 5), event("RED_CARD", "af-p-2", 6)],
-    scoringTimeline: [goal(5, "af-p-109")],
-    pricingFacts: {
-      scoringTimeline: goals,
-      events: facts.events ?? [],
-      score: {
-        home: goals.filter(({ side }) => side === "HOME").length,
-        away: goals.filter(({ side }) => side === "AWAY").length,
-      },
-      clock,
-    },
-    detailFetchedAtMs: NOW,
-    ...overrides,
-  });
-}
 
 function quote(match: Match, who: MarketPlayer = STRIKER, nowMs = NOW): PlayerMarket {
   const market = createMatchMarket(match, { nowMs });

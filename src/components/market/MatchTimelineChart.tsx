@@ -15,17 +15,16 @@ import { Maximize2 } from "lucide-react";
 import {
   useTradeStore,
   roundToTen,
-  clampToPriceLimit,
   doesPlayerBelongToMatch,
 } from "@/store/useTradeStore";
+import { resolveTradingStatus } from "@/lib/matchMarket";
 import {
-  EVENT_TYPE_META,
-  calculateDiffFromOpen,
-  derivePlayerMarketData,
-  extractInitialMatchEvents,
-  seededNoise,
-  type LastMatchReviewData,
-} from "@/lib/priceEngine";
+  buildChartAxis,
+  findEventSlot,
+  resolvePlayerChart,
+  type ChartPoint,
+} from "@/lib/playerChart";
+import { EVENT_TYPE_META, calculateDiffFromOpen } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
   formatDisplayLeagueMeta,
@@ -37,15 +36,7 @@ import {
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import { getTeamCode } from "@/lib/teamCode";
 import MatchEventTimeline from "@/components/MatchEventTimeline";
-import {
-  ChartEventMarker,
-  Match,
-  Player,
-  PricePoint,
-} from "@/types";
-
-type ChartViewMode = "MATCH_TIMELINE" | "OVERALL_MARKET";
-type OverallPeriod = "1M" | "1D" | "1W" | "1M_MONTH";
+import { Match, Player } from "@/types";
 
 interface MatchTimelineChartProps {
   player: Player;
@@ -60,185 +51,6 @@ interface MatchTimelineChartProps {
    * match outside the live market (`player` is then its display snapshot).
    */
   fixedMatch?: Match;
-}
-
-interface OverallPoint {
-  timeLabel: string;
-  price: number;
-  changePct: number;
-}
-
-const OVERALL_PERIOD_TABS: {
-  key: OverallPeriod;
-  label: string;
-  desc: string;
-}[] = [
-  { key: "1M", label: "1분", desc: "최근 20분 분봉 추이" },
-  { key: "1D", label: "일", desc: "최근 14일 일별 종가 추이" },
-  { key: "1W", label: "주", desc: "최근 12주 주간 시세 흐름" },
-  { key: "1M_MONTH", label: "월", desc: "최근 6개월 시즌 월간 추이" },
-];
-
-function buildOverallSeries(
-  player: Player,
-  period: OverallPeriod,
-  effectiveCurrentPrice?: number
-): OverallPoint[] {
-  const basePrice = roundToTen(
-    player.basePrice ?? player.initialPrice ?? player.currentPrice
-  );
-  const currentPrice = roundToTen(
-    effectiveCurrentPrice ?? player.currentPrice
-  );
-
-  if (period === "1M") {
-    const count = 16;
-    const points: OverallPoint[] = [];
-    const now = new Date();
-    let cursor = basePrice;
-    for (let i = 0; i < count; i++) {
-      const t = new Date(now.getTime() - (count - 1 - i) * 2 * 60 * 1000);
-      const label = `${String(t.getHours()).padStart(2, "0")}:${String(
-        t.getMinutes()
-      ).padStart(2, "0")}`;
-      if (i === count - 1) {
-        points.push({
-          timeLabel: label,
-          price: currentPrice,
-          changePct: Number(
-            (((currentPrice - basePrice) / basePrice) * 100).toFixed(2)
-          ),
-        });
-      } else {
-        const n = seededNoise(`${player.id}-1M`, i);
-        const drift =
-          ((currentPrice - basePrice) / count) * (0.65 + n * 0.7);
-        const wave = (n - 0.48) * basePrice * 0.028;
-        cursor = clampToPriceLimit(cursor + drift + wave, basePrice);
-        points.push({
-          timeLabel: label,
-          price: cursor,
-          changePct: Number(
-            (((cursor - basePrice) / basePrice) * 100).toFixed(2)
-          ),
-        });
-      }
-    }
-    return points;
-  }
-
-  if (period === "1D") {
-    const count = 14;
-    const points: OverallPoint[] = [];
-    const now = new Date();
-    let cursor = clampToPriceLimit(
-      basePrice * (0.94 + seededNoise(player.id, 101) * 0.08),
-      basePrice
-    );
-    for (let i = 0; i < count; i++) {
-      const d = new Date(now);
-      d.setDate(now.getDate() - (count - 1 - i));
-      const label = `${String(d.getMonth() + 1).padStart(2, "0")}.${String(
-        d.getDate()
-      ).padStart(2, "0")}`;
-      if (i === count - 1) {
-        points.push({
-          timeLabel: label,
-          price: currentPrice,
-          changePct: Number(
-            (((currentPrice - basePrice) / basePrice) * 100).toFixed(2)
-          ),
-        });
-      } else {
-        const n = seededNoise(`${player.id}-1D`, i);
-        const step = (n - 0.47) * basePrice * 0.045;
-        cursor = clampToPriceLimit(cursor + step, basePrice);
-        points.push({
-          timeLabel: label,
-          price: cursor,
-          changePct: Number(
-            (((cursor - basePrice) / basePrice) * 100).toFixed(2)
-          ),
-        });
-      }
-    }
-    return points;
-  }
-
-  if (period === "1W") {
-    const count = 12;
-    const points: OverallPoint[] = [];
-    const now = new Date();
-    let cursor = clampToPriceLimit(
-      basePrice * (0.9 + seededNoise(player.id, 202) * 0.12),
-      basePrice
-    );
-    for (let i = 0; i < count; i++) {
-      const d = new Date(now);
-      d.setDate(now.getDate() - (count - 1 - i) * 7);
-      const label = `${String(d.getMonth() + 1).padStart(2, "0")}.${String(
-        d.getDate()
-      ).padStart(2, "0")}`;
-      if (i === count - 1) {
-        points.push({
-          timeLabel: label,
-          price: currentPrice,
-          changePct: Number(
-            (((currentPrice - basePrice) / basePrice) * 100).toFixed(2)
-          ),
-        });
-      } else {
-        const n = seededNoise(`${player.id}-1W`, i);
-        const step = (n - 0.46) * basePrice * 0.06;
-        cursor = clampToPriceLimit(cursor + step, basePrice);
-        points.push({
-          timeLabel: label,
-          price: cursor,
-          changePct: Number(
-            (((cursor - basePrice) / basePrice) * 100).toFixed(2)
-          ),
-        });
-      }
-    }
-    return points;
-  }
-
-  const months = ["11월", "12월", "1월", "2월", "3월", "4월"];
-  let cursor = clampToPriceLimit(
-    basePrice * (0.88 + seededNoise(player.id, 303) * 0.14),
-    basePrice
-  );
-  return months.map((mLabel, idx) => {
-    if (idx === months.length - 1) {
-      return {
-        timeLabel: mLabel,
-        price: currentPrice,
-        changePct: Number(
-          (((currentPrice - basePrice) / basePrice) * 100).toFixed(2)
-        ),
-      };
-    }
-    const n = seededNoise(`${player.id}-MONTH`, idx);
-    cursor = clampToPriceLimit(
-      cursor + (n - 0.45) * basePrice * 0.075,
-      basePrice
-    );
-    return {
-      timeLabel: mLabel,
-      price: cursor,
-      changePct: Number(
-        (((cursor - basePrice) / basePrice) * 100).toFixed(2)
-      ),
-    };
-  });
-}
-
-function formatXAxisTick(min: number): string {
-  if (min === 0) return "0'(킥오프)";
-  if (min === 45) return "45'(HT)";
-  if (min === 90) return "90'(FT)";
-  if (min > 90) return `90+${min - 90}'`;
-  return `${min}'`;
 }
 
 function useVisibleChartContainer(): {
@@ -285,23 +97,12 @@ export default function MatchTimelineChart({
   const storeActiveMatchContext = useTradeStore((s) => s.activeMatchContext);
   const activeMatchContext = fixedMatch ? null : storeActiveMatchContext;
 
-  const [viewMode, setViewMode] = useState<ChartViewMode>("MATCH_TIMELINE");
-  const [preMatchMode, setPreMatchMode] = useState<"PRE" | "LAST_FT">("PRE");
-  const [overallPeriod, setOverallPeriod] = useState<OverallPeriod>("1D");
-  const [selectedEventMinute, setSelectedEventMinute] = useState<number | null>(
-    null
-  );
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const { containerRef: timelineChartRef, isReady: isTimelineChartReady } =
-    useVisibleChartContainer();
-  const { containerRef: overallChartRef, isReady: isOverallChartReady } =
     useVisibleChartContainer();
 
   useEffect(() => {
-    // Every newly selected player opens on the match timeline so the chart
-    // source never carries over from the previously selected player.
-    setViewMode("MATCH_TIMELINE");
-    setPreMatchMode("PRE");
-    setSelectedEventMinute(null);
+    setSelectedEventId(null);
   }, [player.id]);
 
   // Resolve canonical live match from active today pool + activeMatchContext (single source of truth)
@@ -327,120 +128,37 @@ export default function MatchTimelineChart({
     [playerMatch, activeMatchContext]
   );
 
-  const matchStatus: "LIVE" | "FT" | "UPCOMING" = matchClock.status;
-
-  const basePrice = roundToTen(
-    player.basePrice ?? player.initialPrice ?? player.currentPrice
-  );
-  const rawOpenPrice =
-    matchStatus === "UPCOMING"
-      ? basePrice
-      : roundToTen(player.openPrice ?? player.priceHistory[0]?.price ?? basePrice);
-
-  // Derive SSOT timeline & metrics from player.events and openPrice (forced empty on PRE)
-  const ssotData = useMemo(() => {
-    const events =
-      matchStatus === "UPCOMING"
-        ? []
-        : extractInitialMatchEvents(
-            {
-              ...player,
-              openPrice: rawOpenPrice,
-              basePrice,
-            },
-            matchStatus
-          );
-    const endMin =
-      matchClock.isFinished
-        ? matchClock.minute
-        : matchClock.isUpcoming
-        ? 0
-        : matchClock.minute;
-    return derivePlayerMarketData({
-      playerId: player.id,
-      openPrice: rawOpenPrice,
-      basePrice,
-      events,
-      currentMinute: endMin,
-      matchStatus,
-    });
-  }, [
-    player,
-    rawOpenPrice,
-    basePrice,
-    matchStatus,
-    matchClock.isFinished,
-    matchClock.isUpcoming,
-    matchClock.minute,
-  ]);
-
-  // Do not synthesize fabricated past-match events on the chart.
-  const lastMatchReview = useMemo<LastMatchReviewData | null>(() => null, []);
-
-  const isViewingLastMatch = matchStatus === "UPCOMING" && preMatchMode === "LAST_FT" && Boolean(lastMatchReview);
-
-  const hasSimulatedEvents = useMemo(() => {
-    if (matchStatus === "UPCOMING" && !isViewingLastMatch) return false;
-    if (playerMatch?.providerMode === "SIMULATED_EVENTS") return true;
-    if ((player.events ?? []).some((e) => e.source === "SIMULATED")) return true;
-    if ((playerMatch?.events ?? []).some((e) => e.source === "SIMULATED")) {
-      return true;
-    }
-    return ssotData.events.some((e) => e.source === "SIMULATED");
-  }, [
-    isViewingLastMatch,
-    matchStatus,
-    player.events,
-    playerMatch?.events,
-    playerMatch?.providerMode,
-    ssotData.events,
-  ]);
-
-  const quote = resolvePlayerQuote(player, matchStatus);
-  const openPrice = isViewingLastMatch && lastMatchReview
-    ? lastMatchReview.openPrice
-    : quote.openPrice;
-  const closePrice = isViewingLastMatch && lastMatchReview
-    ? lastMatchReview.marketData.currentPrice
-    : quote.currentPrice;
-  const highPrice = isViewingLastMatch && lastMatchReview
-    ? lastMatchReview.marketData.highPrice
-    : matchStatus === "UPCOMING"
-    ? quote.highPrice
-    : player.highPrice ?? ssotData.highPrice;
-  const lowPrice = isViewingLastMatch && lastMatchReview
-    ? lastMatchReview.marketData.lowPrice
-    : matchStatus === "UPCOMING"
-    ? quote.lowPrice
-    : player.lowPrice ?? ssotData.lowPrice;
-  const timelineData: PricePoint[] = isViewingLastMatch && lastMatchReview
-    ? lastMatchReview.marketData.priceHistory
-    : ssotData.priceHistory;
-  const canonicalEvents = isViewingLastMatch && lastMatchReview
-    ? lastMatchReview.events
-    : matchStatus === "UPCOMING"
-    ? []
-    : player.events ?? ssotData.events;
-
-  const eventPoints = useMemo(
+  const tradingStatus = playerMatch
+    ? resolveTradingStatus(playerMatch)
+    : matchClock.status;
+  const { points, events } = useMemo(
     () =>
-      timelineData.filter(
-        (pt): pt is PricePoint & { event: ChartEventMarker } =>
-          Boolean(pt.event)
-      ),
-    [timelineData]
+      resolvePlayerChart({
+        player,
+        match: playerMatch,
+        status: tradingStatus,
+        minute: matchClock.minute,
+      }),
+    [player, playerMatch, tradingStatus, matchClock.minute]
   );
+  const axis = useMemo(() => buildChartAxis(points), [points]);
 
-  const activeEventPoint = useMemo(() => {
-    if (eventPoints.length === 0) return null;
-    if (selectedEventMinute !== null) {
-      const found = eventPoints.find((p) => p.minute === selectedEventMinute);
-      if (found) return found;
-    }
-    return eventPoints[eventPoints.length - 1];
-  }, [eventPoints, selectedEventMinute]);
+  const isPreWaiting = tradingStatus === "UPCOMING";
+  const hasSimulatedEvents =
+    !isPreWaiting &&
+    (playerMatch?.providerMode === "SIMULATED_EVENTS" ||
+      [...events, ...(playerMatch?.events ?? [])].some(
+        ({ source }) => source === "SIMULATED"
+      ));
 
-  const diffFromOpen = calculateDiffFromOpen(closePrice, openPrice);
+  const { basePrice, openPrice, currentPrice, highPrice, lowPrice } =
+    resolvePlayerQuote(player, tradingStatus);
+
+  const activeEvent =
+    events.find(({ id }) => id === selectedEventId) ?? events.at(-1) ?? null;
+  const activeSlot = activeEvent ? findEventSlot(points, activeEvent) : null;
+
+  const diffFromOpen = calculateDiffFromOpen(currentPrice, openPrice);
   const isUpFromOpen = diffFromOpen > 0;
   const isDownFromOpen = diffFromOpen < 0;
 
@@ -457,20 +175,6 @@ export default function MatchTimelineChart({
     return [minVal, Math.max(minVal + 200, maxVal)];
   }, [highPrice, lowPrice, openPrice, basePrice]);
 
-  const maxTimelineMinute = useMemo(() => {
-    const lastMin = timelineData[timelineData.length - 1]?.minute ?? 90;
-    return Math.max(90, lastMin);
-  }, [timelineData]);
-
-  const overallSeries = useMemo(
-    () =>
-      viewMode === "OVERALL_MARKET"
-        ? buildOverallSeries(player, overallPeriod, quote.currentPrice)
-        : [],
-    [viewMode, player, overallPeriod, quote.currentPrice]
-  );
-
-  const matchTabLabel = matchClock.chartLabel;
   const playerDisplayName = formatPlayerDisplayName(player, "full");
 
   // Unified PitchTrade Light Palette: Up = #00985F, Down = #E11D48, Flat = #64748B
@@ -480,9 +184,6 @@ export default function MatchTimelineChart({
     ? "#E11D48"
     : "#64748B";
   const gradientId = `matchAreaGrad-${player.id}`;
-  const overallGradientId = `overallAreaGrad-${player.id}`;
-
-  const isPreWaiting = matchStatus === "UPCOMING" && !isViewingLastMatch;
   const hasScheduledMatch = Boolean(playerMatch || activeMatchContext);
 
   return (
@@ -491,51 +192,29 @@ export default function MatchTimelineChart({
         compact ? "rounded-xl p-2.5" : "rounded-2xl p-3"
       }`}
     >
-      {/* 1. Compact 1-Row Header: [당일 경기 | 전체 시세] + [↗ 확대] */}
+      {/* 1. Match clock + [↗ 확대] */}
       <div className="flex items-center justify-between gap-1.5">
-        <div className="grid flex-1 grid-cols-2 gap-1 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1">
-          <button
-            type="button"
-            onClick={() => setViewMode("MATCH_TIMELINE")}
-            className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-extrabold transition ${
-              viewMode === "MATCH_TIMELINE"
-                ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm ring-1 ring-[#D5DDE5]"
-                : "text-[#475569] hover:text-[#0F172A]"
-            }`}
-          >
-            {matchClock.isLive && (
-              <span className="relative flex h-2 w-2 shrink-0">
-                {!matchClock.isHalfTime && (
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#00985F] opacity-75" />
-                )}
-                <span
-                  className={`relative inline-flex h-2 w-2 rounded-full ${
-                    matchClock.isHalfTime ? "bg-amber-500" : "bg-[#00985F]"
-                  }`}
-                />
-              </span>
-            )}
-            <span className="truncate">{matchTabLabel}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setViewMode("OVERALL_MARKET")}
-            className={`flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[12px] font-extrabold transition ${
-              viewMode === "OVERALL_MARKET"
-                ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm ring-1 ring-[#D5DDE5]"
-                : "text-[#475569] hover:text-[#0F172A]"
-            }`}
-          >
-            <span>전체 시세</span>
-          </button>
-        </div>
+        <span className="flex min-w-0 items-center gap-1.5 px-0.5 text-[12px] font-extrabold text-[#0F172A]">
+          {matchClock.isLive && (
+            <span className="relative flex h-2 w-2 shrink-0">
+              {!matchClock.isHalfTime && (
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#00985F] opacity-75" />
+              )}
+              <span
+                className={`relative inline-flex h-2 w-2 rounded-full ${
+                  matchClock.isHalfTime ? "bg-amber-500" : "bg-[#00985F]"
+                }`}
+              />
+            </span>
+          )}
+          <span className="truncate">{matchClock.chartLabel}</span>
+        </span>
 
         {onOpenFullScreenCandle && (
           <button
             type="button"
             onClick={onOpenFullScreenCandle}
-            title="캔들 차트 크게 보기"
+            title="차트 크게 보기"
             className="inline-flex h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-2.5 text-[12px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:text-[#007A4D] active:scale-95"
           >
             <Maximize2 className="h-3.5 w-3.5" />
@@ -544,13 +223,11 @@ export default function MatchTimelineChart({
         )}
       </div>
 
-      {/* 2. Slim 1-Line Match Subheader + Simulation Source Badge + Optional PRE/LAST_FT Toggle */}
+      {/* 2. Slim 1-Line Match Subheader + Simulation Source Badge */}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-0.5">
         <div className="flex items-center gap-1.5 min-w-0">
           <p className="truncate text-[12px] font-bold text-[#475569]">
-            {isViewingLastMatch && lastMatchReview ? (
-              <span className="text-[#0F172A]">{lastMatchReview.matchLabel}</span>
-            ) : playerMatch ? (
+            {playerMatch ? (
               <>
                 <span>
                   {
@@ -591,447 +268,67 @@ export default function MatchTimelineChart({
             </span>
           )}
         </div>
-
-        {/* PRE: the last finished match opens from the kickoff placeholder; this returns to today */}
-        {isViewingLastMatch && viewMode === "MATCH_TIMELINE" && (
-          <button
-            type="button"
-            onClick={() => {
-              setPreMatchMode("PRE");
-              setSelectedEventMinute(null);
-            }}
-            className="shrink-0 rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] px-2 py-1 text-[12px] font-extrabold text-[#007A4D] transition hover:border-[#00985F]"
-          >
-            ← 오늘 경기로
-          </button>
-        )}
       </div>
 
       {/* 3. Main Chart Area */}
-      {viewMode === "MATCH_TIMELINE" ? (
-        <>
+      <div
+        className={`relative mt-2 flex w-full flex-col rounded-xl bg-[#FFFFFF] border border-[#D5DDE5] ${
+          compact ? "pt-2 pr-1.5 pb-1 pl-1" : "rounded-2xl pt-2.5 pr-2 pb-1.5 pl-1"
+        }`}
+      >
+        {!isPreWaiting && (
+          <div className="flex flex-wrap items-center gap-2.5 px-3 pb-1 text-[12px] font-bold text-[#475569] tabular-nums">
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-[#00985F]" />
+              {tradingStatus === "FT" ? "종가" : "현재가"} ({currentPrice.toLocaleString()}P)
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-2.5 w-0.5 border-l-2 border-dashed border-amber-500" />
+              45&apos; HT
+            </span>
+          </div>
+        )}
+
+        {isPreWaiting ? (
           <div
-            className={`relative mt-2 flex w-full flex-col rounded-xl bg-[#FFFFFF] border border-[#D5DDE5] ${
-              compact ? "pt-2 pr-1.5 pb-1 pl-1" : "rounded-2xl pt-2.5 pr-2 pb-1.5 pl-1"
+            className={`relative flex flex-col items-center justify-center px-3 text-center ${
+              compact ? "h-[118px]" : "h-[216px]"
             }`}
           >
-            {!isPreWaiting && (
-              <div className="flex flex-wrap items-center gap-2.5 px-3 pb-1 text-[12px] font-bold text-[#475569] tabular-nums">
-                <span className="inline-flex items-center gap-1">
-                  <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-[#00985F]" />
-                  {isViewingLastMatch ? "직전 종가" : "현재가"} ({closePrice.toLocaleString()}P)
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="inline-block h-2.5 w-0.5 border-l-2 border-dashed border-amber-500" />
-                  45&apos; HT
-                </span>
-              </div>
-            )}
-
-            {isPreWaiting ? (
-              <div
-                className={`relative flex flex-col items-center justify-center px-3 text-center ${
-                  compact ? "h-[118px]" : "h-[216px]"
-                }`}
-              >
-                <div className="pointer-events-none absolute inset-x-4 top-1/2 -translate-y-1/2 border-t border-dashed border-[#CBD5E1]" />
-                <div
-                  className={`relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D5DDE5] bg-[#FFFFFF]/95 font-bold text-[#0F172A] shadow-sm backdrop-blur-sm ${
-                    compact ? "px-3 py-1 text-[11px]" : "px-3.5 py-2 text-[12px]"
-                  }`}
-                >
-                  <span>
-                    {hasScheduledMatch
-                      ? "⏱ KICK-OFF 대기 · 시작 후 실시간 시세 반영"
-                      : "경기 일정 없음 · 기준가 거래 가능"}
-                  </span>
-                </div>
-                <p className="relative z-10 mt-1.5 font-sans tabular-nums text-[12px] font-semibold text-[#475569]">
-                  기준 시가{" "}
-                  <strong className="font-black text-[#0F172A]">
-                    {openPrice.toLocaleString()}P
-                  </strong>{" "}
-                  · {hasScheduledMatch ? "장전 주문 가능" : "기준가 주문 가능"}
-                </p>
-                {lastMatchReview && (
-                  <button
-                    type="button"
-                    onClick={() => setPreMatchMode("LAST_FT")}
-                    className={`relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] font-extrabold text-[#007A4D] transition hover:bg-[#00985F] hover:text-white active:scale-95 ${
-                      compact ? "mt-2 px-3 py-1 text-[11px]" : "mt-3 px-3.5 py-1.5 text-[12px]"
-                    }`}
-                  >
-                    <span>📊 지난 경기 시세 차트 바로 보기 →</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div
-                ref={timelineChartRef}
-                className={`w-full min-w-0 ${compact ? "h-[164px]" : "h-[216px]"}`}
-              >
-                {isTimelineChartReady && (
-                <ResponsiveContainer
-                  width="100%"
-                  height="100%"
-                  minWidth={0}
-                  minHeight={compact ? 148 : 180}
-                >
-                  <AreaChart
-                    data={timelineData}
-                    margin={{ top: 22, right: 16, left: 0, bottom: 6 }}
-                  >
-                    <defs>
-                      <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                        <stop
-                          offset="0%"
-                          stopColor={strokeColor}
-                          stopOpacity={0.34}
-                        />
-                        <stop
-                          offset="65%"
-                          stopColor={strokeColor}
-                          stopOpacity={0.1}
-                        />
-                        <stop
-                          offset="100%"
-                          stopColor={strokeColor}
-                          stopOpacity={0.0}
-                        />
-                      </linearGradient>
-                    </defs>
-
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      stroke="#f1f5f9"
-                      vertical={false}
-                    />
-
-                    <XAxis
-                      dataKey="minute"
-                      type="number"
-                      domain={[0, maxTimelineMinute]}
-                      ticks={[0, 15, 30, 45, 60, 75, 90]}
-                      tickFormatter={formatXAxisTick}
-                      tick={{ fontSize: 10, fill: "#64748b", fontWeight: 700 }}
-                      axisLine={{ stroke: "#e2e8f0" }}
-                      tickLine={false}
-                    />
-
-                    <YAxis
-                      domain={yDomain}
-                      orientation="right"
-                      width={52}
-                      tickFormatter={(v: number) => `${v.toLocaleString()}`}
-                      tick={{ fontSize: 10, fill: "#94a3b8", fontWeight: 600 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-
-                    <ReferenceLine
-                      x={45}
-                      stroke="#f59e0b"
-                      strokeDasharray="4 4"
-                      strokeWidth={1.2}
-                      label={{
-                        value: "HT 45'",
-                        position: "insideTop",
-                        fill: "#d97706",
-                        fontSize: 10,
-                        fontWeight: 800,
-                      }}
-                    />
-
-                    <ReferenceLine
-                      y={openPrice}
-                      stroke="#94a3b8"
-                      strokeDasharray="4 3"
-                      strokeWidth={1.1}
-                      label={{
-                        value: `시가 ${openPrice.toLocaleString()}P`,
-                        position: "insideBottomLeft",
-                        fill: "#64748b",
-                        fontSize: 10,
-                        fontWeight: 800,
-                      }}
-                    />
-
-                    {/* Current Price Brand Green Dashed Reference Line */}
-                    <ReferenceLine
-                      y={closePrice}
-                      stroke="#00985F"
-                      strokeDasharray="5 3"
-                      strokeWidth={1.3}
-                    />
-
-                    {activeEventPoint && (
-                      <ReferenceLine
-                        x={activeEventPoint.minute}
-                        stroke={
-                          EVENT_TYPE_META[activeEventPoint.event.type]?.fill ??
-                          "#00985F"
-                        }
-                        strokeDasharray="2 2"
-                        strokeWidth={1.5}
-                      />
-                    )}
-
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (!active || !payload || payload.length === 0) {
-                          return null;
-                        }
-                        const pt = payload[0].payload as PricePoint;
-                        const diff = pt.price - openPrice;
-                        const pct =
-                          openPrice > 0
-                            ? ((diff / openPrice) * 100).toFixed(2)
-                            : "0.00";
-                        const up = diff > 0;
-                        const down = diff < 0;
-                        const ev = pt.event;
-                        const pinCfg = ev ? EVENT_TYPE_META[ev.type] : null;
-
-                        return (
-                          <div className="rounded-xl border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3 py-2 text-[#0F172A] shadow-lg backdrop-blur-sm">
-                            <div className="flex items-center justify-between gap-3 text-[12px] font-bold text-[#475569]">
-                              <span>
-                                ⏱️{" "}
-                                {pt.minute === 0
-                                  ? "0' (킥오프 시가)"
-                                  : pt.minute === 45
-                                  ? "45' (하프타임)"
-                                  : pt.minute === 90
-                                  ? "90' (정규시간 종료)"
-                                  : `${pt.timeLabel ?? `${pt.minute}'`} 경과`}
-                              </span>
-                              <span
-                                className={`font-mono font-black tabular-nums ${
-                                  up
-                                    ? "text-[#007A4D]"
-                                    : down
-                                    ? "text-[#BE123C]"
-                                    : "text-[#475569]"
-                                }`}
-                              >
-                                시가대비 {up ? "+" : ""}
-                                {pct}%
-                              </span>
-                            </div>
-                            <div className="mt-0.5 font-mono text-[15px] font-black text-[#0F172A] tabular-nums">
-                              {pt.price.toLocaleString()} P
-                            </div>
-                            {ev && pinCfg && (
-                              <div className="mt-1.5 flex items-center gap-1.5 rounded-lg border border-[#6EE7B7] bg-[#ECFDF5] px-2 py-1 text-[12px] font-extrabold text-[#007A4D]">
-                                <span>{pinCfg.icon}</span>
-                                <span>{ev.label}</span>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      }}
-                    />
-
-                    <Area
-                      type="monotone"
-                      dataKey="price"
-                      stroke={strokeColor}
-                      strokeWidth={2.75}
-                      fill={`url(#${gradientId})`}
-                      isAnimationActive={false}
-                      dot={(dotProps: {
-                        cx?: number;
-                        cy?: number;
-                        index?: number;
-                        payload?: PricePoint;
-                      }) => {
-                        const { cx, cy, index, payload } = dotProps;
-                        if (
-                          typeof cx !== "number" ||
-                          typeof cy !== "number" ||
-                          !payload
-                        ) {
-                          return <g key={`empty-${index}`} />;
-                        }
-
-                        const isLast = index === timelineData.length - 1;
-                        const ev = payload.event;
-
-                        if (ev) {
-                          const cfg =
-                            EVENT_TYPE_META[ev.type] ?? EVENT_TYPE_META.GOAL;
-                          const isSelected =
-                            activeEventPoint?.minute === payload.minute;
-
-                          return (
-                            <g
-                              key={`ev-pin-${payload.minute}-${index}`}
-                              className="cursor-pointer"
-                              onClick={() =>
-                                setSelectedEventMinute(payload.minute)
-                              }
-                            >
-                              <circle
-                                cx={cx}
-                                cy={cy}
-                                r={isSelected ? 15 : 12}
-                                fill={cfg.ring}
-                              />
-                              <circle
-                                cx={cx}
-                                cy={cy}
-                                r={isSelected ? 11 : 9.5}
-                                fill={cfg.fill}
-                                stroke={cfg.stroke}
-                                strokeWidth={isSelected ? 2.5 : 2}
-                              />
-                              <text
-                                x={cx}
-                                y={cy + 3.5}
-                                textAnchor="middle"
-                                fontSize={isSelected ? 11 : 10}
-                              >
-                                {cfg.icon}
-                              </text>
-                              <rect
-                                x={cx - 14}
-                                y={Math.max(2, cy - 26)}
-                                width={28}
-                                height={13}
-                                rx={4}
-                                fill="#0f172a"
-                                opacity={0.9}
-                              />
-                              <text
-                                x={cx}
-                                y={Math.max(11, cy - 17)}
-                                textAnchor="middle"
-                                fill="#ffffff"
-                                fontSize={8.5}
-                                fontWeight={800}
-                                fontFamily="monospace"
-                              >
-                                {payload.minute > 90
-                                  ? `90+${payload.minute - 90}'`
-                                  : `${payload.minute}'`}
-                              </text>
-                            </g>
-                          );
-                        }
-
-                        if (isLast) {
-                          return (
-                            <g key={`last-dot-${index}`}>
-                              <circle
-                                cx={cx}
-                                cy={cy}
-                                r={7}
-                                fill={
-                                  isUpFromOpen
-                                    ? "rgba(0, 152, 95, 0.22)"
-                                    : isDownFromOpen
-                                    ? "rgba(225, 29, 72, 0.22)"
-                                    : "rgba(100, 116, 139, 0.22)"
-                                }
-                              />
-                              <circle
-                                cx={cx}
-                                cy={cy}
-                                r={4}
-                                fill={strokeColor}
-                                stroke="#ffffff"
-                                strokeWidth={2}
-                              />
-                            </g>
-                          );
-                        }
-
-                        if (payload.minute === 0 || payload.minute === 45) {
-                          return (
-                            <circle
-                              key={`anchor-dot-${index}`}
-                              cx={cx}
-                              cy={cy}
-                              r={3}
-                              fill="#ffffff"
-                              stroke={strokeColor}
-                              strokeWidth={1.75}
-                            />
-                          );
-                        }
-
-                        return <g key={`dot-${index}`} />;
-                      }}
-                      activeDot={{
-                        r: 5,
-                        fill: strokeColor,
-                        stroke: "#ffffff",
-                        strokeWidth: 2,
-                      }}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* 4. Shared SSOT Match Event Timeline Chips (Single Slim Row; hidden when empty in compact dock) */}
-          {(!compact || canonicalEvents.length > 0) && (
-            <div className="mt-2">
-              <MatchEventTimeline
-                events={canonicalEvents}
-                selectedMinute={activeEventPoint?.minute ?? null}
-                onSelectEvent={(ev) => setSelectedEventMinute(ev.minute)}
-                variant="CHIPS"
-                title="경기 이벤트"
-                subtitle=""
-              />
+            <div className="pointer-events-none absolute inset-x-4 top-1/2 -translate-y-1/2 border-t border-dashed border-[#CBD5E1]" />
+            <div
+              className={`relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D5DDE5] bg-[#FFFFFF]/95 font-bold text-[#0F172A] shadow-sm backdrop-blur-sm ${
+                compact ? "px-3 py-1 text-[11px]" : "px-3.5 py-2 text-[12px]"
+              }`}
+            >
+              <span>
+                {hasScheduledMatch
+                  ? "⏱ KICK-OFF 대기 · 시작 후 실시간 시세 반영"
+                  : "경기 일정 없음 · 기준가 거래 가능"}
+              </span>
             </div>
-          )}
-        </>
-      ) : (
-        /* Tab 2: [📈 전체 시세] (1분 / 일 / 주 / 월) */
-        <div className="mt-2.5">
-          <div className="flex items-center justify-between gap-1 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1">
-            {OVERALL_PERIOD_TABS.map((tab) => {
-              const active = overallPeriod === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setOverallPeriod(tab.key)}
-                  className={`flex-1 rounded-lg py-1.5 text-[12px] font-extrabold transition ${
-                    active
-                      ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
-                      : "text-[#475569] hover:text-[#0F172A]"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+            <p className="relative z-10 mt-1.5 font-sans tabular-nums text-[12px] font-semibold text-[#475569]">
+              기준 시가{" "}
+              <strong className="font-black text-[#0F172A]">
+                {openPrice.toLocaleString()}P
+              </strong>{" "}
+              · {hasScheduledMatch ? "장전 주문 가능" : "기준가 주문 가능"}
+            </p>
           </div>
-
-          <div className="mt-1.5 flex items-center justify-between px-1 text-[12px] font-semibold text-[#475569]">
-            <span>
-              {
-                OVERALL_PERIOD_TABS.find((t) => t.key === overallPeriod)
-                  ?.desc
-              }
-            </span>
-            <span className="font-mono font-extrabold text-[#0F172A] tabular-nums">
-              기준가 {basePrice.toLocaleString()}P
-            </span>
-          </div>
-
-          <div
-            ref={overallChartRef}
-            className={`mt-1.5 w-full min-w-0 rounded-2xl bg-[#FFFFFF] border border-[#D5DDE5] pt-3 pr-2 pb-1.5 pl-1 ${
-              compact ? "h-[164px]" : "h-60"
+        ) : points.length === 0 ? (
+          <p
+            className={`flex items-center justify-center px-3 text-center text-[12px] font-bold text-[#475569] ${
+              compact ? "h-[118px]" : "h-[216px]"
             }`}
           >
-            {isOverallChartReady && (
+            시세 확인 중 · 위 가격은 마지막으로 확인된 시세입니다
+          </p>
+        ) : (
+          <div
+            ref={timelineChartRef}
+            className={`w-full min-w-0 ${compact ? "h-[164px]" : "h-[216px]"}`}
+          >
+            {isTimelineChartReady && (
             <ResponsiveContainer
               width="100%"
               height="100%"
@@ -1039,21 +336,20 @@ export default function MatchTimelineChart({
               minHeight={compact ? 148 : 180}
             >
               <AreaChart
-                data={overallSeries}
-                margin={{ top: 12, right: 14, left: 0, bottom: 4 }}
+                data={points}
+                margin={{ top: 22, right: 16, left: 0, bottom: 6 }}
               >
                 <defs>
-                  <linearGradient
-                    id={overallGradientId}
-                    x1="0"
-                    y1="0"
-                    x2="0"
-                    y2="1"
-                  >
+                  <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                     <stop
                       offset="0%"
                       stopColor={strokeColor}
-                      stopOpacity={0.3}
+                      stopOpacity={0.34}
+                    />
+                    <stop
+                      offset="65%"
+                      stopColor={strokeColor}
+                      stopOpacity={0.1}
                     />
                     <stop
                       offset="100%"
@@ -1062,73 +358,291 @@ export default function MatchTimelineChart({
                     />
                   </linearGradient>
                 </defs>
+
                 <CartesianGrid
                   strokeDasharray="3 3"
-                  stroke="#E2E8F0"
+                  stroke="#f1f5f9"
                   vertical={false}
                 />
+
                 <XAxis
-                  dataKey="timeLabel"
-                  tick={{ fontSize: 11, fill: "#475569", fontWeight: 700 }}
-                  axisLine={{ stroke: "#D5DDE5" }}
+                  dataKey="slot"
+                  type="number"
+                  domain={[0, axis.endSlot]}
+                  ticks={axis.ticks.map(({ slot }) => slot)}
+                  tickFormatter={(slot: number) =>
+                    axis.ticks.find((tick) => tick.slot === slot)?.label ?? ""
+                  }
+                  tick={{ fontSize: 10, fill: "#64748b", fontWeight: 700 }}
+                  axisLine={{ stroke: "#e2e8f0" }}
                   tickLine={false}
                 />
+
                 <YAxis
-                  domain={["auto", "auto"]}
+                  domain={yDomain}
                   orientation="right"
-                  width={54}
+                  width={52}
                   tickFormatter={(v: number) => `${v.toLocaleString()}`}
-                  tick={{ fontSize: 11, fill: "#475569", fontWeight: 700 }}
+                  tick={{ fontSize: 10, fill: "#94a3b8", fontWeight: 600 }}
                   axisLine={false}
                   tickLine={false}
                 />
+
                 <ReferenceLine
-                  y={closePrice}
-                  stroke="#00985F"
-                  strokeDasharray="4 3"
+                  x={axis.halfTimeSlot}
+                  stroke="#f59e0b"
+                  strokeDasharray="4 4"
+                  strokeWidth={1.2}
+                  label={{
+                    value: "HT 45'",
+                    position: "insideTop",
+                    fill: "#d97706",
+                    fontSize: 10,
+                    fontWeight: 800,
+                  }}
                 />
+
+                <ReferenceLine
+                  y={openPrice}
+                  stroke="#94a3b8"
+                  strokeDasharray="4 3"
+                  strokeWidth={1.1}
+                  label={{
+                    value: `시가 ${openPrice.toLocaleString()}P`,
+                    position: "insideBottomLeft",
+                    fill: "#64748b",
+                    fontSize: 10,
+                    fontWeight: 800,
+                  }}
+                />
+
+                {/* Current Price Brand Green Dashed Reference Line */}
+                <ReferenceLine
+                  y={currentPrice}
+                  stroke="#00985F"
+                  strokeDasharray="5 3"
+                  strokeWidth={1.3}
+                />
+
+                {activeEvent && activeSlot !== null && (
+                  <ReferenceLine
+                    x={activeSlot}
+                    stroke={EVENT_TYPE_META[activeEvent.type]?.fill ?? "#00985F"}
+                    strokeDasharray="2 2"
+                    strokeWidth={1.5}
+                  />
+                )}
+
                 <Tooltip
                   content={({ active, payload }) => {
-                    if (!active || !payload || payload.length === 0)
+                    if (!active || !payload || payload.length === 0) {
                       return null;
-                    const pt = payload[0].payload as OverallPoint;
+                    }
+                    const pt = payload[0].payload as ChartPoint;
+                    const diff = pt.price - openPrice;
+                    const pct =
+                      openPrice > 0
+                        ? ((diff / openPrice) * 100).toFixed(2)
+                        : "0.00";
+                    const up = diff > 0;
+                    const down = diff < 0;
+                    const ev = pt.event;
+                    const pinCfg = ev ? EVENT_TYPE_META[ev.type] : null;
+
                     return (
-                      <div className="rounded-xl border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3 py-2 text-[12px] text-[#0F172A] shadow-lg backdrop-blur-sm">
-                        <div className="font-bold text-[#475569]">
-                          {pt.timeLabel}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[14px] font-black tabular-nums">
-                          {pt.price.toLocaleString()} P (
+                      <div className="rounded-xl border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3 py-2 text-[#0F172A] shadow-lg backdrop-blur-sm">
+                        <div className="flex items-center justify-between gap-3 text-[12px] font-bold text-[#475569]">
+                          <span>
+                            ⏱️{" "}
+                            {pt.slot === 0
+                              ? "0' (킥오프 시가)"
+                              : pt.slot === axis.halfTimeSlot
+                              ? "하프타임"
+                              : `${pt.timeLabel} 경과`}
+                          </span>
                           <span
-                            className={
-                              pt.changePct > 0
+                            className={`font-mono font-black tabular-nums ${
+                              up
                                 ? "text-[#007A4D]"
-                                : pt.changePct < 0
+                                : down
                                 ? "text-[#BE123C]"
                                 : "text-[#475569]"
-                            }
+                            }`}
                           >
-                            {pt.changePct >= 0 ? "+" : ""}
-                            {pt.changePct}%
+                            시가대비 {up ? "+" : ""}
+                            {pct}%
                           </span>
-                          )
                         </div>
+                        <div className="mt-0.5 font-mono text-[15px] font-black text-[#0F172A] tabular-nums">
+                          {pt.price.toLocaleString()} P
+                        </div>
+                        {ev && pinCfg && (
+                          <div className="mt-1.5 flex items-center gap-1.5 rounded-lg border border-[#6EE7B7] bg-[#ECFDF5] px-2 py-1 text-[12px] font-extrabold text-[#007A4D]">
+                            <span>{pinCfg.icon}</span>
+                            <span>{ev.label}</span>
+                          </div>
+                        )}
                       </div>
                     );
                   }}
                 />
+
                 <Area
                   type="monotone"
                   dataKey="price"
                   stroke={strokeColor}
-                  strokeWidth={2.5}
-                  fill={`url(#${overallGradientId})`}
+                  strokeWidth={2.75}
+                  fill={`url(#${gradientId})`}
                   isAnimationActive={false}
+                  dot={(dotProps: {
+                    cx?: number;
+                    cy?: number;
+                    index?: number;
+                    payload?: ChartPoint;
+                  }) => {
+                    const { cx, cy, index, payload } = dotProps;
+                    if (
+                      typeof cx !== "number" ||
+                      typeof cy !== "number" ||
+                      !payload
+                    ) {
+                      return <g key={`empty-${index}`} />;
+                    }
+
+                    const isLast = index === points.length - 1;
+                    const ev = payload.event;
+
+                    if (ev) {
+                      const cfg =
+                        EVENT_TYPE_META[ev.type] ?? EVENT_TYPE_META.GOAL;
+                      const isSelected = activeSlot === payload.slot;
+
+                      return (
+                        <g
+                          key={`ev-pin-${payload.slot}`}
+                          className="cursor-pointer"
+                          onClick={() =>
+                            setSelectedEventId(
+                              events.find(
+                                (item) => findEventSlot(points, item) === payload.slot
+                              )?.id ?? null
+                            )
+                          }
+                        >
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={isSelected ? 15 : 12}
+                            fill={cfg.ring}
+                          />
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={isSelected ? 11 : 9.5}
+                            fill={cfg.fill}
+                            stroke={cfg.stroke}
+                            strokeWidth={isSelected ? 2.5 : 2}
+                          />
+                          <text
+                            x={cx}
+                            y={cy + 3.5}
+                            textAnchor="middle"
+                            fontSize={isSelected ? 11 : 10}
+                          >
+                            {cfg.icon}
+                          </text>
+                          <rect
+                            x={cx - 14}
+                            y={Math.max(2, cy - 26)}
+                            width={28}
+                            height={13}
+                            rx={4}
+                            fill="#0f172a"
+                            opacity={0.9}
+                          />
+                          <text
+                            x={cx}
+                            y={Math.max(11, cy - 17)}
+                            textAnchor="middle"
+                            fill="#ffffff"
+                            fontSize={8.5}
+                            fontWeight={800}
+                            fontFamily="monospace"
+                          >
+                            {payload.timeLabel}
+                          </text>
+                        </g>
+                      );
+                    }
+
+                    if (isLast) {
+                      return (
+                        <g key={`last-dot-${index}`}>
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={7}
+                            fill={
+                              isUpFromOpen
+                                ? "rgba(0, 152, 95, 0.22)"
+                                : isDownFromOpen
+                                ? "rgba(225, 29, 72, 0.22)"
+                                : "rgba(100, 116, 139, 0.22)"
+                            }
+                          />
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={4}
+                            fill={strokeColor}
+                            stroke="#ffffff"
+                            strokeWidth={2}
+                          />
+                        </g>
+                      );
+                    }
+
+                    if (payload.slot === 0 || payload.slot === axis.halfTimeSlot) {
+                      return (
+                        <circle
+                          key={`anchor-dot-${index}`}
+                          cx={cx}
+                          cy={cy}
+                          r={3}
+                          fill="#ffffff"
+                          stroke={strokeColor}
+                          strokeWidth={1.75}
+                        />
+                      );
+                    }
+
+                    return <g key={`dot-${index}`} />;
+                  }}
+                  activeDot={{
+                    r: 5,
+                    fill: strokeColor,
+                    stroke: "#ffffff",
+                    strokeWidth: 2,
+                  }}
                 />
               </AreaChart>
             </ResponsiveContainer>
             )}
           </div>
+        )}
+      </div>
+
+      {/* 4. Shared SSOT Match Event Timeline Chips (Single Slim Row; hidden when empty in compact dock) */}
+      {(!compact || events.length > 0) && (
+        <div className="mt-2">
+          <MatchEventTimeline
+            events={events}
+            selectedEventId={activeEvent?.id ?? null}
+            onSelectEvent={({ id }) => setSelectedEventId(id)}
+            variant="CHIPS"
+            title="경기 이벤트"
+            subtitle=""
+          />
         </div>
       )}
 

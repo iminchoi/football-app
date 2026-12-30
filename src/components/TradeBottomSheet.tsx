@@ -28,6 +28,7 @@ import {
 } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
+  PRICE_UNAVAILABLE_TEXT,
   resolveTodayTradableQuote,
   type HistoricalMatchView,
 } from "@/lib/historicalMatchPricing";
@@ -48,8 +49,9 @@ import {
   getPositionCode,
 } from "@/lib/positionLabel";
 import { getTierConfig, getAvailableShares } from "@/utils/tier";
+import { resolveTradingStatus } from "@/lib/matchMarket";
+import { resolveOrderBlock } from "@/lib/orderAvailability";
 import { getCircuitBreakerRemainingSec } from "@/lib/orderGate";
-import { WEIGHTS } from "@/lib/weights";
 import { ActiveMatchContext, TradeType } from "@/types";
 import {
   LazyMatchTimelineChart,
@@ -82,9 +84,6 @@ interface ToastNotificationState {
   tradeType: TradeType | "AUTH";
   visible: boolean;
 }
-
-const MAX_PRICE_MULTIPLIER = 1 + WEIGHTS.CAP_LIMIT;
-const MIN_PRICE_MULTIPLIER = 1 - WEIGHTS.CAP_LIMIT;
 
 export default function TradeBottomSheet(props: TradeBottomSheetProps) {
   if (!props.playerId) return null;
@@ -234,7 +233,9 @@ function TradeBottomSheetInner({
         : null,
     [historicalView, storePlayer, activeTodayMatches]
   );
-  const effectiveStatus = matchClock.status;
+  const effectiveStatus = playerMatch
+    ? resolveTradingStatus(playerMatch)
+    : matchClock.status;
   const effectiveMinute = matchClock.minute;
 
   // `selectPlayer` rewrites the store context to the pricing fixture, so the
@@ -363,17 +364,18 @@ function TradeBottomSheetInner({
       ? ((currentPrice - avgBuyPrice) / avgBuyPrice) * 100
       : 0;
 
-  const maxCapPrice = roundToTen(basePrice * MAX_PRICE_MULTIPLIER);
-  const minFloorPrice = roundToTen(basePrice * MIN_PRICE_MULTIPLIER);
-  const isAtUpperLimit = currentPrice >= maxCapPrice;
-  const isAtLowerLimit = currentPrice <= minFloorPrice;
-  const isBuyBlockedByCap = tradeType === "BUY" && isAtUpperLimit;
-  const isSellBlockedByFloor = tradeType === "SELL" && isAtLowerLimit;
-  const isMatchFinished = effectiveStatus === "FT";
-  const isScoreSettling = !isMatchFinished && playerMatch?.isScoreSettling === true;
-  const isPriceLimitLocked = isBuyBlockedByCap || isSellBlockedByFloor;
-  const isQuantityLocked =
-    isMatchFinished || isScoreSettling || isCircuitLocked || isPriceLimitLocked;
+  const isPriceUnavailable = historicalView?.isPriceUnavailable === true;
+  const orderBlock = resolveOrderBlock({
+    match: playerMatch,
+    status: effectiveStatus,
+    side: tradeType,
+    basePrice,
+    currentPrice,
+    isPriceFinal: player.isPriceFinal,
+  });
+  const isTradingClosed = orderBlock?.reason === "CLOSED";
+  const isPriceLimitLocked = orderBlock?.reason === "LIMIT";
+  const isQuantityLocked = orderBlock !== null || isCircuitLocked;
   const matchRating = player.stats?.rating;
   const hasMatchRating =
     !quote.isPreMatch && matchRating !== undefined && matchRating > 0;
@@ -394,13 +396,13 @@ function TradeBottomSheetInner({
       ? ownedQty + quantity
       : Math.max(0, ownedQty - quantity);
 
-  // A finished match closes trading for everyone, so FT disables the button even
-  // when logged out; otherwise an unauthenticated click opens the AuthModal.
-  const canExecute = isMatchFinished
+  // Closed trading is closed for everyone, so the button is disabled even when
+  // logged out; otherwise an unauthenticated click opens the AuthModal.
+  const canExecute = isTradingClosed
     ? false
     : !user
     ? true
-    : isSubmittingOrder || isScoreSettling || isCircuitLocked || isPriceLimitLocked
+    : isSubmittingOrder || isQuantityLocked
     ? false
     : quantity >= 1 &&
       (tradeType === "BUY" ? totalAmount <= cash : quantity <= ownedQty);
@@ -612,62 +614,70 @@ function TradeBottomSheetInner({
 
             {/* Current Price & Buy/Sell Mode Selector Row */}
             <div className="mt-2 flex items-end justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="whitespace-nowrap font-mono text-2xl font-black tracking-tight text-[#0F172A] tabular-nums">
-                    {currentPrice.toLocaleString()} P
-                  </span>
+              {isPriceUnavailable ? (
+                <p className="min-w-0 text-[13px] font-bold text-[#475569]">
+                  {PRICE_UNAVAILABLE_TEXT}
+                </p>
+              ) : (
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <span className="whitespace-nowrap font-mono text-2xl font-black tracking-tight text-[#0F172A] tabular-nums">
+                      {currentPrice.toLocaleString()} P
+                    </span>
+                    {quote.isPreMatch ? (
+                      <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-2 py-0.5 text-[12px] font-extrabold text-[#475569]">
+                        {hasScheduledMatch ? "킥오프 전 기준가" : "경기 일정 없음 · 기준가"}
+                      </span>
+                    ) : (
+                      <span
+                        className={`inline-flex items-center gap-0.5 rounded-md border px-2 py-0.5 font-mono text-[12px] font-black tabular-nums ${
+                          diffFromBase > 0
+                            ? "bg-[#ECFDF5] border-[#6EE7B7] text-[#007A4D]"
+                            : diffFromBase < 0
+                            ? "bg-[#FFF1F2] border-[#FDA4AF] text-[#BE123C]"
+                            : "bg-[#EFF4F2] border-[#CBD5E1] text-[#475569]"
+                        }`}
+                      >
+                        {diffFromBase > 0 ? (
+                          <TrendingUp className="h-3 w-3" />
+                        ) : diffFromBase < 0 ? (
+                          <TrendingDown className="h-3 w-3" />
+                        ) : null}
+                        {diffFromBase > 0 ? "+" : ""}
+                        {pctFromBase.toFixed(2)}%
+                      </span>
+                    )}
+                  </div>
                   {quote.isPreMatch ? (
-                    <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-[#D5DDE5] bg-[#EFF4F2] px-2 py-0.5 text-[12px] font-extrabold text-[#475569]">
-                      {hasScheduledMatch ? "킥오프 전 기준가" : "경기 일정 없음 · 기준가"}
-                    </span>
+                    <p className="mt-0.5 text-[12px] font-semibold text-[#475569]">
+                      킥오프 후 시가·고가·저가가 집계됩니다
+                    </p>
                   ) : (
-                    <span
-                      className={`inline-flex items-center gap-0.5 rounded-md border px-2 py-0.5 font-mono text-[12px] font-black tabular-nums ${
-                        diffFromBase > 0
-                          ? "bg-[#ECFDF5] border-[#6EE7B7] text-[#007A4D]"
-                          : diffFromBase < 0
-                          ? "bg-[#FFF1F2] border-[#FDA4AF] text-[#BE123C]"
-                          : "bg-[#EFF4F2] border-[#CBD5E1] text-[#475569]"
-                      }`}
-                    >
-                      {diffFromBase > 0 ? (
-                        <TrendingUp className="h-3 w-3" />
-                      ) : diffFromBase < 0 ? (
-                        <TrendingDown className="h-3 w-3" />
-                      ) : null}
-                      {diffFromBase > 0 ? "+" : ""}
-                      {pctFromBase.toFixed(2)}%
-                    </span>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[12px] font-semibold text-[#475569] tabular-nums">
+                      <span className="whitespace-nowrap">
+                        시가 {openPrice.toLocaleString()}P
+                      </span>
+                      <span className="whitespace-nowrap">
+                        고가{" "}
+                        <span className="text-[#007A4D] font-extrabold">
+                          {highPrice.toLocaleString()}P
+                        </span>
+                      </span>
+                      <span className="whitespace-nowrap">
+                        저가{" "}
+                        <span className="text-[#BE123C] font-extrabold">
+                          {lowPrice.toLocaleString()}P
+                        </span>
+                      </span>
+                      {volume > 0 && (
+                        <span className="whitespace-nowrap">
+                          거래량 {volume.toLocaleString()}주
+                        </span>
+                      )}
+                    </p>
                   )}
                 </div>
-                {quote.isPreMatch ? (
-                  <p className="mt-0.5 text-[12px] font-semibold text-[#475569]">
-                    킥오프 후 시가·고가·저가·거래량이 집계됩니다
-                  </p>
-                ) : (
-                  <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[12px] font-semibold text-[#475569] tabular-nums">
-                    <span className="whitespace-nowrap">
-                      시가 {openPrice.toLocaleString()}P
-                    </span>
-                    <span className="whitespace-nowrap">
-                      고가{" "}
-                      <span className="text-[#007A4D] font-extrabold">
-                        {highPrice.toLocaleString()}P
-                      </span>
-                    </span>
-                    <span className="whitespace-nowrap">
-                      저가{" "}
-                      <span className="text-[#BE123C] font-extrabold">
-                        {lowPrice.toLocaleString()}P
-                      </span>
-                    </span>
-                    <span className="whitespace-nowrap">
-                      거래량 {volume.toLocaleString()}주
-                    </span>
-                  </p>
-                )}
-              </div>
+              )}
 
               {/* Compact Buy / Sell Switch */}
               <div className="grid grid-cols-2 rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] p-1 w-36 shrink-0">
@@ -727,11 +737,13 @@ function TradeBottomSheetInner({
           {/* Scrollable Middle Area: 0~90m Match Timeline Chart + real match stats */}
           <div className="flex-1 overflow-y-auto px-5 py-2.5 space-y-2.5">
             {/* A. 0~90 Minute Match Timeline Chart & Event Chips */}
-            <LazyMatchTimelineChart
-              player={player}
-              onOpenFullScreenCandle={() => setIsCandleModalOpen(true)}
-              fixedMatch={historicalView?.match}
-            />
+            {!isPriceUnavailable && (
+              <LazyMatchTimelineChart
+                player={player}
+                onOpenFullScreenCandle={() => setIsCandleModalOpen(true)}
+                fixedMatch={historicalView?.match}
+              />
+            )}
 
             {/* B. Real per-match stats (API-Football); no estimated values */}
             <div className="bg-[#F6F8F7] border border-[#D5DDE5] rounded-xl p-2.5">
@@ -985,42 +997,30 @@ function TradeBottomSheetInner({
                     tradeType === "BUY" ? "text-[#007A4D]" : "text-[#BE123C]"
                   }`}
                 >
-                  {totalAmount.toLocaleString()} P
+                  {isPriceUnavailable ? "-" : `${totalAmount.toLocaleString()} P`}
                 </span>
               </div>
             </div>
 
-            {/* Finished Match Settlement Banner */}
-            {isMatchFinished && (
-              <div className="flex items-center justify-between rounded-xl bg-[#EFF4F2] border border-[#D5DDE5] px-3 py-1.5 text-[12px] font-bold text-[#475569]">
-                <span>🏁 경기 종료 · 거래 마감 (주문 마감)</span>
-              </div>
-            )}
-
-            {isScoreSettling && (
-              <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-1.5 text-[12px] font-bold text-amber-900">
-                득점 확인 중 · 확정되면 주문할 수 있습니다
+            {/* Why no order is taken now */}
+            {orderBlock && (
+              <div
+                className={`rounded-xl border px-3 py-1.5 text-[12px] font-bold tabular-nums ${
+                  isTradingClosed
+                    ? "border-[#D5DDE5] bg-[#EFF4F2] text-[#475569]"
+                    : isPriceLimitLocked
+                    ? "border-[#FDA4AF] bg-[#FFF1F2] text-[#BE123C]"
+                    : "border-amber-300 bg-amber-50 text-amber-900"
+                }`}
+              >
+                {orderBlock.notice}
               </div>
             )}
 
             {/* 30s Circuit Breaker Banner */}
-            {!isMatchFinished && isCircuitLocked && (
+            {!isTradingClosed && isCircuitLocked && (
               <div className="flex items-center justify-between rounded-xl bg-amber-50 border border-amber-300 px-3 py-1.5 text-[12px] font-bold text-amber-900 tabular-nums">
                 <span>⚡ 서킷 브레이커 작동 중 ({cbRemainingSec}초 후 주문 가능)</span>
-              </div>
-            )}
-
-            {/* Upper (+15%) / Lower (-15%) Price Limit Notice Banner */}
-            {!isMatchFinished && isBuyBlockedByCap && (
-              <div className="flex items-center justify-between rounded-xl bg-[#FFF1F2] border border-[#FDA4AF] px-3 py-1.5 text-[12px] font-bold text-[#BE123C] tabular-nums">
-                <span>🔥 상한가(+15%) 도달 · 매수 제한 (매도만 가능)</span>
-                <span className="font-mono">{maxCapPrice.toLocaleString()}P</span>
-              </div>
-            )}
-            {!isMatchFinished && isSellBlockedByFloor && (
-              <div className="flex items-center justify-between rounded-xl bg-[#FFF1F2] border border-[#FDA4AF] px-3 py-1.5 text-[12px] font-bold text-[#BE123C] tabular-nums">
-                <span>❄️ 하한가(-15%) 도달 · 매도 제한 (매수만 가능)</span>
-                <span className="font-mono">{minFloorPrice.toLocaleString()}P</span>
               </div>
             )}
 
@@ -1044,14 +1044,10 @@ function TradeBottomSheetInner({
                   : "bg-[#E11D48] text-white hover:bg-[#BE123C]"
               }`}
             >
-              {isMatchFinished
-                ? "경기 종료 · 거래 마감"
-                : !user
+              {!isTradingClosed && !user
                 ? "🔒 로그인 후 거래하기"
-                : isBuyBlockedByCap
-                ? "상한가 도달 · 매수 제한"
-                : isSellBlockedByFloor
-                ? "하한가 도달 · 매도 제한"
+                : orderBlock
+                ? orderBlock.button
                 : tradeType === "BUY"
                 ? `${playerDisplayName} ${quantity}주 매수 확정`
                 : `${playerDisplayName} ${quantity}주 매도 확정`}

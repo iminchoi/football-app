@@ -1314,7 +1314,6 @@ export class PostgresLeagueRepository implements LeagueRepository {
       const valuation = await valuator.valueWalletsAt(endsAtMs, {
         wallets: snapshots,
         competitionScope: league.competitionScope,
-        nowMs,
       });
       const startingBalance = Number(league.startingBalance);
       const standings = computeLeagueStandings({
@@ -2304,7 +2303,6 @@ export class FileLeagueRepository implements LeagueRepository {
         const valuation = await valuator.valueWalletsAt(endsAtMs, {
           wallets: snapshots,
           competitionScope: latestLeague.competitionScope,
-          nowMs,
         });
         const standings = computeLeagueStandings({
           startingBalance: latestLeague.startingBalance,

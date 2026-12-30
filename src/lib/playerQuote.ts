@@ -153,14 +153,9 @@ export function resolveHoldingPlayer(
     initialPrice: fallbackBase,
     currentPrice: fallbackCurrent,
     previousPrice: roundToTen(savedPrice?.previousPrice ?? fallbackCurrent),
-    priceHistory: savedPrice?.priceHistory ?? [
-      {
-        minute: 0,
-        timeLabel: "0'",
-        price: fallbackBase,
-        changePercentFromOpen: 0,
-      },
-    ],
+    priceHistory: savedPrice?.priceHistory.length
+      ? savedPrice.priceHistory
+      : [{ minute: 0, timeLabel: "0'", price: fallbackBase, changePercentFromOpen: 0 }],
     lastEvent: {
       text: "보유 종목 시세 연동",
       sentiment: "neutral",
@@ -198,6 +193,9 @@ export function resolveHoldingMarketQuote(params: {
     belongsToMatch: params.belongsToMatch,
   });
   const clock = match || ctx ? resolveMatchClock(match, ctx) : null;
-  const quote = resolvePlayerQuote(params.player, clock?.status ?? "UPCOMING");
-  return { match, clock, quote };
+  return {
+    match,
+    clock,
+    quote: resolvePlayerQuote(params.player, clock?.status ?? "UPCOMING"),
+  };
 }

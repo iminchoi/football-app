@@ -22,33 +22,39 @@ Trading uses virtual points (PT) only. Points cannot be bought or cashed out.
 
 ## How prices work
 
-A player's return is the sum of their match events minus what a starter in that position is expected to earn against that opponent. The expected part is deducted gradually over the minutes played.
+In a real match, a player's return is the score of what has happened minus the score that was expected up to that minute. The expected part comes from the season records of both teams and the player before kickoff. It is larger for players who score often, so their price slowly falls while they do not score.
 
 | Event | Price impact |
 | --- | --- |
-| Goal | +6% to +12% by match situation; +2%p for defenders and goalkeepers |
-| Assist | +4.5% |
+| Goal | +8% |
+| Assist | +4% |
+| Team scores | +1% for every other player on the pitch, including the assister |
+| Team concedes | -2% for every player on the pitch |
+| Clean sheet | 2% at half-time and 2.5% at minute 75 for defenders and goalkeepers, priced in as the chance changes |
 | Yellow / red card | -2.5% / -15% |
-| Team concedes | -1.5% for defenders and goalkeepers, -1.3% for others |
 
-All weights are in [`weights.ts`](src/lib/weights.ts). Trading follows three rules, enforced in [`orderGate.ts`](src/lib/orderGate.ts):
+All numbers are in [`matchPricingConfig.ts`](src/lib/matchPricingConfig.ts), and screens, orders, and league rankings all take the same price from [`matchMarket.ts`](src/lib/matchMarket.ts). Demo matches, which run without an API key, use the older engine (v2.5). Trading rules are enforced in [`orderGate.ts`](src/lib/orderGate.ts):
 
-- **Price limits**: ±15% from the base price. Buying stops at the upper limit and selling at the lower one.
+- **Price limits**: ±30% from the base price. Buying stops at the upper limit and selling at the lower one.
+- **Players who left the pitch**: after a substitution or red card the price is final, and the player can only be sold.
 - **Circuit breaker**: orders pause for 30 seconds after a goal, red card, or penalty is detected.
-- **Match state**: players trade at the base price before kickoff, at the live price during the match, and not at all after full time.
+- **Match state**: players trade at the base price before kickoff, at the live price during the match, and not at all after regular time. No orders are taken while a goal is being confirmed.
 
 ## Problems solved
 
 ### Buying strong teams was too profitable
 
-Rewarding events alone favors players who are expected to do well. Deducting the expected return removes that advantage. A simulation made for v2.5 compared the engine without the deduction (v2.3) and with it (v2.5):
+Rewarding events alone favors players who are expected to do well. Deducting an expected score based on team and player records removes that advantage. After the rules were fixed, they were applied to 4,267 real matches of seasons 2024 and 2025. This is the average return of holding a starter for the whole match:
 
-| Starters, 5 seeds × 1,000 matches | v2.3 | v2.5 | Target |
-| --- | ---: | ---: | ---: |
-| Average return | +0.73% | -0.16% | within ±0.5% |
-| Largest gap between positions | 1.34%p | 0.25%p | at most 1.0%p |
+| Starters | Average return | Limit |
+| --- | ---: | ---: |
+| Strikers | +0.02% | ±0.30% |
+| Wide and attacking midfielders | +0.09% | ±0.30% |
+| Other midfielders | +0.11% | ±0.30% |
+| Defenders and goalkeepers | -0.03% | ±0.30% |
+| Attackers / defenders of strong teams | +0.09% / -0.16% | ±1.00% |
 
-Expected rates are set per position, not per player, so an exceptional player can still beat the average.
+19 of 20 checks passed. The remaining one had too few samples and passed in a separate check on seasons 2016 to 2022.
 
 ### The browser cannot be trusted with prices
 
@@ -81,7 +87,7 @@ npm run lint
 node --experimental-strip-types --test tests/*.test.ts
 ```
 
-The next pricing rules (v3) are not used by the app yet. Two scripts check that they are fair. The simulator prices synthetic matches in about 30 seconds:
+Two scripts check that the pricing rules for real matches (v3) are fair. The simulator prices synthetic matches in about 30 seconds:
 
 ```bash
 node --experimental-strip-types scripts/simulateBalance.ts --matches=2000 --seeds=5

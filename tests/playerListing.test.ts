@@ -19,6 +19,7 @@ import {
 import { FileLedgerRepository } from "../src/lib/repositories/ledgerRepository.ts";
 import { MemoryFixtureCacheRepository } from "../src/lib/repositories/fixtureCacheRepository.ts";
 import { createOrderPriceVerifier } from "../src/lib/orders/orderPriceVerifier.ts";
+import { MemoryFixturePricingInputsRepository } from "../src/lib/repositories/fixturePricingInputsRepository.ts";
 import { computeMatchPlayerSync } from "../src/store/slices/syncMatchPlayers.ts";
 
 const PLAYER_ID = "af-p-4242";
@@ -144,6 +145,7 @@ test("order verifier uses the stored (frozen) listing price instead of the formu
   listings.freezeListingSync(PLAYER_ID);
 
   const verifier = createOrderPriceVerifier({
+    pricingInputs: new MemoryFixturePricingInputsRepository(),
     fixtureCache,
     playerListings: listings,
     staticPlayers: [],

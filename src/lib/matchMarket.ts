@@ -199,6 +199,13 @@ function toPlayerMarket(
   };
 }
 
+/** False while a match with both lineups lacks its rates or, as long as it runs, settled facts. */
+export function hasPricingData(match: Match): boolean {
+  const { isUpcoming, isFinished } = resolveMatchClock(match);
+  if (isUpcoming || !hasTwoFullLineups(match)) return true;
+  return !match.areRatesUnknown && (isFinished || match.pricingFacts !== undefined);
+}
+
 /**
  * Prices of a real match at `nowMs`, or null when it cannot be priced now: the caller then
  * keeps the price it has. `clock` asks for another minute, `asOfMs` leaves out what was
@@ -208,11 +215,9 @@ export function createMatchMarket(
   match: Match,
   options: { nowMs: number; asOfMs?: number; clock?: PricingClock }
 ): MatchMarket | null {
-  const { isUpcoming, isFinished, phase, minute } = resolveMatchClock(match);
+  if (!hasPricingData(match)) return null;
+  const { isUpcoming, phase, minute } = resolveMatchClock(match);
   const facts = match.pricingFacts;
-  if (!isUpcoming && hasTwoFullLineups(match)) {
-    if (match.areRatesUnknown || (!facts && !isFinished)) return null;
-  }
   // Without lineups the price is the base price at any minute, also without settled facts.
   const clock = (!isUpcoming && options.clock) ||
     resolvePricingClock(match, options.nowMs) || { phase, minute };
@@ -244,6 +249,44 @@ export function createMatchMarket(
   };
 }
 
+export function toLastEvent(events: readonly MatchEvent[]): Player["lastEvent"] {
+  const last = events.at(-1);
+  if (!last) return { text: "아직 시세에 반영된 이벤트가 없습니다", sentiment: "neutral", minute: 0 };
+  const { icon, defaultDescription } = EVENT_TYPE_META[last.type];
+  return {
+    text: `${icon} ${formatMinuteLabel(last.minute, last.extraMinute)} ${defaultDescription}`,
+    sentiment:
+      last.priceImpactPercent > 0
+        ? "positive"
+        : last.priceImpactPercent < 0
+          ? "negative"
+          : "neutral",
+    minute: last.minute,
+  };
+}
+
+/** The market as fields of `Player`. The trading volume of a real match is not known. */
+export function toPlayerPriceFields(market: PlayerMarket) {
+  const { events } = market;
+  const subMinute = (type: "SUB_IN" | "SUB_OUT") =>
+    events.find((event) => event.type === type)?.minute;
+  return {
+    openPrice: market.openPrice,
+    currentPrice: market.currentPrice,
+    previousPrice: market.previousPrice,
+    highPrice: market.highPrice,
+    lowPrice: market.lowPrice,
+    closePrice: market.closePrice,
+    isPriceFinal: market.isPriceFinal,
+    volume: 0,
+    events,
+    priceHistory: market.priceHistory,
+    subInMinute: subMinute("SUB_IN"),
+    subOutMinute: subMinute("SUB_OUT"),
+    lastEvent: toLastEvent(events),
+  };
+}
+
 /**
  * Candles of `minutes` minutes from the points of a price history. Each half starts a new
  * candle; half-time belongs to the last one of the first half, unless candles last one minute.
@@ -262,6 +305,7 @@ export function buildCandles(points: readonly PricePoint[], minutes: number): Ca
     );
     candles.push({
       index: candles.length,
+      slot: group[0].slot,
       minute: group[0].minute,
       label: group[0].timeLabel ?? formatMinuteLabel(group[0].minute),
       open,

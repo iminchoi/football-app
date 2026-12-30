@@ -12,6 +12,7 @@ import {
 } from "../../lib/matchSync.ts";
 import { validateTradeOrder } from "../../lib/orderGate.ts";
 import { formatPlayerDisplayName } from "../../lib/playerDisplayName.ts";
+import { resolveTradingStatus } from "../../lib/matchMarket.ts";
 import { resolvePlayerQuote } from "../../lib/playerQuote.ts";
 import { roundToTen } from "../../lib/priceEngine.ts";
 import type { LeagueSummary } from "../../lib/leagues.ts";
@@ -449,10 +450,9 @@ export function createPortfolioSlice(
         activeMatchContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });
-      const effectiveStatus = resolveMatchClock(
-        playerMatch,
-        playerMatch ? null : activeMatchContext
-      ).status;
+      const effectiveStatus = playerMatch
+        ? resolveTradingStatus(playerMatch)
+        : resolveMatchClock(undefined, activeMatchContext).status;
       const basePrice = roundToTen(
         player.basePrice ?? player.initialPrice ?? player.currentPrice
       );
@@ -468,6 +468,7 @@ export function createPortfolioSlice(
         quantity,
         cash,
         lastMajorEventAt: player.lastMajorEventAt,
+        isPriceFinal: player.isPriceFinal,
       });
       if (!gate.allowed) {
         return {
@@ -577,10 +578,9 @@ export function createPortfolioSlice(
         activeMatchContext: effectiveContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });
-      const effectiveStatus = resolveMatchClock(
-        playerMatch,
-        playerMatch ? null : effectiveContext
-      ).status;
+      const effectiveStatus = playerMatch
+        ? resolveTradingStatus(playerMatch)
+        : resolveMatchClock(undefined, effectiveContext).status;
       const basePrice = roundToTen(
         player.basePrice ?? player.initialPrice ?? player.currentPrice
       );
@@ -596,6 +596,7 @@ export function createPortfolioSlice(
         quantity,
         holdingQuantity: prev?.quantity ?? 0,
         lastMajorEventAt: player.lastMajorEventAt,
+        isPriceFinal: player.isPriceFinal,
       });
       if (!gate.allowed || !prev) {
         return {
@@ -860,10 +861,9 @@ export function createPortfolioSlice(
         activeMatchContext: effectiveContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });
-      const effectiveStatus = resolveMatchClock(
-        playerMatch,
-        playerMatch ? null : effectiveContext
-      ).status;
+      const effectiveStatus = playerMatch
+        ? resolveTradingStatus(playerMatch)
+        : resolveMatchClock(undefined, effectiveContext).status;
       const basePrice = roundToTen(
         player.basePrice ?? player.initialPrice ?? player.currentPrice
       );
@@ -882,6 +882,7 @@ export function createPortfolioSlice(
         cash,
         holdingQuantity: prevHolding?.quantity ?? 0,
         lastMajorEventAt: player.lastMajorEventAt,
+        isPriceFinal: player.isPriceFinal,
       });
       if (!preGate.allowed) {
         return {

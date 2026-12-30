@@ -50,8 +50,10 @@ import {
 } from "@/lib/matchSync";
 import {
   buildHistoricalSnapshotsForView,
+  toHistoricalMatchView,
   type HistoricalMatchView,
 } from "@/lib/historicalMatchPricing";
+import { resolveTradingStatus } from "@/lib/matchMarket";
 import {
   buildFormationRows,
   buildTeamLineupForMatch,
@@ -167,7 +169,11 @@ function SubTimeBadge({
 interface OtherFixturePriceSource {
   player: Player;
   status: MatchStatus;
+  /** The price of the fixture cannot be read now; nothing of `player` is shown as its price. */
+  isUnavailable?: boolean;
 }
+
+const NO_PRICE_LABEL = "시세 없음";
 
 interface PitchPlayerNodeProps {
   player: Player;
@@ -216,7 +222,9 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
   const displayName = resolvePlayerDisplayName(player);
   const positionCode = getPositionCode(player.position);
   const heat = getPriceHeatmapStyles(pctNum);
-  const tier = isPreMatch ? getTierConfig(quote.basePrice).tier : null;
+  const isUnavailable = priceSource?.isUnavailable === true;
+  const tier =
+    isPreMatch && !isUnavailable ? getTierConfig(quote.basePrice).tier : null;
 
   const hasEventBadges =
     status.goals > 0 ||
@@ -297,7 +305,7 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
           <span className="flex shrink-0 items-center gap-0.5 sm:hidden">
             {backNumberBadge}
           </span>
-          <span className="truncate">기준가</span>
+          <span className="truncate">{isUnavailable ? NO_PRICE_LABEL : "기준가"}</span>
           {tier && (
             <span
               className={`hidden shrink-0 font-mono font-black tabular-nums sm:inline ${
@@ -400,9 +408,15 @@ const PitchPlayerNode = React.memo(function PitchPlayerNode({
                 : "text-[12px] xl:text-[13px]"
             }`}
           >
-            {displayPrice.toLocaleString()}
-            {/* < sm: the "P" unit is dropped so price and event icons fit a 12px row */}
-            <span className="ml-px hidden font-bold text-[#475569] sm:inline">P</span>
+            {isUnavailable ? (
+              "-"
+            ) : (
+              <>
+                {displayPrice.toLocaleString()}
+                {/* < sm: the "P" unit is dropped so price and event icons fit a 12px row */}
+                <span className="ml-px hidden font-bold text-[#475569] sm:inline">P</span>
+              </>
+            )}
           </span>
           {hasEventBadges && (
             <span className="flex shrink-0 flex-nowrap items-center gap-0.5 sm:hidden">
@@ -446,7 +460,9 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
   const open = isUpcoming
     ? base
     : roundToTen(sub.openPrice ?? sub.basePrice ?? sub.initialPrice);
-  const hasPlayed =
+  // The stored price of a demo substitute who has not played is not the base price.
+  const hasOwnPrice =
+    sub.pricedMatchId !== undefined ||
     status.subInMinute !== undefined ||
     status.subOutMinute !== undefined ||
     status.goals > 0 ||
@@ -457,13 +473,13 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
   const positionCode = getPositionCode(sub.position);
   const benchPrice = isUpcoming
     ? base
-    : hasPlayed
+    : hasOwnPrice
     ? roundToTen(sub.currentPrice)
     : open;
   const benchDiff = isUpcoming ? 0 : benchPrice - open;
   const benchPct = isUpcoming
     ? 0
-    : hasPlayed
+    : hasOwnPrice
     ? calculateChangePercentFromOpen(benchPrice, open)
     : 0;
   const displayPrice = otherQuote ? otherQuote.currentPrice : benchPrice;
@@ -548,11 +564,11 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
 
         <div className="text-right font-mono tabular-nums">
           <span className="text-[14px] font-black text-[#0F172A]">
-            {displayPrice.toLocaleString()}P
+            {priceSource?.isUnavailable ? "-" : `${displayPrice.toLocaleString()}P`}
           </span>
           {isUpcoming ? (
             <span className="ml-1.5 rounded-md border border-[#D5DDE5] bg-[#FFFFFF] px-1.5 py-0.5 font-sans text-[12px] font-extrabold text-[#475569]">
-              기준가
+              {priceSource?.isUnavailable ? NO_PRICE_LABEL : "기준가"}
             </span>
           ) : (
             <span
@@ -657,6 +673,7 @@ function FormationDockPanel({
         return {
           player: live,
           quote,
+          isUnavailable: other?.isUnavailable === true,
           status: teamStatusById[p.id],
         };
       })
@@ -775,7 +792,7 @@ function FormationDockPanel({
             </div>
           ) : (
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] divide-y divide-[#EFF4F2]">
-              {sortedStarters.map(({ player, quote, status }) => {
+              {sortedStarters.map(({ player, quote, isUnavailable, status }) => {
                 const isRowSelected =
                   selectedPlayer?.id === player.id ||
                   liveSelectedPlayer?.id === player.id;
@@ -848,11 +865,13 @@ function FormationDockPanel({
                     <div className="flex items-center gap-2 shrink-0">
                       <div className="text-right font-mono tabular-nums">
                         <p className="text-[14px] font-black text-[#0F172A]">
-                          {quote.currentPrice.toLocaleString()}P
+                          {isUnavailable ? "-" : `${quote.currentPrice.toLocaleString()}P`}
                         </p>
                         {quote.isPreMatch ? (
                           <span className="inline-block rounded-md border border-[#D5DDE5] bg-[#FFFFFF] px-1.5 py-0.5 font-sans text-[12px] font-extrabold text-[#475569]">
-                            {getTierConfig(quote.basePrice).tier}티어
+                            {isUnavailable
+                              ? NO_PRICE_LABEL
+                              : `${getTierConfig(quote.basePrice).tier}티어`}
                           </span>
                         ) : (
                           <span
@@ -1045,9 +1064,14 @@ export function FormationPitchContent({
   const priceSourceById = useMemo(() => {
     const result = new Map<string, OtherFixturePriceSource>();
     for (const p of [...startingPlayers, ...benchPlayers]) {
-      const snapshot = historicalById.get(p.id);
-      if (snapshot) {
-        result.set(p.id, { player: snapshot, status: "FT" });
+      const view = toHistoricalMatchView(syncedMatch, p, historicalById);
+      if (view) {
+        result.set(
+          p.id,
+          view.isPriceUnavailable
+            ? { player: p, status: "UPCOMING", isUnavailable: true }
+            : { player: view.player, status: "FT" }
+        );
         continue;
       }
       const idx = findStorePlayerIndex(storePlayersForPrice, p);
@@ -1065,17 +1089,14 @@ export function FormationPitchContent({
       if (!priceMatch || priceMatch.id === syncedMatch.id) continue;
       result.set(p.id, {
         player: stored,
-        status: resolveMatchClock(priceMatch).status,
+        status: resolveTradingStatus(priceMatch),
       });
     }
     return result;
-  }, [startingPlayers, benchPlayers, historicalById, storePlayersForPrice, storeMatches, matchCtx, syncedMatch.id, match.id]);
+  }, [startingPlayers, benchPlayers, historicalById, storePlayersForPrice, storeMatches, matchCtx, syncedMatch, match.id]);
 
   const historicalViewFor = useCallback(
-    (player: Player): HistoricalMatchView | null => {
-      const snapshot = historicalById.get(player.id);
-      return snapshot ? { match: syncedMatch, player: snapshot } : null;
-    },
+    (player: Player) => toHistoricalMatchView(syncedMatch, player, historicalById),
     [historicalById, syncedMatch]
   );
 

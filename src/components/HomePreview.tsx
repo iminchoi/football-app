@@ -105,13 +105,15 @@ export default function HomePreview({ seed }: HomePreviewProps) {
               <span className="text-[16px] sm:text-[18px] font-black tracking-tight text-[#0F172A] whitespace-nowrap">
                 Pitch<span className="text-[#00985F]">Trade</span>
               </span>
-              {/* Market countdown badge at its starting value. */}
-              <span className="hidden sm:inline-flex">
-                <span className="ml-0.5 inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[12px] font-bold text-[#007A4D] border border-[#6EE7B7] tabular-nums shrink-0">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#00985F]" />
-                  5s
+              {/* Badge of the demo market at its starting value. */}
+              {displayableMatches.some((m) => !isApiBackedMatch(m)) && (
+                <span className="hidden sm:inline-flex">
+                  <span className="ml-0.5 inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[12px] font-bold text-[#007A4D] border border-[#6EE7B7] tabular-nums shrink-0">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#00985F]" />
+                    5s
+                  </span>
                 </span>
-              </span>
+              )}
             </div>
             <nav className="hidden lg:flex items-center gap-1 shrink-0">
               {PREVIEW_NAV_TABS.map((label, index) => (

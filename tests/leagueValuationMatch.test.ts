@@ -1,0 +1,249 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { LeagueWalletSnapshot } from "../src/lib/leagues.ts";
+import {
+  createLeagueValuationService,
+  estimatePricingClockAt,
+} from "../src/lib/leagues/leagueValuationService.ts";
+import { MATCH_PRICING_CONFIG } from "../src/lib/matchPricingConfig.ts";
+import { createMatchPricer } from "../src/lib/matchPricing.ts";
+import { MemoryFixtureCacheRepository } from "../src/lib/repositories/fixtureCacheRepository.ts";
+import {
+  MemoryFixturePricingInputsRepository,
+  type FixturePricingInputsRepository,
+} from "../src/lib/repositories/fixturePricingInputsRepository.ts";
+import { MemoryPlayerListingRepository } from "../src/lib/repositories/playerListingRepository.ts";
+import type { FixtureRates, Match, PricingClock } from "../src/types/index.ts";
+import {
+  event,
+  FACTS_AT_MS,
+  goal,
+  liveMatch,
+  referenceMatch,
+  referenceRates,
+} from "./support/matchPricingFixture.ts";
+
+const MINUTE = 60_000;
+const STRIKER = "af-p-9";
+const RATES: FixtureRates = { ...referenceRates(), version: MATCH_PRICING_CONFIG.version };
+
+const wallet: LeagueWalletSnapshot = {
+  walletId: "w",
+  userId: "u",
+  cashBalance: 0,
+  holdings: { [STRIKER]: { playerId: STRIKER, quantity: 1, avgBuyPrice: 1 } },
+};
+
+async function storedRates(): Promise<MemoryFixturePricingInputsRepository> {
+  const repo = new MemoryFixturePricingInputsRepository();
+  await repo.insertIfAbsent({
+    fixtureId: 1,
+    apiLeagueId: 39,
+    season: 2026,
+    homeMatches: 10,
+    awayMatches: 10,
+    rates: RATES,
+    computedAtMs: 0,
+  });
+  return repo;
+}
+
+/** The striker's ranking price. */
+async function rank(
+  match: Match,
+  at: { nowMs: number; endsAtMs?: number },
+  pricingInputs?: FixturePricingInputsRepository
+) {
+  const fixtureCache = new MemoryFixtureCacheRepository();
+  const stored = { ...match };
+  delete stored.pricingRates;
+  await fixtureCache.updateFixtureDetail({
+    fixtureId: 1,
+    update: () => stored,
+    fetchedAtMs: match.detailFetchedAtMs ?? at.nowMs,
+    ttlMs: null,
+  });
+  const service = createLeagueValuationService({
+    fixtureCache,
+    playerListings: new MemoryPlayerListingRepository(),
+    pricingInputs: pricingInputs ?? (await storedRates()),
+    staticPlayers: [],
+    staticMatches: [],
+  });
+  const { priceByPlayerId } =
+    at.endsAtMs === undefined
+      ? await service.valueWalletsLive(at.nowMs, { wallets: [wallet] })
+      : await service.valueWalletsAt(at.endsAtMs, { wallets: [wallet] });
+  return priceByPlayerId.get(STRIKER)!;
+}
+
+/** Return that the pricing rules give for the same input. */
+function expected(match: Match, clock: PricingClock): number {
+  const facts = match.pricingFacts;
+  const pricer = createMatchPricer(
+    {
+      ...match,
+      pricingRates: RATES,
+      ...(facts ? { scoringTimeline: facts.scoringTimeline, events: facts.events } : {}),
+    },
+    { clock }
+  );
+  return pricer.price({ id: STRIKER, name: STRIKER, position: "ST" }, 100_000).currentPrice / 100_000;
+}
+
+/** Return of the ranking price on the base price of the player. */
+async function returnOf(match: Match, at: { nowMs: number; endsAtMs?: number }) {
+  const upcoming = await rank({ ...match, status: "UPCOMING", pricingFacts: undefined }, at);
+  const priced = await rank(match, at);
+  return { value: priced.price / upcoming.price, base: upcoming.price, priced };
+}
+
+const kickoffBefore = (minutes: number) => new Date(FACTS_AT_MS - minutes * MINUTE).toISOString();
+const close = (actual: number, wanted: number, base: number, label?: string) =>
+  assert.ok(Math.abs(actual - wanted) <= 10 / base, `${label ?? ""} ${actual} is not ${wanted}`);
+
+describe("clock of a match at the end of a league", () => {
+  const at = (elapsed: number, stoppagePlayed?: Match["stoppagePlayed"]) =>
+    estimatePricingClockAt(0, elapsed * MINUTE, stoppagePlayed);
+
+  it("counts first-half stoppage, half-time, and second-half stoppage", () => {
+    const played = { firstHalf: 2, secondHalf: 5 };
+    assert.deepEqual(at(0, played), { phase: "1H", minute: 1 });
+    assert.deepEqual(at(30, played), { phase: "1H", minute: 30 });
+    assert.deepEqual(at(45, played), { phase: "1H", minute: 45 });
+    assert.deepEqual(at(47, played), { phase: "1H", minute: 45, stoppageMinute: 2 });
+    assert.deepEqual(at(48, played), { phase: "HT", minute: 45 });
+    assert.deepEqual(at(62, played), { phase: "HT", minute: 45 });
+    assert.deepEqual(at(63, played), { phase: "2H", minute: 46 });
+    assert.deepEqual(at(107, played), { phase: "2H", minute: 90 });
+    assert.deepEqual(at(112, played), { phase: "2H", minute: 90, stoppageMinute: 5 });
+    assert.deepEqual(at(113, played), { phase: "FT", minute: 90 });
+  });
+
+  it("takes average stoppage time where none is stored", () => {
+    const { firstHalf, secondHalf } = MATCH_PRICING_CONFIG.averageStoppageMinutes;
+    assert.equal(at(45 + firstHalf).phase, "1H");
+    assert.equal(at(46 + firstHalf).phase, "HT");
+    assert.equal(at(105 + firstHalf + secondHalf).phase, "2H");
+    assert.equal(at(106 + firstHalf + secondHalf).phase, "FT");
+  });
+});
+
+describe("ranking prices of a real match", () => {
+  const goals = [goal(20, STRIKER)];
+
+  it("follow the settled facts and the stored rates while it runs", async () => {
+    const clock: PricingClock = { phase: "2H", minute: 60 };
+    const match = liveMatch(clock, { goals }, { utcDate: kickoffBefore(78) });
+    const now = await returnOf(match, { nowMs: FACTS_AT_MS });
+    close(now.value, expected(match, clock), now.base);
+    assert.equal(now.priced.source, "LIVE_QUOTE");
+    assert.equal(now.priced.minute, 60);
+    const later = await returnOf(match, { nowMs: FACTS_AT_MS + 3 * MINUTE });
+    assert.equal(later.priced.minute, 63);
+    close(later.value, expected(match, { phase: "2H", minute: 63 }), later.base);
+  });
+
+  it("read the clock at the end of the league, not that of the cached match", async () => {
+    const finished = (minutesBefore: number) =>
+      referenceMatch({
+        utcDate: kickoffBefore(minutesBefore),
+        scoringTimeline: goals,
+        stoppagePlayed: { firstHalf: 4, secondHalf: 8 },
+      });
+    for (const [elapsed, clock] of [
+      [30, { phase: "1H", minute: 30 }],
+      [47, { phase: "1H", minute: 45, stoppageMinute: 2 }],
+      [55, { phase: "HT", minute: 45 }],
+      [84, { phase: "2H", minute: 65 }],
+      [116, { phase: "2H", minute: 90, stoppageMinute: 7 }],
+      [130, { phase: "FT", minute: 90 }],
+    ] as [number, PricingClock][]) {
+      const match = finished(elapsed);
+      const at = { endsAtMs: FACTS_AT_MS, nowMs: FACTS_AT_MS + 180 * MINUTE };
+      const { value, base, priced } = await returnOf(match, at);
+      close(value, expected(match, clock), base, `${elapsed} minutes after kickoff`);
+      assert.equal(priced.source, clock.phase === "FT" ? "FT_CLOSE" : "MATCH_AT_ENDS_AT");
+    }
+  });
+
+  it("move a running clock back to the end of the league", async () => {
+    const atEnd = async (clock: PricingClock, lag: number) => {
+      const match = liveMatch(clock, { goals }, { utcDate: kickoffBefore(60) });
+      const nowMs = FACTS_AT_MS;
+      return (await rank(match, { endsAtMs: nowMs - lag * MINUTE, nowMs })).minute;
+    };
+    assert.equal(await atEnd({ phase: "2H", minute: 60 }, 3), 57);
+    assert.equal(await atEnd({ phase: "2H", minute: 47 }, 4), 45);
+    assert.equal(await atEnd({ phase: "HT", minute: 45 }, 4), 45);
+    assert.equal(await atEnd({ phase: "2H", minute: 90, stoppageMinute: 2 }, 4), 88);
+    assert.equal(await atEnd({ phase: "1H", minute: 2 }, 4), 1);
+  });
+
+  it("count a goal only when it was known at the end of the league", async () => {
+    const at = { endsAtMs: FACTS_AT_MS, nowMs: FACTS_AT_MS + 180 * MINUTE };
+    const with25 = (detectedAt?: number) =>
+      rank(
+        referenceMatch({
+          utcDate: kickoffBefore(30),
+          scoringTimeline: [...goals, goal(25, STRIKER, detectedAt ? { detectedAt } : {})],
+        }),
+        at
+      );
+    const without = await rank(
+      referenceMatch({ utcDate: kickoffBefore(30), scoringTimeline: goals }),
+      at
+    );
+    assert.equal((await with25(FACTS_AT_MS + MINUTE)).price, without.price);
+    assert.ok((await with25(FACTS_AT_MS - MINUTE)).price > without.price);
+    assert.ok((await with25()).price > without.price);
+  });
+
+  it("keep a substituted player's price until the end", async () => {
+    const events = [event("SUB_OUT", STRIKER, 60), event("SUB_IN", "af-p-12", 60)];
+    const match = (minute: number) =>
+      liveMatch({ phase: "2H", minute }, { goals, events }, { utcDate: kickoffBefore(80) });
+    const at = { nowMs: FACTS_AT_MS };
+    assert.equal((await rank(match(61), at)).price, (await rank(match(85), at)).price);
+  });
+
+  it("fail instead of using the base price when the match cannot be priced", async () => {
+    const clock: PricingClock = { phase: "2H", minute: 60 };
+    const match = liveMatch(clock, { goals }, { utcDate: kickoffBefore(78) });
+    const broken: FixturePricingInputsRepository = {
+      kind: "memory",
+      insertIfAbsent: async () => {},
+      listByFixtureIds: async () => {
+        throw new Error("no database");
+      },
+    };
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      await assert.rejects(rank(match, { nowMs: FACTS_AT_MS }, broken), /af-1/);
+      await assert.rejects(
+        rank(referenceMatch({ utcDate: kickoffBefore(300) }), { nowMs: FACTS_AT_MS }, broken),
+        /af-1/
+      );
+    } finally {
+      console.error = originalError;
+    }
+    await assert.rejects(
+      rank({ ...match, pricingFacts: undefined }, { nowMs: FACTS_AT_MS }),
+      /af-1/
+    );
+  });
+
+  it("close a match that stayed live in the cache long after its end", async () => {
+    // Nothing is known of the rest of the match, so its last settled price is the close.
+    for (const clock of [{ phase: "2H", minute: 65 }, { phase: "HT", minute: 45 }] as const) {
+      const match = liveMatch(clock, { goals }, {
+        utcDate: kickoffBefore(360),
+        detailFetchedAtMs: FACTS_AT_MS - 280 * MINUTE,
+      });
+      const { value, base, priced } = await returnOf(match, { nowMs: FACTS_AT_MS });
+      assert.equal(priced.source, "FT_CLOSE");
+      close(value, expected(match, clock), base, clock.phase);
+    }
+  });
+});

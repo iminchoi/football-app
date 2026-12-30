@@ -62,6 +62,17 @@ WHERE object_schema = 'public' AND object_type = 'SEQUENCE'
 
 Create new tables as `postgres` (migrations or `drizzle-kit`). Default privileges are revoked only for that role; tables created by `supabase_admin` still grant access to `anon` and `authenticated`.
 
+### Before deploying new price rules
+
+A league must not start under one set of price rules and end under another. The first deployment of live pricing v3 (`src/lib/matchMarket.ts`) and every later change of the rules needs 0 rows from:
+
+```sql
+SELECT id, name, starts_at, ends_at FROM leagues
+WHERE starts_at <= now() AND ends_at > now();
+```
+
+A league that has ended without `finalized_at` is ranked by the first cron run after the deployment, with the new rules.
+
 ## 3. Cron and Vercel plans
 
 `vercel.json` calls `/api/cron/kickoff-notifications` every 5 minutes (`*/5 * * * *`) to send kickoff reminders, finalize ended leagues, and store the pricing rates of league fixtures around kickoff (only with `API_FOOTBALL_KEY`, up to 120 seconds), and `/api/cron/radar-refresh` every hour (`0 * * * *`) to refresh the season statistics of one due league, most overdue first ([rules](RADAR_PERCENTILE_RULES.md), up to 300 seconds). Vercel runs cron jobs on production deployments only and sends `Authorization: Bearer <CRON_SECRET>` ([docs](https://vercel.com/docs/cron-jobs/manage-cron-jobs)).

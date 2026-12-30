@@ -648,34 +648,30 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
   ): Promise<Match[]> {
     const limitRows = clampValuationRowLimit(options.limitRows);
     const maxDateStr = options.maxDateStr?.trim();
-    try {
-      // `match_date <= max` also drops NULL dates, so DESC ordering never sees them.
-      const rows = maxDateStr
-        ? await this.db
-            .select()
-            .from(fixturesCache)
-            .where(lte(fixturesCache.matchDate, maxDateStr))
-            .orderBy(desc(fixturesCache.matchDate))
-            .limit(limitRows)
-        : await this.db
-            .select()
-            .from(fixturesCache)
-            .orderBy(desc(fixturesCache.fetchedAt))
-            .limit(limitRows);
-      return mergeCachedMatchesForValuation(
-        rows
-          .filter((row) => row && row.payload)
-          .map((row) => ({
-            kind: row.kind,
-            fetchedAtMs: row.fetchedAt.getTime(),
-            matches: Array.isArray(row.payload)
-              ? (row.payload as Match[])
-              : [row.payload as Match],
-          }))
-      );
-    } catch {
-      return [];
-    }
+    // `match_date <= max` also drops NULL dates, so DESC ordering never sees them.
+    const rows = maxDateStr
+      ? await this.db
+          .select()
+          .from(fixturesCache)
+          .where(lte(fixturesCache.matchDate, maxDateStr))
+          .orderBy(desc(fixturesCache.matchDate))
+          .limit(limitRows)
+      : await this.db
+          .select()
+          .from(fixturesCache)
+          .orderBy(desc(fixturesCache.fetchedAt))
+          .limit(limitRows);
+    return mergeCachedMatchesForValuation(
+      rows
+        .filter((row) => row && row.payload)
+        .map((row) => ({
+          kind: row.kind,
+          fetchedAtMs: row.fetchedAt.getTime(),
+          matches: Array.isArray(row.payload)
+            ? (row.payload as Match[])
+            : [row.payload as Match],
+        }))
+    );
   }
 }
 

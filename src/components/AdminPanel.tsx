@@ -10,7 +10,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { useTradeStore, roundToTen } from "@/store/useTradeStore";
-import { WEIGHTS } from "@/lib/weights";
+import { PRICE_LIMIT_PERCENT, WEIGHTS } from "@/lib/weights";
 import { formatPlayerDisplayName } from "@/lib/playerDisplayName";
 import { ChartEventType } from "@/types";
 
@@ -49,12 +49,12 @@ export function AdminDebugMenu({ onClose }: AdminDebugMenuProps) {
   const handleForceGoal = () => {
     const res = triggerForceGoalEvent(targetPlayerId || undefined);
     if (!res) {
-      setStatusLog("이벤트를 발생시킬 선수가 없습니다.");
+      setStatusLog("이벤트를 발생시킬 모의 경기 선수가 없습니다.");
       return;
     }
     if (res.capped) {
       setStatusLog(
-        `${formatPlayerDisplayName(res.player, "full")} 상한가(+15% · ${res.nextPrice.toLocaleString()}P) 도달 · 득점 및 스코어 반영`
+        `${formatPlayerDisplayName(res.player, "full")} 상한가(+${PRICE_LIMIT_PERCENT}% · ${res.nextPrice.toLocaleString()}P) 도달 · 득점 및 스코어 반영`
       );
       return;
     }
@@ -126,7 +126,7 @@ export function AdminDebugMenu({ onClose }: AdminDebugMenuProps) {
           className="w-full rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2 text-[13px] font-semibold text-[#0F172A] focus:border-[#00985F] focus:bg-white focus:outline-none"
         >
           <option value="">자동 선택 (보유 선수 · 미상한가 우선)</option>
-          {players.map((p) => {
+          {players.filter((p) => !p.pricedMatchId).map((p) => {
             const owned = holdings[p.id]?.quantity ?? 0;
             const base = roundToTen(p.basePrice ?? p.initialPrice ?? 10000);
             const isAtCap =

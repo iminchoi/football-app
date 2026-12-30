@@ -1,6 +1,6 @@
 import type {
   CandleData,
-  CandleTimeframe,
+  CandleMinutes,
   ChartEventMarker,
   ChartEventType,
   ListedEventType,
@@ -14,7 +14,6 @@ import type {
   PricePoint,
 } from "../types";
 import { getPositionLine } from "../types/index.ts";
-import { getTierConfig } from "../utils/tier.ts";
 import { RATES, WEIGHTS } from "./weights.ts";
 
 export const RETURN_CLAMP_MIN = -WEIGHTS.CAP_LIMIT;
@@ -1237,7 +1236,6 @@ function buildMinuteBarsFromEvents(params: {
     eventByMin.set(ev.minute, ev);
   }
 
-  const tierCfg = getTierConfig(basePrice);
   const bars: MinuteBar[] = [
     {
       minute: 0,
@@ -1274,7 +1272,7 @@ function buildMinuteBarsFromEvents(params: {
     const wickNoiseDown = seededNoise(`${playerId}-min-wick-down`, m);
     const body = Math.abs(close - prevClose);
     const maxWickCap = roundToTen(
-      basePrice * (ev ? 0.004 : 0.0018) * Math.min(1.2, tierCfg.volatilityMultiplier)
+      basePrice * (ev ? 0.0048 : 0.00216)
     );
     const proportionalBase =
       body > 0
@@ -1435,7 +1433,7 @@ export function deriveCandlesFromEvents(params: {
   openPrice: number;
   basePrice?: number;
   events: MatchEvent[];
-  timeframe: CandleTimeframe;
+  minutes: CandleMinutes;
   matchStatus?: MatchStatus;
   currentMinute?: number;
 }): CandleData[] {
@@ -1472,91 +1470,6 @@ export function deriveCandlesFromEvents(params: {
           Math.min(95, Math.max(params.currentMinute ?? 60, maxEventMin))
         );
 
-  if (params.timeframe === "1D") {
-    const derived = derivePlayerMarketData({
-      playerId: params.playerId,
-      openPrice,
-      basePrice,
-      events,
-      currentMinute: params.currentMinute,
-      matchStatus: status,
-    });
-    const finalClose = derived.currentPrice;
-    const count = 24;
-    const candles: CandleData[] = [];
-    let prevClose = clampToPriceLimit(
-      basePrice * (0.92 + seededNoise(params.playerId, 701) * 0.08),
-      basePrice
-    );
-
-    for (let i = 0; i < count; i++) {
-      const daysAgo = count - 1 - i;
-      const label = daysAgo === 0 ? "오늘" : `D-${daysAgo}`;
-
-      if (i === count - 1) {
-        const latestEvent =
-          events.length > 0 ? events[events.length - 1] : undefined;
-        candles.push({
-          index: i,
-          minute: endMin,
-          label,
-          open: openPrice,
-          high: derived.highPrice,
-          low: derived.lowPrice,
-          close: finalClose,
-          volume: derived.volume,
-          ...(latestEvent
-            ? {
-                event: toChartEventMarker(latestEvent),
-                matchEvent: latestEvent,
-              }
-            : {}),
-        });
-        break;
-      }
-
-      const n1 = seededNoise(`${params.playerId}-1d-o`, i);
-      const n2 = seededNoise(`${params.playerId}-1d-h`, i);
-      const n3 = seededNoise(`${params.playerId}-1d-l`, i);
-
-      const open = prevClose;
-      const close =
-        i === count - 2
-          ? openPrice
-          : clampToPriceLimit(
-              open +
-                ((openPrice - open) / Math.max(1, count - 1 - i)) * 0.6 +
-                (n1 - 0.48) * basePrice * 0.035,
-              basePrice
-            );
-
-      const bodyMax = Math.max(open, close);
-      const bodyMin = Math.min(open, close);
-      const body = bodyMax - bodyMin;
-      const maxDailyWick = Math.min(
-        roundToTen(basePrice * 0.008),
-        Math.max(10, roundToTen(body * 0.55))
-      );
-      const wickUp = roundToTen(maxDailyWick * (0.15 + n2 * 0.75));
-      const wickDown = roundToTen(maxDailyWick * (0.15 + n3 * 0.75));
-      const high = Math.max(bodyMax, clampToPriceLimit(bodyMax + wickUp, basePrice));
-      const low = Math.min(bodyMin, clampToPriceLimit(bodyMin - wickDown, basePrice));
-      const volume = Math.max(60, Math.round(180 + n2 * 260));
-
-      candles.push({
-        index: i,
-        label,
-        open,
-        high,
-        low,
-        close,
-        volume,
-      });
-      prevClose = close;
-    }
-    return candles;
-  }
-
   const bars = buildMinuteBarsFromEvents({
     playerId: params.playerId,
     openPrice,
@@ -1566,7 +1479,7 @@ export function deriveCandlesFromEvents(params: {
   });
   const finalClose = bars[bars.length - 1].close;
 
-  const step = params.timeframe === "1M" ? 1 : params.timeframe === "3M" ? 3 : 6;
+  const step = params.minutes;
   const candles: CandleData[] = [];
   let idx = 0;
 
@@ -1633,7 +1546,7 @@ export function deriveCandlesFromEvents(params: {
     basePrice,
     openPrice,
     finalClose,
-    timeframe: params.timeframe,
+    minutes: params.minutes,
   });
 }
 
@@ -1650,7 +1563,7 @@ export function smoothIntradayCandlesForDisplay(
     basePrice: number;
     openPrice: number;
     finalClose: number;
-    timeframe: CandleTimeframe;
+    minutes: CandleMinutes;
   }
 ): CandleData[] {
   const n = rawCandles.length;
@@ -1658,7 +1571,7 @@ export function smoothIntradayCandlesForDisplay(
     return rawCandles.map((c) => ({ ...c }));
   }
 
-  const { playerId, basePrice, openPrice, finalClose, timeframe } = params;
+  const { playerId, basePrice, openPrice, finalClose, minutes } = params;
   const closes = rawCandles.map((c) => c.close);
   closes[0] = openPrice;
   closes[n - 1] = finalClose;
@@ -1711,7 +1624,7 @@ export function smoothIntradayCandlesForDisplay(
     const rawBody = Math.abs(rawCandles[i].close - rawCandles[i].open);
     if (rawBody > flatThreshold) continue;
 
-    const waveNoise = seededNoise(`${playerId}-flow-${timeframe}`, i);
+    const waveNoise = seededNoise(`${playerId}-flow-${minutes}`, i);
     const waveDir = i % 2 === 0 ? 1 : -1;
     const magnitude = Math.max(10, roundToTen(maxMicroSwing * (0.35 + waveNoise * 0.65)));
     const candidate = clampToPriceLimit(
@@ -1749,8 +1662,8 @@ export function smoothIntradayCandlesForDisplay(
     const bodyLow = Math.min(open, close);
     const body = bodyHigh - bodyLow;
 
-    const u = seededNoise(`${playerId}-cw-up-${timeframe}`, i);
-    const d = seededNoise(`${playerId}-cw-dn-${timeframe}`, i);
+    const u = seededNoise(`${playerId}-cw-up-${minutes}`, i);
+    const d = seededNoise(`${playerId}-cw-dn-${minutes}`, i);
 
     let wickUp: number;
     let wickDown: number;
@@ -1825,228 +1738,4 @@ export function resolvePlayerMatchContext(
       : Math.max(1, direct?.minute ?? player.lastEvent?.minute ?? maxEvMin ?? 60);
 
   return { status, minute, match: direct };
-}
-
-export interface LastMatchReviewData {
-  matchLabel: string;
-  openPrice: number;
-  basePrice: number;
-  events: MatchEvent[];
-  marketData: DerivedPlayerMarketData;
-}
-
-const FALLBACK_OPPONENTS = [
-  "아스날",
-  "리버풀",
-  "맨시티",
-  "첼시",
-  "토트넘",
-  "레알 마드리드",
-  "바르셀로나",
-  "바이에른",
-];
-
-export function resolveLastMatchReview(
-  player: Player,
-  matches: Match[]
-): LastMatchReviewData {
-  const basePrice = roundToTen(
-    player.basePrice ?? player.initialPrice ?? player.currentPrice ?? 10000
-  );
-
-  const ftMatch = matches.find(
-    (m) =>
-      (m.status === "FT" || m.rawStatus === "FINISHED") &&
-      (m.homeTeam.id === player.teamId ||
-        m.awayTeam.id === player.teamId ||
-        m.homeTeam.shortName === player.teamShort ||
-        m.awayTeam.shortName === player.teamShort)
-  );
-
-  let matchLabel: string;
-  if (ftMatch) {
-    const isHome =
-      ftMatch.homeTeam.id === player.teamId ||
-      ftMatch.homeTeam.shortName === player.teamShort;
-    const opp = isHome ? ftMatch.awayTeam.name : ftMatch.homeTeam.name;
-    const score = isHome
-      ? `${ftMatch.homeTeam.score ?? 2}:${ftMatch.awayTeam.score ?? 1}`
-      : `${ftMatch.awayTeam.score ?? 2}:${ftMatch.homeTeam.score ?? 1}`;
-    matchLabel = `직전 경기 종료 · vs ${opp} ${score}`;
-  } else {
-    const oppIdx = Math.floor(
-      seededNoise(`${player.id}-last-opp`, 1) * FALLBACK_OPPONENTS.length
-    );
-    const opp = FALLBACK_OPPONENTS[oppIdx] ?? "아스날";
-    const s1 = 1 + Math.floor(seededNoise(`${player.id}-last-s1`, 2) * 3);
-    const s2 = Math.floor(seededNoise(`${player.id}-last-s2`, 3) * 2);
-    matchLabel = `직전 경기 종료 · vs ${opp} ${s1}:${s2}`;
-  }
-
-  const nOpen = seededNoise(`${player.id}-last-open`, 5);
-  const openPrice = clampToPriceLimit(
-    basePrice * (0.94 + nOpen * 0.06),
-    basePrice
-  );
-
-  const line = getPositionLine(player.position);
-
-  const min1 = 18 + Math.floor(seededNoise(`${player.id}-lm1`, 11) * 18);
-  const min2 = 46 + Math.floor(seededNoise(`${player.id}-lm2`, 12) * 16);
-  const min3 = 68 + Math.floor(seededNoise(`${player.id}-lm3`, 13) * 16);
-
-  const rawEvents: MatchEvent[] =
-    line === "GK"
-      ? [
-          {
-            id: `ft-${player.id}-${min1}-SAVE`,
-            playerId: player.id,
-            minute: min1,
-            type: "SAVE",
-            description: "1대1 결정적 실점 위기 슈퍼세이브",
-            priceImpactPercent: Number(
-              (3.8 + seededNoise(`${player.id}-li1`, 21) * 2.5).toFixed(1)
-            ),
-          },
-          {
-            id: `ft-${player.id}-${min2}-CONCEDED`,
-            playerId: player.id,
-            minute: min2,
-            type: "CONCEDED",
-            description: "박스 안 근거리 슈팅 실점 허용",
-            priceImpactPercent: Number(
-              (-(2.2 + seededNoise(`${player.id}-li2`, 22) * 1.5)).toFixed(1)
-            ),
-          },
-          {
-            id: `ft-${player.id}-${min3}-SAVE`,
-            playerId: player.id,
-            minute: min3,
-            type: "SAVE",
-            description: "후반 막판 결정적 공중볼 처리 및 선방",
-            priceImpactPercent: Number(
-              (4.2 + seededNoise(`${player.id}-li3`, 23) * 2.8).toFixed(1)
-            ),
-          },
-        ]
-      : line === "DF"
-      ? [
-          {
-            id: `ft-${player.id}-${min1}-DEFENSIVE_ACTION`,
-            playerId: player.id,
-            minute: min1,
-            type: "DEFENSIVE_ACTION",
-            description: "상대 에이스 1대1 돌파 저지 및 태클",
-            priceImpactPercent: Number(
-              (3.6 + seededNoise(`${player.id}-li1`, 21) * 2.4).toFixed(1)
-            ),
-          },
-          {
-            id: `ft-${player.id}-${min2}-YC`,
-            playerId: player.id,
-            minute: min2,
-            type: "YELLOW_CARD",
-            description: "역습 저지 반칙으로 옐로카드",
-            priceImpactPercent: Number(
-              (-(2.2 + seededNoise(`${player.id}-li2`, 22) * 1.5)).toFixed(1)
-            ),
-          },
-          {
-            id: `ft-${player.id}-${min3}-DEFENSIVE_ACTION`,
-            playerId: player.id,
-            minute: min3,
-            type: "DEFENSIVE_ACTION",
-            description: "후반 막판 골라인 앞 결정적 클리어",
-            priceImpactPercent: Number(
-              (4.0 + seededNoise(`${player.id}-li3`, 23) * 2.6).toFixed(1)
-            ),
-          },
-        ]
-      : line === "FW"
-      ? [
-          {
-            id: `ft-${player.id}-${min1}-GOAL`,
-            playerId: player.id,
-            minute: min1,
-            type: "GOAL",
-            description: "박스 안 침착한 오른발 슈팅 득점",
-            priceImpactPercent: Number(
-              (7.2 + seededNoise(`${player.id}-li1`, 31) * 3.8).toFixed(1)
-            ),
-          },
-          {
-            id: `ft-${player.id}-${min2}-BIG_CHANCE_MISS`,
-            playerId: player.id,
-            minute: min2,
-            type: "BIG_CHANCE_MISS",
-            description: "골키퍼와 1대1 빅찬스 슈팅 무산",
-            priceImpactPercent: Number(
-              (-(2.1 + seededNoise(`${player.id}-li2`, 32) * 1.4)).toFixed(1)
-            ),
-          },
-          {
-            id: `ft-${player.id}-${min3}-ASSIST`,
-            playerId: player.id,
-            minute: min3,
-            type: "ASSIST",
-            description: "측면 돌파 후 정확한 컷백 어시스트",
-            priceImpactPercent: Number(
-              (4.6 + seededNoise(`${player.id}-li3`, 33) * 2.6).toFixed(1)
-            ),
-          },
-        ]
-      : [
-          {
-            id: `ft-${player.id}-${min1}-GOAL`,
-            playerId: player.id,
-            minute: min1,
-            type: "GOAL",
-            description: "아크 정면 날카로운 중거리 슈팅 득점",
-            priceImpactPercent: Number(
-              (6.8 + seededNoise(`${player.id}-li1`, 31) * 3.5).toFixed(1)
-            ),
-          },
-          {
-            id: `ft-${player.id}-${min2}-YC`,
-            playerId: player.id,
-            minute: min2,
-            type: "YELLOW_CARD",
-            description: "중원 경합 중 거친 태클 경고",
-            priceImpactPercent: Number(
-              (-(2.4 + seededNoise(`${player.id}-li2`, 32) * 1.4)).toFixed(1)
-            ),
-          },
-          {
-            id: `ft-${player.id}-${min3}-KEY_PLAY`,
-            playerId: player.id,
-            minute: min3,
-            type: "KEY_PLAY",
-            description: "수비 라인을 허무는 결정적 킬패스",
-            priceImpactPercent: Number(
-              (4.1 + seededNoise(`${player.id}-li3`, 33) * 2.4).toFixed(1)
-            ),
-          },
-        ];
-
-  const events = normalizeMatchEvents(
-    rawEvents,
-    `${player.id}-last-ft`,
-    player.position
-  );
-  const marketData = derivePlayerMarketData({
-    playerId: `${player.id}-last-ft`,
-    openPrice,
-    basePrice,
-    events,
-    currentMinute: 90,
-    matchStatus: "FT",
-  });
-
-  return {
-    matchLabel,
-    openPrice,
-    basePrice,
-    events,
-    marketData,
-  };
 }

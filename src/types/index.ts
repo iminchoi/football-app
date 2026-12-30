@@ -224,10 +224,13 @@ export interface PricePoint {
   event?: ChartEventMarker; // 이벤트가 발생한 분에만 존재
 }
 
-export type CandleTimeframe = "3M" | "1M" | "15M" | "1D";
+/** Length of one candle. */
+export type CandleMinutes = 1 | 3 | 15;
 
 export interface CandleData {
   index: number;
+  /** Real matches: `PricePoint.slot` of the first minute. */
+  slot?: number;
   minute?: number;
   label: string;
   open: number;
@@ -240,6 +243,9 @@ export interface CandleData {
 }
 
 export interface PersistedPlayerPrice {
+  /** The real match that the price belongs to; absent on prices of demo matches. */
+  matchId?: string;
+  isPriceFinal?: boolean;
   openPrice?: number;
   closePrice?: number;
   currentPrice: number;
@@ -267,7 +273,7 @@ export interface Player {
   tier: PlayerTier;
   totalShares: number; // 총 발행 주식 수 (S티어 500, A티어 1000, B티어 2500, C티어 5000)
   marketSupply: number; // 초기 시장 잔여 한도 (정적 기준값)
-  basePrice?: number; // Permanent initial reference price for ±15% cap/floor
+  basePrice?: number; // Permanent initial reference price for the price limits
   openPrice?: number; // 경기 시작(minute: 0) 시점의 시가
   closePrice?: number; // 경기 종료(FT, minute: 90) 시점의 확정 종가
   initialPrice: number;
@@ -279,6 +285,10 @@ export interface Player {
   events?: MatchEvent[]; // 단일 경기 이벤트 배열 (SSOT)
   priceHistory: PricePoint[];
   lastMajorEventAt?: number; // Epoch ms for 30s circuit breaker (GOAL, RED_CARD, PENALTY)
+  /** The player has left the pitch of a real match: the price no longer changes, only sales are allowed. */
+  isPriceFinal?: boolean;
+  /** The real match behind the prices; absent for demo matches and without a match. */
+  pricedMatchId?: string;
   rawReturnPercent?: number; // Unclamped cumulative return (%)
   clampedReturnPercent?: number; // [-30, +30] clamped return (%)
   isCaptain?: boolean;

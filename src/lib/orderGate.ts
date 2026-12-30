@@ -1,6 +1,6 @@
 import type { MatchEvent, MatchStatus, TradeType } from "../types";
 import type { PlayerEvent } from "./priceEngine.ts";
-import { WEIGHTS } from "./weights.ts";
+import { PRICE_LIMIT_PERCENT, WEIGHTS } from "./weights.ts";
 
 export const API_LATENCY_BUFFER_SEC = 30;
 
@@ -81,12 +81,16 @@ export interface TradeOrderGateInput {
   cash?: number;
   holdingQuantity?: number;
   lastMajorEventAt?: number;
+  /** The player has left the pitch: the price no longer changes, so only sales make sense. */
+  isPriceFinal?: boolean;
   nowMs?: number;
 }
 
 export interface TradeOrderGateResult {
   allowed: boolean;
   message?: string;
+  /** Set when the order fails only for lack of points or shares. */
+  shortOf?: "FUNDS" | "HOLDINGS";
   executedPrice: number;
 }
 
@@ -96,7 +100,8 @@ function roundTen(value: number): number {
 
 /**
  * Pure order validation shared by store actions (`buyPlayer` / `sellPlayer`):
- * enforces FT lock, 30s circuit breaker, ±15% cap/floor guard, and balance/holdings.
+ * enforces FT lock, 30s circuit breaker, sale-only final prices, cap/floor guard, and
+ * balance/holdings.
  */
 export function validateTradeOrder(
   input: TradeOrderGateInput
@@ -125,11 +130,18 @@ export function validateTradeOrder(
   }
 
   if (input.side === "BUY") {
+    if (input.isPriceFinal) {
+      return {
+        allowed: false,
+        message: "경기장을 떠나 시세가 확정된 선수입니다. (매도만 가능)",
+        executedPrice,
+      };
+    }
     const capPrice = roundTen(safeBase * (1 + WEIGHTS.CAP_LIMIT));
     if (executedPrice >= capPrice) {
       return {
         allowed: false,
-        message: "상한가(+15%) 도달 · 매수 제한 (매도만 가능)",
+        message: `상한가(+${PRICE_LIMIT_PERCENT}%) 도달 · 매수 제한 (매도만 가능)`,
         executedPrice,
       };
     }
@@ -138,6 +150,7 @@ export function validateTradeOrder(
       return {
         allowed: false,
         message: `보유 포인트가 부족합니다. (필요: ${totalCost.toLocaleString()} P)`,
+        shortOf: "FUNDS",
         executedPrice,
       };
     }
@@ -145,10 +158,10 @@ export function validateTradeOrder(
   }
 
   const floorPrice = roundTen(safeBase * (1 - WEIGHTS.CAP_LIMIT));
-  if (executedPrice <= floorPrice) {
+  if (executedPrice <= floorPrice && !input.isPriceFinal) {
     return {
       allowed: false,
-      message: "하한가(-15%) 도달 · 매도 제한 (매수만 가능)",
+      message: `하한가(-${PRICE_LIMIT_PERCENT}%) 도달 · 매도 제한 (매수만 가능)`,
       executedPrice,
     };
   }
@@ -157,6 +170,7 @@ export function validateTradeOrder(
     return {
       allowed: false,
       message: `보유 수량이 부족합니다. (현재 보유: ${held}주)`,
+      shortOf: "HOLDINGS",
       executedPrice,
     };
   }

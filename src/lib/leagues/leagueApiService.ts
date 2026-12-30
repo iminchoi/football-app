@@ -211,6 +211,17 @@ export async function handleLeaguesPost(params: {
   if (!parsedBody.ok) {
     return toValidationErrorResponse(parsedBody);
   }
+  // Public leagues return in a new form; those that exist already go on.
+  if (parsedBody.data.visibility === "public") {
+    return {
+      status: 422,
+      body: {
+        success: false,
+        code: "PUBLIC_LEAGUES_CLOSED",
+        message: "공개 리그는 지금 새로 만들 수 없습니다. 비공개 리그로 만들어주세요.",
+      },
+    };
+  }
 
   const limiter = params.rateLimiter ?? getDefaultRateLimiter();
   const limitDecision = limiter.consume(

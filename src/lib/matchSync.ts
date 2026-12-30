@@ -669,12 +669,12 @@ function getMatchDateCandidates(match: Match): string[] {
   return dates;
 }
 
+export function isApiBackedMatchId(matchId: string): boolean {
+  return matchId.startsWith("fd-") || matchId.startsWith("af-");
+}
+
 export function isApiBackedMatch(match: Match): boolean {
-  return (
-    match.id.startsWith("fd-") ||
-    match.id.startsWith("af-") ||
-    Boolean(match.utcDate)
-  );
+  return isApiBackedMatchId(match.id) || Boolean(match.utcDate);
 }
 
 /**
@@ -1033,6 +1033,27 @@ export function hasLiveApiMatch(matches: Match[], nowMs: number): boolean {
     if (m.status === "LIVE") return true;
     return m.status === "UPCOMING" && isWithinInPlayWindow(m, nowMs);
   });
+}
+
+/**
+ * Text of the market badge, short because the header is full: the age of the newest data of a running real match, the countdown
+ * to the next price change of demo matches, or null when no price can change.
+ */
+export function describeMarketUpdate(
+  matches: readonly Match[],
+  secondsToNextTick: number,
+  nowMs: number
+): string | null {
+  const dataTimes = matches.flatMap((match) =>
+    isApiBackedMatch(match) && resolveMatchClock(match).isLive && match.dataAtMs !== undefined
+      ? [match.dataAtMs]
+      : []
+  );
+  if (dataTimes.length > 0) {
+    const ageSec = Math.max(0, Math.floor((nowMs - Math.max(...dataTimes)) / 1000));
+    return ageSec < 100 ? `${ageSec}초 전` : `${Math.floor(ageSec / 60)}분 전`;
+  }
+  return matches.some((match) => !isApiBackedMatch(match)) ? `${secondsToNextTick}s` : null;
 }
 
 /**

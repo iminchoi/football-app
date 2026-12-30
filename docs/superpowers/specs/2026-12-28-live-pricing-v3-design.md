@@ -1,12 +1,12 @@
 # Live Pricing v3 Design
 
-Status: approved. Plans: [phases 1 and 2](../plans/2026-12-28-live-pricing-v3-phase-1-2.md), [extra check and phases 3 and 4](../plans/2026-12-29-live-pricing-v3-phase-3-4.md), [phase 5](../plans/2026-12-31-live-pricing-v3-phase-5.md).
+Status: approved; phases 1 to 5 are in the code. Plans: [phases 1 and 2](../plans/2026-12-28-live-pricing-v3-phase-1-2.md), [extra check and phases 3 and 4](../plans/2026-12-29-live-pricing-v3-phase-3-4.md), [phase 5](../plans/2026-12-31-live-pricing-v3-phase-5.md).
 
 ## Intent
 
 PitchTrade is a virtual football-player trading app with closed, non-cashable points. Watching the live price of chosen players is its core. During a real match a price must follow the match, not only the few players who score or are booked. It must also be fair: no position, team, moment, or score may offer a free expected profit, because leagues rank people by return.
 
-## Current behavior
+## Problems of the v2.5 engine
 
 | Problem | Evidence |
 | :-- | :-- |
@@ -351,11 +351,11 @@ priceMatchPlayer(input: {
 | `orderGate.ts`, `marketTick.ts`, `utils/tier.ts` | +/-30% limit, final-price rule, no volatility multiplier |
 | `matchRates.ts`, `seasonTotals.ts`, `fixtureRates.ts` (new), `db/schema.ts`, `radarRefreshService.ts` | Rate formulas, season totals, `fixture_pricing_inputs`, fixture records |
 | `ApiFootballProvider.ts`, `fixtureCacheRepository.ts`, `matchSync.ts`, `loadMatchesForDate.ts` | Timeline, stoppage minutes, regular-time close, freshness |
-| `syncMatchPlayers.ts` | Price every live match, also at 0-0 (today a match without events is skipped); set the halt time, which it never does today |
-| `marketSlice.ts`, `orderPriceVerifier.ts`, `historicalMatchPricing.ts`, `leagueValuationService.ts` | Call `priceMatchPlayer`; in the verifier, replace `clock.minute \|\| 45` |
-| `TradeBottomSheet.tsx`, `MatchTimelineChart.tsx`, `FullScreenCandleChartModal.tsx` | Read the same series; remove invented wicks and past days. "15분" groups 15 minutes and "전체" shows the whole match |
+| `syncMatchPlayers.ts`, `realMatchPlayers.ts` (new) | Price every live match, also at 0-0; the halt of a match reaches every player of both teams |
+| `marketSlice.ts`, `orderPriceVerifier.ts`, `historicalMatchPricing.ts`, `leagueValuationService.ts` | Take prices from `createMatchMarket` |
+| `TradeBottomSheet.tsx`, `MatchTimelineChart.tsx`, `FullScreenCandleChartModal.tsx` | Read the same series (`playerChart.ts`); no invented wicks or past days for real matches. Every candle length shows the whole match |
 | `TopAssetHeader.tsx` | For real matches, show time since the last update instead of a random countdown |
-| `TradeBottomSheet.tsx`, `PlayerOrderPanel.tsx`, and other screens naming 15% | Read the limit from one constant |
+| `TradeBottomSheet.tsx`, `PlayerOrderPanel.tsx`, and other screens naming the limit | Read it from one constant; `orderAvailability.ts` gives every form the same reason for a refused order |
 | `simulateBalance.ts`, `backtestPricing.ts` (new) | Run the production function |
 
 Live charts default to a line, because flat candles look broken in quiet spells. `marketPricingSpec.ts` keeps labels and base prices; its event rates remain only for the demo path. `resolvePlayerQuote` stays the only quote entry point for UI and orders.
@@ -368,7 +368,7 @@ Live prices change only in phase 5.
 2. **Backtest:** run the gate. Stop here if it fails.
 3. **Season data:** load all eight supported leagues, store fixture rates.
 4. **Safe data:** scoring timeline, settled scores, stored halt times, data age, order freshness.
-5. **Switch:** move every consumer in one commit and update the frozen-engine section of `CLAUDE.md`. First confirm that no league is active. Consumers with static `p-*` players resolve the player's team first and search only that side's lineup, so namesakes cannot be mixed up; `findPlayerSide` searches the home side by name first and must not be copied.
+5. **Switch:** move every consumer in one commit and update the price rules in `CLAUDE.md`. First confirm that no league is active. Consumers with static `p-*` players resolve the player's team first and search only that side's lineup, so namesakes cannot be mixed up; `findPlayerSide` searches the home side by name first and must not be copied.
 6. **Faster refresh:** 20-second refresh and polling, shared call budget.
 7. **Live check:** one real match day: calls, response size, delay from goal to price, settled time, `409` and `503` rates, client-server price differences.
 

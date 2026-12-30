@@ -10,7 +10,6 @@ import {
   type TeamInfo,
 } from "../../types/index.ts";
 import { normalizeCompetitionId } from "../competitions.ts";
-import { getTierConfig } from "../../utils/tier.ts";
 import { buildTeamLineupForMatch } from "../lineupBuilder.ts";
 import { doesIdentityMatchPlayer } from "../lineupStatus.ts";
 import {
@@ -19,6 +18,8 @@ import {
   eventOriginalMinute,
   MATCH_EVENT_PRICING_SPEC,
 } from "../marketPricingSpec.ts";
+import { createMatchMarket, resolveTradingStatus } from "../matchMarket.ts";
+import { hasTwoFullLineups } from "../matchPricing.ts";
 import {
   canonicalizeTeamKey,
   enrichMatchFromFixture,
@@ -48,6 +49,10 @@ import {
   type CachedMatchesByDateRecord,
   type FixtureCacheRepository,
 } from "../repositories/fixtureCacheRepository.ts";
+import {
+  attachPricingRates,
+  type FixturePricingInputsRepository,
+} from "../repositories/fixturePricingInputsRepository.ts";
 import type { PlayerListingRepository } from "../repositories/playerListingRepository.ts";
 import { WEIGHTS } from "../weights.ts";
 
@@ -93,6 +98,8 @@ export interface VerifiedOrderQuote {
   basePrice: number;
   currentPrice: number;
   lastMajorEventAt?: number;
+  /** The player has left the pitch: only sales are allowed. */
+  isPriceFinal?: boolean;
   /** Canonical competition id derived strictly from the server-verified match (never client input). */
   verifiedLeagueId?: string;
   priceSource:
@@ -105,7 +112,12 @@ export interface VerifiedOrderQuote {
 export interface RejectedOrderQuote {
   ok: false;
   status: 409 | 422 | 503;
-  code: "PRICE_MISMATCH" | "PLAYER_NOT_FOUND" | "QUOTE_STALE" | "SCORE_UNSETTLED";
+  code:
+    | "PRICE_MISMATCH"
+    | "PLAYER_NOT_FOUND"
+    | "QUOTE_STALE"
+    | "SCORE_UNSETTLED"
+    | "LINEUP_UNCONFIRMED";
   message: string;
   executedPrice?: number;
 }
@@ -122,6 +134,13 @@ const SCORE_UNSETTLED: RejectedOrderQuote = {
   code: "SCORE_UNSETTLED",
   message: "득점을 확인하고 있습니다. 잠시 후 다시 시도해주세요.",
 };
+/** Until then the price is the base price, and a goal already scored would be a free profit. */
+const LINEUP_UNCONFIRMED: RejectedOrderQuote = {
+  ok: false,
+  status: 422,
+  code: "LINEUP_UNCONFIRMED",
+  message: "선발 명단을 확인하고 있습니다. 잠시 후 다시 시도해주세요.",
+};
 
 export type OrderPriceVerificationResult =
   | VerifiedOrderQuote
@@ -135,6 +154,8 @@ export interface OrderPriceVerifier {
 
 export interface OrderPriceVerifierDeps {
   fixtureCache?: FixtureCacheRepository;
+  /** Stored rates of real matches. */
+  pricingInputs: FixturePricingInputsRepository;
   /** Stored base prices of live-API players; without it the listing formula is used. */
   playerListings?: PlayerListingRepository;
   staticPlayers: readonly Player[];
@@ -320,14 +341,12 @@ function deriveEventsFromServerMatch(params: {
   playerName: string;
   englishName?: string;
   position: Position;
-  basePrice: number;
   seedEvents: readonly MatchEvent[];
 }): {
   events: MatchEvent[];
   lastMajorEventAt?: number;
 } {
-  const { match, playerId, position, basePrice } = params;
-  const tierCfg = getTierConfig(basePrice);
+  const { match, playerId, position } = params;
   let events: MatchEvent[] = [...params.seedEvents];
   let latestMajorTs = 0;
 
@@ -387,7 +406,7 @@ function deriveEventsFromServerMatch(params: {
         normalizedType as keyof typeof MATCH_EVENT_PRICING_SPEC
       ] ?? MATCH_EVENT_PRICING_SPEC.GOAL;
     const impactPct = Number(
-      (spec.baseRate * tierCfg.volatilityMultiplier * 100).toFixed(1)
+      (spec.baseRate * 100).toFixed(1)
     );
 
     const nextEv: MatchEvent = {
@@ -798,7 +817,7 @@ export function createOrderPriceVerifier(
       }
 
       // A match that may be running is priced on fresh data only. The checks follow this order:
-      // fresh data, player still in the match, finished (FT lock below), interrupted, unsettled.
+      // fresh data, player still in the match, trading closed (FT lock below), interrupted, unsettled.
       const fresh = await refreshIfRunning(serverMatch);
       if (serverMatch && !fresh) return QUOTE_STALE;
       if (fresh !== serverMatch) {
@@ -806,7 +825,7 @@ export function createOrderPriceVerifier(
         serverMatch = participant ? fresh : null;
         rosterMatch = participant?.roster ?? null;
       }
-      if (serverMatch && !resolveMatchClock(serverMatch).isFinished) {
+      if (serverMatch && resolveTradingStatus(serverMatch) !== "FT") {
         if (INTERRUPTED_STATUSES.has(serverMatch.providerStatus ?? "")) return QUOTE_STALE;
         if (serverMatch.unsettled) return SCORE_UNSETTLED;
       }
@@ -835,7 +854,7 @@ export function createOrderPriceVerifier(
       const isRealModeUnmatchedStatic =
         Boolean(staticPlayer) && !serverMatch && hasTodayRealFeed;
       const authoritativeMatchStatus: MatchStatus = serverMatch
-        ? resolveMatchClock(serverMatch).status
+        ? resolveTradingStatus(serverMatch)
         : isRealModeUnmatchedStatic
         ? "UPCOMING"
         : req.matchContext?.status === "FT"
@@ -853,11 +872,6 @@ export function createOrderPriceVerifier(
           matchStatus: "FT",
           basePrice: authoritativeBasePrice,
           currentPrice: authoritativeBasePrice,
-          lastMajorEventAt: mergeLastMajorEventAt(
-            undefined,
-            req.lastMajorEventAt,
-            nowMs
-          ),
           ...(verifiedLeagueId ? { verifiedLeagueId } : {}),
           priceSource: matchFromCache
             ? "fixture_cache_deterministic"
@@ -909,12 +923,44 @@ export function createOrderPriceVerifier(
         roundToTen(authoritativeBasePrice * MAX_PRICE_SLIPPAGE_RATIO)
       );
 
-      // LIVE — Branch A: Deterministic event-backed match (API-Football cache or event-backed static match)
-      const isDeterministicMatch =
-        serverMatch !== null &&
-        (matchFromCache || Array.isArray(serverMatch.events));
+      // LIVE: a real match, priced by the same code as on every screen
+      if (serverMatch && isApiBackedMatch(serverMatch)) {
+        if (!hasTwoFullLineups(serverMatch)) return LINEUP_UNCONFIRMED;
+        const [ratedMatch] = await attachPricingRates([serverMatch], deps.pricingInputs);
+        const market = createMatchMarket(ratedMatch, { nowMs });
+        if (!market) return QUOTE_STALE;
+        const { currentPrice, isPriceFinal } = market.quote(
+          staticPlayer ?? {
+            id: playerId,
+            name: rosterMatch?.entry.name ?? playerId,
+            position: rosterMatch?.position ?? "CM",
+          },
+          authoritativeBasePrice
+        );
+        if (Math.abs(clientCurrent - currentPrice) > allowedSlippage) {
+          return {
+            ok: false,
+            status: 409,
+            code: "PRICE_MISMATCH",
+            executedPrice: currentPrice,
+            message: `요청 시세(${clientCurrent.toLocaleString()}P)가 최신 서버 시세(${currentPrice.toLocaleString()}P)와 크게 다릅니다. 시세를 확인 후 다시 주문해주세요.`,
+          };
+        }
+        return {
+          ok: true,
+          matchStatus: "LIVE",
+          basePrice: authoritativeBasePrice,
+          currentPrice,
+          isPriceFinal,
+          // The client's hint is ignored: a wrong device clock could only make the halt longer.
+          lastMajorEventAt: mergeLastMajorEventAt(serverMatch.haltedAtMs, undefined, nowMs),
+          ...(verifiedLeagueId ? { verifiedLeagueId } : {}),
+          priceSource: "fixture_cache_deterministic",
+        };
+      }
 
-      if (isDeterministicMatch && serverMatch) {
+      // LIVE — Branch A: event-backed demo match
+      if (serverMatch && Array.isArray(serverMatch.events)) {
         const playerPos: Position =
           rosterMatch?.position ??
           resolvedPlayerForBase?.position ??
@@ -924,10 +970,8 @@ export function createOrderPriceVerifier(
           resolvedPlayerForBase?.name ??
           playerId;
 
-        // Preserve canonical staticPlayer events on static multi-match fixtures (matches useTradeStore syncPlayersFromMatches);
-        // keep external API-Football fixtures strictly scoped to that fixture's own events.
-        const seedEvents =
-          !matchFromCache && staticPlayer ? staticPlayer.events ?? [] : [];
+        // Keep the player's own events on fixtures shared by several demo matches, as the client's sync does.
+        const seedEvents = staticPlayer?.events ?? [];
 
         const { events, lastMajorEventAt: serverMajorTs } =
           deriveEventsFromServerMatch({
@@ -941,7 +985,6 @@ export function createOrderPriceVerifier(
             playerName,
             englishName: resolvedPlayerForBase?.englishName,
             position: playerPos,
-            basePrice: authoritativeBasePrice,
             seedEvents,
           });
 
@@ -978,18 +1021,16 @@ export function createOrderPriceVerifier(
           basePrice: authoritativeBasePrice,
           currentPrice: authoritativeCurrentPrice,
           lastMajorEventAt: mergeLastMajorEventAt(
-            Math.max(serverMajorTs ?? 0, serverMatch.haltedAtMs ?? 0),
+            serverMajorTs,
             req.lastMajorEventAt,
             nowMs
           ),
           ...(verifiedLeagueId ? { verifiedLeagueId } : {}),
-          priceSource: matchFromCache
-            ? "fixture_cache_deterministic"
-            : "static_match_deterministic",
+          priceSource: "static_match_deterministic",
         };
       }
 
-      // LIVE — Branch B: Static match without explicit match.events (simulated demo match or synthetic pitch-* player)
+      // LIVE — Branch B: demo match without explicit match.events (simulated demo match or synthetic pitch-* player)
       // Enforce authoritative server quote + slippage guard and ALWAYS execute at server price (zero client-price arbitrage).
       const authoritativeCurrentPrice = clampToCap(
         resolvedPlayerForBase

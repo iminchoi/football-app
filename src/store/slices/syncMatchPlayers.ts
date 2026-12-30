@@ -1,6 +1,7 @@
 import {
   normalizeDetailedPosition,
   type ActiveMatchContext,
+  type ApiLineupPlayer,
   type Match,
   type MatchEvent,
   type PersistedPlayerPrice,
@@ -26,6 +27,7 @@ import {
   stampProviderClock,
   isSameMatchFixture,
   resolveMatchClock,
+  resolveMatchForPlayerView,
   resolveSyncedMatch,
   syncActiveMatchContext,
   toLocalDateStr,
@@ -50,6 +52,7 @@ import {
 import { getTierConfig } from "../../utils/tier.ts";
 import {
   computeAutoBasePrice,
+  doesPlayerBelongToMatch,
   doesPlayerBelongToTeam,
   isNationalTeamInfo,
   isNationalTeamMatch,
@@ -59,6 +62,7 @@ import {
   SYNC_MATCH_EVENT_SPEC,
   toPersistedPlayerPrice,
 } from "./marketHelpers.ts";
+import { createRealMatchPricing, isEqualData } from "./realMatchPlayers.ts";
 
 export interface MatchPlayerSyncInput {
   incomingMatches: Match[];
@@ -80,10 +84,45 @@ export interface MatchPlayerSyncPatch {
   activeMatchContext?: ActiveMatchContext | null;
 }
 
+/** True when prices or statistics may differ; a running clock also needs the newer data age. */
+function hasDetailChange(incoming: Match, previous: Match): boolean {
+  const hasNewLineup = (side: "homeTeam" | "awayTeam") =>
+    (["lineup", "bench"] as const).some((key) => {
+      const entries = incoming[side][key];
+      return entries !== undefined && !isEqualData(entries, previous[side][key]);
+    });
+  return (
+    hasNewLineup("homeTeam") ||
+    hasNewLineup("awayTeam") ||
+    (resolveMatchClock(incoming).isLive && incoming.dataAtMs !== previous.dataAtMs) ||
+    incoming.haltedAtMs !== previous.haltedAtMs ||
+    Boolean(incoming.areRatesUnknown) !== Boolean(previous.areRatesUnknown) ||
+    (["pricingFacts", "pricingRates", "stoppagePlayed", "scoringTimeline"] as const).some(
+      (key) => !isEqualData(incoming[key], previous[key])
+    )
+  );
+}
+
+/**
+ * A row of a date list may be newer than the last detail and carry no facts, and its rates may
+ * have been unreadable: the match then goes on with what is known, at the age of that data.
+ */
+function keepPricingData(incoming: Match, previous: Match): Match {
+  const { pricingFacts, stoppagePlayed, pricingRates, areRatesUnknown, dataAtMs } = previous;
+  if (!incoming.pricingFacts && pricingFacts) {
+    return { ...incoming, pricingFacts, stoppagePlayed, pricingRates, areRatesUnknown, dataAtMs };
+  }
+  const hadRates = !areRatesUnknown && !resolveMatchClock(previous).isUpcoming;
+  return incoming.areRatesUnknown && hadRates
+    ? { ...incoming, pricingRates, areRatesUnknown }
+    : incoming;
+}
+
 /**
  * Pure transformation for `syncPlayersFromMatches`: dynamically lists lineup
- * players, applies real match events idempotently, and merges API fixtures
- * over mock duplicates without mutating caller state.
+ * players, merges API fixtures over mock duplicates, prices the players of real
+ * matches, and applies the events of demo matches idempotently, without mutating
+ * caller state.
  */
 export function computeMatchPlayerSync(
   input: MatchPlayerSyncInput
@@ -182,6 +221,19 @@ export function computeMatchPlayerSync(
   };
   let playersChanged = false;
 
+  const realMatchById = new Map(
+    [...input.matches, ...incomingMatches]
+      .filter(isApiBackedMatch)
+      .map((m) => [m.id, m] as const)
+  );
+  /** A player listed in two real matches follows the running one, else the first one. */
+  const shouldFollowRealMatch = (currentMatchId: string, match: Match): boolean => {
+    const current = realMatchById.get(currentMatchId);
+    return !current || (resolveMatchClock(match).isLive && !resolveMatchClock(current).isLive);
+  };
+  /** Lineup entries of real matches by match id and player index. */
+  const realEntries = new Map<string, Map<number, ApiLineupPlayer>>();
+
   const normalizeRole = (rawPos?: string): Position => {
     return normalizeDetailedPosition(rawPos);
   };
@@ -196,6 +248,11 @@ export function computeMatchPlayerSync(
       !match.usesDummyLineup;
     const sides: TeamInfo[] = [match.homeTeam, match.awayTeam].filter(Boolean);
     const matchedRosterPlayerIndices = new Set<number>();
+    const entries = new Map<number, ApiLineupPlayer>();
+    if (isRealApiFixture) realEntries.set(match.id, entries);
+    // Statistics count only for a running or finished match with its own lineup.
+    const addEntry = (index: number, item: ApiLineupPlayer) =>
+      entries.set(index, allowLineupEvents ? item : { name: item.name });
 
     for (const team of sides) {
       const rosterItems = [
@@ -280,6 +337,7 @@ export function computeMatchPlayerSync(
 
         if (existingIdx !== -1) {
           matchedRosterPlayerIndices.add(existingIdx);
+          addEntry(existingIdx, item);
           // Existing store player: preserve currentPrice, priceHistory, marketSupply; update names & team/nationalTeam if changed
           const existing = nextPlayers[existingIdx];
           let updated = existing;
@@ -292,16 +350,6 @@ export function computeMatchPlayerSync(
             existing.basePrice !== listedBasePrice
           ) {
             const tierCfg = getTierConfig(listedBasePrice);
-            const derived = derivePlayerMarketData({
-              playerId: existing.id,
-              openPrice: listedBasePrice,
-              basePrice: listedBasePrice,
-              events: existing.events ?? [],
-              currentMinute: matchClock.isUpcoming
-                ? 0
-                : Math.min(90, Math.max(0, matchClock.minute)),
-              matchStatus: matchClock.status,
-            });
             updated = {
               ...updated,
               basePrice: listedBasePrice,
@@ -309,91 +357,17 @@ export function computeMatchPlayerSync(
               tier: tierCfg.tier,
               totalShares: tierCfg.totalShares,
               marketSupply: tierCfg.marketSupply,
-              openPrice: derived.openPrice,
-              closePrice: derived.closePrice,
-              currentPrice: derived.currentPrice,
-              previousPrice: derived.previousPrice,
-              highPrice: derived.highPrice,
-              lowPrice: derived.lowPrice,
-              volume: derived.volume,
-              events: derived.events,
-              priceHistory: derived.priceHistory,
             };
-            nextPlayerPrices[existing.id] = toPersistedPlayerPrice(derived);
           }
 
           const shouldRebindToMatch =
-            (!isAMatch && isRealApiFixture && existing.matchId !== match.id) ||
-            (!isAMatch &&
-              matchClock.isLive &&
-              Array.isArray(match.events) &&
-              existing.matchId !== match.id);
+            !isAMatch &&
+            existing.matchId !== match.id &&
+            (isRealApiFixture
+              ? shouldFollowRealMatch(existing.matchId, match)
+              : matchClock.isLive && Array.isArray(match.events));
           if (shouldRebindToMatch) {
             updated = { ...updated, matchId: match.id };
-          }
-
-          // For real API fixtures, discard dummy seed events or stale events from another
-          // fixture before applying this fixture's authoritative real stats and events.
-          const hasStaleEventsOnReal =
-            isRealApiFixture &&
-            updated.matchId === match.id &&
-            (existing.matchId !== match.id ||
-              matchClock.isUpcoming ||
-              (Array.isArray(match.events) &&
-                (updated.events ?? []).some((e) => {
-                  if (e.source === "SIMULATED") return true;
-                  return !match.events!.some(
-                    (me) =>
-                      typeof me.minute === "number" &&
-                      clampMatchEventMinute(me.minute) === eventOriginalMinute(e) &&
-                      (me.type === e.type ||
-                        normalizeMatchEventType(
-                          me.type,
-                          0,
-                          updated.position
-                        ) === e.type)
-                  );
-                })));
-          if (hasStaleEventsOnReal) {
-            const resetBase = roundToTen(
-              updated.basePrice ?? updated.initialPrice ?? updated.currentPrice
-            );
-            updated = {
-              ...updated,
-              openPrice: resetBase,
-              currentPrice: resetBase,
-              previousPrice: resetBase,
-              highPrice: resetBase,
-              lowPrice: resetBase,
-              closePrice: undefined,
-              volume: 0,
-              events: [],
-              priceHistory: [
-                {
-                  minute: 0,
-                  timeLabel: "0'",
-                  price: resetBase,
-                  changePercentFromOpen: 0,
-                },
-              ],
-              lastEvent: {
-                text: "📋 실시간 라인업 연동",
-                sentiment: "neutral",
-                minute: matchClock.minute,
-              },
-              subInMinute: undefined,
-              subOutMinute: undefined,
-              yellowCards: 0,
-              redCards: 0,
-              stats: {
-                rating: item.rating ?? 7.0,
-                goals: 0,
-                assists: 0,
-                shotsOnTarget: 0,
-                keyPasses: 0,
-              },
-            };
-            nextPlayerPrices[updated.id] = toPersistedPlayerPrice(updated);
           }
 
           const existingCanonicalNames = canonicalizeIncomingPlayerNames({
@@ -455,13 +429,14 @@ export function computeMatchPlayerSync(
             }
           }
 
-          if (updated.matchId === match.id) {
-            if (
-              item.isCaptain !== undefined &&
-              existing.isCaptain !== item.isCaptain
-            ) {
-              updated = { ...updated, isCaptain: item.isCaptain };
-            }
+          if (
+            updated.matchId === match.id &&
+            item.isCaptain !== undefined &&
+            existing.isCaptain !== item.isCaptain
+          ) {
+            updated = { ...updated, isCaptain: item.isCaptain };
+          }
+          if (updated.matchId === match.id && !isRealApiFixture) {
             if (!allowLineupEvents) {
               const sanitizedExistingEvents = Array.isArray(updated.events)
                 ? sanitizePersistedEvents(updated.events, false)
@@ -613,7 +588,7 @@ export function computeMatchPlayerSync(
             `${newId}-${rawName}`
           );
         const tierCfg = getTierConfig(basePrice);
-        const savedPrice = nextPlayerPrices[newId];
+        const savedPrice = isRealApiFixture ? undefined : nextPlayerPrices[newId];
         const openPrice = clampToPriceLimit(
           savedPrice?.openPrice ?? basePrice,
           basePrice
@@ -623,11 +598,8 @@ export function computeMatchPlayerSync(
         const curMin = matchClock.isUpcoming
           ? 0
           : Math.min(90, Math.max(0, matchClock.minute));
-        const allowSavedEvents =
-          !isRealApiFixture ||
-          (!matchClock.isUpcoming && !Array.isArray(match.events));
         const initialEvents =
-          allowSavedEvents && savedPrice?.events && savedPrice.events.length > 0
+          savedPrice?.events && savedPrice.events.length > 0
             ? sanitizeSimulatedTickEvents(
                 sanitizePersistedEvents(
                   normalizeMatchEvents(savedPrice.events, newId, position),
@@ -772,15 +744,17 @@ export function computeMatchPlayerSync(
 
         playerIndexById.set(newId, nextPlayers.length);
         matchedRosterPlayerIndices.add(nextPlayers.length);
+        addEntry(nextPlayers.length, item);
         indexPlayerIdentity(newListedPlayer, nextPlayers.length);
         nextPlayers.push(newListedPlayer);
-        nextPlayerPrices[newId] = toPersistedPlayerPrice(derived);
+        if (!isRealApiFixture) nextPlayerPrices[newId] = toPersistedPlayerPrice(derived);
         playersChanged = true;
       });
     }
 
-    // Bind real match events (goals, assists, cards, substitutions) idempotently to player SSOT events
+    // Bind the events of a demo match (goals, assists, cards, substitutions) idempotently to its players
     if (
+      !isRealApiFixture &&
       !matchClock.isUpcoming &&
       Array.isArray(match.events) &&
       match.events.length > 0
@@ -949,14 +923,13 @@ export function computeMatchPlayerSync(
           target.openPrice ?? target.priceHistory[0]?.price ?? basePrice,
           basePrice
         );
-        const tierCfg = getTierConfig(basePrice);
 
         const spec =
           SYNC_MATCH_EVENT_SPEC[
             normalizedType as keyof typeof SYNC_MATCH_EVENT_SPEC
           ] ?? SYNC_MATCH_EVENT_SPEC.GOAL;
         const impactPct = Number(
-          (spec.baseRate * tierCfg.volatilityMultiplier * 100).toFixed(1)
+          (spec.baseRate * 100).toFixed(1)
         );
 
         const newMatchEvent: MatchEvent = {
@@ -1164,13 +1137,14 @@ export function computeMatchPlayerSync(
         prev.awayTeam.score !== nextAwayScore ||
         (inc.events?.length ?? 0) !== (prev.events?.length ?? 0) ||
         (!prev.homeTeam.lineup && inc.homeTeam.lineup) ||
-        (!prev.awayTeam.lineup && inc.awayTeam.lineup)
+        (!prev.awayTeam.lineup && inc.awayTeam.lineup) ||
+        (incomingIsApi && hasDetailChange(inc, prev))
       ) {
         existingMatchMap.set(
           inc.id,
           enrichMatchFromFixture(
             {
-              ...inc,
+              ...keepPricingData(inc, prev),
               minute: nextMinute,
               homeTeam: {
                 ...inc.homeTeam,
@@ -1199,13 +1173,36 @@ export function computeMatchPlayerSync(
     }
   }
 
+  const nextMatches = matchesChanged
+    ? Array.from(existingMatchMap.values())
+    : input.matches;
+
+  // Real matches: prices, statistics, and cards follow from the merged match.
+  const priceInMatch = createRealMatchPricing(nowMs);
+  nextPlayers.forEach((player, index) => {
+    const match = resolveMatchForPlayerView({
+      player,
+      storeMatches: nextMatches,
+      belongsToMatch: doesPlayerBelongToMatch,
+    });
+    if (!match || !isApiBackedMatch(match)) return;
+    const isSettled =
+      player === input.players[index] &&
+      player.pricedMatchId === match.id &&
+      match === storedMatchById.get(match.id);
+    if (isSettled) return;
+    const saved = nextPlayerPrices[player.id];
+    const priced = priceInMatch(player, match, saved, realEntries.get(match.id)?.get(index));
+    if (priced.player === input.players[index] && priced.saved === saved) return;
+    nextPlayers[index] = priced.player;
+    nextPlayerPrices[player.id] = priced.saved;
+    playersChanged = true;
+  });
+
   if (!playersChanged && !matchesChanged) {
     return null;
   }
 
-  const nextMatches = matchesChanged
-    ? Array.from(existingMatchMap.values())
-    : input.matches;
   const nextTodayMatches = matchesChanged
     ? deduplicateMatches(
         input.todayMatches.map((tm) =>

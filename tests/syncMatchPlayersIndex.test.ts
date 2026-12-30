@@ -317,7 +317,9 @@ test("a player renamed by one fixture is found by its new identity in a later fi
   const second = makeFixture(
     "af-second",
     makeTeam({ id: "club-fc", name: "Club FC", lineup: [{ name: "Son Heung-Min", position: "LW" }] }),
-    makeTeam({ id: "rival-fc", name: "Rival FC" })
+    makeTeam({ id: "rival-fc", name: "Rival FC" }),
+    // A player of two matches follows the running one.
+    { status: "LIVE", rawStatus: "2H", minute: 60 }
   );
   const after = sync(players, [first, second]);
 
@@ -343,7 +345,7 @@ test("names that normalize to an empty key still match by trimmed lowercase text
   assert.equal(after[1].matchId, "af-dash");
 });
 
-test("lineup events bind by name to a store player listed under another id", () => {
+test("events of a demo match bind by name to a store player listed under another id", () => {
   const players = [
     makePlayer({ id: "p-odegaard", name: "Martin Ødegaard", teamId: "ars", teamName: "Arsenal", teamShort: "ARS" }),
   ];
@@ -352,15 +354,15 @@ test("lineup events bind by name to a store player listed under another id", () 
   ];
   const lineup: ApiLineupPlayer[] = [{ id: "37127", name: "Martin Ødegaard", position: "CAM" }];
   const fixture = makeFixture(
-    "af-ars",
+    "m-ars",
     makeTeam({ id: "ars", name: "Arsenal", shortName: "ARS", lineup }),
     makeTeam({ id: "che", name: "Chelsea", shortName: "CHE" }),
-    { events }
+    { events, utcDate: undefined, status: "LIVE", minute: 60 }
   );
   const after = sync(players, [fixture]);
 
   assert.equal(after.length, 1);
-  assert.equal(after[0].matchId, "af-ars");
+  assert.equal(after[0].matchId, "m-ars");
   assert.equal(after[0].events?.filter((e) => e.type === "GOAL").length, 1);
   assert.equal(after[0].stats.goals, 1);
 });

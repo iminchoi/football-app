@@ -39,6 +39,13 @@ import {
   MemoryFixtureCacheRepository,
 } from "../src/lib/repositories/fixtureCacheRepository.ts";
 import {
+  attachPricingRates,
+  MemoryFixturePricingInputsRepository,
+} from "../src/lib/repositories/fixturePricingInputsRepository.ts";
+import { asProviderMatch } from "./support/matchPricingFixture.ts";
+import { createMatchMarket } from "../src/lib/matchMarket.ts";
+import { MATCH_PRICING_CONFIG } from "../src/lib/matchPricingConfig.ts";
+import {
   ApiFootballProvider,
   normalizeApiFootballFixture,
   recordApiFootballRemainingQuota,
@@ -52,7 +59,13 @@ import {
 } from "../src/lib/playerListing.ts";
 import { buildTeamLineupForMatch } from "../src/lib/lineupBuilder.ts";
 import { derivePlayerMarketData, roundToTen } from "../src/lib/priceEngine.ts";
-import { getTierConfig } from "../src/utils/tier.ts";
+
+/** Price of a real match that is read now. */
+function marketPriceOf(match: Match, playerId: string, basePrice: number): number {
+  const market = createMatchMarket(match, { nowMs: match.detailFetchedAtMs ?? 0 });
+  assert.ok(market);
+  return market.quote({ id: playerId, name: playerId, position: "CM" }, basePrice).currentPrice;
+}
 
 const TEST_LEDGER_PATH = path.join(
   os.tmpdir(),
@@ -462,7 +475,7 @@ test("2. Service handlers enforce 401 AUTH_REQUIRED strictly BEFORE query/body v
   }
 });
 
-test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing, ±15% Branch B arbitrage, and supports pitch-* & dual-eligibility players", async () => {
+test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing, Branch B arbitrage, and supports pitch-* & dual-eligibility players", async () => {
   cleanup();
   try {
     const ledgerRepo = new FileLedgerRepository({
@@ -614,7 +627,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
     const mciLivMatch = makeMatch({ id: "m-mci-liv", status: "LIVE", minute: 55 });
 
     // Cached API-Football fixture from 5 days ago (outside ±1 day window) to test listRecentCachedMatches
-    const oldDateAfMatch: Match = makeMatch({
+    const oldDateAfMatch: Match = asProviderMatch(makeMatch({
       id: "af-888001",
       leagueId: "pl-2021",
       status: "LIVE",
@@ -640,7 +653,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
         lineup: [],
       },
       events: [],
-    });
+    }));
     await fixtureCache.setMatchesByDate({
       date: "2026-12-05",
       matches: [oldDateAfMatch],
@@ -653,6 +666,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
     const staticMatches = [psgBarFtMatch, totArsLiveMatch, korJpnLiveMatch, mciLivMatch];
 
     const priceVerifier = createOrderPriceVerifier({
+      pricingInputs: new MemoryFixturePricingInputsRepository(),
       fixtureCache,
       staticPlayers,
       staticMatches,
@@ -689,7 +703,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
     assert.equal(ftCrossMatchSpoof.status, 422);
     assert.equal(ftCrossMatchSpoof.body.code, "ORDER_GATE_REJECTED");
 
-    // 3-b) Branch B ±15% Arbitrage Attack: buying Haaland at 0.851x or selling at 1.149x MUST be rejected (409 PRICE_MISMATCH)
+    // 3-b) Branch B arbitrage attack: buying Haaland at 0.851x or selling at 1.149x MUST be rejected (409 PRICE_MISMATCH)
     const lowArbBuy = await handleOrdersPost({
       auth: { authConfigured: true, sessionUser: TEST_USER },
       repo: ledgerRepo,
@@ -852,8 +866,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
     assert.equal(tamperedPitchOrder.body.code, "PRICE_MISMATCH");
 
     // 3-e) Dual-eligibility player (p-son in m-kor-jpn) preserves staticPlayer seed events + merges m-kor-jpn GOAL
-    const sonTier = getTierConfig(15_000);
-    const sonGoalImpact = Number((0.085 * sonTier.volatilityMultiplier * 100).toFixed(1));
+    const sonGoalImpact = 8.5;
     const expectedSonKorJpnPrice = derivePlayerMarketData({
       playerId: "p-son",
       openPrice: 15_000,
@@ -948,14 +961,7 @@ test("3. OrderPriceVerifier blocks client nowMs bypass, cross-match FT spoofing,
       25,
       "af-p-8801-William Saliba"
     );
-    const expectedSalibaLive = derivePlayerMarketData({
-      playerId: "af-p-8801",
-      openPrice: expectedSalibaBase,
-      basePrice: expectedSalibaBase,
-      events: [],
-      currentMinute: 40,
-      matchStatus: "LIVE",
-    }).currentPrice;
+    const expectedSalibaLive = marketPriceOf(oldDateAfMatch, "af-p-8801", expectedSalibaBase);
     const oldDateAfOrder = await handleOrdersPost({
       auth: { authConfigured: true, sessionUser: TEST_USER },
       repo: ledgerRepo,
@@ -1011,6 +1017,10 @@ test("4. ApiFootballProvider stamps persistent detectedAt on live GOAL events, s
     assert.equal(sharedRepoA, sharedRepoB);
 
     let fakeNow = 1_770_200_000_000;
+    const startersFrom = (firstId: number, count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        player: { id: firstId + index, name: `Player ${firstId + index}`, pos: "M", grid: null },
+      }));
     const rawFixture: ApiFootballRawFixtureItem = {
       fixture: {
         id: 991234,
@@ -1031,13 +1041,14 @@ test("4. ApiFootballProvider stamps persistent detectedAt on live GOAL events, s
             {
               player: { id: 1460, name: "Bukayo Saka", number: 7, pos: "F", grid: "4:3" },
             },
+            ...startersFrom(1500, 10),
           ],
           substitutes: [],
         },
         {
           team: { id: 49, name: "Chelsea" },
           formation: "4-2-3-1",
-          startXI: [],
+          startXI: startersFrom(1600, 11),
           substitutes: [],
         },
       ],
@@ -1071,6 +1082,7 @@ test("4. ApiFootballProvider stamps persistent detectedAt on live GOAL events, s
 
     // OrderPriceVerifier reads from sharedRepoB (simulating separate /api/orders route bundle)
     const priceVerifier = createOrderPriceVerifier({
+      pricingInputs: new MemoryFixturePricingInputsRepository(),
       fixtureCache: sharedRepoB,
       staticPlayers: [],
       staticMatches: [],
@@ -1083,29 +1095,8 @@ test("4. ApiFootballProvider stamps persistent detectedAt on live GOAL events, s
       undefined,
       "af-p-1460-Bukayo Saka"
     );
-    const sakaTier = getTierConfig(sakaBase);
-    const sakaGoalImpact = Number(
-      (0.085 * sakaTier.volatilityMultiplier * 100).toFixed(1)
-    );
-    const expectedSakaPrice = derivePlayerMarketData({
-      playerId: "af-p-1460",
-      openPrice: sakaBase,
-      basePrice: sakaBase,
-      events: [
-        {
-          id: goalEv1!.id,
-          playerId: "af-p-1460",
-          minute: 70,
-          type: "GOAL",
-          description: "실경기 득점 성공",
-          priceImpactPercent: sakaGoalImpact,
-          source: "REAL",
-          triggeredAt: fakeNow,
-        },
-      ],
-      currentMinute: 71,
-      matchStatus: "LIVE",
-    }).currentPrice;
+    const expectedSakaPrice = marketPriceOf(detail1.match, "af-p-1460", sakaBase);
+    assert.ok(expectedSakaPrice > sakaBase);
 
     // 10s after GOAL detection: client omits lastMajorEventAt -> server circuit breaker STILL blocks!
     const blockedAt10s = await handleOrdersPost({
@@ -1243,7 +1234,7 @@ test("4. ApiFootballProvider stamps persistent detectedAt on live GOAL events, s
   }
 });
 
-test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, pre-blocks FT/30s/±15% before tx, and preserves ledger on 422", async () => {
+test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, pre-blocks FT/30s/price limits before tx, and preserves ledger on 422", async () => {
   cleanup();
   try {
     const ledgerRepo = new FileLedgerRepository({
@@ -1274,11 +1265,12 @@ test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, p
         { id: "ev-cap-4", minute: 74, type: "GOAL", playerId: "p-cap-star", playerName: "Cap Star", source: "REAL" },
         { id: "ev-floor-1", minute: 30, type: "RED_CARD", playerId: "p-floor-star", playerName: "Floor Star", source: "REAL" },
         { id: "ev-floor-2", minute: 50, type: "RED_CARD", playerId: "p-floor-star", playerName: "Floor Star", source: "REAL" },
-        { id: "ev-floor-3", minute: 74, type: "RED_CARD", playerId: "p-floor-star", playerName: "Floor Star", source: "REAL" },
+        { id: "ev-floor-3", minute: 65, type: "RED_CARD", playerId: "p-floor-star", playerName: "Floor Star", source: "REAL" },
+        { id: "ev-floor-4", minute: 74, type: "RED_CARD", playerId: "p-floor-star", playerName: "Floor Star", source: "REAL" },
       ],
     });
 
-    const liveAfSakaMatch = makeMatch({
+    const liveAfSakaMatch = asProviderMatch(makeMatch({
       id: "af-777001",
       status: "LIVE",
       minute: 65,
@@ -1302,7 +1294,7 @@ test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, p
           detectedAt: nowMs - 120_000,
         },
       ],
-    });
+    }));
     await fixtureCache.updateFixtureDetail({
       fixtureId: 777001,
       update: () => liveAfSakaMatch,
@@ -1331,7 +1323,7 @@ test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, p
         teamName: "Man City",
         teamShort: "MCI",
         basePrice: 10_000,
-        currentPrice: 11_500,
+        currentPrice: 13_000,
       }),
       makeStaticPlayer({
         id: "p-floor-star",
@@ -1342,7 +1334,7 @@ test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, p
         teamName: "Liverpool",
         teamShort: "LIV",
         basePrice: 10_000,
-        currentPrice: 8_500,
+        currentPrice: 7_000,
       }),
       makeStaticPlayer({
         id: "p-normal-star",
@@ -1358,13 +1350,14 @@ test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, p
     ];
 
     const priceVerifier = createOrderPriceVerifier({
+      pricingInputs: new MemoryFixturePricingInputsRepository(),
       fixtureCache,
       staticPlayers,
       staticMatches: [psgBarFtMatch, cappedLiveMatch],
       resolveKstTodayStr: () => "2026-12-12",
     });
 
-    // Spy wrapper around ledgerRepo to confirm pre-tx gate blocks FT/30s/±15% BEFORE executeOrder
+    // Spy wrapper around ledgerRepo to confirm pre-tx gate blocks FT/30s/price limits BEFORE executeOrder
     let executeOrderCalls = 0;
     const spyRepo = {
       kind: ledgerRepo.kind,
@@ -1499,7 +1492,7 @@ test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, p
     assert.equal(ghostPlayerSpoof.status, 422);
     assert.equal(ghostPlayerSpoof.body.code, "PLAYER_NOT_FOUND");
 
-    // (3) Major 1: ±15% upper/lower limits & 30s circuit breaker blocked BEFORE repo.executeOrder!
+    // (3) Major 1: price limits upper/lower limits & 30s circuit breaker blocked BEFORE repo.executeOrder!
     const upperCapBuy = await handleOrdersPost({
       auth: { authConfigured: true, sessionUser: TEST_USER },
       repo: spyRepo,
@@ -1512,7 +1505,7 @@ test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, p
         quantity: 1,
         matchStatus: "LIVE",
         basePrice: 10_000,
-        currentPrice: 11_500,
+        currentPrice: 13_000,
       },
     });
     assert.equal(upperCapBuy.status, 422);
@@ -1530,7 +1523,7 @@ test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, p
         quantity: 1,
         matchStatus: "LIVE",
         basePrice: 10_000,
-        currentPrice: 8_500,
+        currentPrice: 7_000,
       },
     });
     assert.equal(lowerFloorSell.status, 422);
@@ -1538,7 +1531,7 @@ test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, p
     assert.equal(
       executeOrderCalls,
       0,
-      "FT, spoof, and ±15% rejections must short-circuit BEFORE repo.executeOrder / FOR UPDATE"
+      "FT, spoof, and price limits rejections must short-circuit BEFORE repo.executeOrder / FOR UPDATE"
     );
 
     // (4) Critical 3: Same idempotencyKey executes once and replays cleanly; mismatched payload -> 409 CONFLICT
@@ -1816,6 +1809,7 @@ test("6. OrderPriceVerifier in real-API mode checks today cache & pinned fixture
     });
 
     const priceVerifier = createOrderPriceVerifier({
+      pricingInputs: new MemoryFixturePricingInputsRepository(),
       fixtureCache,
       staticPlayers: [pSon, pLee, pHavertz, pSaka],
       staticMatches: [psgBarFt, totArsDemo, pinnedNewArs],
@@ -2007,6 +2001,12 @@ describe("orders during a real match", () => {
   };
   const GATE = { status: 422, code: "ORDER_GATE_REJECTED" };
 
+  const LINEUP_UNCONFIRMED = {
+    status: 422,
+    code: "LINEUP_UNCONFIRMED",
+    message: "선발 명단을 확인하고 있습니다. 잠시 후 다시 시도해주세요.",
+  };
+
   const event = (elapsed: number, playerId: number, type = "Goal"): ApiFootballRawEvent => ({
     time: { elapsed, extra: null },
     team: playerId > 2000 ? AWAY : HOME,
@@ -2067,12 +2067,22 @@ describe("orders during a real match", () => {
     }
   }
 
+  class SwitchableRates extends MemoryFixturePricingInputsRepository {
+    isFailing = false;
+    override async listByFixtureIds(ids: readonly number[], version: string) {
+      if (this.isFailing) throw new Error("no database");
+      return super.listByFixtureIds(ids, version);
+    }
+  }
+
   /** One server with its storage and ledger, and an API-Football that shows `items`. */
   function createWorld(hasKey = true) {
     const repo = new SwitchableRepository();
+    const pricingInputs = new SwitchableRates();
     const ledger = new FileLedgerRepository({ ledgerFilePath: TEST_LEDGER_PATH });
     const world = {
       repo,
+      pricingInputs,
       nowMs: KICKOFF + 40 * MINUTE,
       items: [fixture("1H", 40)],
       failure: null as (() => Response) | null,
@@ -2121,6 +2131,7 @@ describe("orders during a real match", () => {
         (await ledger.getPortfolio(TEST_USER.id, { autoCreate: false }))?.entries.length ?? 0,
     };
     const priceVerifier = createOrderPriceVerifier({
+      pricingInputs,
       fixtureCache: repo,
       staticPlayers: [STAR],
       staticMatches: [DEMO_MATCH],
@@ -2159,7 +2170,8 @@ describe("orders during a real match", () => {
         : first;
     };
     const orderAtBasePrice = (playerId: string) => post(bodyFor(playerId));
-    return Object.assign(world, { order, orderAtBasePrice });
+    const portfolio = () => ledger.getPortfolio(TEST_USER.id, { autoCreate: false });
+    return Object.assign(world, { order, orderAtBasePrice, portfolio });
   }
   type World = ReturnType<typeof createWorld>;
   type OrderResult = Awaited<ReturnType<World["order"]>>;
@@ -2184,10 +2196,13 @@ describe("orders during a real match", () => {
     assert.deepEqual([status, body.code], [expected.status, expected.code], details);
     if (expected.message) assert.equal(body.message, expected.message, details);
   };
-  /** The order is filled at the live price of a booked player. */
-  const assertLivePrice = (result: OrderResult, playerId: string) => {
+  const assertLiveFill = (result: OrderResult, playerId: string) => {
     assert.equal(result.status, 200, JSON.stringify(result.body));
     assert.equal(result.body.priceSource, "fixture_cache_deterministic", playerId);
+  };
+  /** The order is filled at the live price of a booked player. */
+  const assertLivePrice = (result: OrderResult, playerId: string) => {
+    assertLiveFill(result, playerId);
     assert.ok(Number(result.body.executedPrice) < basePriceOf(playerId), playerId);
   };
   const assertBasePrice = (result: OrderResult, playerId: string) => {
@@ -2237,7 +2252,7 @@ describe("orders during a real match", () => {
 
   it("loads fresh data for a live match whose stored kickoff is still to come", async () => {
     const world = createWorld();
-    world.items = [fixture("1H", 10, [], { kickoffMs: KICKOFF + 3 * 60 * MINUTE })];
+    world.items = [fixture("1H", 30, [], { kickoffMs: KICKOFF + 3 * 60 * MINUTE })];
     await world.store();
     world.nowMs += MINUTE;
     for (const playerId of ALL_PLAYERS) assertLivePrice(await world.order(playerId), playerId);
@@ -2422,6 +2437,177 @@ describe("orders during a real match", () => {
     for (const playerId of ALL_PLAYERS) assertAnswer(await world.order(playerId), GATE, playerId);
     world.nowMs += 30 * SECOND;
     for (const playerId of ALL_PLAYERS) assertLivePrice(await world.order(playerId), playerId);
+  });
+
+  /** The price that screens get from the stored match and rates. */
+  const shownPrice = async (world: World, playerId: string): Promise<number> => {
+    const stored = (await world.repo.getStaleFixtureDetail(FIXTURE_ID))?.match;
+    assert.ok(stored);
+    const [match] = await attachPricingRates([stored], world.pricingInputs);
+    const market = createMatchMarket(match, { nowMs: world.nowMs });
+    assert.ok(market);
+    const player = playerId === STAR.id ? STAR : makeStaticPlayer({ id: playerId, name: playerId });
+    return market.quote(player, basePriceOf(playerId)).currentPrice;
+  };
+  const storeRates = (world: World, goalRate: number) =>
+    world.pricingInputs.insertIfAbsent({
+      fixtureId: FIXTURE_ID,
+      apiLeagueId: 39,
+      season: 2026,
+      homeMatches: 10,
+      awayMatches: 10,
+      rates: {
+        version: MATCH_PRICING_CONFIG.version,
+        teamGoals: { home: 2.4, away: 0.8 },
+        players: { "af-p-1005": { goalRate, assistRate: 0.2 } },
+      },
+      computedAtMs: 0,
+    });
+
+  it("fills orders at the price that screens show, with the stored rates", async () => {
+    const world = createWorld();
+    await storeRates(world, 0.6);
+    await world.store();
+    world.nowMs += 4 * MINUTE;
+    world.items = [fixture("1H", 44, [event(43, 1009)])];
+    await world.order(HOME_PLAYER);
+    world.nowMs += 60 * SECOND;
+    world.items = [fixture("1H", 45, [event(43, 1009)])];
+    const prices = new Set<number>();
+    for (const playerId of ALL_PLAYERS) {
+      const { status, body } = await world.order(playerId);
+      assert.equal(status, 200, JSON.stringify(body));
+      assert.equal(body.executedPrice, await shownPrice(world, playerId), playerId);
+      prices.add(Number(body.executedPrice) / basePriceOf(playerId));
+    }
+    assert.equal(prices.size, ALL_PLAYERS.length);
+
+    const neutral = createWorld();
+    neutral.nowMs = world.nowMs;
+    neutral.items = world.items;
+    await neutral.store();
+    await neutral.order(HOME_PLAYER);
+    assert.notEqual(await shownPrice(neutral, HOME_PLAYER), await shownPrice(world, HOME_PLAYER));
+  });
+
+  it("prices the first minute near the base price, not like the 45th", async () => {
+    const world = createWorld();
+    world.nowMs = KICKOFF + MINUTE;
+    world.items = [{ ...fixture("1H", 0), events: [] }];
+    await world.store();
+    for (const playerId of ALL_PLAYERS) {
+      const { status, body } = await world.order(playerId);
+      assert.equal(status, 200, JSON.stringify(body));
+      const change = Number(body.executedPrice) / basePriceOf(playerId) - 1;
+      assert.ok(Math.abs(change) < 0.005, `${playerId} ${change}`);
+    }
+  });
+
+  it("does not believe the client about a halt", async () => {
+    for (const playerId of ALL_PLAYERS) {
+      cleanup();
+      const world = createWorld();
+      await world.store();
+      for (const lastMajorEventAt of [world.nowMs, world.nowMs - SECOND, world.nowMs + MINUTE]) {
+        assertLivePrice(await world.order(playerId, { lastMajorEventAt }), playerId);
+      }
+    }
+  });
+
+  it("rejects an order while the rates or the facts of the match are not known", async () => {
+    const world = createWorld();
+    await world.store();
+    world.pricingInputs.isFailing = true;
+    for (const playerId of ALL_PLAYERS) assertAnswer(await world.order(playerId), STALE, playerId);
+    world.pricingInputs.isFailing = false;
+    for (const playerId of ALL_PLAYERS) assertLivePrice(await world.order(playerId), playerId);
+
+    cleanup();
+    const other = createWorld();
+    await other.store();
+    await other.repo.updateFixtureDetail({
+      fixtureId: FIXTURE_ID,
+      update: (stored) => {
+        assert.ok(stored);
+        const match = { ...stored };
+        delete match.pricingFacts;
+        delete match.unsettled;
+        return match;
+      },
+      fetchedAtMs: other.nowMs,
+      ttlMs: MINUTE,
+    });
+    for (const playerId of ALL_PLAYERS) assertAnswer(await other.order(playerId), STALE, playerId);
+    assert.equal(await other.entries(), 0);
+  });
+
+  it("rejects an order for a running match until both lineups are there", async () => {
+    for (const lineups of [[], [LINEUPS[0]], [LINEUPS[0], lineup(AWAY, idsFrom(2001).slice(0, 10))]]) {
+      cleanup();
+      const world = createWorld();
+      world.items = [fixture("1H", 40, [event(39, 1009)], { lineups })];
+      await world.store();
+      world.nowMs += MINUTE;
+      assertAnswer(await world.order(STAR.id), LINEUP_UNCONFIRMED, `${lineups.length} lineups`);
+      assert.equal(await world.entries(), 0);
+      world.items = [fixture("1H", 41, [event(39, 1009)])];
+      world.nowMs += 2 * MINUTE;
+      const { status } = await world.order(STAR.id);
+      assert.ok(status === 200 || status === 422, "halted or filled, but priced");
+      world.nowMs += 30 * SECOND;
+      assertLivePrice(await world.order(STAR.id), STAR.id);
+    }
+  });
+
+  it("closes trading with regular time, also while the score is not settled", async () => {
+    for (const short of ["ET", "BT", "P"]) {
+      for (const playerId of ALL_PLAYERS) {
+        cleanup();
+        const world = createWorld();
+        await world.store();
+        world.nowMs = KICKOFF + 120 * MINUTE;
+        world.items = [fixture(short, 91)];
+        for (const side of ["BUY", "SELL"]) {
+          assertAnswer(await world.order(playerId, { side }), GATE, `${short} ${playerId}`);
+        }
+        assert.equal(await world.entries(), 0);
+      }
+    }
+  });
+
+  it("only sells a player who has left the pitch", async () => {
+    const world = createWorld();
+    await world.store();
+    for (const playerId of ALL_PLAYERS) assertLivePrice(await world.order(playerId), playerId);
+    const substitution: ApiFootballRawEvent = {
+      ...event(60, 1005, "subst"),
+      assist: { id: 1012, name: "Player 1012" },
+      detail: "Substitution 1",
+    };
+    const bench = [{ player: { id: 1012, name: "Player 1012", number: 12, pos: "M", grid: null } }];
+    const items = (minute: number) => {
+      const item = fixture("2H", minute, [], {
+        lineups: [{ ...LINEUPS[0], substitutes: bench }, LINEUPS[1]],
+      });
+      return [{ ...item, events: [...BOOKINGS, substitution, { ...event(65, STAR_ID, "Card"), detail: "Red Card" }] }];
+    };
+    world.items = items(66);
+    world.nowMs = KICKOFF + 84 * MINUTE;
+    for (const playerId of ALL_PLAYERS) assertAnswer(await world.order(playerId), GATE, playerId);
+    world.nowMs += MINUTE;
+    world.items = items(67);
+
+    const left = [HOME_PLAYER, STAR.id];
+    for (const playerId of left) {
+      const refused = await world.order(playerId);
+      assertAnswer(refused, GATE, playerId);
+      assert.match(String(refused.body.message), /매도만 가능/);
+      const sold = await world.order(playerId, { side: "SELL" });
+      assert.equal(sold.status, 200, JSON.stringify(sold.body));
+      assert.equal(sold.body.executedPrice, await shownPrice(world, playerId));
+    }
+    assertLivePrice(await world.order(AWAY_PLAYER), AWAY_PLAYER);
+    assert.deepEqual(Object.keys((await world.portfolio())?.holdings ?? {}), [AWAY_PLAYER]);
   });
 
   it("does not price a player from a match whose new lineup leaves them out", async () => {
@@ -2670,7 +2856,7 @@ describe("orders during a real match", () => {
       assert.equal(world.requests, 0);
       world.nowMs += 1;
       world.items = [fixture("1H", 1, [], { kickoffMs })];
-      assertLivePrice(await world.order(playerId, { matchId: "" }), playerId);
+      assertLiveFill(await world.order(playerId, { matchId: "" }), playerId);
       assert.equal(world.requests, 1);
     }
   });

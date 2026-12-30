@@ -24,6 +24,7 @@ import { computeAutoBasePrice as verifierComputeAutoBasePrice } from "../src/lib
 import { toLocalDateStr } from "../src/lib/matchSync.ts";
 import { INITIAL_MATCHES, INITIAL_PLAYERS } from "../src/data/dummyData.ts";
 import { resolveHoldingMarketQuote } from "../src/lib/playerQuote.ts";
+import { asProviderMatch } from "./support/matchPricingFixture.ts";
 
 const INITIAL_CASH = 100_000;
 
@@ -324,7 +325,7 @@ describe("P2 TradeStore domain slices", () => {
       "FT player price stays fixed across ticks"
     );
 
-    const incomingApiMatch = makeMatch({
+    const incomingApiMatch = asProviderMatch(makeMatch({
       id: "af-1001",
       status: "LIVE",
       minute: 35,
@@ -354,7 +355,7 @@ describe("P2 TradeStore domain slices", () => {
           source: "REAL",
         },
       ],
-    });
+    }));
 
     store.getState().syncPlayersFromMatches([incomingApiMatch]);
     const yamalFirst = store.getState().players.find((p) => p.id === "api-p-9001");

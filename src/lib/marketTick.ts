@@ -23,9 +23,12 @@ export const SIMULATED_NET_IMPACT_MIN_PCT = -8.5;
 
 /**
  * Per-player probability of emitting a synthetic chart event on a single `tickMarket` cycle
- * (~5-10s cadence). Keeps market activity lively without slamming dozens of players to +15%.
+ * (~5-10s cadence). Keeps market activity lively without slamming dozens of players to the price limit.
  */
 export const SIMULATED_TICK_TRIGGER_PROB = 0.055;
+
+/** Scales the drawn impact of every synthetic tick. */
+const TICK_IMPACT_FACTOR = 1.2;
 
 /**
  * Share of positive triggered synthetic ticks that may become a rare simulated GOAL/ASSIST,
@@ -207,7 +210,7 @@ function pickRandom<T>(items: readonly T[], rng: () => number): T {
 
 /**
  * Evaluate a single live `tickMarket` roll for a player with symmetric two-sided swings
- * and mean-reversion pressure so synthetic ticks never herd large groups into the +15% buy cap.
+ * and mean-reversion pressure so synthetic ticks never herd large groups into the buy cap.
  */
 export function evaluateSimulatedTickEvent(params: {
   playerId: string;
@@ -216,7 +219,6 @@ export function evaluateSimulatedTickEvent(params: {
   currentPrice: number;
   currentMinute: number;
   existingEvents: readonly MatchEvent[];
-  tierVolatilityMultiplier?: number;
   allowRandomEvents: boolean;
   rng?: () => number;
 }): SimulatedTickEvaluation {
@@ -232,10 +234,6 @@ export function evaluateSimulatedTickEvent(params: {
   const safeBase = Math.max(1, params.basePrice);
   const currentReturn = (params.currentPrice - safeBase) / safeBase;
   const line = getPositionLine(params.position);
-  const volScale = Math.min(
-    1.2,
-    Math.max(0.85, params.tierVolatilityMultiplier ?? 1)
-  );
 
   const positiveProb = getPositiveDirectionProbability(currentReturn);
   const isPositive = rng() < positiveProb;
@@ -266,7 +264,7 @@ export function evaluateSimulatedTickEvent(params: {
       ? 2.2 + rng() * 1.8 // +2.2% ~ +4.0%
       : 0.7 + rng() * 1.2; // +0.7% ~ +1.9%
     const impactPct = Number(
-      Math.max(0.3, Math.min(4.2, basePct * volScale * damping)).toFixed(1)
+      Math.max(0.3, Math.min(4.2, basePct * TICK_IMPACT_FACTOR * damping)).toFixed(1)
     );
 
     const newEv: MatchEvent = {
@@ -294,7 +292,7 @@ export function evaluateSimulatedTickEvent(params: {
   const chosen = pickRandom(NEGATIVE_PLAY_TEMPLATES[line], rng);
   const basePct = 0.8 + rng() * 1.3; // -0.8% ~ -2.1%
   const impactPct = Number(
-    (-Math.max(0.3, Math.min(2.6, basePct * volScale * damping))).toFixed(1)
+    (-Math.max(0.3, Math.min(2.6, basePct * TICK_IMPACT_FACTOR * damping))).toFixed(1)
   );
 
   const newEv: MatchEvent = {
@@ -344,7 +342,7 @@ export function sanitizeSimulatedTickEvents(
   const recentSimulated = simulatedEvents.slice(-MAX_SIMULATED_EVENTS_PER_PLAYER);
 
   // Keep cumulative simulated drift within [-8.5%, +8.5%] so synthetic ticks alone
-  // cannot permanently pin players at +15%/-15%.
+  // cannot permanently pin players at the price limit.
   let cumulativeSimPct = 0;
   const boundedSimulated: MatchEvent[] = [];
 

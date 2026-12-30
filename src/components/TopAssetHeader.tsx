@@ -17,6 +17,7 @@ import {
   doesPlayerBelongToMatch,
 } from "@/store/useTradeStore";
 import {
+  describeMarketUpdate,
   resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchForPlayerView,
@@ -41,7 +42,6 @@ import NotificationCenter from "@/components/NotificationCenter";
 import { BottomTab, Player } from "@/types";
 
 interface TopAssetHeaderProps {
-  countdown?: number;
   searchQuery: string;
   onSearchQueryChange: (q: string) => void;
   onSelectSearchPlayer: (player: Player) => void;
@@ -49,39 +49,46 @@ interface TopAssetHeaderProps {
 }
 
 /**
- * Isolated 1-second timer badge so parent layout/tabs do not re-render every second.
+ * Runs the market timer and shows the state of the prices. It is a component of its own so
+ * that the parent layout does not re-render every second.
  */
-function MarketCountdownBadge({
-  externalCountdown,
-}: {
-  externalCountdown?: number;
-}) {
+function MarketUpdateBadge() {
   const tickMarket = useTradeStore((s) => s.tickMarket);
-  const [countdown, setCountdown] = useState<number>(externalCountdown ?? 5);
+  const [label, setLabel] = useState<string | null>(null);
 
   useEffect(() => {
-    if (externalCountdown !== undefined) {
-      setCountdown(externalCountdown);
-      return;
-    }
-
     let remaining = 5;
+    const showLabel = () => {
+      const { matches, todayMatches, hasFetchedTodayMatches } = useTradeStore.getState();
+      setLabel(
+        describeMarketUpdate(
+          resolveActiveTodayMatches(matches, todayMatches, hasFetchedTodayMatches),
+          remaining,
+          Date.now()
+        )
+      );
+    };
+    showLabel();
     const timer = setInterval(() => {
       remaining -= 1;
       if (remaining <= 0) {
         tickMarket();
         remaining = Math.floor(Math.random() * 6) + 5;
       }
-      setCountdown(remaining);
+      showLabel();
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [externalCountdown, tickMarket]);
+  }, [tickMarket]);
 
+  if (label === null) return null;
   return (
-    <span className="ml-0.5 inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[12px] font-bold text-[#007A4D] border border-[#6EE7B7] tabular-nums shrink-0">
+    <span
+      title="마지막 시세 갱신"
+      className="ml-0.5 inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[12px] font-bold text-[#007A4D] border border-[#6EE7B7] tabular-nums shrink-0 whitespace-nowrap"
+    >
       <span className="h-1.5 w-1.5 rounded-full bg-[#00985F] animate-pulse" />
-      {countdown}s
+      {label}
     </span>
   );
 }
@@ -94,7 +101,6 @@ const NAV_TABS: { key: BottomTab; label: string }[] = [
 ];
 
 export default function TopAssetHeader({
-  countdown,
   searchQuery,
   onSearchQueryChange,
   onSelectSearchPlayer,
@@ -256,7 +262,7 @@ export default function TopAssetHeader({
               Pitch<span className="text-[#00985F]">Trade</span>
             </span>
             <span className="hidden sm:inline-flex">
-              <MarketCountdownBadge externalCountdown={countdown} />
+              <MarketUpdateBadge />
             </span>
           </button>
 

@@ -17,7 +17,14 @@ import {
   MATCH_EVENT_PRICING_SPEC,
 } from "./marketPricingSpec.ts";
 import {
+  createMatchMarket,
+  resolveTradingStatus,
+  toPlayerPriceFields,
+  type MatchMarket,
+} from "./matchMarket.ts";
+import {
   canonicalizeTeamKey,
+  isApiBackedMatch,
   isSameMatchFixture,
   resolveMatchClock,
   resolveMatchForPlayerView,
@@ -41,7 +48,11 @@ import {
 export interface HistoricalMatchView {
   match: Match;
   player: Player;
+  /** The prices of the match cannot be read now, so those of `player` are not its own. */
+  isPriceUnavailable?: boolean;
 }
+
+export const PRICE_UNAVAILABLE_TEXT = "시세를 불러오지 못했습니다";
 
 /** True when `match` belongs to today's active pricing pool. */
 export function isMatchInActivePool(
@@ -239,7 +250,7 @@ function collectMatchPlayerEvents(
       type: normalizedType,
       description: spec.description,
       priceImpactPercent: Number(
-        (spec.baseRate * tierCfg.volatilityMultiplier * 100).toFixed(1)
+        (spec.baseRate * 100).toFixed(1)
       ),
       source: ev.source ?? "REAL",
     };
@@ -299,10 +310,10 @@ function toMatchPlayerSnapshot(
 
 /**
  * Rebuilds a player's final close, change, chart, and events for a finished
- * fixture from `match.events` alone, with the same id / name / team matching
- * as `computeMatchPlayerSync` and `OrderPriceVerifier`, and the frozen
- * `derivePlayerMarketData` engine. Pure: neither argument is mutated, and the
- * player's stored events (which describe today's fixture) are ignored.
+ * demo fixture from `match.events` alone, with the same id / name / team matching
+ * as `computeMatchPlayerSync` and `OrderPriceVerifier`. Pure: neither argument is
+ * mutated, and the player's stored events (which describe today's fixture) are
+ * ignored. Real matches are priced by `createMatchMarket`.
  */
 export function buildHistoricalPlayerSnapshot(match: Match, player: Player): Player {
   return toMatchPlayerSnapshot(match, player, collectMatchPlayerEvents(match, player), {
@@ -312,63 +323,79 @@ export function buildHistoricalPlayerSnapshot(match: Match, player: Player): Pla
 }
 
 /**
- * Like `buildHistoricalPlayerSnapshot`, but priced as of `currentMinute` (and,
- * when given, wall-clock `asOfMs`): used to value holdings at a league's
- * `ends_at` while a fixture was still running. `derivePlayerMarketData` extends
- * the chart to the latest event minute, so later events are removed first:
- * events after `currentMinute`, and events whose `detectedAt` / `triggeredAt`
- * is after `asOfMs` when both are known.
+ * Like `buildHistoricalPlayerSnapshot`, but priced at `minute` of a running demo
+ * fixture. `derivePlayerMarketData` extends the chart to the latest event minute,
+ * so later events are removed first.
  */
 export function buildMatchPlayerSnapshotAtMinute(
   match: Match,
   player: Player,
-  options: { currentMinute: number; matchStatus: "LIVE" | "FT"; asOfMs?: number }
+  minute: number
 ): Player {
-  const currentMinute = clampMatchEventMinute(options.currentMinute);
-  const asOfMs = options.asOfMs;
-  const collected = collectMatchPlayerEvents(match, player, (ev) => {
-    if (clampMatchEventMinute(ev.minute) > currentMinute) return false;
-    const ts = ev.detectedAt ?? ev.triggeredAt;
-    if (
-      asOfMs !== undefined &&
-      typeof ts === "number" &&
-      Number.isFinite(ts) &&
-      ts > asOfMs
-    ) {
-      return false;
-    }
-    return true;
-  });
-  return toMatchPlayerSnapshot(match, player, collected, {
-    currentMinute,
-    matchStatus: options.matchStatus,
-  });
+  const currentMinute = clampMatchEventMinute(minute);
+  const collected = collectMatchPlayerEvents(
+    match,
+    player,
+    (ev) => clampMatchEventMinute(ev.minute) <= currentMinute
+  );
+  return toMatchPlayerSnapshot(match, player, collected, { currentMinute, matchStatus: "LIVE" });
+}
+
+/** The player with the prices of a finished real match. */
+function toRealMatchSnapshot(match: Match, player: Player, market: MatchMarket): Player {
+  const basePrice = roundToTen(player.basePrice ?? player.initialPrice ?? player.currentPrice);
+  return {
+    ...player,
+    matchId: match.id,
+    basePrice,
+    initialPrice: player.initialPrice ?? basePrice,
+    tier: getTierConfig(basePrice).tier,
+    ...toPlayerPriceFields(market.quote(player, basePrice)),
+    lastMajorEventAt: undefined,
+  };
 }
 
 /**
  * Snapshots keyed by view player id for every player of `match` whose card
- * should show the rebuilt FT price (see `shouldUseHistoricalPricing`). Empty
- * unless the match is finished.
+ * should show the rebuilt FT price (see `shouldUseHistoricalPricing`), or null
+ * for a player whose price cannot be computed now. Empty unless the match is finished.
  */
 export function buildHistoricalSnapshotsForView(params: {
   match: Match;
   viewPlayers: readonly Player[];
   storePlayers: Player[];
   activeTodayMatches: readonly Match[];
-}): Map<string, Player> {
-  const result = new Map<string, Player>();
+}): Map<string, Player | null> {
+  const result = new Map<string, Player | null>();
   const { match } = params;
   if (resolveMatchClock(match).status !== "FT") return result;
   const isInActivePool = isMatchInActivePool(match, params.activeTodayMatches);
+  const isRealMatch = isApiBackedMatch(match);
+  const market = isRealMatch ? createMatchMarket(match, { nowMs: Date.now() }) : null;
   for (const viewPlayer of params.viewPlayers) {
     if (result.has(viewPlayer.id)) continue;
     const storeIdx = findStorePlayerIndex(params.storePlayers, viewPlayer);
     const storePlayer = storeIdx === -1 ? undefined : params.storePlayers[storeIdx];
-    if (shouldUseHistoricalPricing({ match, isInActivePool, storePlayer })) {
-      result.set(viewPlayer.id, buildHistoricalPlayerSnapshot(match, viewPlayer));
-    }
+    if (!shouldUseHistoricalPricing({ match, isInActivePool, storePlayer })) continue;
+    result.set(
+      viewPlayer.id,
+      !isRealMatch
+        ? buildHistoricalPlayerSnapshot(match, viewPlayer)
+        : market && toRealMatchSnapshot(match, viewPlayer, market)
+    );
   }
   return result;
+}
+
+/** The view to open for a player of `match`, or null when the stored quote describes the match. */
+export function toHistoricalMatchView(
+  match: Match,
+  player: Player,
+  snapshots: ReadonlyMap<string, Player | null>
+): HistoricalMatchView | null {
+  const snapshot = snapshots.get(player.id);
+  if (snapshot === undefined) return null;
+  return snapshot ? { match, player: snapshot } : { match, player, isPriceUnavailable: true };
 }
 
 /**
@@ -394,7 +421,7 @@ export function resolveTodayTradableQuote(params: {
     belongsToMatch: params.belongsToMatch,
   });
   if (!todayMatch) return null;
-  const status = resolveMatchClock(todayMatch).status;
+  const status = resolveTradingStatus(todayMatch);
   if (status === "FT") return null;
   return { match: todayMatch, quote: resolvePlayerQuote(storePlayer, status) };
 }

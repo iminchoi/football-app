@@ -9,7 +9,7 @@
 | 문서 | 역할 | 관리 규칙 |
 | --- | --- | --- |
 | `AGENTS.md` (`agents.md`) | 전역 작업 규칙 (한국어 답변, 자동 커밋, `STATUS.md` 갱신, 엄격 TS, 라이트 테마 토큰, 보안/의존성 검증 등) | 모든 작업의 기본 헌법 |
-| `CLAUDE.md` | 세션 진입점 및 실무 치트시트 (명령어, 데모 모드, v2.5 동결 엔진 보호, `src/lib/` import 규칙, UI 검증 기준) | `@agents.md` 포함, 세션 시작 시 로드 |
+| `CLAUDE.md` | 세션 진입점 및 실무 치트시트 (명령어, 데모 모드, 시세 규칙 보호, `src/lib/` import 규칙, UI 검증 기준) | `@agents.md` 포함, 세션 시작 시 로드 |
 | `STATUS.md` | 프로젝트 현재 상태, 최근 변경, 남은 할 일·알려진 이슈 스냅샷 (~30줄 이내) | 코드 수정 작업 완료 시마다 최신 상태로 덮어쓰기 |
 | `docs/MISTAKES.md` | QA에서 확인된 실수의 원인과 올바른 방법을 모은 오답노트 | 코드·계산으로 확인된 QA 지적은 심각도와 관계없이 **항상 기록**. 기존 항목은 지우지 않고, 원인이 같으면 합침. 구현 전과 완료 전에 관련 항목 확인 |
 | `.agents/skills/` | 로컬 에이전트 스킬 (`modern-web-guidance`, `frontend-design`) | HTML/CSS/클라이언트 JS 및 UI 디자인 작업 시 우선 참조 |
@@ -27,7 +27,7 @@
 2. **구현 규칙**
    - **언어**: 사고·코드·문서(일반)는 영어, 사용자 답변·UI 문구·커밋 메시지는 한국어.
    - **TypeScript 엄격 모드**: `any`, `@ts-ignore`, `eslint-disable` 금지.
-   - **동결 엔진(v2.5) 보호**: `weights.ts`, `priceEngine.ts`(v2.5 상수), `orderGate.ts`, `marketTick.ts`, `SimulatedEventsProvider.ts`는 명시적 요청 없이 수정 금지. 시세 계산은 `resolvePlayerQuote` 단일 경로 사용.
+   - **시세 규칙 보호**: 실제 경기의 `matchPricingConfig.ts` 수치와 `matchPricing.ts` 규칙, 데모 경기의 `weights.ts`, `priceEngine.ts`(v2.5 상수), `marketTick.ts`, `SimulatedEventsProvider.ts`는 명시적 요청 없이 수정 금지. 실제 경기의 가격은 `createMatchMarket`에서만 만들고, 화면은 `resolvePlayerQuote`로 읽음(`CLAUDE.md`).
    - **공용 모듈(`src/lib/`)**: API 라우트와 Node 테스트 공용이므로 내부 import는 상대 경로 + `.ts` 확장자 명시.
    - **디자인 시스템**: PitchTrade 단일 라이트 테마(`--pt-*` 토큰) 준수, 팀 색상은 `teamColors.ts`, 포지션 라벨은 `positionLabel.ts` 단일 소스 사용.
    - **의존성/보안**: 시크릿 하드코딩 금지, 새 패키지 설치 전 보안·유지보수 검토 후 승인 필수.

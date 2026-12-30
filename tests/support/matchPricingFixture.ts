@@ -1,5 +1,13 @@
 import type { MatchPricingConfig } from "../../src/lib/matchPricingConfig.ts";
-import type { ApiLineupPlayer, FixtureRates, Match } from "../../src/types/index.ts";
+import type {
+  ApiLineupPlayer,
+  ApiMatchEvent,
+  FixtureRates,
+  Match,
+  PricingClock,
+  ScoringEntry,
+  TeamInfo,
+} from "../../src/types/index.ts";
 
 /** The spec's reference inputs. A literal, so tuning the production config never changes the tests. */
 export const REFERENCE_CONFIG: MatchPricingConfig = {
@@ -123,5 +131,99 @@ export function referenceMatch(overrides: Partial<Match> = {}): Match {
     scoringTimeline: [],
     pricingRates: referenceRates(),
     ...overrides,
+  };
+}
+
+export const FACTS_AT_MS = Date.UTC(2026, 11, 31, 20);
+
+export const goal = (minute: number, scorerId: string, extra: Partial<ScoringEntry> = {}): ScoringEntry => ({
+  id: `g-${minute}-${scorerId}`,
+  minute,
+  side: Number(scorerId.slice(5)) > 100 ? "AWAY" : "HOME",
+  scorerId,
+  ...extra,
+});
+export const event = (
+  type: ApiMatchEvent["type"],
+  playerId: string,
+  minute: number,
+  extra: Partial<ApiMatchEvent> = {}
+): ApiMatchEvent => ({ id: `${type}-${playerId}-${minute}`, minute, type, playerId, playerName: playerId, ...extra });
+
+export interface FactsInput {
+  goals?: ScoringEntry[];
+  events?: ApiMatchEvent[];
+}
+
+/** A stored live match whose settled state is `clock`, read from the provider at `FACTS_AT_MS`. */
+export function liveMatch(clock: PricingClock, facts: FactsInput = {}, overrides: Partial<Match> = {}): Match {
+  const goals = facts.goals ?? [];
+  return referenceMatch({
+    status: "LIVE",
+    rawStatus: clock.phase === "FT" ? "ET" : clock.phase,
+    minute: clock.minute,
+    // What the last response listed; only settled facts may count.
+    events: [event("GOAL", "af-p-109", 5), event("RED_CARD", "af-p-2", 6)],
+    scoringTimeline: [goal(5, "af-p-109")],
+    pricingFacts: {
+      scoringTimeline: goals,
+      events: facts.events ?? [],
+      score: {
+        home: goals.filter(({ side }) => side === "HOME").length,
+        away: goals.filter(({ side }) => side === "AWAY").length,
+      },
+      clock,
+    },
+    detailFetchedAtMs: FACTS_AT_MS,
+    ...overrides,
+  });
+}
+
+/** Teammates without a name that matters, so that `team` has the full lineup that prices need. */
+function withElevenStarters(team: TeamInfo): TeamInfo {
+  const lineup = team.lineup ?? [];
+  const others = Array.from({ length: Math.max(0, 11 - lineup.length) }, (_, index) => ({
+    id: `af-p-9${team.shortName}${index}`,
+    name: `${team.shortName} Teammate ${index + 1}`,
+    position: "CM",
+  }));
+  return { ...team, lineup: [...lineup, ...others] };
+}
+
+/** `match` as stored for a real fixture: full lineups and, while it runs, settled facts from its events. */
+export function asProviderMatch(match: Match): Match {
+  const isHomeEvent = ({ teamName, playerId }: ApiMatchEvent) =>
+    teamName !== undefined
+      ? teamName === match.homeTeam.name
+      : (match.homeTeam.lineup ?? []).some(({ id }) => String(id) === playerId);
+  const events = match.events ?? [];
+  const scoringTimeline = events
+    .filter(({ type }) => type === "GOAL")
+    .map((goalEvent): ScoringEntry => ({
+      id: goalEvent.id,
+      minute: goalEvent.minute,
+      side: isHomeEvent(goalEvent) ? "HOME" : "AWAY",
+      scorerId: goalEvent.playerId,
+      detectedAt: goalEvent.detectedAt,
+    }));
+  const count = (side: "HOME" | "AWAY") => scoringTimeline.filter((entry) => entry.side === side).length;
+  const minute = match.minute ?? 0;
+  const phase = minute > 45 ? "2H" : "1H";
+  return {
+    ...match,
+    homeTeam: withElevenStarters(match.homeTeam),
+    awayTeam: withElevenStarters(match.awayTeam),
+    scoringTimeline,
+    ...(match.status === "LIVE"
+      ? {
+          rawStatus: phase,
+          pricingFacts: {
+            scoringTimeline,
+            events: events.filter(({ type }) => type !== "GOAL"),
+            score: { home: count("HOME"), away: count("AWAY") },
+            clock: { phase, minute },
+          },
+        }
+      : {}),
   };
 }

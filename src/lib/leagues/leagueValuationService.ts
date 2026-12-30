@@ -3,7 +3,7 @@ import {
   INITIAL_PLAYERS,
   NATIONAL_TEAM_DUMMY_MATCHES,
 } from "../../data/dummyData.ts";
-import type { Match, Player } from "../../types/index.ts";
+import type { Match, Player, PricingClock } from "../../types/index.ts";
 import { getTierConfig } from "../../utils/tier.ts";
 import { normalizeCompetitionId } from "../competitions.ts";
 import {
@@ -12,6 +12,8 @@ import {
 } from "../historicalMatchPricing.ts";
 import type { LeagueWalletSnapshot } from "../leagues.ts";
 import { buildTeamLineupForMatch } from "../lineupBuilder.ts";
+import { createMatchMarket, resolvePricingClock } from "../matchMarket.ts";
+import { MATCH_PRICING_CONFIG } from "../matchPricingConfig.ts";
 import {
   isApiBackedMatch,
   isPlayerExcludedByConfirmedLineup,
@@ -40,6 +42,11 @@ import {
   type FixtureCacheRepository,
 } from "../repositories/fixtureCacheRepository.ts";
 import {
+  attachPricingRates,
+  getDefaultFixturePricingInputsRepository,
+  type FixturePricingInputsRepository,
+} from "../repositories/fixturePricingInputsRepository.ts";
+import {
   getDefaultPlayerListingRepository,
   type PlayerListingRepository,
 } from "../repositories/playerListingRepository.ts";
@@ -48,7 +55,7 @@ import {
  * Ranking prices for league holdings
  * (docs/superpowers/specs/2026-12-17-league-wallets-design.md, League lifecycle).
  *
- * Reads only `fixtures_cache`, `player_listings`, and the static demo catalog:
+ * Reads only `fixtures_cache`, `fixture_pricing_inputs`, `player_listings`, and the static demo catalog:
  * it never calls a football API, and never uses a wallet's own traded price
  * (`avgBuyPrice`). When the cache holds no match at all (demo mode), the static
  * demo fixtures stand in for it, as in `OrderPriceVerifier`.
@@ -103,13 +110,14 @@ export interface LeagueWalletValuator {
   ): Promise<LeagueValuationResult>;
   valueWalletsAt(
     endsAtMs: number,
-    request: LeagueValuationRequest & { nowMs?: number }
+    request: LeagueValuationRequest
   ): Promise<LeagueValuationResult>;
 }
 
 export interface LeagueValuationDeps {
   fixtureCache: FixtureCacheRepository;
   playerListings: PlayerListingRepository;
+  pricingInputs: FixturePricingInputsRepository;
   staticPlayers: readonly Player[];
   staticMatches: readonly Match[];
   /** Cache rows read per valuation; defaults to `DEFAULT_VALUATION_CACHE_ROW_LIMIT`. */
@@ -119,13 +127,8 @@ export interface LeagueValuationDeps {
 const MINUTE_MS = 60_000;
 const HALF_TIME_BREAK_MIN = 15;
 /**
- * Kickoff-to-`endsAt` span in which a fixture counts as running at `endsAt`:
- * 90 minutes of play, a 15-minute half-time break, and 10 minutes of stoppage.
- */
-export const FINALIZE_IN_PROGRESS_WINDOW_MIN = 115;
-/**
- * One cron period: a fixture still LIVE in the cache this soon after `endsAt`
- * is priced from its provider minute, moved back by the elapsed time.
+ * One cron period: the provider clock of data read this close to `endsAt` is moved to
+ * `endsAt`; otherwise the clock is estimated from the kickoff.
  */
 const LIVE_CLOCK_CORRECTION_WINDOW_MS = 5 * MINUTE_MS;
 
@@ -148,19 +151,61 @@ function kickoffMsOf(match: Match): number | null {
 }
 
 /**
- * Match minute at `asOfMs` estimated from kickoff alone: first half 1-45,
- * 45 during the 15-minute break, then `elapsed - 15` capped at 95.
+ * Clock at `asOfMs` estimated from the kickoff, with a 15-minute half-time and the stoppage
+ * time that was played, or average stoppage time while it is not known.
  */
-export function estimateMatchMinuteAt(kickoffMs: number, asOfMs: number): number {
+export function estimatePricingClockAt(
+  kickoffMs: number,
+  asOfMs: number,
+  stoppagePlayed: Match["stoppagePlayed"]
+): PricingClock {
+  const average = MATCH_PRICING_CONFIG.averageStoppageMinutes;
   const elapsed = Math.floor((asOfMs - kickoffMs) / MINUTE_MS);
-  if (elapsed <= 45) return Math.min(45, Math.max(1, elapsed));
-  if (elapsed <= 45 + HALF_TIME_BREAK_MIN) return 45;
-  return Math.min(95, Math.max(46, elapsed - HALF_TIME_BREAK_MIN));
+  const firstHalfEnd = 45 + (stoppagePlayed?.firstHalf ?? average.firstHalf);
+  if (elapsed <= firstHalfEnd) return toHalfClock("1H", elapsed);
+  const minute = elapsed - (firstHalfEnd - 45) - HALF_TIME_BREAK_MIN;
+  if (minute <= 45) return { phase: "HT", minute: 45 };
+  const secondHalfEnd = 90 + (stoppagePlayed?.secondHalf ?? average.secondHalf);
+  return minute <= secondHalfEnd ? toHalfClock("2H", minute) : { phase: "FT", minute: 90 };
+}
+
+/** Clock of a half at `minute`, where minutes past its end are stoppage time. */
+function toHalfClock(phase: "1H" | "2H", minute: number): PricingClock {
+  const end = phase === "1H" ? 45 : 90;
+  return minute > end
+    ? { phase, minute: end, stoppageMinute: minute - end }
+    : { phase, minute: Math.max(end - 44, minute) };
+}
+
+/** `clock` as it was `minutes` earlier; before the second half it is half-time. */
+function moveClockBack(clock: PricingClock, minutes: number): PricingClock {
+  const { phase, minute, stoppageMinute = 0 } = clock;
+  if (phase !== "1H" && phase !== "2H") return clock;
+  const earlier = minute + stoppageMinute - minutes;
+  return phase === "2H" && earlier <= 45
+    ? { phase: "HT", minute: 45 }
+    : toHalfClock(phase, earlier);
+}
+
+/** Clock of a started real match at `asOfMs`. */
+function resolveClockAt(match: Match, kickoffMs: number, asOfMs: number): PricingClock {
+  const readAtMs = match.detailFetchedAtMs;
+  if (
+    resolveMatchClock(match).isLive &&
+    readAtMs !== undefined &&
+    Math.abs(readAtMs - asOfMs) <= LIVE_CLOCK_CORRECTION_WINDOW_MS
+  ) {
+    const clock = resolvePricingClock(match, asOfMs);
+    const minutesAhead = Math.floor(Math.max(0, readAtMs - asOfMs) / MINUTE_MS);
+    if (clock) return moveClockBack(clock, minutesAhead);
+  }
+  return estimatePricingClockAt(kickoffMs, asOfMs, match.stoppagePlayed);
 }
 
 /** How one fixture prices a player at the valuation time. */
 type FixturePricing =
-  | { kind: "minute"; minute: number }
+  /** `clock` is set for a real match priced at another time than now. */
+  | { kind: "minute"; minute: number; clock?: PricingClock }
   | { kind: "close" };
 
 function classifyForLive(match: Match, nowMs: number): FixturePricing | null {
@@ -170,45 +215,26 @@ function classifyForLive(match: Match, nowMs: number): FixturePricing | null {
   if (clock.status === "LIVE") {
     // A LIVE entry past the in-play window is a stale cache row of a finished fixture.
     if (kickoffMs === null || isWithinInPlayWindow(match, nowMs)) {
-      return { kind: "minute", minute: clampMatchEventMinute(clock.minute) };
+      const minute = resolvePricingClock(match, nowMs)?.minute ?? clock.minute;
+      return { kind: "minute", minute: clampMatchEventMinute(minute) };
     }
     return { kind: "close" };
   }
   return clock.status === "FT" ? { kind: "close" } : null;
 }
 
-function classifyForEndsAt(
-  match: Match,
-  endsAtMs: number,
-  nowMs: number
-): FixturePricing | null {
-  const clock = resolveMatchClock(match);
+function classifyForEndsAt(match: Match, endsAtMs: number): FixturePricing | null {
+  const { status, minute } = resolveMatchClock(match);
   const kickoffMs = kickoffMsOf(match);
+  if (status === "UPCOMING" || (kickoffMs !== null && kickoffMs > endsAtMs)) return null;
   if (kickoffMs === null) {
     // Demo fixture without a kickoff time: its stored state stands for `endsAt`.
-    if (clock.status === "FT") return { kind: "close" };
-    if (clock.status === "LIVE") {
-      return { kind: "minute", minute: clampMatchEventMinute(clock.minute) };
-    }
-    return null;
+    return status === "FT"
+      ? { kind: "close" }
+      : { kind: "minute", minute: clampMatchEventMinute(minute) };
   }
-  if (kickoffMs > endsAtMs || clock.status === "UPCOMING") return null;
-
-  if (endsAtMs - kickoffMs <= FINALIZE_IN_PROGRESS_WINDOW_MIN * MINUTE_MS) {
-    let minute = estimateMatchMinuteAt(kickoffMs, endsAtMs);
-    const lagMs = nowMs - endsAtMs;
-    if (clock.status === "LIVE" && lagMs >= 0 && lagMs <= LIVE_CLOCK_CORRECTION_WINDOW_MS) {
-      minute = clock.isHalfTime
-        ? 45
-        : clampMatchEventMinute(clock.minute - Math.floor(lagMs / MINUTE_MS));
-    }
-    return { kind: "minute", minute };
-  }
-  if (clock.status === "FT") return { kind: "close" };
-  // Still LIVE more than 115' after kickoff (extra time, or a stale row).
-  return isWithinInPlayWindow(match, endsAtMs)
-    ? { kind: "minute", minute: clampMatchEventMinute(clock.minute) }
-    : { kind: "close" };
+  const clock = resolveClockAt(match, kickoffMs, endsAtMs);
+  return clock.phase === "FT" ? { kind: "close" } : { kind: "minute", minute: clock.minute, clock };
 }
 
 /** Latest kickoff first; fixtures without a kickoff time keep their pool order. */
@@ -325,7 +351,7 @@ export function createLeagueValuationService(
           limitRows: deps.cacheRowLimit ?? DEFAULT_VALUATION_CACHE_ROW_LIMIT,
         })
       : [];
-    return cached.length > 0 ? cached : staticMatches;
+    return cached.length > 0 ? attachPricingRates(cached, deps.pricingInputs) : staticMatches;
   }
 
   /** Fixtures whose lineup lists `playerId`, latest kickoff first. */
@@ -399,6 +425,7 @@ export function createLeagueValuationService(
     };
   }
 
+  /** Throws when a real match cannot be priced now, so that no ranking uses a made-up price. */
   function priceInFixture(
     resolved: ResolvedHoldingPlayer,
     match: Match,
@@ -406,10 +433,21 @@ export function createLeagueValuationService(
     asOfMs: number
   ): number {
     const { player } = resolved;
+    if (isApiBackedMatch(match)) {
+      const market =
+        pricing.kind === "close"
+          ? createMatchMarket({ ...match, status: "FT", rawStatus: "FINISHED" }, { nowMs: asOfMs })
+          : createMatchMarket(match, {
+              nowMs: asOfMs,
+              ...(pricing.clock ? { clock: pricing.clock, asOfMs } : {}),
+            });
+      if (!market) throw new Error(`Match ${match.id} cannot be priced now`);
+      const basePrice = player.basePrice ?? player.initialPrice ?? player.currentPrice;
+      return market.quote(player, basePrice).currentPrice;
+    }
     // Simulated demo fixtures carry no events; the order path quotes the stored price.
     if (
       resolved.hasStaticQuote &&
-      !isApiBackedMatch(match) &&
       !Array.isArray(match.events) &&
       player.matchId === match.id
     ) {
@@ -419,21 +457,16 @@ export function createLeagueValuationService(
     const snapshot =
       pricing.kind === "close"
         ? buildHistoricalPlayerSnapshot(match, player)
-        : buildMatchPlayerSnapshotAtMinute(match, player, {
-            currentMinute: pricing.minute,
-            matchStatus: "LIVE",
-            asOfMs,
-          });
+        : buildMatchPlayerSnapshotAtMinute(match, player, pricing.minute);
     return roundToTen(snapshot.currentPrice);
   }
 
   async function valueWallets(params: {
     mode: "LIVE" | "ENDS_AT";
     asOfMs: number;
-    nowMs: number;
     request: LeagueValuationRequest;
   }): Promise<LeagueValuationResult> {
-    const { mode, asOfMs, nowMs, request } = params;
+    const { mode, asOfMs, request } = params;
     const playerIds = Array.from(
       new Set(
         request.wallets.flatMap((w) =>
@@ -465,7 +498,7 @@ export function createLeagueValuationService(
     );
 
     const classify = (m: Match) =>
-      mode === "LIVE" ? classifyForLive(m, nowMs) : classifyForEndsAt(m, asOfMs, nowMs);
+      mode === "LIVE" ? classifyForLive(m, asOfMs) : classifyForEndsAt(m, asOfMs);
 
     const priceByPlayerId = new Map<string, PlayerValuationPrice>();
     const unpricedPlayerIds: string[] = [];
@@ -532,22 +565,17 @@ export function createLeagueValuationService(
     const hasLiveMatch =
       mode === "LIVE" &&
       (heldPlayerIsLive ||
-        pool.some((m) => inScope(m) && classifyForLive(m, nowMs)?.kind === "minute"));
+        pool.some((m) => inScope(m) && classifyForLive(m, asOfMs)?.kind === "minute"));
 
     return { holdingsValueByWalletId, priceByPlayerId, hasLiveMatch, unpricedPlayerIds };
   }
 
   return {
     valueWalletsLive(nowMs, request) {
-      return valueWallets({ mode: "LIVE", asOfMs: nowMs, nowMs, request });
+      return valueWallets({ mode: "LIVE", asOfMs: nowMs, request });
     },
     valueWalletsAt(endsAtMs, request) {
-      return valueWallets({
-        mode: "ENDS_AT",
-        asOfMs: endsAtMs,
-        nowMs: request.nowMs ?? Date.now(),
-        request,
-      });
+      return valueWallets({ mode: "ENDS_AT", asOfMs: endsAtMs, request });
     },
   };
 }
@@ -566,6 +594,7 @@ export function getDefaultLeagueValuationService(): LeagueWalletValuator {
   const created = createLeagueValuationService({
     fixtureCache,
     playerListings: getDefaultPlayerListingRepository(),
+    pricingInputs: getDefaultFixturePricingInputsRepository(),
     staticPlayers: INITIAL_PLAYERS,
     staticMatches: STATIC_VALUATION_MATCHES,
   });

@@ -7,6 +7,7 @@ import {
 import { getAuthRequestContext } from "../../../lib/supabase/server.ts";
 import { getDefaultLedgerRepository } from "../../../lib/repositories/ledgerRepository.ts";
 import { getDefaultFixtureCacheRepository } from "../../../lib/repositories/fixtureCacheRepository.ts";
+import { getDefaultFixturePricingInputsRepository } from "../../../lib/repositories/fixturePricingInputsRepository.ts";
 import { ApiFootballProvider } from "../../../lib/providers/ApiFootballProvider.ts";
 import { getDefaultPlayerListingRepository } from "../../../lib/repositories/playerListingRepository.ts";
 import {
@@ -30,6 +31,7 @@ function getServerOrderPriceVerifier(): OrderPriceVerifier {
   if (cached) return cached;
   const created = createOrderPriceVerifier({
     fixtureCache,
+    pricingInputs: getDefaultFixturePricingInputsRepository(),
     playerListings: getDefaultPlayerListingRepository(),
     staticPlayers: INITIAL_PLAYERS,
     staticMatches: STATIC_MATCHES,

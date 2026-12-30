@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  describeMarketUpdate,
   canonicalizeTeamKey,
   deduplicateMatches,
   extrapolateProviderMinute,
@@ -24,6 +25,7 @@ import {
   syncActiveMatchContext,
 } from "../src/lib/matchSync.ts";
 import { buildActiveMatchContext, type Match, type Player } from "../src/types/index.ts";
+import { asProviderMatch } from "./support/matchPricingFixture.ts";
 
 function makeMatch(overrides: Partial<Match> = {}): Match {
   return {
@@ -1031,14 +1033,14 @@ test("an older response changes neither the match nor the players' events", asyn
   const t0 = Date.parse("2026-12-13T15:41:00Z");
   const respond = (dataAgeMs: number, isAfterGoal: boolean) => {
     const base = makeMatch({ id: "af-77", rawStatus: "2H", minute: 80, utcDate: LATE_KICKOFF_UTC, dataAgeMs });
-    return {
+    return asProviderMatch({
       ...base,
       homeTeam: { ...base.homeTeam, score: isAfterGoal ? 2 : 1 },
       awayTeam: { ...base.awayTeam, lineup: [{ id: 37127, name: "Martin Odegaard", position: "CAM" }] },
       events: isAfterGoal
         ? [{ id: "g1", minute: 79, type: "GOAL" as const, playerId: "37127", playerName: "Martin Odegaard" }]
         : [],
-    };
+    });
   };
   const sync = (incoming: Match, nowMs: number, stored?: ReturnType<typeof computeMatchPlayerSync>) =>
     computeMatchPlayerSync({
@@ -1141,6 +1143,28 @@ test("the store follows the settling state of a match when nothing else changes"
   assert.equal(started?.todayMatches?.[0].isScoreSettling, true);
 
   assert.equal(sync(settled, { ...response, dataAgeMs: 10_000 }, t0 + 10_000), null);
+});
+
+test("the market badge shows the age of real data and a countdown for demo matches only", () => {
+  const nowMs = Date.UTC(2026, 11, 31, 20);
+  const live = (id: string, ageSec?: number): Match =>
+    makeMatch({
+      id,
+      status: "LIVE",
+      rawStatus: "2H",
+      minute: 60,
+      ...(ageSec !== undefined ? { dataAtMs: nowMs - ageSec * 1000 } : {}),
+    });
+  const badge = (matches: Match[]) => describeMarketUpdate(matches, 7, nowMs);
+  assert.equal(badge([live("af-1", 95), live("af-2", 12)]), "12초 전");
+  assert.equal(badge([live("af-1", 99)]), "99초 전");
+  assert.equal(badge([live("af-1", 125)]), "2분 전");
+  assert.equal(badge([live("af-1", -3)]), "0초 전");
+  // A finished match and one whose age is unknown say nothing about the running market.
+  assert.equal(badge([{ ...live("af-1", 5), status: "FT", rawStatus: "FINISHED" }]), null);
+  assert.equal(badge([live("af-1")]), null);
+  assert.equal(badge([]), null);
+  assert.equal(badge([live("m-demo")]), "7s");
 });
 
 test("hasLiveApiMatch polls only for real matches that are live or past kickoff", () => {

@@ -140,17 +140,17 @@ export function createMatchMarket(
 
 One commit. The old and the new engine never price the same real match.
 
-- [ ] Read-only check of the production database: no league is active. The result goes to the owner; the check is repeated before deployment (`DEPLOYMENT.md`).
-- [ ] Failing agreement test, `tests/pricingAgreement.test.ts`: one fixture with a goal, an own goal, a red card, a substitution, and stoppage time. Client sync, tick, order verifier, past-match snapshot, and league ranking give the same price for starters, a substitute, a substituted player, and a catalog player at 0', 30', 45+2', half-time, 60', 90+4', and full time, also after the season statistics change.
-- [ ] Failing tests for the gate: limit from one constant, final price (sale allowed at the floor, purchase refused), in the ledger as well as before it, with an answer that is not read as missing points.
-- [ ] Failing tests for the verifier: no client halt hint, no facts, no rates, no lineups, extra time, interrupted match; minute 0 is not 45.
-- [ ] Failing tests for the store: a goalless live match moves; a removed goal takes its effect back; missing facts keep the price; a halt reaches every player of both teams; old localStorage entries do not reach a real match; no store update when nothing changed; a change of only the facts, the rates, or the halt is noticed; a list row without facts keeps those the client has; a national-team match; a player in two matches of one day; goals, assists, cards, and the last event come from the facts while the provider sends no player statistics.
-- [ ] Failing tests for rankings: facts at `endsAt`, half-time and first-half stoppage at `endsAt`, a goal detected after `endsAt`.
-- [ ] Failing tests for league creation (API and form default).
-- [ ] Move the consumers; change old-rate tests to v3 values without dropping an assertion.
-- [ ] Charts (a line by default), order forms (final price: sale only), header (`tickMarket` keeps its timer), match cards, spotlight; limit text from the constant.
-- [ ] Mutation check, type check, lint, all tests, `next build`, browser at 375x812 and 1440x900 (demo PRE, LIVE, FT; a sample real match live, settling, halted, substituted player, extra time), zero console errors.
-- [ ] `CLAUDE.md` (engine section), `agents.md` if it names the limit, `README*.md`, `DEPLOYMENT.md`, spec, `docs/MISTAKES.md`, `STATUS.md`; commit, push.
+- [x] Read-only check of the production database: no league is active. The result goes to the owner; the check is repeated before deployment (`DEPLOYMENT.md`).
+- [x] Failing agreement test, `tests/pricingAgreement.test.ts`: one fixture with a goal, an own goal, a red card, a substitution, and stoppage time. Client sync, tick, order verifier, past-match snapshot, and league ranking give the same price for starters, a substitute, a substituted player, and a catalog player at 0', 30', 45+2', half-time, 60', 90+4', and full time, also after the season statistics change.
+- [x] Failing tests for the gate: limit from one constant, final price (sale allowed at the floor, purchase refused), in the ledger as well as before it, with an answer that is not read as missing points.
+- [x] Failing tests for the verifier: no client halt hint, no facts, no rates, no lineups, extra time, interrupted match; minute 0 is not 45.
+- [x] Failing tests for the store: a goalless live match moves; a removed goal takes its effect back; missing facts keep the price; a halt reaches every player of both teams; old localStorage entries do not reach a real match; no store update when nothing changed; a change of only the facts, the rates, or the halt is noticed; a list row without facts keeps those the client has; a national-team match; a player in two matches of one day; goals, assists, cards, and the last event come from the facts while the provider sends no player statistics.
+- [x] Failing tests for rankings: facts at `endsAt`, half-time and first-half stoppage at `endsAt`, a goal detected after `endsAt`.
+- [x] Failing tests for league creation (API and form default).
+- [x] Move the consumers; change old-rate tests to v3 values without dropping an assertion.
+- [x] Charts (a line by default), order forms (final price: sale only), header (`tickMarket` keeps its timer), match cards, spotlight; limit text from the constant.
+- [x] Mutation check, type check, lint, all tests, `next build`, browser at 375x812 and 1440x900 (demo PRE, LIVE, FT; a sample real match live, settling, halted, substituted player, extra time), zero console errors.
+- [x] `CLAUDE.md` (engine section), `agents.md` if it names the limit, `README*.md`, `DEPLOYMENT.md`, spec, `docs/MISTAKES.md`, `STATUS.md`; commit, push.
 
 ## Rollback
 

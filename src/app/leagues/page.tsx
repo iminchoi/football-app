@@ -539,7 +539,7 @@ function LeaguesHubContent() {
               열려 있는 공개 리그가 아직 없습니다
             </p>
             <p className="mt-1 text-[12px] font-medium text-[#475569]">
-              첫 번째 공개 리그를 만들어 트레이더들과 겨뤄보세요.
+              공개 리그는 새 방식으로 준비하고 있습니다. 비공개 리그를 만들어 친구를 초대해보세요.
             </p>
           </div>
         ) : (

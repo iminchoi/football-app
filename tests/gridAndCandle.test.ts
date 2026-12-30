@@ -14,7 +14,7 @@ import {
   roundToTen,
 } from "../src/lib/priceEngine.ts";
 import { WEIGHTS } from "../src/lib/weights.ts";
-import type { CandleTimeframe, Match, MatchEvent } from "../src/types/index.ts";
+import type { Match, MatchEvent } from "../src/types/index.ts";
 
 describe("API-Football Grid Formation Layout & Candlestick OHLC Smoothing", () => {
   it("places a 4-2-3-1 API-Football lineup accurately by grid row (ST -> AM -> DM -> DF -> GK) and col (LB left -> RB right)", () => {
@@ -235,15 +235,15 @@ describe("API-Football Grid Formation Layout & Candlestick OHLC Smoothing", () =
       matchStatus: "FT",
     });
 
-    // Verify all timeframes preserve finalClose === derived.currentPrice, OHLC invariants, and tight wick ratios
-    const timeframes: CandleTimeframe[] = ["1M", "3M", "15M", "1D"];
-    for (const tf of timeframes) {
+    // Verify all candle lengths preserve finalClose === derived.currentPrice, OHLC invariants, and tight wick ratios
+    for (const minutes of [1, 3, 15] as const) {
+      const tf = `${minutes}M`;
       const candles = deriveCandlesFromEvents({
         playerId: "p-candle-test",
         openPrice: derived.openPrice,
         basePrice,
         events: derived.events,
-        timeframe: tf,
+        minutes,
         matchStatus: "FT",
         currentMinute: 90,
       });
@@ -264,33 +264,28 @@ describe("API-Football Grid Formation Layout & Candlestick OHLC Smoothing", () =
         const lowerWick = bodyLow - c.low;
 
         assert.ok(c.low <= bodyLow && bodyHigh <= c.high, `${tf}[${i}] OHLC invariant failed`);
-        assert.ok(c.low >= floorPrice && c.high <= capPrice, `${tf}[${i}] must stay within ±15% limits`);
+        assert.ok(c.low >= floorPrice && c.high <= capPrice, `${tf}[${i}] must stay within the price limits`);
 
-        if (tf !== "1D") {
-          if (i > 0) {
-            assert.equal(
-              c.open,
-              candles[i - 1].close,
-              `${tf}[${i}] open must connect continuously to prior close`
-            );
-          }
-          const maxAllowedWick = c.matchEvent
-            ? Math.max(10, roundToTen(basePrice * 0.006))
-            : Math.max(10, roundToTen(basePrice * 0.003));
-          assert.ok(
-            upperWick <= maxAllowedWick,
-            `${tf}[${i}] upper wick (${upperWick}) exceeds clean bound (${maxAllowedWick}) for body ${body}`
+        if (i > 0) {
+          assert.equal(
+            c.open,
+            candles[i - 1].close,
+            `${tf}[${i}] open must connect continuously to prior close`
           );
-          assert.ok(
-            lowerWick <= maxAllowedWick,
-            `${tf}[${i}] lower wick (${lowerWick}) exceeds clean bound (${maxAllowedWick}) for body ${body}`
-          );
-          if (!c.matchEvent && body === 0) {
-            assert.ok(upperWick <= 10 && lowerWick <= 10, `${tf}[${i}] zero-body candle must not have tall wicks`);
-          }
-        } else if (i < candles.length - 1) {
-          const maxDailyWick = Math.max(10, roundToTen(basePrice * 0.008));
-          assert.ok(upperWick <= maxDailyWick && lowerWick <= maxDailyWick);
+        }
+        const maxAllowedWick = c.matchEvent
+          ? Math.max(10, roundToTen(basePrice * 0.006))
+          : Math.max(10, roundToTen(basePrice * 0.003));
+        assert.ok(
+          upperWick <= maxAllowedWick,
+          `${tf}[${i}] upper wick (${upperWick}) exceeds clean bound (${maxAllowedWick}) for body ${body}`
+        );
+        assert.ok(
+          lowerWick <= maxAllowedWick,
+          `${tf}[${i}] lower wick (${lowerWick}) exceeds clean bound (${maxAllowedWick}) for body ${body}`
+        );
+        if (!c.matchEvent && body === 0) {
+          assert.ok(upperWick <= 10 && lowerWick <= 10, `${tf}[${i}] zero-body candle must not have tall wicks`);
         }
       }
     }
@@ -301,7 +296,7 @@ describe("API-Football Grid Formation Layout & Candlestick OHLC Smoothing", () =
       openPrice: derived.openPrice,
       basePrice,
       events: derived.events,
-      timeframe: "3M",
+      minutes: 3,
       matchStatus: "FT",
       currentMinute: 90,
     });
@@ -337,7 +332,7 @@ describe("API-Football Grid Formation Layout & Candlestick OHLC Smoothing", () =
       openPrice: liveAt62.openPrice,
       basePrice,
       events: liveAt62.events,
-      timeframe: "3M",
+      minutes: 3,
       matchStatus: "LIVE",
       currentMinute: 62,
     });

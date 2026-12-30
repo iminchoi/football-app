@@ -1,9 +1,11 @@
+import { MATCH_PRICING_CONFIG } from "./matchPricingConfig.ts";
+
 /**
- * Canonical PitchTrade economic weights table (v2.2).
- * Single source of truth consumed by `src/lib/priceEngine.ts` and unit tests.
+ * Event weights of demo matches, consumed by `src/lib/priceEngine.ts`; real matches use
+ * `matchPricingConfig.ts`. `CAP_LIMIT` is the price limit of both.
  */
 export const WEIGHTS = {
-  CAP_LIMIT: 0.15,
+  CAP_LIMIT: MATCH_PRICING_CONFIG.priceLimit,
   GOAL: {
     EQUALIZER_OR_GO_AHEAD: 0.12,
     OPENER: 0.085,
@@ -28,6 +30,9 @@ export const WEIGHTS = {
   LINEUP_EXCLUDED: -0.025,
   BIG_CHANCE_MISS: -0.015,
 } as const;
+
+/** The price limit as shown to users, in percent. */
+export const PRICE_LIMIT_PERCENT = Math.round(WEIGHTS.CAP_LIMIT * 100);
 
 /**
  * Expected 90-minute starter event rates by position group at baseline team strength (1.0 vs 1.0).

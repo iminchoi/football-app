@@ -358,7 +358,8 @@ export function applyPersistedPrices(
 
   return basePlayers.map((player) => {
     const saved = playerPrices[player.id];
-    if (!saved) return player;
+    // The price of a real match waits for that match (`createRealMatchPricing`).
+    if (!saved || saved.matchId !== undefined) return player;
 
     const basePrice = roundToTen(
       player.basePrice ?? player.initialPrice ?? 10000

@@ -64,7 +64,7 @@ function createTestRepo(tag: string) {
 function validCreatePayload(overrides: Record<string, unknown> = {}) {
   return {
     name: "주말 EPL 리그",
-    visibility: "public",
+    visibility: "private",
     competitionScope: ["epl"],
     maxMembers: 20,
     startsAt: START_ISO,
@@ -298,7 +298,7 @@ test("3. Rate limits return 429 + Retry-After for create and join, and reset aft
   try {
     // Exhaust LEAGUE_CREATE_RATE_LIMIT (5 requests within 10 min)
     // Use short non-overlapping ended leagues or let 4th/5th hit 409 cap — rate limit runs before repo
-    let createdPublicId = "";
+    let inviteCode = "";
     for (let i = 0; i < LEAGUE_CREATE_RATE_LIMIT.maxRequests; i += 1) {
       const res = await handleLeaguesPost({
         auth: sessionA,
@@ -309,7 +309,7 @@ test("3. Rate limits return 429 + Retry-After for create and join, and reset aft
       });
       if (i === 0) {
         assert.equal(res.status, 201);
-        createdPublicId = (res.body.league as LeagueDetail).id;
+        inviteCode = (res.body.league as LeagueDetail).inviteCode;
       }
       assert.notEqual(res.status, 429);
     }
@@ -341,7 +341,7 @@ test("3. Rate limits return 429 + Retry-After for create and join, and reset aft
       const res = await handleLeagueJoinPost({
         auth: sessionB,
         repo: leagueRepo,
-        body: { leagueId: createdPublicId },
+        body: { inviteCode },
         rateLimiter: limiter,
         nowMs: BASE_NOW + i * 1_000,
       });
@@ -351,7 +351,7 @@ test("3. Rate limits return 429 + Retry-After for create and join, and reset aft
     const overJoin = await handleLeagueJoinPost({
       auth: sessionB,
       repo: leagueRepo,
-      body: { leagueId: createdPublicId },
+      body: { inviteCode },
       rateLimiter: limiter,
       nowMs: BASE_NOW + 30_000,
     });
@@ -363,7 +363,7 @@ test("3. Rate limits return 429 + Retry-After for create and join, and reset aft
     const afterWindowJoin = await handleLeagueJoinPost({
       auth: sessionB,
       repo: leagueRepo,
-      body: { leagueId: createdPublicId },
+      body: { inviteCode },
       rateLimiter: limiter,
       nowMs: BASE_NOW + LEAGUE_JOIN_RATE_LIMIT.windowMs + 1_000,
     });
@@ -381,36 +381,38 @@ test("4. Public list and invite preview allow unauthenticated 200, and body nowM
   const sessionB = { authConfigured: true, sessionUser: USER_B };
 
   try {
-    // Inject a forged far-future `nowMs` inside the HTTP body: server MUST ignore it!
-    const createdPub = await handleLeaguesPost({
-      auth: sessionA,
-      repo: leagueRepo,
-      body: validCreatePayload({
-        name: "클록 테스트 공개 리그",
-        visibility: "public",
-        nowMs: Date.parse("2030-01-01T00:00:00Z"),
-      }),
-      rateLimiter: limiter,
+    // Public leagues that exist already stay listed; the API creates no new ones.
+    const createdPub = await leagueRepo.createLeague({
+      ownerId: USER_A.id,
+      ownerNickname: USER_A.nickname,
+      name: "공개 리그",
+      visibility: "public",
+      competitionScope: [],
+      maxMembers: 20,
+      startsAt: new Date(START_ISO),
+      joinDeadline: new Date(MID_ISO),
+      endsAt: new Date(END_ISO),
       nowMs: BASE_NOW,
     });
-    assert.equal(createdPub.status, 201);
-    const pubLeague = createdPub.body.league as LeagueDetail;
-    // If body.nowMs had been trusted, status would be ENDED and createdAt would be 2030
-    assert.equal(pubLeague.status, "RECRUITING");
-    assert.equal(pubLeague.createdAt, new Date(BASE_NOW).toISOString());
+    assert.ok(createdPub.ok);
+    const pubLeague = createdPub.league;
 
+    // Inject a forged far-future `nowMs` inside the HTTP body: server MUST ignore it!
     const createdPriv = await handleLeaguesPost({
       auth: sessionA,
       repo: leagueRepo,
       body: validCreatePayload({
-        name: "비공개 리그",
-        visibility: "private",
+        name: "클록 테스트 비공개 리그",
+        nowMs: Date.parse("2030-01-01T00:00:00Z"),
       }),
       rateLimiter: limiter,
       nowMs: BASE_NOW + 1_000,
     });
     assert.equal(createdPriv.status, 201);
     const privLeague = createdPriv.body.league as LeagueDetail;
+    // If body.nowMs had been trusted, status would be ENDED and createdAt would be 2030
+    assert.equal(privLeague.status, "RECRUITING");
+    assert.equal(privLeague.createdAt, new Date(BASE_NOW + 1_000).toISOString());
 
     // Unauthenticated GET /api/leagues -> 200 with public league only
     const pubListRes = await handleLeaguesGet({
@@ -473,6 +475,38 @@ test("4. Public list and invite preview allow unauthenticated 200, and body nowM
     });
     assert.equal(spoofedPastJoin.status, 422);
     assert.equal(spoofedPastJoin.body.code, "UNPROCESSABLE");
+  } finally {
+    cleanup();
+  }
+});
+
+test("5. A new public league is refused with 422, is not stored, and costs no rate-limit slot", async () => {
+  const { leagueRepo, cleanup } = createTestRepo("public-closed");
+  const limiter = new SlidingWindowRateLimiter();
+  const auth = { authConfigured: true, sessionUser: USER_A };
+  const create = (overrides: Record<string, unknown>) =>
+    handleLeaguesPost({
+      auth,
+      repo: leagueRepo,
+      body: validCreatePayload(overrides),
+      rateLimiter: limiter,
+      nowMs: BASE_NOW,
+    });
+
+  try {
+    for (let i = 0; i <= LEAGUE_CREATE_RATE_LIMIT.maxRequests; i += 1) {
+      const refused = await create({ visibility: "public" });
+      assert.equal(refused.status, 422);
+      assert.equal(refused.body.code, "PUBLIC_LEAGUES_CLOSED");
+      assert.match(String(refused.body.message), /비공개 리그/);
+    }
+    const mine = await handleLeaguesGet({ auth, repo: leagueRepo, mine: "1", nowMs: BASE_NOW });
+    assert.deepEqual(mine.body.leagues, []);
+
+    // Without a choice the league is private.
+    const created = await create({ visibility: undefined });
+    assert.equal(created.status, 201);
+    assert.equal((created.body.league as LeagueDetail).visibility, "private");
   } finally {
     cleanup();
   }

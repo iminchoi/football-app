@@ -34,7 +34,6 @@ import {
 } from "../src/lib/leagues/leagueApiService.ts";
 import {
   createLeagueValuationService,
-  estimateMatchMinuteAt,
   type LeagueValuationRequest,
   type LeagueValuationResult,
   type LeagueWalletValuator,
@@ -63,7 +62,9 @@ import {
   PostgresLedgerRepository,
   type LedgerRepository,
 } from "../src/lib/repositories/ledgerRepository.ts";
+import { MemoryFixturePricingInputsRepository } from "../src/lib/repositories/fixturePricingInputsRepository.ts";
 import type { PlayerListingRepository } from "../src/lib/repositories/playerListingRepository.ts";
+import { asProviderMatch } from "./support/matchPricingFixture.ts";
 import { MemoryDrizzleDb } from "./support/memoryDrizzleDb.ts";
 
 // Ranking and finalization must never reach a football API.
@@ -144,7 +145,7 @@ function apiMatch(params: {
   away: TeamInfo;
   events?: ApiMatchEvent[];
 }): Match {
-  return {
+  return asProviderMatch({
     id: params.id,
     utcDate: new Date(params.kickoffMs).toISOString(),
     leagueId: params.leagueId ?? "pl-2021",
@@ -157,7 +158,7 @@ function apiMatch(params: {
     awayTeam: params.away,
     events: params.events ?? [],
     detailFetched: true,
-  };
+  });
 }
 
 function fixtureIdOf(match: Match): number {
@@ -172,7 +173,7 @@ async function cacheDetails(
   for (const match of matches) {
     await cache.updateFixtureDetail({
       fixtureId: fixtureIdOf(match),
-      update: () => match,
+      update: () => ({ ...match, detailFetchedAtMs: fetchedAtMs }),
       fetchedAtMs,
       ttlMs: null,
     });
@@ -226,6 +227,7 @@ function buildValuator(cache: FixtureCacheRepository): LeagueWalletValuator {
   return createLeagueValuationService({
     fixtureCache: cache,
     playerListings: LISTINGS,
+    pricingInputs: new MemoryFixturePricingInputsRepository(),
     staticPlayers: [],
     staticMatches: [],
   });
@@ -349,7 +351,7 @@ class SpyValuator implements LeagueWalletValuator {
 
   async valueWalletsAt(
     endsAtMs: number,
-    request: LeagueValuationRequest & { nowMs?: number }
+    request: LeagueValuationRequest
   ): Promise<LeagueValuationResult> {
     this.atCalls += 1;
     this.atEndsAt.push(endsAtMs);
@@ -479,7 +481,7 @@ test("1. Valuation cache listing keeps FIXTURE_DETAIL ahead of a newer DATE_LIST
     const bounded = await repo.listCachedMatchesForValuation!({ maxDateStr: "2026-12-20" });
     assert.deepEqual(bounded.map((m) => m.id), ["af-9001"], label);
     assert.equal(bounded[0].events?.length, 1, label);
-    assert.equal(bounded[0].homeTeam.lineup?.length, 2, label);
+    assert.equal(bounded[0].homeTeam.lineup?.length, 11, label);
 
     const unbounded = await repo.listCachedMatchesForValuation!();
     assert.deepEqual(unbounded.map((m) => m.id).sort(), ["af-9001", "af-9002"], label);
@@ -535,7 +537,7 @@ test("2. Live valuation: live quote, then latest FT close, then listing base; ne
     away: GAMMA,
     events: [goal("g-e10", 10, 601, "Epsilon Striker", "Epsilon FC")],
   });
-  await cacheDetails(cache, [ftMatch, liveMatch, staleLive], NOW - MIN);
+  await cacheDetails(cache, [ftMatch, liveMatch, staleLive], NOW);
 
   const valuator = buildValuator(cache);
   const wallet = walletOf("w-a", [
@@ -580,6 +582,7 @@ test("2. Live valuation: live quote, then latest FT close, then listing base; ne
 
   // Same price as the order path for the live fixture (single pricing source).
   const verifier = createOrderPriceVerifier({
+    pricingInputs: new MemoryFixturePricingInputsRepository(),
     fixtureCache: cache,
     playerListings: LISTINGS,
     staticPlayers: [],
@@ -650,27 +653,16 @@ test("2. Live valuation: live quote, then latest FT close, then listing base; ne
 // ---------------------------------------------------------------------------
 
 test("3. ends_at valuation ignores later kickoffs and prices a running fixture at its ends_at minute", async () => {
-  assert.equal(estimateMatchMinuteAt(0, 0), 1);
-  assert.equal(estimateMatchMinuteAt(0, 30 * MIN), 30);
-  assert.equal(estimateMatchMinuteAt(0, 45 * MIN), 45);
-  assert.equal(estimateMatchMinuteAt(0, 50 * MIN), 45);
-  assert.equal(estimateMatchMinuteAt(0, 60 * MIN), 45);
-  assert.equal(estimateMatchMinuteAt(0, 61 * MIN), 46);
-  assert.equal(estimateMatchMinuteAt(0, 100 * MIN), 85);
-  assert.equal(estimateMatchMinuteAt(0, 115 * MIN), 95);
-
   const E = END_MS;
-  const running = apiMatch({
-    id: "af-9201",
-    kickoffMs: E - 30 * MIN,
-    status: "FT", // finished by the time the lazy fallback runs
-    home: ALPHA,
-    away: BETA,
-    events: [
-      goal("g-20", 20, 101, "Alpha Striker", "Alpha FC", E - 10 * MIN),
-      goal("g-40", 40, 101, "Alpha Striker", "Alpha FC", E + 10 * MIN),
-    ],
-  });
+  const first = goal("g-20", 20, 101, "Alpha Striker", "Alpha FC", E - 10 * MIN);
+  const second = goal("g-40", 40, 101, "Alpha Striker", "Alpha FC", E + 10 * MIN);
+  const runningWith = (
+    events: ApiMatchEvent[],
+    state: { status: "LIVE" | "FT"; minute?: number }
+  ) =>
+    apiMatch({ id: "af-9201", kickoffMs: E - 30 * MIN, home: ALPHA, away: BETA, events, ...state });
+  // Finished by the time the lazy fallback runs.
+  const running = runningWith([first, second], { status: "FT" });
   const earlier = apiMatch({
     id: "af-9200",
     kickoffMs: E - 24 * HOUR,
@@ -695,7 +687,7 @@ test("3. ends_at valuation ignores later kickoffs and prices a running fixture a
   const valuator = buildValuator(cache);
   const wallet = walletOf("w-e", [["api-p-101", 1], ["api-p-301", 1], ["api-p-401", 1]]);
 
-  const atEnd = await valuator.valueWalletsAt(E, { wallets: [wallet], nowMs: E + 2 * HOUR });
+  const atEnd = await valuator.valueWalletsAt(E, { wallets: [wallet] });
   const p101 = atEnd.priceByPlayerId.get("api-p-101")!;
   assert.equal(p101.source, "MATCH_AT_ENDS_AT");
   assert.equal(p101.matchId, "af-9201");
@@ -712,7 +704,7 @@ test("3. ends_at valuation ignores later kickoffs and prices a running fixture a
   const liveCache = new MemoryFixtureCacheRepository();
   await cacheDetails(
     liveCache,
-    [{ ...running, status: "LIVE", minute: 30, events: [running.events![0]] }],
+    [runningWith([first], { status: "LIVE", minute: 30 })],
     E
   );
   const liveAtEnd = await buildValuator(liveCache).valueWalletsLive(E, { wallets: [wallet] });
@@ -727,11 +719,10 @@ test("3. ends_at valuation ignores later kickoffs and prices a running fixture a
   // The 40' goal has no effect at ends_at; a 25' goal counts only if detected by ends_at.
   const priceAtEndsAtWith = async (events: ApiMatchEvent[]): Promise<number> => {
     const variant = new MemoryFixtureCacheRepository();
-    await cacheDetails(variant, [{ ...running, events }], E + HOUR);
-    const res = await buildValuator(variant).valueWalletsAt(E, { wallets: [wallet], nowMs: E + 2 * HOUR });
+    await cacheDetails(variant, [runningWith(events, { status: "FT" })], E + HOUR);
+    const res = await buildValuator(variant).valueWalletsAt(E, { wallets: [wallet] });
     return res.priceByPlayerId.get("api-p-101")!.price;
   };
-  const first = running.events![0];
   assert.equal(await priceAtEndsAtWith([first]), p101.price);
   assert.equal(
     await priceAtEndsAtWith([first, goal("g-25-late", 25, 101, "Alpha Striker", "Alpha FC", E + 5 * MIN)]),
@@ -744,31 +735,17 @@ test("3. ends_at valuation ignores later kickoffs and prices a running fixture a
 
   // Fixture still LIVE right after ends_at: provider minute moved back by the lag.
   const stillLive = new MemoryFixtureCacheRepository();
-  await cacheDetails(stillLive, [{ ...running, status: "LIVE", minute: 33 }], E + 2 * MIN);
+  await cacheDetails(stillLive, [runningWith([first, second], { status: "LIVE", minute: 33 })], E + 2 * MIN);
   const corrected = await buildValuator(stillLive).valueWalletsAt(E, {
     wallets: [wallet],
-    nowMs: E + 2 * MIN,
   });
   assert.equal(corrected.priceByPlayerId.get("api-p-101")!.minute, 31);
 
-  // Snapshot helper drops events after the minute and events detected after asOfMs.
+  // The snapshot of a running demo fixture drops events after the minute.
+  const demo = { ...running, id: "m-demo", utcDate: undefined };
   const scorer = makePlayer("api-p-101", "Alpha Striker", ALPHA);
-  const withLateDetection = buildMatchPlayerSnapshotAtMinute(running, scorer, {
-    currentMinute: 90,
-    matchStatus: "LIVE",
-    asOfMs: E,
-  });
-  const firstGoalOnly = buildMatchPlayerSnapshotAtMinute(
-    { ...running, events: [running.events![0]] },
-    scorer,
-    { currentMinute: 90, matchStatus: "LIVE" }
-  );
-  assert.equal(withLateDetection.currentPrice, firstGoalOnly.currentPrice);
-  assert.equal(withLateDetection.events?.length, 1);
-  const cutByMinute = buildMatchPlayerSnapshotAtMinute(running, scorer, {
-    currentMinute: 30,
-    matchStatus: "LIVE",
-  });
+  assert.equal(buildMatchPlayerSnapshotAtMinute(demo, scorer, 90).events?.length, 2);
+  const cutByMinute = buildMatchPlayerSnapshotAtMinute(demo, scorer, 30);
   assert.equal(cutByMinute.events?.length, 1);
   assert.ok((cutByMinute.priceHistory.at(-1)?.minute ?? 0) <= 30);
 });

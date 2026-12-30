@@ -2,7 +2,7 @@
 
 import React, { useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Check, Coins, Loader2, Trophy, X } from "lucide-react";
+import { AlertCircle, Coins, Loader2, Trophy, X } from "lucide-react";
 import ModalPortal from "@/components/ModalPortal";
 import { useTradeStore } from "@/store/useTradeStore";
 import { SUPPORTED_COMPETITIONS } from "@/lib/competitions";
@@ -14,7 +14,6 @@ import {
   MIN_LEAGUE_MAX_MEMBERS,
   computeMaxJoinDeadlineMs,
   validateLeagueSchedule,
-  type LeagueVisibility,
 } from "@/lib/leagues";
 import {
   formatLeagueDateTime,
@@ -62,7 +61,6 @@ export default function CreateLeagueModal({
   );
 
   const [name, setName] = useState("");
-  const [visibility, setVisibility] = useState<LeagueVisibility>("public");
   const [preset, setPreset] = useState<SchedulePreset>("matchday24h");
   const [customStartsAt, setCustomStartsAt] = useState(() =>
     toDateTimeLocalValue(Date.now())
@@ -198,7 +196,7 @@ export default function CreateLeagueModal({
         userId: user.id,
         nickname: user.name,
         name: trimmedName,
-        visibility,
+        visibility: "private",
         competitionScope: selectedCompetitions,
         maxMembers: parsedMaxMembers,
         startsAt: new Date(startsAtMs).toISOString(),
@@ -342,61 +340,13 @@ export default function CreateLeagueModal({
               </div>
 
               {/* Visibility */}
-              <fieldset className="space-y-1.5">
-                <legend className="text-[13px] font-extrabold text-[#0F172A]">
-                  공개 여부
-                </legend>
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      {
-                        value: "public",
-                        label: "공개 리그",
-                        desc: "공개 목록에 노출됩니다",
-                      },
-                      {
-                        value: "private",
-                        label: "비공개 리그",
-                        desc: "초대 링크·코드로만 참여",
-                      },
-                    ] as const
-                  ).map((option) => {
-                    const active = visibility === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setVisibility(option.value)}
-                        className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                          active
-                            ? "border-[#00985F] bg-[#ECFDF5]"
-                            : "border-[#D5DDE5] bg-[#FFFFFF] hover:bg-[#F6F8F7]"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span
-                            className={`text-[13px] font-extrabold ${
-                              active ? "text-[#007A4D]" : "text-[#0F172A]"
-                            }`}
-                          >
-                            {option.label}
-                          </span>
-                          {active && (
-                            <Check
-                              className="h-4 w-4 shrink-0 text-[#007A4D]"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </div>
-                        <p className="mt-0.5 text-[12px] font-medium text-[#475569]">
-                          {option.desc}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </fieldset>
+              <p className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2.5 text-[12px] font-medium text-[#475569]">
+                <strong className="block text-[13px] font-extrabold text-[#0F172A]">
+                  비공개 리그로 만들어집니다
+                </strong>
+                초대 링크·코드로만 참여할 수 있습니다. 공개 리그는 새 방식으로
+                준비하고 있어 지금은 만들 수 없습니다.
+              </p>
 
               {/* Period preset */}
               <fieldset className="space-y-2">
