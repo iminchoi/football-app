@@ -20,7 +20,7 @@
 
 ## Known Issues & Next Steps
 - API-Football `/players` can repeat a transferred player's season total under each club, and `mergeSeasonStatEntries` (radar) sums the clubs, so such players can have double minutes and counts on the season card. Pricing v3 uses the fixture records instead.
-- `league_radar_runs` in Supabase has a column `last_attempted_at`, and `last_refreshed_at` is nullable there; no branch defines this. Code works with both. `npx drizzle-kit push` offers to drop the column with its 8 values: do not confirm it until the owner decides.
+- `league_radar_runs` in Supabase has a column `last_attempted_at`, and `last_refreshed_at` is nullable there; no branch defines this. Code works with both. The owner keeps the column with its 8 values: `npx drizzle-kit push` offers to drop it, so never confirm that.
 - `normalizeApiFootballEvents` stores cards shown outside the match (API minute -5) at minute 1 and credits own goals to the wrong side in `teamEvents`. Prices of real matches do not read it; icons and statistics on match cards do.
 - **Live pricing v3 (in progress)**: phases 1 to 6 are done; next is phase 7, Task 25 of `docs/superpowers/plans/2026-12-31-live-pricing-v3-phase-6-7.md` (one real match day measured). Before deploying the switch, no league may be running (`docs/DEPLOYMENT.md`, section 2); on 2026-12-31 none was, and one ended public league still waits for its final ranking. Never change the config and judge seasons 2016 to 2022, 2024, or 2025 again. `scripts/backtestPricing.ts collect` rebuilds the season files with `API_FOOTBALL_KEY` in `.env.local` (about 460 calls).
 - At 1024 and 1280 px the header hides part of `마이 포트폴리오` for the admin of a development build, whose `ADMIN` button takes the space.
