@@ -641,9 +641,7 @@ function normalizeSeasonPlayer(
   if (entries.length === 0) return null;
   return {
     externalPlayerId,
-    // `/players` HTML-escapes apostrophes (`D. O&apos;Shea`), unlike fixture lineups.
-    playerName:
-      item.player?.name?.replaceAll("&apos;", "'").trim() || `선수 ${externalPlayerId}`,
+    playerName: item.player?.name?.trim() || `선수 ${externalPlayerId}`,
     entries,
   };
 }
@@ -1755,7 +1753,9 @@ export class ApiFootballProvider implements MatchDataProvider {
         );
       }
 
-      const body = (await res.json()) as {
+      // Some answers escape apostrophes in names (`D. O&apos;Shea`), live lineups among them.
+      const text = (await res.text()).replaceAll("&apos;", "'");
+      const body = JSON.parse(text) as {
         errors?: Record<string, unknown> | unknown[];
         paging?: { current?: number; total?: number };
         response?: T;

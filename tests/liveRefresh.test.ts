@@ -403,6 +403,50 @@ describe("a provider that does not answer", () => {
   });
 });
 
+describe("names in the provider's answers", () => {
+  beforeEach(loseMemory);
+
+  it("reads an escaped apostrophe in lineups and events", async () => {
+    const answer = JSON.stringify({
+      errors: [],
+      response: [
+        {
+          fixture: { id: 1, date: new Date(KICKOFF).toISOString(), status: { short: "1H", elapsed: 20 } },
+          league: { id: 39, name: "Premier League", country: "England" },
+          teams: { home: { id: 11, name: "Ipswich" }, away: { id: 12, name: "Chelsea" } },
+          goals: { home: 1, away: 0 },
+          lineups: [
+            {
+              team: { id: 11, name: "Ipswich" },
+              startXI: [{ player: { id: 7, name: "D. O&apos;Shea", pos: "D", grid: null } }],
+              substitutes: [],
+            },
+          ],
+          events: [
+            {
+              time: { elapsed: 9, extra: null },
+              team: { id: 11, name: "Ipswich" },
+              player: { id: 7, name: "D. O&apos;Shea" },
+              assist: { id: null, name: null },
+              type: "Goal",
+              detail: "Normal Goal",
+            },
+          ],
+        },
+      ],
+    });
+    const provider = new ApiFootballProvider({
+      apiKey: "valid-api_key-1234567890",
+      cacheRepo: new MemoryFixtureCacheRepository(),
+      nowFn: () => T0,
+      fetchImpl: async () => new Response(answer, { status: 200 }),
+    });
+    const { match } = await provider.fetchFixtureDetail(1);
+    assert.equal(match?.homeTeam.lineup?.[0].name, "D. O'Shea");
+    assert.equal(match?.events?.[0].playerName, "D. O'Shea");
+  });
+});
+
 describe("orders and the calls left", () => {
   beforeEach(loseMemory);
 

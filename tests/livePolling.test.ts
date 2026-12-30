@@ -86,6 +86,16 @@ describe("polling of today's matches", () => {
     await settle();
   });
 
+  it("goes on when the device clock is set back", async (t) => {
+    const page = openPage(t);
+    page.seed(realMatch());
+    page.serve(realMatch());
+    t.mock.timers.setTime(FACTS_AT_MS - 60 * MINUTE);
+    page.poll();
+    assert.equal(page.requests, 1);
+    await settle();
+  });
+
   it("does not ask while the tab is hidden, and at once when it is shown again", async (t) => {
     const page = openPage(t);
     page.seed(realMatch());

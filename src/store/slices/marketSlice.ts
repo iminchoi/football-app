@@ -65,6 +65,12 @@ export const DEFAULT_EXPANDED_MATCH_IDS: readonly string[] = [
   "m-kor-jpn",
 ];
 
+/** Whether `atMs` is less than `ms` ago; never for a time ahead, after the device clock was set back. */
+function isWithin(atMs: number, ms: number): boolean {
+  const ageMs = Date.now() - atMs;
+  return ageMs >= 0 && ageMs < ms;
+}
+
 /**
  * `playerPrices` with the prices of every player that differs from `before`. The last price of a
  * match in `keptMatchIds` stays: it is the only one until that match can be priced.
@@ -548,7 +554,7 @@ export function createMarketSlice(
           // `resetAll` clears todayMatches; a result from before it is not reused.
           get().hasFetchedTodayMatches &&
           lastTodayMatches.dateStr === toLocalDateStr(new Date()) &&
-          Date.now() - lastTodayMatches.atMs < reuseWithinMs
+          isWithin(lastTodayMatches.atMs, reuseWithinMs)
         ) {
           return lastTodayMatches.result;
         }
@@ -591,10 +597,11 @@ export function createMarketSlice(
       },
 
       pollTodayMatches: (isVisible) => {
-        const nowMs = Date.now();
-        if (!isVisible || nowMs - lastTodayRequestAtMs < LIVE_MATCH_POLL_MS) return;
+        if (!isVisible || isWithin(lastTodayRequestAtMs, LIVE_MATCH_POLL_MS)) return;
         const { todayMatches, matches } = get();
-        if (hasLiveApiMatch([...todayMatches, ...matches], nowMs)) void get().fetchTodayMatches();
+        if (hasLiveApiMatch([...todayMatches, ...matches], Date.now())) {
+          void get().fetchTodayMatches();
+        }
       },
 
       syncPlayersFromMatches: (incomingMatches) => {
