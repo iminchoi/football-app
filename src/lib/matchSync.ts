@@ -1022,16 +1022,21 @@ export function selectOvernightCarryoverMatches(
   );
 }
 
+/** Time between two requests of the page for today's matches while one of them can change. */
+export const LIVE_MATCH_POLL_MS = 20_000;
+/** The server requests a match from this long before its kickoff on (`refreshPlan.ts`). */
+const POLL_BEFORE_KICKOFF_MS = 60_000;
+
 /**
- * Whether any real (API-backed) match may be changing right now: LIVE, or listed
- * as UPCOMING although its kickoff has passed within the in-play window. Drives the
- * live-score refresh so idle days and demo fixtures cause no extra requests.
+ * Whether any real (API-backed) match may be changing right now: LIVE, or listed as UPCOMING
+ * from a minute before its kickoff to the end of the in-play window. Drives the live-score
+ * refresh so idle days and demo fixtures cause no extra requests.
  */
-export function hasLiveApiMatch(matches: Match[], nowMs: number): boolean {
+export function hasLiveApiMatch(matches: readonly Match[], nowMs: number): boolean {
   return matches.some((m) => {
     if (!isApiBackedMatch(m)) return false;
     if (m.status === "LIVE") return true;
-    return m.status === "UPCOMING" && isWithinInPlayWindow(m, nowMs);
+    return m.status === "UPCOMING" && isWithinInPlayWindow(m, nowMs + POLL_BEFORE_KICKOFF_MS);
   });
 }
 

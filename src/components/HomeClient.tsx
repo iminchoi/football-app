@@ -8,8 +8,6 @@ import {
   resolveAuthErrorMessage,
   resolveAuthNoticeMessage,
 } from "@/lib/supabase/authHelpers";
-import { hasLiveApiMatch } from "@/lib/matchSync";
-import { LIVE_SCORE_REFRESH_MS } from "@/lib/leagues";
 import { ActiveMatchContext, Player, TradeType } from "@/types";
 import type { TodayMatchesSeed } from "@/store/slices/types";
 import TopAssetHeader from "@/components/TopAssetHeader";
@@ -53,6 +51,7 @@ export default function HomeClient({
   const user = useTradeStore((state) => state.user);
   const selectPlayer = useTradeStore((state) => state.selectPlayer);
   const fetchTodayMatches = useTradeStore((state) => state.fetchTodayMatches);
+  const pollTodayMatches = useTradeStore((state) => state.pollTodayMatches);
   const seedTodayMatches = useTradeStore((state) => state.seedTodayMatches);
   const hydratePortfolioFromServer = useTradeStore(
     (state) => state.hydratePortfolioFromServer
@@ -115,15 +114,14 @@ export default function HomeClient({
   // Refresh scores and clocks while a real match is live. The server caches each
   // date's fixtures (see `CACHE_TTL_MS` in ApiFootballProvider), so polling clients
   // share upstream calls; hidden tabs and days without live matches do not poll.
+  // Looking every second makes a tab that is shown again catch up at once.
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      const { todayMatches, matches } = useTradeStore.getState();
-      if (!hasLiveApiMatch([...todayMatches, ...matches], Date.now())) return;
-      void fetchTodayMatches();
-    }, LIVE_SCORE_REFRESH_MS);
+    const timer = setInterval(
+      () => pollTodayMatches(document.visibilityState === "visible"),
+      1_000
+    );
     return () => clearInterval(timer);
-  }, [fetchTodayMatches]);
+  }, [pollTodayMatches]);
 
   useEffect(() => {
     setMounted(true);

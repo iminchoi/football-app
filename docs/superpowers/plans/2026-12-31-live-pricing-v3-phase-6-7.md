@@ -59,11 +59,11 @@ While a match runs, the date list expires after 35 seconds. Each refresh costs o
 
 ### Task 24: Poll every 20 seconds
 
-- [ ] Failing tests: the poll rule as a pure function (visible, live or near kickoff, age of the last request); real matches, prices, and their source stay after a network error, a 500, and a `MOCK_FALLBACK` answer, and demo matches still give way to real ones; league polling stays at 60 seconds.
-- [ ] Implement in `HomeClient.tsx` with the pattern of the league page.
-- [ ] Measure the first answer and a poll for a day with 9 and with 45 matches: size, compressed size, time in the store. If a compressed poll is over 100 kB or the store needs more than 50 ms on this computer, note it for phase 7.
-- [ ] Browser check at 375x812 and 1440x900 with a replayed match: goal, halt, half-time; no console errors.
-- [ ] Broken-condition check, all checks, documents, commit, push, QA.
+- [x] Failing tests: the poll rule as a pure function (visible, live or near kickoff, age of the last request); real matches, prices, and their source stay after a network error, a 500, and a `MOCK_FALLBACK` answer, and demo matches still give way to real ones; league polling stays at 60 seconds.
+- [x] Implement in `HomeClient.tsx` with the pattern of the league page.
+- [x] Measure the first answer and a poll for a day with 9 and with 45 matches: size, compressed size, time in the store. If a compressed poll is over 100 kB or the store needs more than 50 ms on this computer, note it for phase 7. Result: 9 matches (8 live) 150 kB, 15 kB compressed, 18 ms; 45 matches (40 live) 756 kB, 71 kB compressed, 87 ms, because every poll prices all running matches again.
+- [x] Browser check at 375x812 and 1440x900 with a replayed match: goal, halt, half-time; no console errors.
+- [x] Broken-condition check, all checks, documents, commit, push, QA.
 
 ### Task 25: One real match day (phase 7)
 

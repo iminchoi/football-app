@@ -16,8 +16,8 @@ export const MAX_LEAGUE_NAME_LENGTH = 50;
 export const INVITE_CODE_LENGTH = 6;
 
 /**
- * Client refresh interval while a real match is live. The home match list and
- * live league rankings (`/leagues/[id]`) poll at this same cadence.
+ * Refresh interval of live league rankings (`/leagues/[id]`). The match list has its own,
+ * `LIVE_MATCH_POLL_MS`.
  */
 export const LIVE_SCORE_REFRESH_MS = 60_000;
 

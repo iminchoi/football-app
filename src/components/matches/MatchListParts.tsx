@@ -486,7 +486,7 @@ export function MatchesGuideBanner({
           ? "경기 종료 · 거래 마감"
           : allUpcoming
           ? "장전 프리마켓 (PRE)"
-          : dataSource === "FOOTBALL_DATA_API" || dataSource === "API_FOOTBALL"
+          : ["FOOTBALL_DATA_API", "API_FOOTBALL", "LAST_KNOWN"].includes(dataSource)
           ? "LIVE API"
           : dataSource === "AMATCH_FALLBACK"
           ? "A-MATCH MODE"

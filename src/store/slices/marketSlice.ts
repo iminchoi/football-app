@@ -13,8 +13,10 @@ import {
 } from "../../lib/marketTick.ts";
 import {
   extrapolateProviderMinute,
+  hasLiveApiMatch,
   isApiBackedMatch,
   isApiBackedMatchId,
+  LIVE_MATCH_POLL_MS,
   resolveActiveTodayMatches,
   resolveFetchedMatchesForDate,
   resolveMatchClock,
@@ -95,6 +97,8 @@ export function createMarketSlice(
   return (set, get) => {
     let inFlightTodayMatchesPromise: Promise<TodayMatchesFetchResult> | null =
       null;
+    /** When today's list was last requested or taken from the server's page. */
+    let lastTodayRequestAtMs = 0;
     let lastTodayMatches: {
       dateStr: string;
       atMs: number;
@@ -113,6 +117,19 @@ export function createMarketSlice(
       options?: { clientFallback?: boolean }
     ): TodayMatchesFetchResult => {
       const clientFallback = options?.clientFallback === true;
+      const isRealApiSource =
+        !clientFallback &&
+        (body?.source === "API_FOOTBALL" ||
+          body?.source === "FOOTBALL_DATA_API");
+      const shown = get().todayMatches;
+      if (!isRealApiSource && shown.some(({ id }) => isApiBackedMatchId(id))) {
+        set({ isLoadingTodayMatches: false });
+        return {
+          source: "LAST_KNOWN",
+          message: "새 경기 정보를 받지 못해 마지막으로 받은 정보를 표시합니다.",
+          matches: shown,
+        };
+      }
       const resolved = resolveFetchedMatchesForDate({
         source: clientFallback
           ? "CLIENT_FALLBACK"
@@ -128,10 +145,6 @@ export function createMarketSlice(
         requestedDateStr: todayStr,
         todayStr,
       });
-      const isRealApiSource =
-        !clientFallback &&
-        (body?.source === "API_FOOTBALL" ||
-          body?.source === "FOOTBALL_DATA_API");
       if (isRealApiSource) {
         const resolvedIds = new Set(resolved.map((m) => m.id));
         const curState = get();
@@ -520,6 +533,7 @@ export function createMarketSlice(
         const todayStr = toLocalDateStr(new Date());
         // A device whose local date differs from the server's KST date loads its own list.
         if (seed.date !== todayStr) return false;
+        lastTodayRequestAtMs = Date.now();
         commitTodayMatches(
           { source: seed.source, message: seed.message, matches: seed.matches },
           todayStr,
@@ -548,6 +562,7 @@ export function createMarketSlice(
         if (inFlightTodayMatchesPromise) {
           return inFlightTodayMatchesPromise;
         }
+        lastTodayRequestAtMs = Date.now();
         set({ isLoadingTodayMatches: true });
 
         const fallbackMatches = get().matches;
@@ -573,6 +588,13 @@ export function createMarketSlice(
 
         inFlightTodayMatchesPromise = task;
         return task;
+      },
+
+      pollTodayMatches: (isVisible) => {
+        const nowMs = Date.now();
+        if (!isVisible || nowMs - lastTodayRequestAtMs < LIVE_MATCH_POLL_MS) return;
+        const { todayMatches, matches } = get();
+        if (hasLiveApiMatch([...todayMatches, ...matches], nowMs)) void get().fetchTodayMatches();
       },
 
       syncPlayersFromMatches: (incomingMatches) => {

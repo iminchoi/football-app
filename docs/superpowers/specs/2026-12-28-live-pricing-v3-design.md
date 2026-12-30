@@ -1,6 +1,6 @@
 # Live Pricing v3 Design
 
-Status: approved; phases 1 to 5 and the server side of phase 6 are in the code. Plans: [phases 1 and 2](../plans/2026-12-28-live-pricing-v3-phase-1-2.md), [extra check and phases 3 and 4](../plans/2026-12-29-live-pricing-v3-phase-3-4.md), [phase 5](../plans/2026-12-31-live-pricing-v3-phase-5.md), [phases 6 and 7](../plans/2026-12-31-live-pricing-v3-phase-6-7.md).
+Status: approved; phases 1 to 6 are in the code. Plans: [phases 1 and 2](../plans/2026-12-28-live-pricing-v3-phase-1-2.md), [extra check and phases 3 and 4](../plans/2026-12-29-live-pricing-v3-phase-3-4.md), [phase 5](../plans/2026-12-31-live-pricing-v3-phase-5.md), [phases 6 and 7](../plans/2026-12-31-live-pricing-v3-phase-6-7.md).
 
 ## Intent
 
@@ -324,7 +324,7 @@ interface ScoringEntry {
 - **Orders:** the verifier reads the stored fixture, not process memory (`ApiFootballProvider.fetchFreshFixtureDetail`). From 60 seconds before the scheduled kickoff, a fixture over 20 seconds old is refreshed first, even if it still reads as upcoming. If that fails, the order is rejected with `503 QUOTE_STALE` and the message `실시간 시세를 갱신하고 있습니다. 잠시 후 다시 시도해주세요.` The same answer covers an interrupted match (`INT`, `SUSP`, `ABD`), fewer than 500 known remaining calls, a requested fixture that cannot be loaded, and a listed player (`p-*`) while no match list of today is stored. A waiting score gives `422 SCORE_UNSETTLED`. A player's running match sets the price, whichever match the request names; otherwise a postponed or later fixture would sell the player at the base price. It is looked up in the list of today, among the matches of yesterday that are live or kicked off within 4 hours, and in the list of tomorrow from 60 seconds before midnight, each time in the newer of list and detail.
 - **Clock:** client and server advance the minute from `detailFetchedAtMs`, not from when the client received it. The client reckons it as its own receive time minus `dataAgeMs`, so a wrong device clock changes nothing. A response known to be older than the newest one received changes nothing on the client, neither the match nor the prices.
 - **Order screen:** `득점 확인 중` stands beside the score, and as the reason above the disabled order button, while `isScoreSettling` is true. Only the server fills orders: without a readable answer the order counts as failed, and the client reloads the wallet, because the server may have filled it.
-- **Client polling:** 20 seconds while a match is live and the tab is visible, through the existing `GET /api/matches`. Its constant is separate from league ranking polling, which stays at 60 seconds.
+- **Client polling:** 20 seconds after the last request, through the existing `GET /api/matches`, while the tab is visible and a match is live or from a minute before its kickoff to four hours after (`pollTodayMatches`). A tab that is shown again asks at once. An answer without real matches (no network, `*_FALLBACK`) never replaces real matches on the screen. League rankings keep their own interval of 60 seconds.
 - A separate live endpoint and a refresh lease between instances are added only if measurements show a need.
 
 ## Code structure

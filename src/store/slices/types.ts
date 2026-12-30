@@ -77,7 +77,10 @@ export interface AuthSlice {
 
 /** Outcome of one `/api/matches?date=<today>` request, shared by every concurrent `fetchTodayMatches` caller. */
 export interface TodayMatchesFetchResult {
-  /** `source` from the response; `UNKNOWN` when it is missing, `CLIENT_FALLBACK` when the request failed. */
+  /**
+   * `source` from the response; `UNKNOWN` when it is missing, `CLIENT_FALLBACK` when the request
+   * failed, `LAST_KNOWN` when it brought no real matches and the ones already shown stay.
+   */
   source: string;
   /** User-facing `message` from the response, if any. */
   message: string | null;
@@ -126,6 +129,11 @@ export interface MarketSlice {
   fetchTodayMatches: (options?: {
     reuseWithinMs?: number;
   }) => Promise<TodayMatchesFetchResult>;
+  /**
+   * Request today's list if the tab is visible, a match can change, and the last request or
+   * server list is `LIVE_MATCH_POLL_MS` old. Cheap enough to be called every second.
+   */
+  pollTodayMatches: (isVisible: boolean) => void;
   /** The today result `fetchTodayMatches` would reuse within `reuseWithinMs`, or null. */
   peekTodayMatches: (reuseWithinMs: number) => TodayMatchesFetchResult | null;
   tickMarket: () => void;
