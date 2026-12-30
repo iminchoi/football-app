@@ -928,14 +928,120 @@ test("stampProviderClock compares the minute a response stands for now with the 
   assert.equal(older.minute, 60);
   assert.equal(older.clockSyncedAtMs, t0);
 
-  // 60' read three minutes ago stands for 63', ahead of the shown 62'.
+  // 60' read three minutes ago stands for 63', ahead of the 62' shown from a list without an age.
+  const listed = stampProviderClock(makeMatch({ id: "af-1", rawStatus: "2H", minute: 60 }), undefined, t0);
   const ahead = stampProviderClock(
     makeMatch({ id: "af-1", rawStatus: "2H", minute: 60, dataAgeMs: 3 * 60_000 }),
-    shown,
+    listed,
     t0 + 2 * 60_000
   );
   assert.equal(ahead.minute, 63);
   assert.equal(ahead.clockSyncedAtMs, t0 - 60_000);
+});
+
+test("a response known to be older never replaces what a newer one said", () => {
+  const t0 = Date.parse("2026-12-13T15:41:00Z");
+  const respond = (dataAgeMs: number | undefined, overrides: Partial<Match>) =>
+    makeMatch({ id: "af-1", ...overrides, ...(dataAgeMs === undefined ? {} : { dataAgeMs }) });
+  const withHomeScore = (score: number) => ({ homeTeam: { ...makeMatch().homeTeam, score } });
+
+  const started = stampProviderClock(respond(0, { rawStatus: "1H", minute: 10 }), undefined, t0);
+  const beforeKickoff = respond(120_000, { status: "UPCOMING", rawStatus: "SCHEDULED", minute: undefined });
+  assert.equal(stampProviderClock(beforeKickoff, started, t0 + 10_000), started);
+
+  const scored = stampProviderClock(
+    respond(0, { rawStatus: "1H", minute: 40, ...withHomeScore(1) }),
+    undefined,
+    t0
+  );
+  const beforeGoal = respond(180_000, { rawStatus: "1H", minute: 38, ...withHomeScore(0) });
+  assert.equal(stampProviderClock(beforeGoal, scored, t0 + 10_000), scored);
+
+  const finished = stampProviderClock(
+    respond(0, { status: "FT", rawStatus: "FINISHED", minute: undefined }),
+    undefined,
+    t0
+  );
+  const beforeEnd = respond(60_000, { rawStatus: "2H", minute: 90 });
+  assert.equal(stampProviderClock(beforeEnd, finished, t0 + 10_000), finished);
+
+  // The age stays known after a list without one, and after a minute that is not ahead.
+  const secondHalf = stampProviderClock(respond(0, { rawStatus: "2H", minute: 46 }), undefined, t0);
+  const halfTime = respond(120_000, { rawStatus: "HT", minute: 45 });
+  const listed = stampProviderClock(respond(undefined, { rawStatus: "2H", minute: 46 }), secondHalf, t0 + 10_000);
+  assert.equal(stampProviderClock(halfTime, listed, t0 + 20_000), listed);
+  const sameMinute = stampProviderClock(respond(0, { rawStatus: "2H", minute: 46 }), secondHalf, t0 + 10_000);
+  const between = respond(5_000, { rawStatus: "2H", minute: 46, ...withHomeScore(0) });
+  assert.equal(stampProviderClock(between, sameMinute, t0 + 10_000), sameMinute);
+});
+
+test("a device clock that is set back does not freeze a match", () => {
+  const t0 = Date.parse("2026-12-13T15:41:00Z");
+  const shown = stampProviderClock(
+    makeMatch({ id: "af-1", rawStatus: "1H", minute: 30, dataAgeMs: 0 }),
+    undefined,
+    t0
+  );
+  const later = stampProviderClock(
+    makeMatch({ id: "af-1", rawStatus: "1H", minute: 33, dataAgeMs: 0 }),
+    shown,
+    t0 - 60 * 60_000
+  );
+  assert.equal(later.minute, 33);
+});
+
+test("an older response changes neither the match nor the players' events", async () => {
+  const { computeMatchPlayerSync } = await import("../src/store/slices/syncMatchPlayers.ts");
+  const t0 = Date.parse("2026-12-13T15:41:00Z");
+  const respond = (dataAgeMs: number, isAfterGoal: boolean) => {
+    const base = makeMatch({ id: "af-77", rawStatus: "2H", minute: 80, utcDate: LATE_KICKOFF_UTC, dataAgeMs });
+    return {
+      ...base,
+      homeTeam: { ...base.homeTeam, score: isAfterGoal ? 2 : 1 },
+      awayTeam: { ...base.awayTeam, lineup: [{ id: 37127, name: "Martin Odegaard", position: "CAM" }] },
+      events: isAfterGoal
+        ? [{ id: "g1", minute: 79, type: "GOAL" as const, playerId: "37127", playerName: "Martin Odegaard" }]
+        : [],
+    };
+  };
+  const sync = (incoming: Match, nowMs: number, stored?: ReturnType<typeof computeMatchPlayerSync>) =>
+    computeMatchPlayerSync({
+      incomingMatches: [incoming],
+      players: stored?.players ?? [makePlayer({ matchId: "af-77" })],
+      playerPrices: stored?.playerPrices ?? {},
+      matches: stored?.matches ?? [],
+      todayMatches: stored?.todayMatches ?? [],
+      activeMatchContext: null,
+      todayStr: "2026-12-14",
+      nowMs,
+    });
+
+  const afterGoal = sync(respond(0, true), t0);
+  assert.equal(afterGoal?.players?.[0].events?.length, 1);
+  assert.equal(sync(respond(60_000, false), t0 + 10_000, afterGoal), null);
+});
+
+test("the store keeps that a detail without lineups was fetched", async () => {
+  const { computeMatchPlayerSync } = await import("../src/store/slices/syncMatchPlayers.ts");
+  const stored = makeMatch({
+    id: "af-78",
+    status: "UPCOMING",
+    rawStatus: "SCHEDULED",
+    minute: undefined,
+    utcDate: LATE_KICKOFF_UTC,
+    usesDummyLineup: true,
+  });
+  const patch = computeMatchPlayerSync({
+    incomingMatches: [{ ...stored, detailFetched: true }],
+    players: [],
+    playerPrices: {},
+    matches: [stored],
+    todayMatches: [stored],
+    activeMatchContext: null,
+    todayStr: "2026-12-14",
+  });
+  assert.equal(patch?.matches?.[0].detailFetched, true);
+  assert.equal(patch?.todayMatches?.[0].detailFetched, true);
 });
 
 test("an older response from an earlier phase leaves the stored match as it is", () => {
@@ -957,6 +1063,9 @@ test("an older response from an earlier phase leaves the stored match as it is",
     t0
   );
   assert.equal(stampProviderClock(halfTime(0), firstHalf, t0 + 10_000).rawStatus, "HT");
+  const stoppage = stampProviderClock(makeMatch({ id: "af-1", rawStatus: "1H", minute: 48 }), undefined, t0);
+  const restarted = makeMatch({ id: "af-1", rawStatus: "2H", minute: 46 });
+  assert.equal(stampProviderClock(restarted, stoppage, t0 + 10_000).minute, 46);
   assert.equal(stampProviderClock(halfTime(), secondHalf, t0 + 10_000).rawStatus, "HT");
   const listed = stampProviderClock(makeMatch({ id: "af-1", rawStatus: "1H", minute: 44 }), undefined, t0);
   assert.equal(stampProviderClock(halfTime(30_000), listed, t0 + 10_000).rawStatus, "HT");

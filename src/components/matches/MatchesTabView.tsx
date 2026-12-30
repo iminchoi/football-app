@@ -110,7 +110,6 @@ export default function MatchesTabView({
   const expandedMatchIds = useTradeStore((s) => s.expandedMatchIds);
   const toggleExpandMatch = useTradeStore((s) => s.toggleExpandMatch);
   const syncPlayersFromMatches = useTradeStore((s) => s.syncPlayersFromMatches);
-  const setTodayMatches = useTradeStore((s) => s.setTodayMatches);
   const fetchTodayMatches = useTradeStore((s) => s.fetchTodayMatches);
   const follows = useTradeStore((s) => s.follows);
   const toggleFollow = useTradeStore((s) => s.toggleFollow);
@@ -289,14 +288,6 @@ export default function MatchesTabView({
 
         if (selectedDateStr === todayStr) {
           syncPlayersFromMatches([detailedMatch]);
-          const latestToday = useTradeStore.getState().todayMatches;
-          if (latestToday.some((m) => m.id === detailedMatch.id)) {
-            setTodayMatches(
-              latestToday.map((m) =>
-                m.id === detailedMatch.id ? detailedMatch : m
-              )
-            );
-          }
         }
       } catch {
         // Leave existing match state untouched on transient network error
@@ -304,7 +295,7 @@ export default function MatchesTabView({
         setLoadingDetailIds((prev) => prev.filter((id) => id !== match.id));
       }
     },
-    [selectedDateStr, setTodayMatches, syncPlayersFromMatches, todayStr]
+    [selectedDateStr, syncPlayersFromMatches, todayStr]
   );
 
   useEffect(() => {

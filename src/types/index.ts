@@ -483,6 +483,8 @@ export interface Match {
   isScoreSettling?: boolean;
   /** Client only: age of the match data when the server answered (ms). */
   dataAgeMs?: number;
+  /** Client only: client time (ms) at which the newest data of known age was true. */
+  dataAtMs?: number;
 }
 
 export interface Holding {

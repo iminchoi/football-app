@@ -11,7 +11,6 @@ import {
   mergeSimulatedTickEvents,
 } from "../../lib/marketTick.ts";
 import {
-  deduplicateMatches,
   extrapolateProviderMinute,
   isApiBackedMatch,
   resolveActiveTodayMatches,
@@ -551,14 +550,6 @@ export function createMarketSlice(
           },
         });
         return normalized.id;
-      },
-
-      setTodayMatches: (matches) => {
-        set({
-          todayMatches: deduplicateMatches(matches, toLocalDateStr(new Date())),
-          isLoadingTodayMatches: false,
-          hasFetchedTodayMatches: true,
-        });
       },
 
       seedTodayMatches: (seed) => {

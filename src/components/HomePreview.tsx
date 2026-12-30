@@ -1,10 +1,12 @@
 import { Search, Trophy } from "lucide-react";
 import { INITIAL_MATCHES } from "@/data/dummyData";
 import {
+  isApiBackedMatch,
   resolveFetchedMatchesForDate,
   resolveMatchClock,
   resolveMatchScore,
   resolveSyncedMatch,
+  stampProviderClock,
 } from "@/lib/matchSync";
 import { DEFAULT_EXPANDED_MATCH_IDS } from "@/store/slices/marketSlice";
 import type { TodayMatchesSeed } from "@/store/slices/types";
@@ -55,6 +57,7 @@ interface HomePreviewProps {
 export default function HomePreview({ seed }: HomePreviewProps) {
   // Same resolution the client applies to a seed (`commitTodayMatches` and
   // `MatchesTabView`), against the initial store matches.
+  const nowMs = Date.now();
   const matches = resolveFetchedMatchesForDate({
     source: seed.source,
     matches: seed.matches,
@@ -62,7 +65,13 @@ export default function HomePreview({ seed }: HomePreviewProps) {
     fixturePool: INITIAL_MATCHES,
     requestedDateStr: seed.date,
     todayStr: seed.date,
-  }).map((m) => resolveSyncedMatch(m, INITIAL_MATCHES, seed.date));
+  }).map((m) =>
+    resolveSyncedMatch(
+      isApiBackedMatch(m) ? stampProviderClock(m, undefined, nowMs) : m,
+      INITIAL_MATCHES,
+      seed.date
+    )
+  );
   const displayableMatches = filterDisplayableMatches(matches);
 
   const clocks = new Map(

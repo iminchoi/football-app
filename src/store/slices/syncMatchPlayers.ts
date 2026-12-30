@@ -88,10 +88,14 @@ export interface MatchPlayerSyncPatch {
 export function computeMatchPlayerSync(
   input: MatchPlayerSyncInput
 ): MatchPlayerSyncPatch | null {
-  const { incomingMatches } = input;
-  if (!Array.isArray(incomingMatches) || incomingMatches.length === 0) {
+  if (!Array.isArray(input.incomingMatches) || input.incomingMatches.length === 0) {
     return null;
   }
+  const nowMs = input.nowMs ?? Date.now();
+  const storedMatchById = new Map(input.matches.map((m) => [m.id, m]));
+  const incomingMatches = input.incomingMatches.map((m) =>
+    isApiBackedMatch(m) ? stampProviderClock(m, storedMatchById.get(m.id), nowMs) : m
+  );
 
   const nextPlayers = [...input.players];
   const nextPlayerPrices: Record<string, PersistedPlayerPrice> = {
@@ -1068,12 +1072,8 @@ export function computeMatchPlayerSync(
   }
   const replacedIdMap = new Map<string, string>();
   let matchesChanged = false;
-  const nowMs = input.nowMs ?? Date.now();
-  for (const rawInc of incomingMatches) {
-    const prev = existingMatchMap.get(rawInc.id);
-    const inc = isApiBackedMatch(rawInc)
-      ? stampProviderClock(rawInc, prev, nowMs)
-      : rawInc;
+  for (const inc of incomingMatches) {
+    const prev = existingMatchMap.get(inc.id);
     if (!prev) {
       const pairKey = getCanonicalTeamPairKey(inc);
       const candidateIds = existingIdsByPairKey.get(pairKey);
@@ -1159,6 +1159,7 @@ export function computeMatchPlayerSync(
         prev.minute !== nextMinute ||
         prev.clockSyncedAtMs !== inc.clockSyncedAtMs ||
         prev.isScoreSettling !== inc.isScoreSettling ||
+        (!prev.detailFetched && inc.detailFetched) ||
         prev.homeTeam.score !== nextHomeScore ||
         prev.awayTeam.score !== nextAwayScore ||
         (inc.events?.length ?? 0) !== (prev.events?.length ?? 0) ||

@@ -114,7 +114,6 @@ export interface MarketSlice {
     matchContext?: ActiveMatchContext | null
   ) => string;
   syncPlayersFromMatches: (matches: Match[]) => void;
-  setTodayMatches: (matches: Match[]) => void;
   /**
    * Apply a server-loaded today list without a request. Returns false (and changes
    * nothing) when the device's local date differs from `seed.date`.

@@ -1711,37 +1711,41 @@ export function extrapolateProviderMinute(
 
 /**
  * Record an incoming provider snapshot's live minute, which was true `dataAgeMs` ago;
- * without an age it counts as current. Cached snapshots can be older than the clock
- * already shown, so the stored clock wins while the incoming status is unchanged and
- * its minute is not ahead of the stored display minute. With another status, a
- * snapshot known to be older leaves the stored match as it is.
+ * without an age it counts as current. A snapshot known to be older leaves the stored
+ * match as it is. Otherwise the stored clock wins while the status is unchanged and the
+ * incoming minute is not ahead of the stored display minute.
  */
 export function stampProviderClock(
   incoming: Match,
   previous: Match | undefined,
   nowMs: number
 ): Match {
+  const dataAtMs =
+    incoming.dataAgeMs === undefined ? previous?.dataAtMs : nowMs - incoming.dataAgeMs;
+  // A stored time in the future means that the device clock was set back since.
+  if (
+    previous?.dataAtMs !== undefined &&
+    dataAtMs !== undefined &&
+    dataAtMs < previous.dataAtMs &&
+    previous.dataAtMs <= nowMs
+  ) {
+    return previous;
+  }
+  const received: Match = dataAtMs === undefined ? incoming : { ...incoming, dataAtMs };
   if (incoming.minute === undefined || !resolveMatchClock(incoming).isLive) {
-    return incoming;
+    return received;
   }
   const stamped: Match = {
-    ...incoming,
+    ...received,
     providerMinute: incoming.minute,
     clockSyncedAtMs: nowMs - (incoming.dataAgeMs ?? 0),
   };
   const minute = extrapolateProviderMinute(stamped, nowMs) ?? incoming.minute;
-  if (previous?.clockSyncedAtMs !== undefined) {
-    if (previous.rawStatus !== incoming.rawStatus) {
-      const isKnownOlder =
-        incoming.dataAgeMs !== undefined &&
-        previous.dataAgeMs !== undefined &&
-        nowMs - incoming.dataAgeMs < previous.clockSyncedAtMs;
-      return isKnownOlder ? previous : { ...stamped, minute };
-    }
+  if (previous?.clockSyncedAtMs !== undefined && previous.rawStatus === incoming.rawStatus) {
     const shown = extrapolateProviderMinute(previous, nowMs) ?? 0;
     if (minute <= shown) {
       return {
-        ...incoming,
+        ...received,
         minute: shown,
         providerMinute: previous.providerMinute,
         clockSyncedAtMs: previous.clockSyncedAtMs,
