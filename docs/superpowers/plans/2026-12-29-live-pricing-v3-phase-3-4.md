@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Tasks 10 to 13 are done; the extra check passes. The owner starts each further task.
+**Status:** Tasks 10 to 14 are done; the extra check passes. The owner starts each further task.
 
 **Goal:** Settle the one open fairness check, then collect the season data and the reliable match data that the v3 pricer needs, without changing any price formula in use.
 
@@ -161,10 +161,10 @@ interface FixturePricingInputsRepository {
 
   Table `fixture_pricing_inputs`, primary key `(fixture_id, pricing_version)`, RLS on, no `anon` or `authenticated` grants.
 
-- [ ] Save the output of `backtestPricing.ts check` first, as the comparison for the move.
-- [ ] Write failing tests: `null` for an unsupported league, a round other than `Regular Season - <n>`, a lineup without 11 starters on each side, and any status other than `NS`, `1H`, `HT`, and `2H`; only regular-round records whose kickoff is at least 3 hours before this kickoff count; a player with records at two clubs gets the sum of both; a bench player gets rates; a second insert leaves the first row unchanged.
-- [ ] Implement, with memory and Postgres repositories as in `playerSeasonStatsRepository.ts`.
-- [ ] Run `backtestPricing.ts check` again. Expected: output identical to the saved one, so backtest and app share one formula. Finish as in Global Constraints.
+- [x] Save the output of `backtestPricing.ts check` first, as the comparison for the move.
+- [x] Write failing tests: `null` for an unsupported league, a round other than `Regular Season - <n>`, a lineup without 11 starters on each side, and any status other than `NS`, `1H`, `HT`, and `2H`; only regular-round records whose kickoff is at least 3 hours before this kickoff count; a player with records at two clubs gets the sum of both; a bench player gets rates; a second insert leaves the first row unchanged.
+- [x] Implement, with memory and Postgres repositories as in `playerSeasonStatsRepository.ts`.
+- [x] Run `backtestPricing.ts check` again. Expected: output identical to the saved one, so backtest and app share one formula. Finish as in Global Constraints.
 
 ### Task 15: Fix rates before kickoff
 

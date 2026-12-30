@@ -48,7 +48,13 @@ function rawMatch(id: number, round = `Regular Season - ${id}`): ApiFootballRawF
     score: { fulltime: { home: 0, away: 0 } },
     lineups: [lineup(1), lineup(2)],
     events: [],
-    players: [],
+    players: [1, 2].map((teamId) => ({
+      team: { id: teamId },
+      players: GRIDS.map((_, index) => ({
+        player: { id: teamId * 100 + index },
+        statistics: [{ games: { minutes: 90 } }],
+      })),
+    })),
   };
 }
 const matches = (count: number) => Array.from({ length: count }, (_, index) => rawMatch(index + 1));

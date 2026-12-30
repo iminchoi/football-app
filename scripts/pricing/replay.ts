@@ -9,28 +9,28 @@ import {
   type PricingClock,
 } from "../../src/lib/matchPricing.ts";
 import {
-  getPositionRates,
+  computeFixtureRates,
+  hasFullLineups,
+  listFixturePlayers,
+  type FixturePlayer,
+} from "../../src/lib/fixtureRates.ts";
+import {
   getPricingPositionGroup,
   MATCH_PRICING_CONFIG,
   type MatchPricingConfig,
   type PricingPositionGroup,
 } from "../../src/lib/matchPricingConfig.ts";
+import { computeOnPitchShares } from "../../src/lib/matchRates.ts";
 import {
-  computeOnPitchShares,
-  computePlayerRate,
-  computeTeamGoals,
-  type LeagueTotals,
-  type TeamTotals,
-} from "../../src/lib/matchRates.ts";
-import {
+  extractSeasonFixtureRecord,
   normalizeApiFootballFixture,
   type ApiFootballRawFixtureItem,
 } from "../../src/lib/providers/ApiFootballProvider.ts";
 import { parseApiFootballTimeline } from "../../src/lib/providers/apiFootballTimeline.ts";
+import { isRegularRound, MATCH_LENGTH_MS, SeasonTotals } from "../../src/lib/seasonTotals.ts";
 import {
   getPositionLine,
   normalizeDetailedPosition,
-  type ApiLineupPlayer,
   type FixtureRates,
   type Match,
 } from "../../src/types/index.ts";
@@ -88,9 +88,6 @@ export interface ReplayResult {
 }
 
 const MIN_EARLIER_MATCHES = 10;
-/** A match counts as ended this long after its kickoff. */
-const MATCH_LENGTH_MS = 3 * 3_600_000;
-const REGULAR_ROUND = /^Regular Season - \d+$/;
 const STRONG_RATIO = 1.8;
 const LIKELY_SCORER_GOALS = 0.5;
 const EXTREME_RETURN = 0.1;
@@ -106,116 +103,16 @@ const HOLD_CHECK: Record<PricingPositionGroup, CheckId> = {
   GK: "hold-DF-GK",
 };
 
-interface PlayerTotals {
-  goals: number;
-  assists: number;
-  minutes: number;
-}
-
-/** Record of one league season so far. */
-class SeasonTotals {
-  readonly league: LeagueTotals = { matches: 0, homeGoals: 0, awayGoals: 0 };
-  private readonly teams = new Map<number, TeamTotals>();
-  private readonly players = new Map<string, PlayerTotals>();
-
-  team(id: number | undefined): TeamTotals {
-    const total = id === undefined ? undefined : this.teams.get(id);
-    return total ?? { matches: 0, scored: 0, conceded: 0 };
-  }
-
-  player(id: string): PlayerTotals {
-    return this.players.get(id) ?? { goals: 0, assists: 0, minutes: 0 };
-  }
-
-  add(item: ApiFootballRawFixtureItem) {
-    const home = item.score?.fulltime?.home;
-    const away = item.score?.fulltime?.away;
-    if (typeof home === "number" && typeof away === "number") {
-      this.league.matches += 1;
-      this.league.homeGoals += home;
-      this.league.awayGoals += away;
-      this.addTeam(item.teams?.home?.id, home, away);
-      this.addTeam(item.teams?.away?.id, away, home);
-    }
-    for (const { player, statistics } of (item.players ?? []).flatMap((team) => team.players ?? [])) {
-      const stat = statistics?.[0];
-      const minutes = stat?.games?.minutes;
-      if (typeof player?.id !== "number" || typeof minutes !== "number") continue;
-      const id = `af-p-${player.id}`;
-      const total = this.player(id);
-      this.players.set(id, {
-        goals: total.goals + (stat?.goals?.total ?? 0),
-        assists: total.assists + (stat?.goals?.assists ?? 0),
-        minutes: total.minutes + minutes,
-      });
-    }
-  }
-
-  private addTeam(id: number | undefined, scored: number, conceded: number) {
-    if (id === undefined) return;
-    const total = this.team(id);
-    this.teams.set(id, {
-      matches: total.matches + 1,
-      scored: total.scored + scored,
-      conceded: total.conceded + conceded,
-    });
-  }
-}
-
 function getKickoffMs(item: ApiFootballRawFixtureItem): number {
   const kickoffMs = Date.parse(item.fixture?.date ?? "");
   if (Number.isNaN(kickoffMs)) throw new Error(`Fixture ${item.fixture?.id} has no kickoff date`);
   return kickoffMs;
 }
 
-/** Starters and bench once each; a player listed twice counts as a starter. */
-function listPlayers(match: Match) {
-  const players = new Map<
-    string,
-    { id: string; entry: ApiLineupPlayer; isHome: boolean; isStarter: boolean }
-  >();
-  for (const isStarter of [true, false]) {
-    for (const team of [match.homeTeam, match.awayTeam]) {
-      for (const entry of (isStarter ? team.lineup : team.bench) ?? []) {
-        const id = String(entry.id);
-        if (players.has(id)) continue;
-        players.set(id, { id, entry, isHome: team === match.homeTeam, isStarter });
-      }
-    }
-  }
-  return [...players.values()];
-}
-
-function computeRates(
-  match: Match,
-  item: ApiFootballRawFixtureItem,
-  totals: SeasonTotals,
-  config: MatchPricingConfig
-): FixtureRates {
-  const { home, away } = item.teams ?? {};
-  return {
-    version: config.version,
-    teamGoals: computeTeamGoals(totals.team(home?.id), totals.team(away?.id), totals.league, config),
-    players: Object.fromEntries(
-      listPlayers(match).map(({ id, entry }) => {
-        const { goals, assists, minutes } = totals.player(id);
-        const position = getPositionRates(entry, config);
-        return [
-          id,
-          {
-            goalRate: computePlayerRate(goals, minutes, position.goals, config),
-            assistRate: computePlayerRate(assists, minutes, position.assists, config),
-          },
-        ];
-      })
-    ),
-  };
-}
-
 /**
  * Regular-season matches in kickoff order with the rates known at their kickoff. A skipped
  * match still counts for later rates, as production reads the season's records; a play-off
- * does not.
+ * and a match without a complete record do not.
  */
 export function prepareFixtures(
   fixtures: readonly ApiFootballRawFixtureItem[],
@@ -232,7 +129,7 @@ export function prepareFixtures(
   };
 
   const regular = fixtures
-    .filter((item) => REGULAR_ROUND.test(item.league?.round ?? ""))
+    .filter((item) => isRegularRound(item.league?.round))
     .map((item) => ({ item, kickoffMs: getKickoffMs(item) }))
     .sort((a, b) => a.kickoffMs - b.kickoffMs);
   skipped["not-regular"] = fixtures.length - regular.length;
@@ -240,10 +137,11 @@ export function prepareFixtures(
   let counted = 0;
   for (const { item, kickoffMs } of regular) {
     for (; regular[counted].kickoffMs + MATCH_LENGTH_MS <= kickoffMs; counted += 1) {
-      seasonOf(regular[counted].item).add(regular[counted].item);
+      const record = extractSeasonFixtureRecord(regular[counted].item);
+      if (record) seasonOf(regular[counted].item).add(record);
     }
     const base = normalizeApiFootballFixture(item);
-    if (base.homeTeam.lineup?.length !== 11 || base.awayTeam.lineup?.length !== 11) {
+    if (!hasFullLineups(base)) {
       skipped.lineup += 1;
       continue;
     }
@@ -260,10 +158,11 @@ export function prepareFixtures(
       scoringTimeline,
     };
     const totals = seasonOf(item);
+    const teamIds = { home: item.teams?.home?.id ?? NaN, away: item.teams?.away?.id ?? NaN };
     prepared.push({
       match,
-      rates: computeRates(match, item, totals, config),
-      hasHistory: [item.teams?.home?.id, item.teams?.away?.id].every(
+      rates: computeFixtureRates(match, teamIds, totals, config),
+      hasHistory: [teamIds.home, teamIds.away].every(
         (id) => totals.team(id).matches >= MIN_EARLIER_MATCHES
       ),
     });
@@ -271,11 +170,7 @@ export function prepareFixtures(
   return { prepared, skipped };
 }
 
-export interface ReplayPlayer {
-  id: string;
-  entry: ApiLineupPlayer;
-  isHome: boolean;
-  isStarter: boolean;
+export interface ReplayPlayer extends FixturePlayer {
   /** Goalkeeper or defender. */
   isBack: boolean;
   /** Null for a player without a real detailed position. */
@@ -303,7 +198,7 @@ export interface MatchTrace {
  * that a pricer that loses one shows up in the results.
  */
 function listParticipants(match: Match, findSlot: FindSlot): ReplayPlayer[] {
-  return listPlayers(match).flatMap(({ id, entry, isHome, isStarter }): ReplayPlayer[] => {
+  return listFixturePlayers(match).flatMap(({ id, entry, isHome, isStarter }): ReplayPlayer[] => {
     const slotsOf = (type: "SUB_IN" | "SUB_OUT" | "YELLOW_CARD" | "RED_CARD") =>
       (match.events ?? [])
         .filter((event) => event.playerId === id && event.type === type)

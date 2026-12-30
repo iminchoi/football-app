@@ -305,7 +305,7 @@ priceMatchPlayer(input: {
 | :-- | :-- |
 | `matchPricingConfig.ts` (new) | Every v3 number, beside the current weights until the switch |
 | `orderGate.ts`, `marketTick.ts`, `utils/tier.ts` | +/-30% limit, final-price rule, no volatility multiplier |
-| `matchRates.ts` (new), `db/schema.ts`, `radarRefreshService.ts` | Rate formulas, `fixture_pricing_inputs`, season scores |
+| `matchRates.ts`, `seasonTotals.ts`, `fixtureRates.ts` (new), `db/schema.ts`, `radarRefreshService.ts` | Rate formulas, season totals, `fixture_pricing_inputs`, fixture records |
 | `ApiFootballProvider.ts`, `fixtureCacheRepository.ts`, `matchSync.ts`, `loadMatchesForDate.ts` | Timeline, stoppage minutes, regular-time close, freshness |
 | `syncMatchPlayers.ts` | Price every live match, also at 0-0 (today a match without events is skipped); set the halt time, which it never does today |
 | `marketSlice.ts`, `orderPriceVerifier.ts`, `historicalMatchPricing.ts`, `leagueValuationService.ts` | Call `priceMatchPlayer`; in the verifier, replace `clock.minute \|\| 45` |

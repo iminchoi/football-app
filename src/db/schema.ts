@@ -16,6 +16,7 @@ import {
 import type {
   ActiveMatchContext,
   DetailedPosition,
+  FixtureRates,
   Match,
   Position,
   TradeType,
@@ -588,6 +589,30 @@ export const seasonFixtureLineups = pgTable(
       table.apiLeagueId,
       table.season
     ),
+  ]
+).enableRLS();
+
+/**
+ * Pricing inputs per fixture and pricing version (`fixture_pricing_inputs`), inserted once
+ * and never changed.
+ */
+export const fixturePricingInputs = pgTable(
+  "fixture_pricing_inputs",
+  {
+    fixtureId: integer("fixture_id").notNull(),
+    pricingVersion: text("pricing_version").notNull(),
+    apiLeagueId: integer("api_league_id").notNull(),
+    season: integer("season").notNull(),
+    homeMatches: integer("home_matches").notNull(),
+    awayMatches: integer("away_matches").notNull(),
+    ratesJson: jsonb("rates_json").$type<FixtureRates>().notNull(),
+    computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "fixture_pricing_inputs_pkey",
+      columns: [table.fixtureId, table.pricingVersion],
+    }),
   ]
 ).enableRLS();
 

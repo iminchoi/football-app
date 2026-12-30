@@ -39,6 +39,13 @@ const team = (id: number) => ({ id, name: `Team ${id}` });
 const playerId = (teamId: number, number: number) => teamId * 100 + number;
 const named = (id: number) => ({ id, name: `Player ${id}` });
 
+/** Eleven players of no lineup, because a record needs both teams' statistics. */
+const unlisted = (firstId: number) =>
+  Array.from({ length: 11 }, (_, index) => ({
+    player: { id: firstId + index },
+    statistics: [{ games: { minutes: 90 }, goals: { total: null, assists: null } }],
+  }));
+
 interface MatchSpec {
   id: number;
   kickoffMs?: number;
@@ -83,16 +90,20 @@ function rawMatch(spec: MatchSpec): ApiFootballRawFixtureItem {
     players: [
       {
         team: { id: home },
-        players: Object.entries(spec.stats ?? {}).map(([statId, stat]) => ({
-          player: { id: Number(statId) },
-          statistics: [
-            {
-              games: { minutes: stat.minutes === undefined ? 90 : stat.minutes },
-              goals: { total: stat.goals ?? null, assists: stat.assists ?? null },
-            },
-          ],
-        })),
+        players: [
+          ...Object.entries(spec.stats ?? {}).map(([statId, stat]) => ({
+            player: { id: Number(statId) },
+            statistics: [
+              {
+                games: { minutes: stat.minutes === undefined ? 90 : stat.minutes },
+                goals: { total: stat.goals ?? null, assists: stat.assists ?? null },
+              },
+            ],
+          })),
+          ...unlisted(90_000),
+        ],
       },
+      { team: { id: away }, players: unlisted(91_000) },
     ],
   };
 }
