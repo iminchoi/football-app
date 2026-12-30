@@ -21,6 +21,7 @@ import {
 } from "../marketPricingSpec.ts";
 import {
   canonicalizeTeamKey,
+  enrichMatchFromFixture,
   isApiBackedMatch,
   isPlayerExcludedByConfirmedLineup,
   isWithinInPlayWindow,
@@ -41,7 +42,12 @@ import {
   isListableMatch,
   isListablePlayerId,
 } from "../playerListing.ts";
-import type { FixtureCacheRepository } from "../repositories/fixtureCacheRepository.ts";
+import {
+  kstDateKey,
+  type CachedFixtureDetailRecord,
+  type CachedMatchesByDateRecord,
+  type FixtureCacheRepository,
+} from "../repositories/fixtureCacheRepository.ts";
 import type { PlayerListingRepository } from "../repositories/playerListingRepository.ts";
 import { WEIGHTS } from "../weights.ts";
 
@@ -140,17 +146,6 @@ export interface OrderPriceVerifierDeps {
   hasRealFeed?: boolean;
 }
 
-const KST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Asia/Seoul",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
-function defaultKstTodayStr(): string {
-  return KST_DATE_FORMATTER.format(new Date());
-}
-
 function shiftDateString(dateStr: string, deltaDays: number): string {
   const [y, m, d] = dateStr.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
@@ -173,6 +168,28 @@ function getRunningFixtureId(match: Match | null, nowMs: number): number | null 
   const isBeforeKickoff = nowMs < Date.parse(match.utcDate ?? "") - KICKOFF_GUARD_MS;
   return isFinished || (isBeforeKickoff && !isLive) ? null : extractNumericFixtureId(match.id);
 }
+
+function isInPlay(match: Match): boolean {
+  return (
+    resolveMatchClock(match).isLive || INTERRUPTED_STATUSES.has(match.providerStatus ?? "")
+  );
+}
+
+const isLiveApiPlayerId = (playerId: string): boolean =>
+  playerId.startsWith("af-p-") || playerId.startsWith("api-p-");
+
+/** The newer of a list row and the stored detail; a newer row takes the lineups of the detail. */
+function mergeStoredMatch(
+  row: Match,
+  listedAtMs: number,
+  detail: CachedFixtureDetailRecord | null
+): Match {
+  if (!detail) return row;
+  const rowAtMs = row.detailFetchedAtMs ?? listedAtMs;
+  return rowAtMs > detail.fetchedAtMs ? enrichMatchFromFixture(row, detail.match) : detail.match;
+}
+
+type ReadList = (date: string) => Promise<CachedMatchesByDateRecord | null>;
 
 function clampToCap(price: number, basePrice: number): number {
   const safeBase = roundToTen(basePrice);
@@ -494,7 +511,7 @@ export function createOrderPriceVerifier(
     return null;
   }
 
-  const getKstToday = deps.resolveKstTodayStr ?? defaultKstTodayStr;
+  const getKstToday = deps.resolveKstTodayStr ?? (() => kstDateKey(Date.now()));
 
   // Live-API roster players trade at their stored listing price; listing here
   // too covers a fixture the order reaches before any match-list request did.
@@ -520,136 +537,136 @@ export function createOrderPriceVerifier(
     return computeListingBasePrice(candidate.facts);
   }
 
+  /** Reads each date list at most once. */
+  function createListReader(): ReadList {
+    const lists = new Map<string, Promise<CachedMatchesByDateRecord | null>>();
+    return (date) => {
+      const list = lists.get(date) ?? deps.fixtureCache?.getStaleMatchesByDate(date);
+      if (!list) return Promise.resolve(null);
+      lists.set(date, list);
+      return list;
+    };
+  }
+
+  async function readStoredDetail(
+    matchId: string | undefined
+  ): Promise<CachedFixtureDetailRecord | null> {
+    const fixtureId = extractNumericFixtureId(matchId);
+    return fixtureId === null
+      ? null
+      : ((await deps.fixtureCache?.getStaleFixtureDetail(fixtureId)) ?? null);
+  }
+
   /** The stored match `matchId`, else the first one with the live-API player `playerId`. */
   async function findMatchInFixtureCache(
     { matchId, playerId = "" }: { matchId?: string; playerId?: string },
-    nowMs: number
-  ): Promise<{ match: Match; fromCache: true } | null> {
-    const cache = deps.fixtureCache;
-    if (!cache) return null;
+    readList: ReadList
+  ): Promise<Match | null> {
+    const fixtureId = extractNumericFixtureId(matchId);
+    const isWanted = (match: Match): boolean =>
+      matchId !== undefined
+        ? match.id === matchId ||
+          (fixtureId !== null && extractNumericFixtureId(match.id) === fixtureId)
+        : isLiveApiPlayerId(playerId) &&
+          findPlayerInMatchRoster(match, playerId, undefined) !== null;
 
-    const numericId = extractNumericFixtureId(matchId);
-    if (numericId !== null) {
-      const fresh = await cache.getFixtureDetail(numericId, nowMs);
-      if (fresh) return { match: fresh.match, fromCache: true };
-      const stale = await cache.getStaleFixtureDetail(numericId);
-      if (stale) return { match: stale.match, fromCache: true };
-    }
-
+    const detail = await readStoredDetail(matchId);
     const today = getKstToday();
-    const datesToCheck = [
-      today,
-      shiftDateString(today, -1),
-      shiftDateString(today, 1),
-    ];
-
-    for (const dateStr of datesToCheck) {
-      const dateRec = await cache.getStaleMatchesByDate(dateStr);
-      if (!dateRec) continue;
-
-      if (matchId) {
-        const byMatchId = dateRec.matches.find((m) => m.id === matchId);
-        if (byMatchId) return { match: byMatchId, fromCache: true };
-      }
-
-      if (playerId.startsWith("af-p-") || playerId.startsWith("api-p-")) {
-        for (const m of dateRec.matches) {
-          if (findPlayerInMatchRoster(m, playerId, undefined)) {
-            return { match: m, fromCache: true };
-          }
-        }
-      }
+    for (const date of [today, shiftDateString(today, -1), shiftDateString(today, 1)]) {
+      const list = await readList(date);
+      const row = list?.matches.find(isWanted);
+      if (list && row) return mergeStoredMatch(row, list.fetchedAtMs, detail);
     }
+    if (detail) return detail.match;
 
-    // Fallback scan across all recently cached fixtures/dates (covers > ±1 day holdings)
-    if (cache.listRecentCachedMatches) {
-      const recentMatches = await cache.listRecentCachedMatches(100);
-      if (matchId) {
-        const byMatchId = recentMatches.find((m) => m.id === matchId);
-        if (byMatchId) return { match: byMatchId, fromCache: true };
-      }
-      if (playerId.startsWith("af-p-") || playerId.startsWith("api-p-")) {
-        for (const m of recentMatches) {
-          if (findPlayerInMatchRoster(m, playerId, undefined)) {
-            return { match: m, fromCache: true };
-          }
-        }
-      }
-    }
-
-    return null;
+    // Matches further away, for players held longer than a day.
+    const recentMatches = (await deps.fixtureCache?.listRecentCachedMatches?.(100)) ?? [];
+    return recentMatches.find(isWanted) ?? null;
   }
 
-  async function findActiveRealMatchForStaticPlayer(
-    staticPlayer: Player,
+  /** How the player takes part in `match`, or null when they do not. */
+  function findPlayerIn(match: Match, playerId: string, staticPlayer: Player | undefined) {
+    const roster = findPlayerInMatchRoster(match, playerId, staticPlayer);
+    const pitchPlayer =
+      !roster && !staticPlayer
+        ? findSyntheticPitchPlayer(match, playerId)?.player ?? null
+        : null;
+    const isSquadPlayer =
+      staticPlayer !== undefined &&
+      doesStaticPlayerBelongToMatch(staticPlayer, match) &&
+      !isPlayerExcludedByConfirmedLineup(staticPlayer, match);
+    return roster || pitchPlayer || isSquadPlayer ? { roster, pitchPlayer } : null;
+  }
+
+  /**
+   * The player's matches around now in the stored lists: `running` holds the ones that may be
+   * running, the likeliest first. `match` is the first of them or else, for a static player,
+   * another match of today.
+   */
+  async function findCurrentMatches(
+    playerId: string,
+    staticPlayer: Player | undefined,
+    readList: ReadList,
     nowMs: number
   ): Promise<{
+    running: Match[];
     match: Match | null;
-    rosterMatch: MatchedLineupEntry | null;
     hasTodayList: boolean;
     hasTodayRealFeed: boolean;
   }> {
-    const cache = deps.fixtureCache;
-    if (!cache) {
-      return { match: null, rosterMatch: null, hasTodayList: false, hasTodayRealFeed: false };
-    }
-
     const today = getKstToday();
-    const todayRec = await cache.getStaleMatchesByDate(today);
-    const yesterdayRec = await cache.getStaleMatchesByDate(
-      shiftDateString(today, -1)
-    );
-    // The stored list may be older than the kickoff, so an upcoming match counts as well.
-    const overnightMatches = (yesterdayRec?.matches ?? []).filter(
-      (m) => !resolveMatchClock(m).isFinished && isWithinInPlayWindow(m, nowMs)
-    );
-    const activeMatches = [...(todayRec?.matches ?? []), ...overnightMatches];
-    const feed = {
-      hasTodayList: todayRec !== null,
-      hasTodayRealFeed: Boolean(todayRec || overnightMatches.length > 0),
+    const tomorrow = shiftDateString(today, 1);
+    const guardedMs = nowMs + KICKOFF_GUARD_MS;
+    // A match kept from yesterday, or one that starts at midnight. The stored list may be
+    // older than the kickoff, so an upcoming match counts as well.
+    const isAroundNow = (match: Match): boolean => {
+      const { isLive, isFinished } = resolveMatchClock(match);
+      return isLive || (!isFinished && isWithinInPlayWindow(match, guardedMs));
     };
-    if (activeMatches.length === 0) {
-      return { match: null, rosterMatch: null, ...feed };
-    }
-
-    const hydrateMatch = async (m: Match): Promise<Match> => {
-      const numericId = extractNumericFixtureId(m.id);
-      if (numericId === null) return m;
-      const fresh = await cache.getFixtureDetail(numericId, nowMs);
-      if (fresh) return fresh.match;
-      const stale = await cache.getStaleFixtureDetail(numericId);
-      if (stale) return stale.match;
-      return m;
-    };
-
-    const statusPriority = (m: Match): number => {
-      const st = resolveMatchClock(m).status;
-      return st === "LIVE" ? 0 : st === "FT" ? 1 : 2;
-    };
-    const ordered = [...activeMatches].sort(
-      (a, b) => statusPriority(a) - statusPriority(b)
+    const [todayList, ...otherLists] = await Promise.all(
+      [
+        today,
+        shiftDateString(today, -1),
+        ...(kstDateKey(guardedMs) === tomorrow ? [tomorrow] : []),
+      ].map(readList)
     );
+    const rows = [
+      ...(todayList ? [{ list: todayList, matches: todayList.matches }] : []),
+      ...otherLists.flatMap((list) =>
+        list ? [{ list, matches: list.matches.filter(isAroundNow) }] : []
+      ),
+    ].flatMap(({ list, matches }) =>
+      matches.map((match) => ({ match, listedAtMs: list.fetchedAtMs }))
+    );
+    const hasTodayList = todayList !== null;
+    const feed = { hasTodayList, hasTodayRealFeed: hasTodayList || rows.length > 0 };
 
-    const hydrated: Match[] = [];
-    for (const rawMatch of ordered) {
-      const m = await hydrateMatch(rawMatch);
-      hydrated.push(m);
-      const roster = findPlayerInMatchRoster(m, staticPlayer.id, staticPlayer);
-      if (roster) {
-        return { match: m, rosterMatch: roster, ...feed };
-      }
+    /** Matches with the player: those that name them first, then those of their squad. */
+    const findIn = async (candidates: typeof rows): Promise<Match[]> => {
+      const matches = await Promise.all(
+        candidates.map(async ({ match, listedAtMs }) =>
+          mergeStoredMatch(match, listedAtMs, await readStoredDetail(match.id))
+        )
+      );
+      const found = matches.flatMap((match) => {
+        const player = findPlayerIn(match, playerId, staticPlayer);
+        return player ? [{ match, isNamed: player.roster !== null }] : [];
+      });
+      return [true, false].flatMap((isNamed) =>
+        found.filter((entry) => entry.isNamed === isNamed).map(({ match }) => match)
+      );
+    };
+    const mayRun = (match: Match): boolean => getRunningFixtureId(match, nowMs) !== null;
+    const isLive = (match: Match): boolean => resolveMatchClock(match).isLive;
+    const isFinished = (match: Match): boolean => resolveMatchClock(match).isFinished;
+
+    const running = await findIn(rows.filter(({ match }) => mayRun(match)));
+    running.sort((a, b) => Number(isLive(b)) - Number(isLive(a)));
+    if (running.length > 0 || !staticPlayer) {
+      return { running, match: running[0] ?? null, ...feed };
     }
-
-    for (const m of hydrated) {
-      if (
-        doesStaticPlayerBelongToMatch(staticPlayer, m) &&
-        !isPlayerExcludedByConfirmedLineup(staticPlayer, m)
-      ) {
-        return { match: m, rosterMatch: null, ...feed };
-      }
-    }
-
-    return { match: null, rosterMatch: null, ...feed };
+    const others = await findIn(rows.filter(({ match }) => !mayRun(match)));
+    return { running, match: others.find(isFinished) ?? others[0] ?? null, ...feed };
   }
 
   return {
@@ -663,47 +680,51 @@ export function createOrderPriceVerifier(
       const requestedMatchId = req.matchContext?.matchId?.trim();
 
       const staticPlayer = staticPlayerById.get(playerId);
-      const activeRealForStatic = staticPlayer
-        ? await findActiveRealMatchForStaticPlayer(staticPlayer, nowMs)
-        : null;
-      const hasTodayRealFeed = Boolean(activeRealForStatic?.hasTodayRealFeed);
-      const activeRealMatch = activeRealForStatic?.match ?? null;
+      const readList = createListReader();
+      const current =
+        staticPlayer || isLiveApiPlayerId(playerId)
+          ? await findCurrentMatches(playerId, staticPlayer, readList, nowMs)
+          : null;
+      const hasTodayRealFeed = staticPlayer !== undefined && Boolean(current?.hasTodayRealFeed);
       // Their match may be running without this server knowing it.
-      if (
-        deps.hasRealFeed &&
-        activeRealForStatic &&
-        !activeRealForStatic.hasTodayList &&
-        !activeRealMatch
-      ) {
+      if (deps.hasRealFeed && staticPlayer && current && !current.hasTodayList && !current.match) {
         return QUOTE_STALE;
       }
 
-      /** How the player takes part in `match`, or null when they do not. */
-      const findPlayerIn = (match: Match) => {
-        const roster = findPlayerInMatchRoster(match, playerId, staticPlayer);
-        const pitchPlayer =
-          !roster && !staticPlayer
-            ? findSyntheticPitchPlayer(match, playerId)?.player ?? null
-            : null;
-        const isSquadPlayer =
-          staticPlayer !== undefined &&
-          doesStaticPlayerBelongToMatch(staticPlayer, match) &&
-          !isPlayerExcludedByConfirmedLineup(staticPlayer, match);
-        return roster || pitchPlayer || isSquadPlayer ? { roster, pitchPlayer } : null;
+      // Asking once per order keeps the answer when that call was the last one allowed.
+      const freshMatches = new Map<number, Match | null>();
+      const loadFresh = async (fixtureId: number): Promise<Match | null> => {
+        const known = freshMatches.get(fixtureId);
+        if (known !== undefined) return known;
+        const fresh = (await deps.refreshFixture?.(fixtureId, MAX_ORDER_DATA_AGE_MS)) ?? null;
+        freshMatches.set(fixtureId, fresh);
+        return fresh;
+      };
+      const refreshIfRunning = async (match: Match | null): Promise<Match | null> => {
+        const fixtureId = getRunningFixtureId(match, nowMs);
+        return deps.refreshFixture && fixtureId !== null ? loadFresh(fixtureId) : match;
       };
 
-      // 1. Resolve candidate match from requestedMatchId, verifying player ownership!
+      // 1. Resolve the match that prices the player, verifying that they take part in it.
       let serverMatch: Match | null = null;
       let matchFromCache = false;
       let rosterMatch: MatchedLineupEntry | null = null;
       let syntheticPitchPlayer: Player | null = null;
 
-      if (getRunningFixtureId(activeRealMatch, nowMs) !== null) {
-        // A running match sets the price, also when the request names a later one.
-        serverMatch = activeRealMatch;
-        matchFromCache = true;
-        rosterMatch = activeRealForStatic?.rosterMatch ?? null;
-      } else if (requestedMatchId) {
+      // A running match sets the price, whichever match the request names.
+      for (const candidate of current?.running ?? []) {
+        const fresh = await refreshIfRunning(candidate);
+        if (!fresh) return QUOTE_STALE;
+        const participant = isInPlay(fresh) && findPlayerIn(fresh, playerId, staticPlayer);
+        if (participant) {
+          serverMatch = fresh;
+          matchFromCache = true;
+          rosterMatch = participant.roster;
+          break;
+        }
+      }
+
+      if (!serverMatch && requestedMatchId) {
         // When today's real API-Football feed is live on the server, all static demo
         // fixtures (including m-new-ars) are inactive and must not be accepted.
         const staticCandidate = staticMatchById.get(requestedMatchId) ?? null;
@@ -712,19 +733,19 @@ export function createOrderPriceVerifier(
         let candidateFromCache = false;
 
         if (!candidateMatch) {
-          const cached = await findMatchInFixtureCache({ matchId: requestedMatchId }, nowMs);
+          candidateMatch = await findMatchInFixtureCache({ matchId: requestedMatchId }, readList);
           const fixtureId = extractNumericFixtureId(requestedMatchId);
-          if (cached) {
-            candidateMatch = cached.match;
+          if (candidateMatch) {
             candidateFromCache = true;
           } else if (deps.refreshFixture && fixtureId !== null) {
-            candidateMatch = await deps.refreshFixture(fixtureId, MAX_ORDER_DATA_AGE_MS);
+            candidateMatch = await loadFresh(fixtureId);
             if (!candidateMatch) return QUOTE_STALE;
             candidateFromCache = true;
           }
         }
 
-        const candidatePlayer = candidateMatch && findPlayerIn(candidateMatch);
+        const candidatePlayer =
+          candidateMatch && findPlayerIn(candidateMatch, playerId, staticPlayer);
         if (candidatePlayer) {
           serverMatch = candidateMatch;
           matchFromCache = candidateFromCache;
@@ -739,10 +760,10 @@ export function createOrderPriceVerifier(
       // - In demo mode (no real today feed), enforce the player's own static fixture.
       if (!serverMatch && staticPlayer) {
         if (hasTodayRealFeed) {
-          if (activeRealMatch) {
-            serverMatch = activeRealMatch;
+          if (current?.match) {
+            serverMatch = current.match;
             matchFromCache = true;
-            rosterMatch = activeRealForStatic?.rosterMatch ?? null;
+            rosterMatch = findPlayerInMatchRoster(current.match, playerId, staticPlayer);
           }
         } else if (staticPlayer.matchId) {
           const ownStaticMatch =
@@ -766,34 +787,21 @@ export function createOrderPriceVerifier(
         }
       }
 
-      if (
-        !serverMatch &&
-        (playerId.startsWith("af-p-") || playerId.startsWith("api-p-"))
-      ) {
-        const cached = await findMatchInFixtureCache({ playerId }, nowMs);
-        if (cached) {
-          const cachedRoster = findPlayerInMatchRoster(
-            cached.match,
-            playerId,
-            staticPlayer
-          );
-          if (cachedRoster) {
-            serverMatch = cached.match;
-            matchFromCache = true;
-            rosterMatch = cachedRoster;
-          }
-        }
+      if (!serverMatch && isLiveApiPlayerId(playerId)) {
+        serverMatch =
+          current?.match ?? (await findMatchInFixtureCache({ playerId }, readList));
+        matchFromCache = serverMatch !== null;
+        rosterMatch = serverMatch && findPlayerInMatchRoster(serverMatch, playerId, undefined);
       }
 
       // A match that may be running is priced on fresh data only. The checks follow this order:
       // fresh data, player still in the match, finished (FT lock below), interrupted, unsettled.
-      const runningFixtureId = getRunningFixtureId(serverMatch, nowMs);
-      if (deps.refreshFixture && runningFixtureId !== null) {
-        const fresh = await deps.refreshFixture(runningFixtureId, MAX_ORDER_DATA_AGE_MS);
-        if (!fresh) return QUOTE_STALE;
-        const freshPlayer = findPlayerIn(fresh);
-        serverMatch = freshPlayer ? fresh : null;
-        rosterMatch = freshPlayer?.roster ?? null;
+      const fresh = await refreshIfRunning(serverMatch);
+      if (serverMatch && !fresh) return QUOTE_STALE;
+      if (fresh !== serverMatch) {
+        const participant = fresh && findPlayerIn(fresh, playerId, staticPlayer);
+        serverMatch = participant ? fresh : null;
+        rosterMatch = participant?.roster ?? null;
       }
       if (serverMatch && !resolveMatchClock(serverMatch).isFinished) {
         if (INTERRUPTED_STATUSES.has(serverMatch.providerStatus ?? "")) return QUOTE_STALE;

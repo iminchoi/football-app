@@ -2076,6 +2076,7 @@ describe("orders during a real match", () => {
       nowMs: KICKOFF + 40 * MINUTE,
       items: [fixture("1H", 40)],
       failure: null as (() => Response) | null,
+      remainingCalls: null as string | null,
       requests: 0,
       provider: () =>
         new ApiFootballProvider({
@@ -2091,9 +2092,13 @@ describe("orders during a real match", () => {
             const response = date
               ? world.items
                   .filter(({ fixture: info }) => kstDateKey(Date.parse(info?.date ?? "")) === date)
-                  .map(({ lineups: _lineups, events: _events, ...listItem }) => listItem)
+                  .map((item) => ({ ...item, lineups: undefined, events: undefined }))
               : world.items.filter(({ fixture: info }) => wanted?.includes(info?.id ?? 0));
-            return new Response(JSON.stringify({ errors: [], response }), { status: 200 });
+            return new Response(JSON.stringify({ errors: [], response }), {
+              headers: world.remainingCalls
+                ? { "x-ratelimit-requests-remaining": world.remainingCalls }
+                : {},
+            });
           },
         }),
       /** Store the matches of `date` as a page view does. */
@@ -2101,6 +2106,17 @@ describe("orders during a real match", () => {
         await world.provider().fetchMatchesForDate(date);
         world.requests = 0;
       },
+      /** Store a list of `date` whose matches carry neither lineups nor events. */
+      storeBareList: (date: string) =>
+        repo.setMatchesByDate({
+          date,
+          matches: world.items.map((item) =>
+            normalizeApiFootballFixture({ ...item, lineups: [], events: [] })
+          ),
+          status: "LIVE",
+          fetchedAtMs: world.nowMs,
+          ttlMs: MINUTE,
+        }),
       entries: async () =>
         (await ledger.getPortfolio(TEST_USER.id, { autoCreate: false }))?.entries.length ?? 0,
     };
@@ -2112,6 +2128,15 @@ describe("orders during a real match", () => {
       refreshFixture: (fixtureId, maxAgeMs) =>
         world.provider().fetchFreshFixtureDetail(fixtureId, maxAgeMs),
       hasRealFeed: hasKey,
+    });
+    const bodyFor = (playerId: string, matchId = MATCH_ID) => ({
+      playerId,
+      matchStatus: "LIVE",
+      basePrice: basePriceOf(playerId),
+      currentPrice: basePriceOf(playerId),
+      ...(matchId
+        ? { matchContext: { matchId, status: "LIVE", homeScore: 0, awayScore: 0 } }
+        : {}),
     });
     let orders = 0;
     const post = (body: object) =>
@@ -2127,23 +2152,14 @@ describe("orders during a real match", () => {
       playerId: string,
       { matchId = MATCH_ID, ...changes }: { matchId?: string; side?: string; lastMajorEventAt?: number } = {}
     ) => {
-      const basePrice = basePriceOf(playerId);
-      const body = {
-        playerId,
-        matchStatus: "LIVE",
-        basePrice,
-        currentPrice: basePrice,
-        ...(matchId
-          ? { matchContext: { matchId, status: "LIVE", homeScore: 0, awayScore: 0 } }
-          : {}),
-        ...changes,
-      };
+      const body = { ...bodyFor(playerId, matchId), ...changes };
       const first = await post(body);
       return first.body.code === "PRICE_MISMATCH"
         ? post({ ...body, currentPrice: first.body.executedPrice })
         : first;
     };
-    return Object.assign(world, { order });
+    const orderAtBasePrice = (playerId: string) => post(bodyFor(playerId));
+    return Object.assign(world, { order, orderAtBasePrice });
   }
   type World = ReturnType<typeof createWorld>;
   type OrderResult = Awaited<ReturnType<World["order"]>>;
@@ -2329,6 +2345,24 @@ describe("orders during a real match", () => {
     }
   });
 
+  it("fills an order with the answer to the last call it may send", async () => {
+    for (const isStored of [true, false]) {
+      for (const playerId of ALL_PLAYERS) {
+        cleanup();
+        const world = createWorld();
+        world.items = isStored ? [fixture("1H", 40)] : [];
+        await world.store();
+        world.nowMs += MINUTE;
+        world.items = [fixture("1H", 41)];
+        recordApiFootballRemainingQuota("500", world.nowMs);
+        world.remainingCalls = "499";
+        const answer = await world.orderAtBasePrice(playerId);
+        assertAnswer(answer, { status: 409, code: "PRICE_MISMATCH" }, playerId);
+        assert.equal(world.requests, 1);
+      }
+    }
+  });
+
   it("rejects an order while the match is interrupted", async () => {
     for (const short of ["INT", "SUSP", "ABD"]) {
       for (const isFirstAnswer of [true, false]) {
@@ -2429,6 +2463,10 @@ describe("orders during a real match", () => {
       world.failure = null;
       assertLivePrice(await world.order(playerId), playerId);
       assert.equal(world.requests, 2);
+      // No list holds the match, so only its stored detail tells that it is running.
+      world.nowMs += MINUTE;
+      assertLivePrice(await world.order(playerId), playerId);
+      assert.equal(world.requests, 3);
     }
 
     cleanup();
@@ -2476,15 +2514,177 @@ describe("orders during a real match", () => {
     assert.equal(world.requests, 0);
   });
 
+  const withId = (item: ApiFootballRawFixtureItem, id: number): ApiFootballRawFixtureItem => ({
+    ...item,
+    fixture: { ...item.fixture, id },
+  });
+
   it("prices a running match, whichever match the order names", async () => {
-    const world = createWorld();
-    const next = fixture("NS", 0, [], { lineups: [], kickoffMs: KICKOFF + 7 * 24 * 60 * MINUTE });
-    world.items = [{ ...next, fixture: { ...next.fixture, id: FIXTURE_ID + 1 } }];
-    await world.store("2027-01-03");
-    world.items = [fixture("1H", 40)];
-    await world.store();
-    for (const playerId of ALL_PLAYERS) {
-      assertLivePrice(await world.order(playerId, { matchId: `af-${FIXTURE_ID + 1}` }), playerId);
+    const others = [
+      fixture("NS", 0, [], { lineups: [], kickoffMs: KICKOFF + 7 * 24 * 60 * MINUTE }),
+      fixture("NS", 0, [], { kickoffMs: KICKOFF + 7 * 24 * 60 * MINUTE }),
+      fixture("PST", 0, [], { kickoffMs: KICKOFF - 60 * MINUTE }),
+      fixture("FT", 90, [], { kickoffMs: KICKOFF - 24 * 60 * MINUTE }),
+    ];
+    for (const other of others) {
+      cleanup();
+      const world = createWorld();
+      world.items = [withId(other, FIXTURE_ID - 1), fixture("1H", 40)];
+      await world.store(kstDateKey(Date.parse(other.fixture?.date ?? "")));
+      await world.store();
+      for (const playerId of ALL_PLAYERS) {
+        for (const matchId of [`af-${FIXTURE_ID - 1}`, ""]) {
+          assertLivePrice(await world.order(playerId, { matchId }), playerId);
+        }
+      }
+      world.nowMs += MINUTE;
+      for (const playerId of ALL_PLAYERS) {
+        const answer = await world.order(playerId, { matchId: `af-${FIXTURE_ID - 1}`, side: "SELL" });
+        assertLivePrice(answer, playerId);
+      }
+      assert.equal(world.requests, 1, "only the live match needs fresh data");
+      world.nowMs += MINUTE;
+      world.failure = () => new Response("", { status: 500 });
+      for (const playerId of ALL_PLAYERS) {
+        assertAnswer(await world.order(playerId, { matchId: `af-${FIXTURE_ID - 1}` }), STALE, playerId);
+      }
     }
+  });
+
+  it("ignores matches of yesterday that are over, and prefers a finished match of today to a later one", async () => {
+    const world = createWorld();
+    const yesterday = { kickoffMs: KICKOFF - 24 * 60 * MINUTE };
+    world.items = [fixture("PST", 0, [], yesterday), withId(fixture("FT", 90, [], yesterday), FIXTURE_ID + 1)];
+    await world.store("2026-12-26");
+    await world.store();
+    assertBasePrice(await world.order(STAR.id, { matchId: "" }), STAR.id);
+    assert.equal(world.requests, 0);
+
+    world.nowMs = KICKOFF + 120 * MINUTE;
+    const later = withId(fixture("NS", 0, [], { kickoffMs: KICKOFF + 12 * 60 * MINUTE }), FIXTURE_ID + 2);
+    world.items = [later, withId(fixture("FT", 90), FIXTURE_ID + 3)];
+    await world.store();
+    assertAnswer(await world.order(STAR.id, { matchId: "" }), GATE);
+    assert.equal(world.requests, 0);
+  });
+
+  it("finds the match that has started among several that may be running", async () => {
+    for (const playerId of ALL_PLAYERS) {
+      for (const matchId of [`af-${FIXTURE_ID - 1}`, MATCH_ID, ""]) {
+        cleanup();
+        const world = createWorld();
+        const postponed = withId(fixture("PST", 0, [], { kickoffMs: KICKOFF - 60 * MINUTE }), FIXTURE_ID - 1);
+        world.nowMs = KICKOFF - 5 * MINUTE;
+        world.items = [postponed, fixture("NS", 0)];
+        await world.store();
+        world.nowMs = KICKOFF + 30 * MINUTE;
+        world.items = [postponed, fixture("1H", 30)];
+        assertLivePrice(await world.order(playerId, { matchId }), playerId);
+        world.items = [postponed, fixture("SUSP", 31)];
+        world.nowMs += MINUTE;
+        assertAnswer(await world.order(playerId, { matchId }), STALE, `${playerId} ${matchId}`);
+      }
+    }
+  });
+
+  it("trusts a list that is newer than the stored detail", async () => {
+    for (const playerId of ALL_PLAYERS) {
+      for (const matchId of [MATCH_ID, String(FIXTURE_ID), ""]) {
+        cleanup();
+        const world = createWorld();
+        world.nowMs = KICKOFF - 30 * MINUTE;
+        world.items = [fixture("NS", 0, [], { kickoffMs: KICKOFF + 60 * MINUTE })];
+        await world.store();
+        world.nowMs = KICKOFF + 10 * MINUTE;
+        world.items = [fixture("1H", 10)];
+        await world.storeBareList("2026-12-27");
+        const stored = await world.repo.getStaleFixtureDetail(FIXTURE_ID);
+        assert.equal(stored?.match.status, "UPCOMING");
+        world.items = [fixture("1H", 30)];
+        assertLivePrice(await world.order(playerId, { matchId }), playerId);
+        assert.equal(world.requests, 1);
+      }
+    }
+  });
+
+  it("trusts a stored detail that is newer than the match in the list", async () => {
+    for (const [playerId, matchId] of [...ALL_PLAYERS.map((id) => [id, MATCH_ID]), [STAR.id, ""]]) {
+      cleanup();
+      const world = createWorld();
+      const shownAtMs = world.nowMs - 30 * MINUTE;
+      const upcoming = normalizeApiFootballFixture(
+        fixture("NS", 0, [], { kickoffMs: KICKOFF + 60 * MINUTE })
+      );
+      await world.repo.setMatchesByDate({
+        date: "2026-12-27",
+        matches: [{ ...upcoming, detailFetchedAtMs: shownAtMs }],
+        status: "PRE",
+        fetchedAtMs: world.nowMs,
+        ttlMs: MINUTE,
+      });
+      const fetchedAtMs = shownAtMs + 15 * MINUTE;
+      const started = normalizeApiFootballFixture(fixture("1H", 25));
+      await world.repo.updateFixtureDetail({
+        fixtureId: FIXTURE_ID,
+        fetchedAtMs,
+        ttlMs: MINUTE,
+        update: () => ({ ...started, detailFetchedAtMs: fetchedAtMs }),
+      });
+      assertLivePrice(await world.order(playerId, { matchId }), playerId);
+    }
+  });
+
+  it("follows a match of yesterday for as long as it is live", async () => {
+    const kickoffMs = Date.UTC(2026, 11, 26, 13, 0);
+    for (const hasLineupInList of [true, false]) {
+      for (const playerId of ALL_PLAYERS) {
+        cleanup();
+        const world = createWorld();
+        const postponed = withId(fixture("PST", 0, [], { kickoffMs: KICKOFF - 60 * MINUTE }), FIXTURE_ID + 1);
+        world.nowMs = kickoffMs + 250 * MINUTE;
+        world.items = [fixture("2H", 75, [], { kickoffMs }), postponed];
+        await world.store("2026-12-26");
+        if (!hasLineupInList) {
+          world.nowMs += MINUTE;
+          world.items = [fixture("2H", 76, [], { kickoffMs })];
+          await world.storeBareList("2026-12-26");
+          world.items = [fixture("2H", 76, [], { kickoffMs }), postponed];
+        }
+        await world.store();
+        assertLivePrice(await world.order(playerId, { matchId: "" }), playerId);
+      }
+    }
+  });
+
+  it("loads fresh data from 60 seconds before a kickoff at midnight", async () => {
+    const kickoffMs = Date.UTC(2026, 11, 26, 15, 0);
+    for (const playerId of ALL_PLAYERS) {
+      cleanup();
+      const world = createWorld();
+      world.nowMs = kickoffMs - 5 * MINUTE;
+      world.items = [fixture("NS", 0, [], { kickoffMs })];
+      await world.store("2026-12-26");
+      await world.store("2026-12-27");
+      world.nowMs = kickoffMs - 60 * SECOND - 1;
+      assertBasePrice(await world.order(playerId, { matchId: "" }), playerId);
+      assert.equal(world.requests, 0);
+      world.nowMs += 1;
+      world.items = [fixture("1H", 1, [], { kickoffMs })];
+      assertLivePrice(await world.order(playerId, { matchId: "" }), playerId);
+      assert.equal(world.requests, 1);
+    }
+  });
+
+  it("finds a finished match in the list by its number alone", async () => {
+    const world = createWorld();
+    world.nowMs = KICKOFF + 115 * MINUTE;
+    world.items = [fixture("FT", 90)];
+    await world.provider().fetchMatchesForDate("2026-12-27", { enrichTopDetailsCount: 0 });
+    world.requests = 0;
+    recordApiFootballRemainingQuota("400", world.nowMs);
+    for (const matchId of [MATCH_ID, String(FIXTURE_ID)]) {
+      assertAnswer(await world.order(STAR.id, { matchId }), GATE, matchId);
+    }
+    assert.equal(world.requests, 0);
   });
 });
