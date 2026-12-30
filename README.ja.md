@@ -94,7 +94,7 @@ node --experimental-strip-types scripts/backtestPricing.ts collect
 node --experimental-strip-types scripts/backtestPricing.ts check
 ```
 
-最終判定はそれぞれ1回だけ実行しました。結果は[2024・2025シーズン](docs/PRICING_BACKTEST.md)と[2016～2022シーズン](docs/PRICING_BACKTEST_EXTRA.md)のレポート（英語）にあります。
+最終判定はそれぞれ1回だけ実行しました。結果は[2024・2025シーズン](docs/PRICING_BACKTEST.md)と[2016〜2022シーズン](docs/PRICING_BACKTEST_EXTRA.md)のレポート（英語）にあります。
 
 ## 技術スタック
 
