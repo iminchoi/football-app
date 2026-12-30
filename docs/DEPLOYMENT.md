@@ -46,7 +46,7 @@ Run the files in `scripts/migrations/` in date order against `DIRECT_URL`, as `p
 Check RLS and privileges in the SQL editor:
 
 ```sql
--- Expect 19 rows, all with rowsecurity = true.
+-- Expect one row per `pgTable` in src/db/schema.ts, all with rowsecurity = true.
 SELECT tablename, rowsecurity FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;
 
 -- Expect 0 rows from each.
