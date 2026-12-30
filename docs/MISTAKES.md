@@ -123,8 +123,8 @@
   - 올바른 패턴: 공용 `src/lib/marketPricingSpec.ts`의 멱등·순서 독립 `assignDistinctEventMinutes`로 주 이벤트(`GOAL`·`RED_CARD`·`ASSIST`·`YELLOW_CARD` 순, 동률은 `type`→`id`)에 원래 분을 주고 충돌 이벤트는 인접 빈 분으로 옮기되 `metadata.originalMinute`에 원래 분을 기록함. 실시간 동기화·서버 주문 검증·과거 경기 스냅샷 세 경로가 모두 같은 함수와 `eventOriginalMinute` 기준 중복/만료 판정을 공유하도록 유지함.
 
 - **[데이터/검증] 외부 응답의 빠진 값을 `0`·한쪽 팀 같은 정상값으로 채워 "확정" 판정 금지**
-  - 원인/배경: `parseApiFootballTimeline`이 빠진 점수를 `?? 0`으로 채워 점수 없는 `FT` 경기를 `isSettled: true`로 판정함. 팀 판별도 `team?.id === home?.id ? "HOME" : "AWAY"`여서 id가 둘 다 없으면 `undefined === undefined`로 전원 홈, 이벤트에만 없으면 무조건 원정이 됨.
-  - 올바른 패턴: 값이 있는지(`typeof x === "number"`) 먼저 확인하고, 둘 중 하나를 고르는 삼항 대신 `"HOME" | "AWAY" | undefined`를 반환함. 알 수 없는 값이 하나라도 있으면 미확정으로 둠. 테스트에 값 없음·`null`·한쪽만 없음·어느 쪽과도 불일치를 포함함.
+  - 원인/배경: `parseApiFootballTimeline`이 빠진 점수를 `?? 0`으로 채워 점수 없는 `FT` 경기를 `isSettled: true`로 판정함. 팀 판별도 `team?.id === home?.id ? "HOME" : "AWAY"`여서 id가 둘 다 없으면 `undefined === undefined`로 전원 홈, 이벤트에만 없으면 무조건 원정이 됨. `buildFixturePricingInputs`는 번호를 `=== undefined`로만 검사해, API가 실제로 보내는 `null`이나 홈·원정이 같은 팀인 경기에 중립값에 가까운 예상 득점을 만듦(타입에는 `null`이 없어 타입 검사로 드러나지 않음).
+  - 올바른 패턴: 값이 있는지(`=== undefined`가 아니라 `typeof x === "number"`) 먼저 확인하고, 둘 중 하나를 고르는 삼항 대신 `"HOME" | "AWAY" | undefined`를 반환함. 알 수 없는 값이 하나라도 있으면 미확정으로 둠. 테스트에 값 없음·`null`·한쪽만 없음·어느 쪽과도 불일치를 포함함.
 
 - **[데이터/API] 외부 API의 `type`·`detail` 문자열은 한 파일 안에서 모두 같은 방식(소문자)으로 비교**
   - 원인/배경: 카드와 실축 페널티는 `toLowerCase()`로 비교하면서 자책골만 `=== "Own Goal"`로 비교해, `"Own goal"`이 오면 상대 팀 골과 도움으로 계산됨.

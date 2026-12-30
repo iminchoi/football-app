@@ -87,6 +87,10 @@ export function computeFixtureRates(
   };
 }
 
+/** The provider sends null for a missing number, and 0 for an unknown id. */
+const isKnown = (value: number | null | undefined): value is number =>
+  typeof value === "number" && value > 0;
+
 /**
  * Inputs of a supported league's regular fixture with both lineups, or null when it is not
  * one or lacks a part. `records` are those of the fixture's own league and season; only
@@ -103,12 +107,13 @@ export function buildFixturePricingInputs(
   const home = item.teams?.home?.id;
   const away = item.teams?.away?.id;
   if (
-    fixtureId === undefined ||
+    !isKnown(fixtureId) ||
     Number.isNaN(kickoffMs) ||
-    apiLeagueId === undefined ||
-    season === undefined ||
-    home === undefined ||
-    away === undefined ||
+    !isKnown(apiLeagueId) ||
+    !isKnown(season) ||
+    !isKnown(home) ||
+    !isKnown(away) ||
+    home === away ||
     !isRegularRound(round) ||
     !RADAR_SUPPORTED_LEAGUES.some((league) => league.apiLeagueId === apiLeagueId) ||
     !PRICED_STATUSES.includes(item.fixture?.status?.short)

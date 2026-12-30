@@ -178,6 +178,23 @@ describe("buildFixturePricingInputs", () => {
   for (const short of ["TBD", "PST", "CANC", "ABD", "INT", "SUSP", "ET", "AWD", "WO", "FT"]) {
     unusable[`the status ${short}`] = withStatus(short);
   }
+  // The provider sends null for a missing number, which the raw types do not show.
+  const fromJson = (overrides: object): ApiFootballRawFixtureItem =>
+    JSON.parse(JSON.stringify({ ...rawItem(), ...overrides }));
+  const { fixture, league } = rawItem();
+  const team = (id: number | null) => ({ id, name: `Team ${id}` });
+  for (const id of [null, 0]) {
+    unusable[`the fixture id ${id}`] = fromJson({ fixture: { ...fixture, id } });
+    unusable[`the league id ${id}`] = fromJson({ league: { ...league, id } });
+    unusable[`the season ${id}`] = fromJson({ league: { ...league, season: id } });
+    unusable[`the home team id ${id}`] = fromJson({ teams: { home: team(id), away: team(2) } });
+    unusable[`the away team id ${id}`] = fromJson({ teams: { home: team(1), away: team(id) } });
+  }
+  unusable["a null kickoff"] = fromJson({ fixture: { ...fixture, date: null } });
+  unusable["a null round"] = fromJson({ league: { ...league, round: null } });
+  unusable["a null status"] = fromJson({ fixture: { ...fixture, status: null } });
+  unusable["null teams"] = fromJson({ teams: { home: null, away: null } });
+  unusable["the same team twice"] = fromJson({ teams: { home: team(1), away: team(1) } });
   for (const [name, item] of Object.entries(unusable)) {
     it(`gives null for ${name}`, () => assert.equal(build(records(3), item), null));
   }
