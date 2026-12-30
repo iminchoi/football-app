@@ -9,6 +9,7 @@ import type { AuthRequestContext } from "../src/lib/auth/apiAuthService.ts";
 import { normalizeFollowTeamId } from "../src/lib/follow.ts";
 import { MemoryFixtureCacheRepository } from "../src/lib/repositories/fixtureCacheRepository.ts";
 import { MemoryFollowRepository } from "../src/lib/repositories/followRepository.ts";
+import { FileLeagueRepository } from "../src/lib/repositories/leagueRepository.ts";
 import { MemoryNotificationRepository } from "../src/lib/repositories/notificationRepository.ts";
 import {
   MemoryPushSubscriptionRepository,
@@ -416,6 +417,86 @@ describe("/api/cron/kickoff-notifications guard", () => {
     }
   });
 
+  it("stores kickoff rates last, and their failure leaves the other jobs alone", async () => {
+    const leagues = { checked: 1, finalized: 1, alreadyFinalized: 0, failed: 0 };
+    const rates = { checked: 2, stored: 1, apiCalls: 1 };
+    const auth = {
+      authorizationHeader: "Bearer cron-secret-value",
+      cronSecret: "cron-secret-value",
+    };
+    const order: string[] = [];
+    const run = async () => {
+      order.push("reminders");
+      return summary;
+    };
+    const finalizeLeagues = async () => {
+      order.push("leagues");
+      return leagues;
+    };
+    const storeKickoffRates = async () => {
+      order.push("rates");
+      return rates;
+    };
+
+    const all = await handleKickoffCronRequest({ ...auth, run, finalizeLeagues, storeKickoffRates });
+    assert.deepEqual(all, {
+      status: 200,
+      body: { success: true, ...summary, leagueFinalization: leagues, kickoffRates: rates },
+    });
+    assert.deepEqual(order, ["reminders", "leagues", "rates"]);
+
+    const withoutLeagues = await handleKickoffCronRequest({ ...auth, run, storeKickoffRates });
+    assert.deepEqual(withoutLeagues, {
+      status: 200,
+      body: { success: true, ...summary, kickoffRates: rates },
+    });
+
+    const originalConsoleError = console.error;
+    const logged: unknown[][] = [];
+    console.error = (...args: unknown[]) => void logged.push(args);
+    try {
+      const failure = new Error("secret rates detail");
+      const failed = await handleKickoffCronRequest({
+        ...auth,
+        run,
+        finalizeLeagues,
+        storeKickoffRates: async () => {
+          throw failure;
+        },
+      });
+      assert.deepEqual(failed, {
+        status: 500,
+        body: {
+          success: false,
+          ...summary,
+          leagueFinalization: leagues,
+          kickoffRates: null,
+          code: "CRON_JOB_FAILED",
+          failedJobs: ["kickoffRates"],
+          message: "예약 작업 일부를 처리하지 못했습니다.",
+        },
+      });
+      assert.deepEqual(logged, [
+        ["[/api/cron/kickoff-notifications] kickoffRates failed", failure],
+      ]);
+
+      const othersFail = await handleKickoffCronRequest({
+        ...auth,
+        run: async () => {
+          throw new Error("reminders down");
+        },
+        finalizeLeagues: async () => {
+          throw new Error("leagues down");
+        },
+        storeKickoffRates,
+      });
+      assert.deepEqual(othersFail.body.failedJobs, ["kickoffNotifications", "leagueFinalization"]);
+      assert.deepEqual(othersFail.body.kickoffRates, rates);
+    } finally {
+      console.error = originalConsoleError;
+    }
+  });
+
   it("compares the bearer token exactly", () => {
     assert.equal(isAuthorizedCronRequest("Bearer s3cret", "s3cret"), true);
     assert.equal(isAuthorizedCronRequest("Bearer s3creT", "s3cret"), false);
@@ -423,8 +504,9 @@ describe("/api/cron/kickoff-notifications guard", () => {
   });
 });
 
-describe("/api/cron/kickoff-notifications route failure", () => {
+describe("/api/cron/kickoff-notifications route", () => {
   const ENV_KEYS = [
+    "API_FOOTBALL_KEY",
     "DATABASE_URL",
     "CRON_SECRET",
     "NEXT_PUBLIC_VAPID_PUBLIC_KEY",
@@ -472,6 +554,26 @@ describe("/api/cron/kickoff-notifications route failure", () => {
     }
     const entry = ["[/api/cron/kickoff-notifications]", failure];
     assert.deepEqual(logged, [entry, entry]);
+  });
+
+  it("stores kickoff rates only with an API-Football key", async (t) => {
+    const leagues = { checked: 0, finalized: 0, alreadyFinalized: 0, failed: 0 };
+    t.mock.method(FileLeagueRepository.prototype, "finalizeDueLeagues", async () => leagues);
+    process.env.CRON_SECRET = "cron-secret-value";
+    const { GET } = await import("../src/app/api/cron/kickoff-notifications/route.ts");
+    const request = {
+      headers: new Headers({ authorization: "Bearer cron-secret-value" }),
+    } as unknown as NextRequest;
+
+    const demo = await GET(request);
+    assert.equal(demo.status, 200);
+    assert.equal("kickoffRates" in (await demo.json()), false);
+
+    process.env.API_FOOTBALL_KEY = "test-key-0123456789";
+    const live = await GET(request);
+    assert.equal(live.status, 200);
+    // The empty memory storage has no refresh run, so nothing is requested.
+    assert.deepEqual((await live.json()).kickoffRates, { checked: 0, stored: 0, apiCalls: 0 });
   });
 });
 

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Tasks 10 to 14 are done; the extra check passes. The owner starts each further task.
+**Status:** Tasks 10 to 15 are done; the extra check passes. The owner starts each further task.
 
 **Goal:** Settle the one open fairness check, then collect the season data and the reliable match data that the v3 pricer needs, without changing any price formula in use.
 
@@ -174,10 +174,11 @@ interface FixturePricingInputsRepository {
 - Consumes: Task 14.
 - Produces: `ApiFootballProvider.fetchFixturesByIds(ids: readonly number[]): Promise<ApiFootballRawFixtureItem[]>` (at most 20, stops at the 1,000-call floor); `storeKickoffRates(deps): Promise<{ checked: number; stored: number; apiCalls: number }>`; `handleKickoffCronRequest` takes `storeKickoffRates?` and reports a failure as `kickoffRates` in `failedJobs`.
 
-- [ ] Write failing tests: a supported-league fixture from 60 minutes before to 120 minutes after kickoff without a row is requested; one with a row, a cup match, or a match 61 minutes away is not; 21 fixtures take two calls; no lineup yet stores nothing and the next run asks again; at 23:05 KST a match at 00:00 is found although nobody opened tomorrow's list; a league without a refresh run is skipped before any call; a fixture whose season differs from `LeagueRadarRun.season` stores nothing, so near-neutral rates are never fixed by accident; a failure here still sends notifications and finalizes leagues; the step also runs when `finalizeLeagues` is not given.
-- [ ] Implement. Fixtures come from the stored date lists of today and tomorrow (KST). The lists needed are the KST dates of now and of 60 minutes from now; one that is missing or over 24 hours old is loaded once through `fetchMatchesForDate`. One in seven matches of season 2025 kicked off between 00:00 and 00:59 KST.
-- [ ] Known difference from the backtest, to note in the spec: a league refreshes once a day, so a match that ended earlier the same day may be missing from the rates.
-- [ ] Finish as in Global Constraints.
+- [x] Write failing tests: a supported-league fixture from 60 minutes before to 120 minutes after kickoff without a row is requested; one with a row, a cup match, or a match 61 minutes away is not; 21 fixtures take two calls; no lineup yet stores nothing and the next run asks again; at 23:05 KST a match at 00:00 is found although nobody opened tomorrow's list; a league without a refresh run is skipped before any call; a fixture whose season differs from `LeagueRadarRun.season` stores nothing, so near-neutral rates are never fixed by accident; a failure here still sends notifications and finalizes leagues; the step also runs when `finalizeLeagues` is not given.
+- [x] Implement. Fixtures come from the stored date lists. The lists needed are the KST dates of 120 minutes ago and of 60 minutes from now, so a late lineup is still found after midnight; one that is missing or over 24 hours old is loaded once through `fetchMatchesForDate`. One in seven matches of season 2025 kicked off between 00:00 and 00:59 KST.
+- [x] Also store nothing for a league whose run counts finished fixtures while no record is stored, as between the migration and that league's next refresh.
+- [x] Known difference from the backtest, to note in the spec: a league refreshes once a day, so a match that ended earlier the same day may be missing from the rates.
+- [x] Finish as in Global Constraints.
 
 ### Task 16: Apply the migration and load eight leagues
 

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { storeKickoffRates } from "../../../../lib/kickoffRatesService.ts";
 import { getDefaultLeagueValuationService } from "../../../../lib/leagues/leagueValuationService.ts";
+import { ApiFootballProvider } from "../../../../lib/providers/ApiFootballProvider.ts";
 import { getDefaultFixtureCacheRepository } from "../../../../lib/repositories/fixtureCacheRepository.ts";
 import { getDefaultFollowRepository } from "../../../../lib/repositories/followRepository.ts";
 import { getDefaultLeagueRepository } from "../../../../lib/repositories/leagueRepository.ts";
@@ -9,12 +11,15 @@ import { handleKickoffCronRequest } from "../../../../lib/push/pushApiService.ts
 import { runKickoffNotificationDispatch } from "../../../../lib/push/kickoffNotificationService.ts";
 import { getWebPushConfig } from "../../../../lib/push/webPushService.ts";
 
+/** Seconds. The kickoff rates can wait for several API-Football calls of up to 8 seconds each. */
+export const maxDuration = 120;
+
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 
 /**
- * Scheduled job (`vercel.json`): kickoff reminders and league finalization
- * (leagues past `ends_at`), each isolated so one failing never skips the
- * other. Requires `Authorization: Bearer <CRON_SECRET>`; the clock is always
+ * Scheduled job (`vercel.json`): kickoff reminders, league finalization
+ * (leagues past `ends_at`), and, with an API-Football key, the kickoff rates.
+ * Each is isolated so one failing never skips the others. Requires `Authorization: Bearer <CRON_SECRET>`; the clock is always
  * the server's.
  */
 async function handle(request: NextRequest) {
@@ -34,6 +39,9 @@ async function handle(request: NextRequest) {
         getDefaultLeagueRepository().finalizeDueLeagues(
           getDefaultLeagueValuationService()
         ),
+      storeKickoffRates: ApiFootballProvider.isConfigured()
+        ? () => storeKickoffRates()
+        : undefined,
     });
     return NextResponse.json(result.body, {
       status: result.status,

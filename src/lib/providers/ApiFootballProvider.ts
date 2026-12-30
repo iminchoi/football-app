@@ -1590,6 +1590,23 @@ export class ApiFootballProvider implements MatchDataProvider {
   }
 
   /**
+   * Up to `API_FOOTBALL_BATCH_IDS_LIMIT` fixtures with their details, as sent; one missing
+   * upstream is left out.
+   */
+  async fetchFixturesByIds(
+    fixtureIds: readonly number[],
+    options: SeasonFetchOptions = {}
+  ): Promise<ApiFootballRawFixtureItem[]> {
+    if (fixtureIds.length > API_FOOTBALL_BATCH_IDS_LIMIT) {
+      throw new RangeError(`At most ${API_FOOTBALL_BATCH_IDS_LIMIT} fixtures per call`);
+    }
+    this.assertSeasonFetchAllowed(options);
+    return this.requestJson<ApiFootballRawFixtureItem[]>(
+      `/fixtures?ids=${fixtureIds.join("-")}`
+    );
+  }
+
+  /**
    * Starting positions and records of up to `API_FOOTBALL_BATCH_IDS_LIMIT` fixtures. A
    * fixture without a published lineup has no starts; one missing upstream is left out.
    */
@@ -1597,13 +1614,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     fixtureIds: readonly number[],
     options: SeasonFetchOptions = {}
   ): Promise<FixtureLineupStarts[]> {
-    if (fixtureIds.length > API_FOOTBALL_BATCH_IDS_LIMIT) {
-      throw new RangeError(`At most ${API_FOOTBALL_BATCH_IDS_LIMIT} fixtures per call`);
-    }
-    this.assertSeasonFetchAllowed(options);
-    const items = await this.requestJson<ApiFootballRawFixtureItem[]>(
-      `/fixtures?ids=${fixtureIds.join("-")}`
-    );
+    const items = await this.fetchFixturesByIds(fixtureIds, options);
     return items.flatMap((item) => {
       const fixtureId = item.fixture?.id;
       if (typeof fixtureId !== "number") return [];

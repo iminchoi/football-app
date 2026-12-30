@@ -76,11 +76,12 @@ const KST_TIME_FORMATTER = new Intl.DateTimeFormat("ko-KR", {
 });
 
 /** Date-list cache keys are KST dates (API-Football is queried with `timezone=Asia/Seoul`). */
+export function kstDateKey(ms: number): string {
+  return KST_DATE_FORMATTER.format(new Date(ms));
+}
+
 export function kstDateKeysForDispatch(nowMs: number): string[] {
-  return [
-    KST_DATE_FORMATTER.format(new Date(nowMs)),
-    KST_DATE_FORMATTER.format(new Date(nowMs + DAY_MS)),
-  ];
+  return [kstDateKey(nowMs), kstDateKey(nowMs + DAY_MS)];
 }
 
 function leadLabel(minutes: NotifyMinutesBefore): string {
