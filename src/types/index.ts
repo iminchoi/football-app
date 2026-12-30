@@ -444,6 +444,8 @@ export interface Match {
   isInternational?: boolean;
   status: MatchStatus;
   rawStatus?: string; // Original API status e.g. 'TIMED', 'SCHEDULED', 'IN_PLAY', 'FINISHED'
+  /** API-Football's short status, such as `SUSP` or `ABD`, which `rawStatus` turns into `SCHEDULED`. */
+  providerStatus?: string;
   minute?: number;
   /** Live minute as last reported by the provider (API-backed matches only). */
   providerMinute?: number;
@@ -475,8 +477,12 @@ export interface Match {
   unsettled?: UnsettledScore;
   /** When a goal or red card last changed the settled facts of the live match (ms). */
   haltedAtMs?: number;
-  /** When the request for the stored detail was sent (ms). */
+  /** When the request for the stored detail was sent (ms); absent on a match known only from a list. */
   detailFetchedAtMs?: number;
+  /** Client only: goals and score disagree, so orders are paused. */
+  isScoreSettling?: boolean;
+  /** Client only: age of the match data when the server answered (ms). */
+  dataAgeMs?: number;
 }
 
 export interface Holding {

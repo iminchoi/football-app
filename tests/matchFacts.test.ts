@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createRng } from "../scripts/pricing/gate.ts";
-import { resolveMatchFacts } from "../src/lib/matchFacts.ts";
+import { resolveMatchFacts, toClientMatch } from "../src/lib/matchFacts.ts";
 import type {
   ApiFootballRawEvent,
   ApiFootballRawFixtureItem,
@@ -873,6 +873,49 @@ describe("played stoppage", () => {
     const game = createGame();
     game.at(44, { goals: [0, 0] });
     assert.deepEqual(game.at(45, { goals: [1, 0], extra: 3 }).stoppagePlayed, { firstHalf: 3 });
+  });
+});
+
+describe("client match", () => {
+  const SERVER_ONLY = [
+    "pricingFacts",
+    "unsettled",
+    "haltedAtMs",
+    "stoppagePlayed",
+    "detailFetchedAtMs",
+    "providerStatus",
+  ] as const;
+
+  it("replaces the server-only fields by the waiting state and the age", () => {
+    const shown = referenceMatch();
+    delete shown.stoppagePlayed;
+    const game = createGame();
+    game.at(30, { goals: [0, 0] });
+    const stored: Match = {
+      ...shown,
+      stoppagePlayed: { firstHalf: 2 },
+      ...game.at(45, { goals: [1, 0], extra: 2, events: [goal(20, 101)] }),
+      haltedAtMs: since(20),
+      detailFetchedAtMs: since(45),
+      providerStatus: "1H",
+    };
+    for (const key of SERVER_ONLY) assert.notEqual(stored[key], undefined, key);
+    const before = structuredClone(stored);
+    const client = toClientMatch(stored, since(45) + 1_500);
+    assert.deepEqual(client, { ...shown, isScoreSettling: true, dataAgeMs: 1_500 });
+    for (const key of SERVER_ONLY) assert.equal(key in client, false, key);
+    assert.deepEqual(stored, before, "the stored match stays");
+  });
+
+  it("adds nothing to a match without a stored detail", () => {
+    assert.deepEqual(toClientMatch({ id: "x" } as Match, START_MS), { id: "x" });
+  });
+
+  it("has no negative age when the clocks of two servers differ", () => {
+    const stored: Match = { ...referenceMatch(), detailFetchedAtMs: START_MS };
+    const client = toClientMatch(stored, START_MS - 1);
+    assert.equal(client.dataAgeMs, 0);
+    assert.equal("isScoreSettling" in client, false);
   });
 });
 

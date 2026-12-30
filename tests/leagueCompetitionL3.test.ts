@@ -170,10 +170,9 @@ async function cacheDetails(
   fetchedAtMs: number
 ): Promise<void> {
   for (const match of matches) {
-    await cache.setFixtureDetail({
+    await cache.updateFixtureDetail({
       fixtureId: fixtureIdOf(match),
-      match,
-      status: match.status === "UPCOMING" ? "PRE" : match.status,
+      update: () => match,
       fetchedAtMs,
       ttlMs: null,
     });
@@ -472,7 +471,7 @@ test("1. Valuation cache listing keeps FIXTURE_DETAIL ahead of a newer DATE_LIST
   ];
   for (const [label, repo] of repos) {
     const t0 = Date.parse("2026-12-20T00:00:00Z");
-    await repo.setFixtureDetail({ fixtureId: 9001, match: detail, status: "FT", fetchedAtMs: t0, ttlMs: null });
+    await repo.updateFixtureDetail({ fixtureId: 9001, update: () => detail, fetchedAtMs: t0, ttlMs: null });
     // Newer date list without lineups or events must not hide the detail.
     await repo.setMatchesByDate({ date: "2026-12-20", matches: [listVersion], status: "FT", fetchedAtMs: t0 + HOUR, ttlMs: null });
     await repo.setMatchesByDate({ date: "2026-12-22", matches: [later], status: "PRE", fetchedAtMs: t0 + 2 * HOUR, ttlMs: HOUR });

@@ -9,6 +9,7 @@ import {
   isValidDateStr,
   loadMatchesForDate,
 } from "@/lib/matches/loadMatchesForDate";
+import { toClientMatch } from "@/lib/matchFacts";
 import { applyPlayerListings } from "@/lib/repositories/playerListingRepository";
 import { parseMatchesGetQuery } from "@/lib/validation/apiSchemas";
 
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({
         source: "API_FOOTBALL",
         fromCache: detail.fromCache,
-        match: listedMatch ?? null,
+        match: listedMatch ? toClientMatch(listedMatch, Date.now()) : null,
       });
     } catch (err: unknown) {
       const isProviderError = err instanceof ApiFootballError;

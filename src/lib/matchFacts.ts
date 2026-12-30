@@ -344,3 +344,25 @@ export function resolveMatchFacts(
   const isHalted = !isOver && listHaltingFacts(next) !== listHaltingFacts(facts);
   return toResult(next, undefined, isHalted ? nowMs : undefined);
 }
+
+const SERVER_ONLY_FIELDS = [
+  "pricingFacts",
+  "unsettled",
+  "haltedAtMs",
+  "stoppagePlayed",
+  "detailFetchedAtMs",
+  "providerStatus",
+] as const;
+
+/** The match as sent to clients at `nowMs`: the facts stay on the server, their state and age go along. */
+export function toClientMatch(match: Match, nowMs: number): Match {
+  const client: Match = {
+    ...match,
+    ...(match.unsettled ? { isScoreSettling: true } : {}),
+    ...(match.detailFetchedAtMs !== undefined
+      ? { dataAgeMs: Math.max(0, nowMs - match.detailFetchedAtMs) }
+      : {}),
+  };
+  for (const field of SERVER_ONLY_FIELDS) delete client[field];
+  return client;
+}

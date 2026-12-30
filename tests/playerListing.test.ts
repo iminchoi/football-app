@@ -132,10 +132,9 @@ test("match lists carry the stored listing price; demo fixtures are not listed",
 test("order verifier uses the stored (frozen) listing price instead of the formula", async () => {
   const nowMs = Date.parse("2026-12-14T10:00:00Z");
   const fixtureCache = new MemoryFixtureCacheRepository();
-  await fixtureCache.setFixtureDetail({
+  await fixtureCache.updateFixtureDetail({
     fixtureId: 900001,
-    match: makeLiveApiMatch(),
-    status: "PRE",
+    update: () => makeLiveApiMatch(),
     fetchedAtMs: nowMs,
     ttlMs: 300_000,
   });

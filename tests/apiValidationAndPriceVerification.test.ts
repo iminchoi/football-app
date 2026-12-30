@@ -1294,10 +1294,9 @@ test("5. POST /api/orders enforces idempotencyKey, blocks playerName spoofing, p
         },
       ],
     });
-    await fixtureCache.setFixtureDetail({
+    await fixtureCache.updateFixtureDetail({
       fixtureId: 777001,
-      match: liveAfSakaMatch,
-      status: "LIVE",
+      update: () => liveAfSakaMatch,
       fetchedAtMs: nowMs,
       ttlMs: 300_000,
     });

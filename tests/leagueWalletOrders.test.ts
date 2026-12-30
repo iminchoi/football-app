@@ -466,17 +466,15 @@ test("2. competition_scope enforces server-verified competition (fail-closed) an
     fetchedAtMs: START_MS + 10_000,
     ttlMs: 60 * 60_000,
   });
-  await fixtureCache.setFixtureDetail({
+  await fixtureCache.updateFixtureDetail({
     fixtureId: 90001,
-    match: bl1Match,
-    status: "LIVE",
+    update: () => bl1Match,
     fetchedAtMs: START_MS + 10_000,
     ttlMs: 60 * 60_000,
   });
-  await fixtureCache.setFixtureDetail({
+  await fixtureCache.updateFixtureDetail({
     fixtureId: 90002,
-    match: eplMatch,
-    status: "LIVE",
+    update: () => eplMatch,
     fetchedAtMs: START_MS + 10_000,
     ttlMs: 60 * 60_000,
   });

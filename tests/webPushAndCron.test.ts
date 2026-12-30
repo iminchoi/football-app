@@ -655,15 +655,14 @@ describe("kickoff reminder dispatch", () => {
       ttlMs: 10 * MINUTE,
     });
     // A finished Everton match whose lineup tells which club player 777 plays for.
-    await fixtureCache.setFixtureDetail({
+    await fixtureCache.updateFixtureDetail({
       fixtureId: 1,
-      match: fixture("m-past", EVE, BHA, NOW_MS - 7 * 24 * 60 * MINUTE, {
+      update: () => fixture("m-past", EVE, BHA, NOW_MS - 7 * 24 * 60 * MINUTE, {
         status: "FT",
         homeTeam: team("Everton", "EVE", {
           lineup: [{ id: 777, name: "Club Seven", position: "CM" }],
         }),
       }),
-      status: "FT",
       fetchedAtMs: NOW_MS - DAY,
       ttlMs: null,
     });

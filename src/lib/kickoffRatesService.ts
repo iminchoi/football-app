@@ -12,7 +12,6 @@ import {
   getApiFootballRemainingQuota,
   type ApiFootballRawFixtureItem,
 } from "./providers/ApiFootballProvider.ts";
-import { kstDateKey } from "./push/kickoffNotificationService.ts";
 import {
   RADAR_MIN_REMAINING_QUOTA,
   RADAR_SUPPORTED_LEAGUES,
@@ -20,6 +19,7 @@ import {
 } from "./radarPercentile.ts";
 import {
   getDefaultFixtureCacheRepository,
+  kstDateKey,
   type FixtureCacheRepository,
 } from "./repositories/fixtureCacheRepository.ts";
 import {

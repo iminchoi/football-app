@@ -82,3 +82,61 @@ describe("loadMatchesForDate fallback messages", () => {
     assert.equal(logged[0][0], "[loadMatchesForDate] football-data error");
   });
 });
+
+describe("loadMatchesForDate payload", () => {
+  const originalFetch = globalThis.fetch;
+  const originalEnv = new Map(ENV_KEYS.map((key) => [key, process.env[key]]));
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    ApiFootballProvider.clearCachesForTesting();
+    for (const [key, value] of originalEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it("sends the waiting state and the data age, but no server-only field", async () => {
+    for (const key of ENV_KEYS) delete process.env[key];
+    process.env.API_FOOTBALL_KEY = FAKE_KEY;
+    ApiFootballProvider.clearCachesForTesting();
+    const HOME = { id: 42, name: "Arsenal" };
+    const player = { id: 1001, name: "Player 1001", number: 9, pos: "F", grid: "4:1" };
+    const item = {
+      fixture: {
+        id: 7001,
+        date: `${DATE}T12:00:00+00:00`,
+        status: { short: "2H", elapsed: 60, extra: null },
+      },
+      league: { id: 39, name: "Premier League", country: "England" },
+      teams: { home: HOME, away: { id: 40, name: "Liverpool" } },
+      // The score has a goal that no event explains.
+      goals: { home: 1, away: 0 },
+      score: { fulltime: { home: null, away: null } },
+      lineups: [{ team: HOME, formation: "4-3-3", startXI: [{ player }], substitutes: [] }],
+      events: [],
+    };
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ errors: [], response: [item] }), { status: 200 });
+
+    const startedAt = Date.now();
+    const { matches } = await loadMatchesForDate(DATE);
+    assert.equal(matches.length, 1);
+    const [match] = matches;
+    assert.equal(match.homeTeam.score, 1);
+    assert.equal(match.isScoreSettling, true);
+    assert.ok(match.dataAgeMs !== undefined && match.dataAgeMs >= 0);
+    assert.ok(match.dataAgeMs <= Date.now() - startedAt);
+    const body = JSON.stringify(matches);
+    for (const key of [
+      "pricingFacts",
+      "unsettled",
+      "haltedAtMs",
+      "stoppagePlayed",
+      "detailFetchedAtMs",
+      "providerStatus",
+    ]) {
+      assert.equal(body.includes(`"${key}"`), false, key);
+    }
+  });
+});

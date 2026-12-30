@@ -8,7 +8,9 @@
  * from the schema via `getTableConfig`. Supported surface: `select` (with
  * `innerJoin`, `where`, `orderBy`, `limit`, `for`), `insert` (with
  * `onConflictDoNothing`, `onConflictDoUpdate`, `returning`), `update`, `delete`,
- * and `transaction` (snapshot + restore on throw; transactions run one at a time).
+ * `transaction` (snapshot + restore on throw), and inside one `execute` with
+ * `pg_advisory_xact_lock`, which waits until the transaction holding the key ends.
+ * Transactions without a lock interleave at every `await`.
  * `OR` conditions and other SQL are rejected with an error rather than guessed.
  */
 import {
@@ -49,6 +51,8 @@ export interface MemoryDbStats {
   forUpdate: string[];
   /** Rows returned by every `SELECT ... FOR UPDATE` (their `id` values, in result order). */
   lockedRows: Array<{ table: string; ids: unknown[] }>;
+  /** Key of every `pg_advisory_xact_lock`, in call order. */
+  advisoryLocks: string[];
 }
 
 class UniqueViolationError extends Error {
@@ -85,11 +89,14 @@ export class MemoryDrizzleDb {
     rollbacks: 0,
     forUpdate: [],
     lockedRows: [],
+    advisoryLocks: [],
   };
 
   private readonly tables: PgTable[];
   private data = new Map<PgTable, MemoryRow[]>();
   private readonly serials = new Map<string, number>();
+  /** Settles when the last transaction that asked for the key has ended. */
+  private readonly advisoryLockQueue = new Map<string, Promise<void>>();
   private readonly keyByColumn = new Map<Column, string>();
   private readonly keyByQualifiedName = new Map<string, string>();
   private readonly uniqueSpecs = new Map<PgTable, UniqueSpec[]>();
@@ -604,8 +611,24 @@ export class MemoryDrizzleDb {
       snapshot.set(table, rows.map((row) => structuredClone(row)));
     }
     const serials = new Map(this.serials);
+    const ended = Promise.withResolvers<void>();
+    const tx = Object.assign(Object.create(this) as MemoryDrizzleDb, {
+      execute: async (query: SQL) => {
+        const tokens = flatten(query.queryChunks);
+        const text = tokens.map((token) => chunkText(token) ?? "").join("");
+        const keys = tokens.filter((token) => typeof token === "string");
+        if (!text.includes("pg_advisory_xact_lock(") || keys.length !== 1) {
+          throw new Error(`Unsupported raw SQL in memory db: "${text}"`);
+        }
+        const [key] = keys;
+        const previous = this.advisoryLockQueue.get(key);
+        this.advisoryLockQueue.set(key, ended.promise);
+        this.stats.advisoryLocks.push(key);
+        await previous;
+      },
+    });
     try {
-      const result = await fn(this);
+      const result = await fn(tx);
       this.stats.commits += 1;
       return result;
     } catch (err) {
@@ -614,6 +637,8 @@ export class MemoryDrizzleDb {
       for (const [k, v] of serials) this.serials.set(k, v);
       this.stats.rollbacks += 1;
       throw err;
+    } finally {
+      ended.resolve();
     }
   }
 }

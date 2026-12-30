@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { getTableName } from "drizzle-orm";
 import {
@@ -16,15 +16,22 @@ import {
 } from "../src/db/schema.ts";
 import {
   MemoryFixtureCacheRepository,
+  PostgresFixtureCacheRepository,
+  dateCacheKey,
   deriveDateMatchesStatus,
   deriveSingleFixtureStatus,
+  fixtureDetailCacheKey,
   getDefaultFixtureCacheRepository,
+  type FixtureCacheRepository,
 } from "../src/lib/repositories/fixtureCacheRepository.ts";
 import {
   ApiFootballProvider,
   CACHE_TTL_MS,
   type ApiFootballRawFixtureItem,
 } from "../src/lib/providers/index.ts";
+import type { Match } from "../src/types/index.ts";
+import { referenceMatch } from "./support/matchPricingFixture.ts";
+import { MemoryDrizzleDb } from "./support/memoryDrizzleDb.ts";
 
 function createFullFtFixturePayload(fixtureId: number): ApiFootballRawFixtureItem {
   return {
@@ -634,4 +641,278 @@ test("5. Core Drizzle PostgreSQL domain schema defines all 7 Phase 1-3 tables an
     }),
     "FT"
   );
+});
+
+describe("atomic writes", () => {
+  const T0 = Date.UTC(2026, 11, 26, 15);
+  const SECOND = 1_000;
+  const DATE = "2026-12-27";
+  /** 20:00 UTC on 2026-12-26 is 05:00 on 2026-12-27 in Korea. */
+  const UTC_KICKOFF = "2026-12-26T20:00:00+00:00";
+
+  const match = (id: number, over: Partial<Match> = {}): Match => ({
+    ...referenceMatch(),
+    id: `af-${id}`,
+    utcDate: UTC_KICKOFF,
+    status: "LIVE",
+    ...over,
+  });
+  const listInput = (fetchedAtMs: number, matches: Match[], date = DATE) => ({
+    date,
+    matches,
+    status: deriveDateMatchesStatus(matches),
+    fetchedAtMs,
+    ttlMs: 35 * SECOND,
+  });
+  const minutes = (matches: readonly Match[] | null | undefined) =>
+    matches?.map(({ minute }) => minute);
+
+  const createPostgres = () => {
+    const db = new MemoryDrizzleDb([fixturesCache]);
+    return { db, repo: new PostgresFixtureCacheRepository(db.asDb()) };
+  };
+  const onBoth = (
+    name: string,
+    run: (repo: FixtureCacheRepository) => Promise<void>
+  ) => {
+    it(`${name} (memory)`, () => run(new MemoryFixtureCacheRepository()));
+    it(`${name} (postgres)`, () => run(createPostgres().repo));
+  };
+
+  /** Stores like the provider does: a halt time once stored stays. */
+  const store = (repo: FixtureCacheRepository, fetchedAtMs: number, minute: number) =>
+    repo.updateFixtureDetail({
+      fixtureId: 7,
+      fetchedAtMs,
+      ttlMs: 35 * SECOND,
+      update: (stored) =>
+        match(7, {
+          minute,
+          detailFetchedAtMs: fetchedAtMs,
+          haltedAtMs: stored?.haltedAtMs ?? fetchedAtMs,
+        }),
+    });
+
+  onBoth("stores a detail from what is stored and returns it", async (repo) => {
+    const seen: (Match | null)[] = [];
+    const save = (fetchedAtMs: number, next: Match, ttlMs: number | null) =>
+      repo.updateFixtureDetail({
+        fixtureId: 7,
+        fetchedAtMs,
+        ttlMs,
+        update: (stored) => {
+          seen.push(stored);
+          return next;
+        },
+      });
+    const live = match(7, { minute: 30 });
+    const finished = match(7, { status: "FT", minute: 90 });
+    assert.deepEqual(await save(T0, live, 35 * SECOND), live);
+    assert.deepEqual(await repo.getStaleFixtureDetail(7), {
+      fixtureId: 7,
+      match: live,
+      status: "LIVE",
+      fetchedAtMs: T0,
+      expiresAtMs: T0 + 35 * SECOND,
+    });
+    assert.deepEqual(await save(T0 + SECOND, finished, null), finished);
+    const stored = await repo.getStaleFixtureDetail(7);
+    assert.deepEqual([stored?.status, stored?.expiresAtMs], ["FT", null]);
+    assert.deepEqual(seen, [null, live]);
+  });
+
+  onBoth("ignores a detail older than the stored one and returns the stored one", async (repo) => {
+    await store(repo, T0, 30);
+    const before = await repo.getStaleFixtureDetail(7);
+    let calls = 0;
+    const kept = await repo.updateFixtureDetail({
+      fixtureId: 7,
+      fetchedAtMs: T0 - 1,
+      ttlMs: null,
+      update: () => {
+        calls += 1;
+        return match(7, { minute: 29 });
+      },
+    });
+    assert.equal(kept?.minute, 30);
+    assert.equal(calls, 0);
+    assert.deepEqual(await repo.getStaleFixtureDetail(7), before);
+    assert.equal((await store(repo, T0, 31))?.minute, 31, "the same time is not older");
+  });
+
+  for (const [order, times] of [
+    ["older first", [T0, T0 + SECOND]],
+    ["newer first", [T0 + SECOND, T0]],
+  ] as const) {
+    onBoth(`two writers without a row end with one halt time, ${order}`, async (repo) => {
+      const results = await Promise.all(
+        times.map((at) => store(repo, at, at === T0 ? 30 : 31))
+      );
+      const stored = (await repo.getStaleFixtureDetail(7))?.match;
+      assert.equal(stored?.minute, 31);
+      assert.equal(stored?.haltedAtMs, times[0], "the first stored halt time stays");
+      assert.deepEqual(results.at(-1), stored);
+    });
+  }
+
+  it("locks the key before it reads, in one transaction per write", async () => {
+    const { db, repo } = createPostgres();
+    await store(repo, T0, 30);
+    await repo.setMatchesByDate(listInput(T0, [match(7)]));
+    await repo.patchFixtureInCachedDates(match(7));
+    assert.deepEqual(db.stats.advisoryLocks, [
+      fixtureDetailCacheKey(7),
+      dateCacheKey(DATE),
+      dateCacheKey(DATE),
+    ]);
+    assert.equal(db.stats.commits, 3);
+  });
+
+  onBoth("patches the list of the Korean date", async (repo) => {
+    const boundary = match(8, { utcDate: "2026-12-26T15:00:00+00:00", minute: 1 });
+    const evening = match(9, { utcDate: "2026-12-26T14:59:00+00:00", minute: 1 });
+    await repo.setMatchesByDate(listInput(T0, [match(7, { minute: 1 }), boundary, evening]));
+    await repo.setMatchesByDate(
+      listInput(T0, [match(7, { minute: 1 }), boundary, evening], "2026-12-26")
+    );
+    for (const changed of [match(7), boundary, evening]) {
+      await repo.patchFixtureInCachedDates({ ...changed, minute: 40 });
+    }
+    assert.deepEqual(minutes((await repo.getStaleMatchesByDate(DATE))?.matches), [40, 40, 1]);
+    assert.deepEqual(
+      minutes((await repo.getStaleMatchesByDate("2026-12-26"))?.matches),
+      [1, 1, 40]
+    );
+  });
+
+  onBoth("patches nothing for an unknown match, date, or kickoff", async (repo) => {
+    await repo.setMatchesByDate(listInput(T0, [match(7, { minute: 1 })]));
+    await repo.patchFixtureInCachedDates(match(8));
+    await repo.patchFixtureInCachedDates(match(7, { utcDate: "2027-01-05T12:00:00+00:00" }));
+    await repo.patchFixtureInCachedDates(match(7, { utcDate: undefined }));
+    await repo.patchFixtureInCachedDates(match(7, { utcDate: "unknown" }));
+    assert.deepEqual(minutes((await repo.getStaleMatchesByDate(DATE))?.matches), [1]);
+    assert.equal(await repo.getStaleMatchesByDate("2027-01-05"), null);
+  });
+
+  onBoth("never patches an older detail over a newer one", async (repo) => {
+    await repo.setMatchesByDate(listInput(T0, [match(7, { minute: 1 })]));
+    const patch = (at: number, minute: number) =>
+      repo.patchFixtureInCachedDates(match(7, { minute, detailFetchedAtMs: at }));
+    const current = async () => minutes((await repo.getStaleMatchesByDate(DATE))?.matches);
+    await patch(T0 - SECOND, 29);
+    assert.deepEqual(await current(), [29], "a detail replaces a match known only from the list");
+    await patch(T0, 30);
+    await patch(T0 - 1, 31);
+    assert.deepEqual(await current(), [30]);
+  });
+
+  onBoth("keeps a finished list for good, and no other one", async (repo) => {
+    const read = async () => {
+      const record = await repo.getStaleMatchesByDate(DATE);
+      return [record?.status, record?.expiresAtMs, record?.fetchedAtMs];
+    };
+    await repo.setMatchesByDate(listInput(T0, [match(7), match(8, { status: "FT" })]));
+    await repo.patchFixtureInCachedDates(match(7, { status: "FT", detailFetchedAtMs: T0 + 1 }));
+    assert.deepEqual(await read(), ["FT", null, T0]);
+    await repo.patchFixtureInCachedDates(match(7, { status: "LIVE", detailFetchedAtMs: T0 + 2 }));
+    assert.deepEqual(await read(), ["LIVE", T0, T0]);
+  });
+
+  onBoth("keeps newer details when a list is stored, and returns what is stored", async (repo) => {
+    const detail = (id: number, at: number, minute: number) =>
+      match(id, { minute, detailFetchedAtMs: at });
+    await repo.setMatchesByDate(listInput(T0, [match(7), match(8), match(9), match(10)]));
+    await repo.patchFixtureInCachedDates(detail(7, T0 + 20 * SECOND, 70));
+    await repo.patchFixtureInCachedDates(detail(8, T0 + 5 * SECOND, 60));
+    await repo.patchFixtureInCachedDates(detail(9, T0 + 8 * SECOND, 60));
+    const stored = await repo.setMatchesByDate(
+      listInput(T0 + 10 * SECOND, [
+        match(7, { minute: 61 }), // requested before the stored detail
+        match(8, { minute: 61 }), // requested after it
+        detail(9, T0 + 7 * SECOND, 59), // a reused detail, older than the stored one
+        detail(11, T0 + SECOND, 58),
+      ])
+    );
+    assert.deepEqual(stored?.map(({ id, minute }) => [id, minute]), [
+      ["af-7", 70],
+      ["af-8", 61],
+      ["af-9", 60],
+      ["af-11", 58],
+    ]);
+    const record = await repo.getStaleMatchesByDate(DATE);
+    assert.deepEqual(record?.matches, stored);
+    assert.deepEqual(
+      [record?.fetchedAtMs, record?.expiresAtMs],
+      [T0 + 10 * SECOND, T0 + 45 * SECOND]
+    );
+  });
+
+  onBoth("takes only newer details from a list that arrives late", async (repo) => {
+    await repo.setMatchesByDate(
+      listInput(T0, [
+        match(7, { minute: 50 }),
+        match(8, { minute: 50 }),
+        match(9, { minute: 50, detailFetchedAtMs: T0 - SECOND }),
+      ])
+    );
+    const late = await repo.setMatchesByDate(
+      listInput(T0 - 5 * SECOND, [
+        match(7, { minute: 45 }),
+        match(8, { minute: 46, detailFetchedAtMs: T0 - 4 * SECOND }),
+        match(9, { minute: 46, detailFetchedAtMs: T0 - 4 * SECOND }),
+        match(10, { minute: 46, detailFetchedAtMs: T0 - 4 * SECOND }),
+      ])
+    );
+    assert.deepEqual(late?.map(({ id, minute }) => [id, minute]), [
+      ["af-7", 50],
+      ["af-8", 46],
+      ["af-9", 50],
+    ]);
+    const record = await repo.getStaleMatchesByDate(DATE);
+    assert.deepEqual(record?.matches, late);
+    assert.deepEqual([record?.fetchedAtMs, record?.expiresAtMs], [T0, T0 + 35 * SECOND]);
+  });
+
+  onBoth("replaces a list of the same time", async (repo) => {
+    await repo.setMatchesByDate(listInput(T0, [match(7, { minute: 50 })]));
+    const stored = await repo.setMatchesByDate(listInput(T0, [match(7, { minute: 51 }), match(8)]));
+    assert.deepEqual(stored?.map(({ id }) => id), ["af-7", "af-8"]);
+    assert.equal(stored?.[0].minute, 51);
+  });
+
+  onBoth("loses no patch while the list is stored", async (repo) => {
+    await repo.setMatchesByDate(listInput(T0, [match(7), match(8)]));
+    const at = T0 + 40 * SECOND;
+    await Promise.all([
+      repo.patchFixtureInCachedDates(match(7, { minute: 71, detailFetchedAtMs: at + 1 })),
+      repo.setMatchesByDate(listInput(at, [match(7, { minute: 70 }), match(8, { minute: 70 })])),
+      repo.patchFixtureInCachedDates(match(8, { minute: 71, detailFetchedAtMs: at + 1 })),
+    ]);
+    assert.deepEqual(minutes((await repo.getStaleMatchesByDate(DATE))?.matches), [71, 71]);
+  });
+
+  it("returns null and logs no stored data when storage fails", async () => {
+    const { db, repo } = createPostgres();
+    const cause = new Error("connection lost");
+    db.insert = () => {
+      throw new Error(`Failed query: insert ... params: ${JSON.stringify(match(7))}`, { cause });
+    };
+    const originalConsoleError = console.error;
+    const logged: unknown[][] = [];
+    console.error = (...args: unknown[]) => {
+      logged.push(args);
+    };
+    try {
+      assert.equal(await store(repo, T0, 30), null);
+      assert.equal(await repo.setMatchesByDate(listInput(T0, [match(7)])), null);
+    } finally {
+      console.error = originalConsoleError;
+    }
+    assert.deepEqual(logged, [
+      [`[fixtures_cache] ${fixtureDetailCacheKey(7)} was not stored`, cause],
+      [`[fixtures_cache] ${dateCacheKey(DATE)} was not stored`, cause],
+    ]);
+    assert.equal(db.stats.rollbacks, 2);
+  });
 });

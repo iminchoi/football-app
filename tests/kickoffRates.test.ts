@@ -298,8 +298,10 @@ describe("storeKickoffRates: date lists", () => {
 
   it("replaces a list only once it is over 24 hours old", async () => {
     const world = await readyWorld([rawItem(101, { hasLineups: false })]);
+    world.fixtureCache.clear();
     await world.storeList(TODAY, DAY, []);
     assert.deepEqual(await world.run(), { checked: 0, stored: 0, apiCalls: 0 });
+    world.fixtureCache.clear();
     await world.storeList(TODAY, DAY + 1, []);
     assert.deepEqual(await world.run(), { checked: 1, stored: 0, apiCalls: 2 });
     assert.deepEqual(world.dateCalls(), [TODAY]);
@@ -307,6 +309,7 @@ describe("storeKickoffRates: date lists", () => {
 
   it("uses the old list when a new one cannot be loaded", async () => {
     const world = await readyWorld([rawItem(101)]);
+    world.fixtureCache.clear();
     await world.storeList(TODAY, 2 * DAY);
     world.failing.add("date=");
     assert.deepEqual(await world.run(), { checked: 1, stored: 1, apiCalls: 1 });
@@ -380,6 +383,7 @@ describe("storeKickoffRates: failures", () => {
       rawItem(102, { kickoffMs }),
     ]);
     world.nowMs = kickoffMs - 55 * MINUTE;
+    world.fixtureCache.clear();
     await world.storeList(TODAY, 2 * DAY);
     recordApiFootballRemainingQuota("999", world.nowMs);
     // Today's list is too old and tomorrow's is missing.
