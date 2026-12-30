@@ -67,6 +67,22 @@ describe("loadMatchesForDate fallback messages", () => {
     assert.doesNotMatch(JSON.stringify(payload), new RegExp(SECRET));
   });
 
+  it("loads the previous day after midnight only while something in it can change", async (t) => {
+    process.env.API_FOOTBALL_KEY = FAKE_KEY;
+    // 01:00 in Korea.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 26, 16) });
+    const calls: [string, boolean][] = [];
+    ApiFootballProvider.prototype.fetchMatchesForDate = async (date, options) => {
+      calls.push([date, options?.onlyWhileActive === true]);
+      return { matches: [], fromCache: true, staleFallback: false };
+    };
+    await loadMatchesForDate("2026-12-27");
+    assert.deepEqual(calls, [
+      ["2026-12-27", false],
+      ["2026-12-26", true],
+    ]);
+  });
+
   it("hides a football-data.org network exception and logs it on the server", async () => {
     process.env.FOOTBALL_DATA_API_KEY = FAKE_KEY;
 

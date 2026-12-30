@@ -701,7 +701,7 @@ async function loadUnlistedMatchesForDate(
         try {
           const previousDay = await afProvider.fetchMatchesForDate(
             shiftDateString(targetDate, -1),
-            afOptions
+            { ...afOptions, onlyWhileActive: true }
           );
           const todayIds = new Set(afResult.matches.map((m) => m.id));
           carryover = selectOvernightCarryoverMatches(

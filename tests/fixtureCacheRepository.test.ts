@@ -29,9 +29,12 @@ import {
   CACHE_TTL_MS,
   type ApiFootballRawFixtureItem,
 } from "../src/lib/providers/index.ts";
+import { getLiveRefreshMs } from "../src/lib/providers/refreshPlan.ts";
 import type { Match } from "../src/types/index.ts";
 import { referenceMatch } from "./support/matchPricingFixture.ts";
 import { MemoryDrizzleDb } from "./support/memoryDrizzleDb.ts";
+
+const LIVE_REFRESH_MS = getLiveRefreshMs(null)!;
 
 function createFullFtFixturePayload(fixtureId: number): ApiFootballRawFixtureItem {
   return {
@@ -457,7 +460,7 @@ test("3. LIVE/PRE caches expire by TTL, trigger re-fetch, reuse already-FT DB de
 
   const liveDateRec = await dbRepo.getMatchesByDate("2026-11-24", nowMs);
   assert.equal(liveDateRec?.status, "LIVE");
-  assert.equal(liveDateRec?.expiresAtMs, nowMs + CACHE_TTL_MS.LIVE_FIXTURES);
+  assert.equal(liveDateRec?.expiresAtMs, nowMs + CACHE_TTL_MS.DATE_LIST);
 
   const ftFixtureRec = await dbRepo.getFixtureDetail(9001, nowMs);
   assert.equal(ftFixtureRec?.status, "FT");
@@ -465,19 +468,19 @@ test("3. LIVE/PRE caches expire by TTL, trigger re-fetch, reuse already-FT DB de
 
   const liveFixtureRec = await dbRepo.getFixtureDetail(9002, nowMs);
   assert.equal(liveFixtureRec?.status, "LIVE");
-  assert.equal(liveFixtureRec?.expiresAtMs, nowMs + CACHE_TTL_MS.LIVE_EVENTS);
+  assert.equal(liveFixtureRec?.expiresAtMs, nowMs + LIVE_REFRESH_MS);
 
-  // 2) Clear memory cache; within 20s (< 35s LIVE TTL), DB cache serves directly with 0 new requests
+  // 2) Clear memory cache; before the live detail is due, DB cache serves directly with 0 new requests
   ApiFootballProvider.clearCachesForTesting();
-  nowMs += 20_000;
+  nowMs += LIVE_REFRESH_MS - 1;
   const countBeforeDbHit = requestedUrls.length;
   const second = await provider.getMatchesByDate("2026-11-24");
   assert.equal(second.fromCache, true);
   assert.equal(requestedUrls.length, countBeforeDbHit);
 
-  // 3) Advance past LIVE TTL (+40s), clear memory cache, and transition 9002 -> FT
+  // 3) Advance past the list TTL, clear memory cache, and transition 9002 -> FT
   ApiFootballProvider.clearCachesForTesting();
-  nowMs += CACHE_TTL_MS.LIVE_FIXTURES + 5_000;
+  nowMs += CACHE_TTL_MS.DATE_LIST + 5_000;
   phase = "FT";
   requestedUrls.length = 0;
 
@@ -606,7 +609,7 @@ test("4. Expired DB snapshot still acts as staleFallback during 429 rate-limit a
 
   // Clear memory, expire TTL, trigger 429 -> falls back to stale DB snapshot gracefully
   ApiFootballProvider.clearCachesForTesting();
-  nowMs += CACHE_TTL_MS.LIVE_FIXTURES + 10_000;
+  nowMs += CACHE_TTL_MS.DATE_LIST + 10_000;
   rateLimited = true;
 
   const staleRes = await provider.getMatchesByDate("2026-11-26");
@@ -759,7 +762,7 @@ describe("atomic writes", () => {
     const { db, repo } = createPostgres();
     await store(repo, T0, 30);
     await repo.setMatchesByDate(listInput(T0, [match(7)]));
-    await repo.patchFixtureInCachedDates(match(7));
+    await repo.patchFixturesInCachedDates([match(7)]);
     assert.deepEqual(db.stats.advisoryLocks, [
       fixtureDetailCacheKey(7),
       dateCacheKey(DATE),
@@ -776,7 +779,7 @@ describe("atomic writes", () => {
       listInput(T0, [match(7, { minute: 1 }), boundary, evening], "2026-12-26")
     );
     for (const changed of [match(7), boundary, evening]) {
-      await repo.patchFixtureInCachedDates({ ...changed, minute: 40, detailFetchedAtMs: T0 });
+      await repo.patchFixturesInCachedDates([{ ...changed, minute: 40, detailFetchedAtMs: T0 }]);
     }
     assert.deepEqual(minutes((await repo.getStaleMatchesByDate(DATE))?.matches), [40, 40, 1]);
     assert.deepEqual(
@@ -788,7 +791,7 @@ describe("atomic writes", () => {
   onBoth("patches nothing for an unknown match, date, or kickoff", async (repo) => {
     await repo.setMatchesByDate(listInput(T0, [match(7, { minute: 1 })]));
     const patch = (id: number, over: Partial<Match>) =>
-      repo.patchFixtureInCachedDates(match(id, { detailFetchedAtMs: T0, ...over }));
+      repo.patchFixturesInCachedDates([match(id, { detailFetchedAtMs: T0, ...over })]);
     await patch(8, {});
     await patch(7, { utcDate: "2027-01-05T12:00:00+00:00" });
     await patch(7, { utcDate: undefined });
@@ -800,7 +803,7 @@ describe("atomic writes", () => {
   onBoth("never patches an older detail over a newer one", async (repo) => {
     await repo.setMatchesByDate(listInput(T0, [match(7, { minute: 1 })]));
     const patch = (at: number, minute: number) =>
-      repo.patchFixtureInCachedDates(match(7, { minute, detailFetchedAtMs: at }));
+      repo.patchFixturesInCachedDates([match(7, { minute, detailFetchedAtMs: at })]);
     const current = async () => minutes((await repo.getStaleMatchesByDate(DATE))?.matches);
     await patch(T0 - 1, 29);
     assert.deepEqual(await current(), [1], "a match without a detail is as old as its list");
@@ -815,7 +818,7 @@ describe("atomic writes", () => {
       return [record?.status, record?.expiresAtMs, record?.fetchedAtMs];
     };
     const patch = (at: number, status: Match["status"]) =>
-      repo.patchFixtureInCachedDates(match(7, { status, detailFetchedAtMs: at }));
+      repo.patchFixturesInCachedDates([match(7, { status, detailFetchedAtMs: at })]);
     const finished = match(8, { status: "FT" });
     const expiresAtMs = T0 + 35 * SECOND;
     await repo.setMatchesByDate(listInput(T0, [match(7), finished]));
@@ -835,9 +838,9 @@ describe("atomic writes", () => {
     const detail = (id: number, at: number, minute: number) =>
       match(id, { minute, detailFetchedAtMs: at });
     await repo.setMatchesByDate(listInput(T0, [match(7), match(8), match(9), match(10)]));
-    await repo.patchFixtureInCachedDates(detail(7, T0 + 20 * SECOND, 70));
-    await repo.patchFixtureInCachedDates(detail(8, T0 + 5 * SECOND, 60));
-    await repo.patchFixtureInCachedDates(detail(9, T0 + 8 * SECOND, 60));
+    await repo.patchFixturesInCachedDates([detail(7, T0 + 20 * SECOND, 70)]);
+    await repo.patchFixturesInCachedDates([detail(8, T0 + 5 * SECOND, 60)]);
+    await repo.patchFixturesInCachedDates([detail(9, T0 + 8 * SECOND, 60)]);
     const stored = await repo.setMatchesByDate(
       listInput(T0 + 10 * SECOND, [
         match(7, { minute: 61 }), // requested before the stored detail
@@ -899,7 +902,7 @@ describe("atomic writes", () => {
       const writes = [
         () => repo.setMatchesByDate(listInput(T0 + 40 * SECOND, [finished])),
         () => repo.setMatchesByDate(listInput(T0, [before])),
-        () => repo.patchFixtureInCachedDates(before),
+        () => repo.patchFixturesInCachedDates([before]),
       ];
       for (const order of [[0, 1, 2], [1, 2, 0], [1, 0, 2]]) {
         repo.clear?.();
@@ -926,9 +929,9 @@ describe("atomic writes", () => {
     await repo.setMatchesByDate(listInput(T0, [match(7), match(8)]));
     const at = T0 + 40 * SECOND;
     await Promise.all([
-      repo.patchFixtureInCachedDates(match(7, { minute: 71, detailFetchedAtMs: at + 1 })),
+      repo.patchFixturesInCachedDates([match(7, { minute: 71, detailFetchedAtMs: at + 1 })]),
       repo.setMatchesByDate(listInput(at, [match(7, { minute: 70 }), match(8, { minute: 70 })])),
-      repo.patchFixtureInCachedDates(match(8, { minute: 71, detailFetchedAtMs: at + 1 })),
+      repo.patchFixturesInCachedDates([match(8, { minute: 71, detailFetchedAtMs: at + 1 })]),
     ]);
     assert.deepEqual(minutes((await repo.getStaleMatchesByDate(DATE))?.matches), [71, 71]);
   });

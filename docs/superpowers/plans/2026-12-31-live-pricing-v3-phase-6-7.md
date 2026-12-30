@@ -49,13 +49,13 @@ While a match runs, the date list expires after 35 seconds. Each refresh costs o
 
 ### Task 23: Refresh by id
 
-- [ ] Failing tests for `refreshPlan.ts`: every row of decisions 1, 3, and 6 at each edge (60 seconds before kickoff, 4 and 6 hours after, 1,500, 500, and 0 calls, each excluded status); a list with nothing due; a finished list.
-- [ ] Failing provider tests with a fake clock and a fake API that records every request: within 5 minutes only `/fixtures?ids=` with the due matches, 20 per call; the list again after 5 minutes; a kickoff, half-time, and full time seen without a list request; a finished match is not requested again; 25 due matches make two calls; two requests at the same time share one refresh; the interval starts when the request is sent, also with a 3-second answer; `staleWhileRevalidateMs` returns at once when only details are due.
-- [ ] Failing tests for two instances with one storage: details that one stored reach the other from its living memory without a call; an older list row does not take back a newer detail; the stored list shows a refreshed detail to the notification, rates, and order readers; an instance without storage still works.
-- [ ] Failing tests for failures: timeout, 429 with and without calls left (pause of 60 seconds or 5 minutes, second batch not sent), 0 calls, a batch without one of the ids, no key; each marks `staleFallback`.
-- [ ] Failing tests for orders: the first order of a new instance is refused when its own answer reports fewer than 500 calls; a match past regular time makes no request.
-- [ ] Implement; the existing tests of the provider keep their assertions except for the numbers of the pace.
-- [ ] Broken-condition check, all checks, documents, commit, push, QA.
+- [x] Failing tests for `refreshPlan.ts`: every row of decisions 1, 3, and 6 at each edge (60 seconds before kickoff, 4 and 6 hours after, 1,500, 500, and 0 calls, each excluded status); a list with nothing due; a finished list.
+- [x] Failing provider tests with a fake clock and a fake API that records every request: within 5 minutes only `/fixtures?ids=` with the due matches, 20 per call; the list again after 5 minutes; a kickoff, half-time, and full time seen without a list request; a finished match is not requested again; 25 due matches make two calls; two requests at the same time share one refresh; the interval starts when the request is sent, also with a 3-second answer; `staleWhileRevalidateMs` returns at once when only details are due.
+- [x] Failing tests for two instances with one storage: details that one stored reach the other from its living memory without a call; an older list row does not take back a newer detail; the stored list shows a refreshed detail to the notification, rates, and order readers; an instance without storage still works.
+- [x] Failing tests for failures: timeout, 429 with and without calls left (pause of 60 seconds or 5 minutes, second batch not sent), 0 calls, a batch without one of the ids, no key; each marks `staleFallback`.
+- [x] Failing tests for orders: the first order of a new instance is refused when its own answer reports fewer than 500 calls; a match past regular time makes no request.
+- [x] Implement; the existing tests of the provider keep their assertions except for the numbers of the pace.
+- [x] Broken-condition check, all checks, documents, commit, push, QA.
 
 ### Task 24: Poll every 20 seconds
 

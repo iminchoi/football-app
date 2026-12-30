@@ -129,8 +129,8 @@ export interface FixtureCacheRepository {
    * the stored one changes nothing; the stored one is returned.
    */
   updateFixtureDetail(input: FixtureDetailUpdate): Promise<Match | null>;
-  /** Puts the detail `match` into the stored list of its date, unless that list shows newer data. */
-  patchFixtureInCachedDates(match: Match): Promise<void>;
+  /** Puts details into the stored lists of their dates, unless a list shows newer data. */
+  patchFixturesInCachedDates(matches: readonly Match[]): Promise<void>;
   listRecentCachedMatches?(limit?: number): Promise<Match[]>;
   /**
    * Cached matches for league valuation, merged per match id with fixture
@@ -159,6 +159,15 @@ export function kstDateKey(ms: number): string {
 function listDateOf(match: Match): string | null {
   const kickoffMs = Date.parse(match.utcDate ?? "");
   return Number.isNaN(kickoffMs) ? null : kstDateKey(kickoffMs);
+}
+
+function groupByListDate(matches: readonly Match[]): Map<string, Match[]> {
+  const byDate = new Map<string, Match[]>();
+  for (const match of matches) {
+    const date = listDateOf(match);
+    if (date) byDate.set(date, [...(byDate.get(date) ?? []), match]);
+  }
+  return byDate;
 }
 
 export function dateCacheKey(date: string): string {
@@ -242,16 +251,19 @@ export function mergeDateList(
   return isChanged ? withMatches(base, matches) : base;
 }
 
-/** The list with the detail `match` in it, or null when it is missing there or the list is newer. */
+/** The list with `details` in it, or null when it lacks them all or shows newer data. */
 export function patchDateList(
   list: CachedMatchesByDateRecord,
-  match: Match
+  details: readonly Match[]
 ): CachedMatchesByDateRecord | null {
-  const index = list.matches.findIndex(({ id }) => id === match.id);
-  if (index === -1) return null;
-  const shownAtMs = list.matches[index].detailFetchedAtMs ?? list.fetchedAtMs;
-  if (shownAtMs > (match.detailFetchedAtMs ?? -Infinity)) return null;
-  return withMatches(list, list.matches.with(index, match));
+  const byId = new Map(details.map((match) => [match.id, match]));
+  const matches = list.matches.map((match) => {
+    const detail = byId.get(match.id);
+    const shownAtMs = match.detailFetchedAtMs ?? list.fetchedAtMs;
+    return detail && shownAtMs <= (detail.detailFetchedAtMs ?? -Infinity) ? detail : match;
+  });
+  const isChanged = matches.some((match, index) => match !== list.matches[index]);
+  return isChanged ? withMatches(list, matches) : null;
 }
 
 /**
@@ -334,10 +346,11 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
     return match;
   }
 
-  async patchFixtureInCachedDates(match: Match): Promise<void> {
-    const list = this.byDate.get(listDateOf(match) ?? "");
-    const patched = list && patchDateList(list, match);
-    if (patched) this.byDate.set(patched.date, patched);
+  async patchFixturesInCachedDates(matches: readonly Match[]): Promise<void> {
+    for (const [date, details] of groupByListDate(matches)) {
+      const list = this.byDate.get(date);
+      if (list) this.byDate.set(date, patchDateList(list, details) ?? list);
+    }
   }
 
   async listRecentCachedMatches(limit = 100): Promise<Match[]> {
@@ -601,14 +614,14 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
     return (row?.payload as Match | undefined) ?? null;
   }
 
-  async patchFixtureInCachedDates(match: Match): Promise<void> {
-    const date = listDateOf(match);
-    if (!date) return;
-    await this.changeRow(dateCacheKey(date), (stored) => {
-      const list = toDateRecord(stored);
-      const patched = list && patchDateList(list, match);
-      return patched && toDateRow(patched);
-    });
+  async patchFixturesInCachedDates(matches: readonly Match[]): Promise<void> {
+    for (const [date, details] of groupByListDate(matches)) {
+      await this.changeRow(dateCacheKey(date), (stored) => {
+        const list = toDateRecord(stored);
+        const patched = list && patchDateList(list, details);
+        return patched && toDateRow(patched);
+      });
+    }
   }
 
   async listRecentCachedMatches(limit = 100): Promise<Match[]> {

@@ -1036,8 +1036,9 @@ export function hasLiveApiMatch(matches: Match[], nowMs: number): boolean {
 }
 
 /**
- * Text of the market badge, short because the header is full: the age of the newest data of a running real match, the countdown
- * to the next price change of demo matches, or null when no price can change.
+ * Text of the market badge: the age of the newest data of a running real match, the countdown
+ * to the next price change of demo matches, or null when no price can change. Short, because
+ * the header is full.
  */
 export function describeMarketUpdate(
   matches: readonly Match[],

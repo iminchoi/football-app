@@ -2397,6 +2397,15 @@ describe("orders during a real match", () => {
     }
   });
 
+  it("asks nothing for an order after regular time, although the match goes on", async () => {
+    const world = createWorld();
+    world.items = [fixture("ET", 95)];
+    await world.store();
+    world.nowMs += 10 * MINUTE;
+    for (const playerId of ALL_PLAYERS) assertAnswer(await world.order(playerId), GATE, playerId);
+    assert.equal(world.requests, 0);
+  });
+
   it("trades a postponed match at the base price after its old kickoff", async () => {
     const world = createWorld();
     world.items = [fixture("PST", 0)];

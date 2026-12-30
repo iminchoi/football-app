@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  canChangeNow,
+  getLiveRefreshMs,
+  isListDue,
+  listDueFixtureIds,
+} from "../src/lib/providers/refreshPlan.ts";
+import type { Match } from "../src/types/index.ts";
+import { referenceMatch } from "./support/matchPricingFixture.ts";
+
+const SECOND = 1_000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const NOW = Date.UTC(2026, 11, 31, 20);
+
+const at = (kickoffMs: number, overrides: Partial<Match> = {}): Match =>
+  referenceMatch({
+    id: "af-7",
+    status: "LIVE",
+    rawStatus: "2H",
+    providerStatus: "2H",
+    utcDate: new Date(kickoffMs).toISOString(),
+    ...overrides,
+  });
+const upcoming = (kickoffMs: number, providerStatus = "NS") =>
+  at(kickoffMs, { status: "UPCOMING", rawStatus: "SCHEDULED", providerStatus });
+
+test("the pace follows the calls left for the day", () => {
+  for (const [remaining, expected] of [
+    [null, 18 * SECOND],
+    [1_500, 18 * SECOND],
+    [1_499, 35 * SECOND],
+    [500, 35 * SECOND],
+    [499, 60 * SECOND],
+    [1, 60 * SECOND],
+    [0, null],
+  ] as const) {
+    assert.equal(getLiveRefreshMs(remaining), expected, String(remaining));
+  }
+});
+
+test("a running match can change, unless it is stuck in the feed", () => {
+  for (const rawStatus of ["1H", "HT", "2H", "ET", "BT", "P"]) {
+    assert.equal(canChangeNow(at(NOW - HOUR, { rawStatus, providerStatus: rawStatus }), NOW), true, rawStatus);
+  }
+  assert.equal(canChangeNow(at(NOW - 6 * HOUR), NOW), true);
+  assert.equal(canChangeNow(at(NOW - 6 * HOUR - 1), NOW), false);
+  assert.equal(canChangeNow(at(NOW, { utcDate: undefined }), NOW), true, "unknown kickoff");
+});
+
+test("an interrupted or finished match does not change by the minute", () => {
+  assert.equal(
+    canChangeNow(at(NOW - HOUR, { rawStatus: "SUSPENDED", providerStatus: "INT" }), NOW),
+    false
+  );
+  assert.equal(canChangeNow(at(NOW - HOUR, { status: "FT", rawStatus: "FINISHED" }), NOW), false);
+});
+
+test("an upcoming match can change from a minute before its kickoff to four hours after", () => {
+  assert.equal(canChangeNow(upcoming(NOW + MINUTE), NOW), true);
+  assert.equal(canChangeNow(upcoming(NOW + MINUTE + 1), NOW), false);
+  assert.equal(canChangeNow(upcoming(NOW - 4 * HOUR), NOW), true);
+  assert.equal(canChangeNow(upcoming(NOW - 4 * HOUR - 1), NOW), false);
+  assert.equal(canChangeNow({ ...upcoming(NOW), utcDate: undefined }, NOW), false);
+  for (const status of ["TBD", "PST", "CANC", "ABD"]) {
+    assert.equal(canChangeNow(upcoming(NOW, status), NOW), false, status);
+  }
+});
+
+test("a match is due when both its data and the last attempt are old enough", () => {
+  const list = [
+    { ...at(NOW - HOUR), id: "af-1", detailFetchedAtMs: NOW - 18 * SECOND },
+    { ...at(NOW - HOUR), id: "af-2", detailFetchedAtMs: NOW - 18 * SECOND + 1 },
+    { ...at(NOW - HOUR), id: "af-3" },
+    { ...at(NOW - HOUR), id: "af-4" },
+    { ...at(NOW - HOUR), id: "fd-5" },
+    { ...at(NOW - HOUR, { status: "FT", rawStatus: "FINISHED" }), id: "af-6" },
+  ];
+  const attempts = new Map([
+    [1, NOW - 20 * SECOND],
+    [4, NOW - 5 * SECOND],
+  ]);
+  assert.deepEqual(listDueFixtureIds(list, NOW, 18 * SECOND, attempts), [1, 3]);
+});
+
+test("a list is due when it expires; the one of the previous day only while it can change", () => {
+  const finished = at(NOW - 3 * HOUR, { status: "FT", rawStatus: "FINISHED", detailFetched: true });
+  const running = at(NOW - HOUR);
+  const postponed = upcoming(NOW - 5 * HOUR, "PST");
+  const list = (matches: Match[], expiresAtMs: number | null = NOW) => ({ matches, expiresAtMs });
+
+  assert.equal(isListDue(list([running]), NOW), true);
+  assert.equal(isListDue(list([running], NOW + 1), NOW), false);
+  assert.equal(isListDue(list([running], null), NOW), false, "kept for good");
+  assert.equal(isListDue(list([finished, postponed]), NOW), true);
+
+  const whileActive = { onlyWhileActive: true };
+  assert.equal(isListDue(list([finished, running]), NOW, whileActive), true);
+  assert.equal(isListDue(list([finished, postponed]), NOW, whileActive), false);
+  assert.equal(isListDue(list([{ ...finished, detailFetched: undefined }]), NOW, whileActive), true);
+});

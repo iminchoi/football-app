@@ -257,15 +257,15 @@ test("2. ApiFootballProvider caches date queries by TTL and falls back to last c
   assert.equal(first.matches.length, 1);
   assert.equal(callCount, 1);
 
-  // 2) Second fetch within LIVE_FIXTURES TTL (35s) is served from memory cache without calling fetch
-  currentTimeMs += 20_000;
+  // 2) Second fetch before the running match is due is served from memory cache without calling fetch
+  currentTimeMs += 10_000;
   const second = await provider.fetchMatchesForDate("2026-11-23");
   assert.equal(second.fromCache, true);
   assert.equal(second.staleFallback, false);
   assert.equal(callCount, 1);
 
-  // 3) After TTL expires (e.g. +40s > 35s), upstream returns 429 -> provider returns stale cached snapshot safely
-  currentTimeMs += CACHE_TTL_MS.LIVE_FIXTURES + 5_000;
+  // 3) After TTL expires, upstream returns 429 -> provider returns stale cached snapshot safely
+  currentTimeMs += CACHE_TTL_MS.DATE_LIST + 5_000;
   shouldReturn429 = true;
   const third = await provider.fetchMatchesForDate("2026-11-23");
   assert.equal(third.fromCache, true);
@@ -275,7 +275,7 @@ test("2. ApiFootballProvider caches date queries by TTL and falls back to last c
   assert.equal(callCount, 2);
 
   // 4) Right after a quota error, repeated requests (live-score polling) do not retry upstream
-  currentTimeMs += CACHE_TTL_MS.LIVE_FIXTURES + 5_000;
+  currentTimeMs += 59_000;
   const fourth = await provider.fetchMatchesForDate("2026-11-23");
   assert.equal(fourth.matches[0].id, "af-5001");
   assert.equal(callCount, 2);
@@ -1071,8 +1071,8 @@ test("9. staleWhileRevalidateMs serves an expired date list at once and refreshe
   assert.equal(first.revalidating, undefined, "a missing cache entry is loaded, not revalidated");
   const callsAfterFirst = callCount;
 
-  // Live list TTL (35s) expired: the old list comes back at once.
-  currentTimeMs += CACHE_TTL_MS.LIVE_FIXTURES + 5_000;
+  // The list expired: the old one comes back at once.
+  currentTimeMs += CACHE_TTL_MS.DATE_LIST + 5_000;
   homeGoals = 1;
   releaseUpstream = null;
   const backgroundTasks: Promise<unknown>[] = [];
@@ -1096,7 +1096,7 @@ test("9. staleWhileRevalidateMs serves an expired date list at once and refreshe
   assert.equal(callCount, callsAfterFirst + 1);
 
   // Expired longer ago than the window: the caller waits for upstream.
-  currentTimeMs += CACHE_TTL_MS.LIVE_FIXTURES + 2 * 60 * 60_000;
+  currentTimeMs += CACHE_TTL_MS.DATE_LIST + 2 * 60 * 60_000;
   releaseUpstream = () => {};
   const tooOld = await provider.fetchMatchesForDate("2026-11-23", swr);
   assert.equal(tooOld.revalidating, undefined);
@@ -1145,7 +1145,7 @@ test("10. staleWhileRevalidateMs also serves an expired DB cache entry when the 
 
   // A restarted server: memory caches are gone, the DB entry expired 10 minutes ago.
   ApiFootballProvider.clearCachesForTesting();
-  nowMs += CACHE_TTL_MS.LIVE_FIXTURES + 10 * 60_000;
+  nowMs += CACHE_TTL_MS.DATE_LIST + 10 * 60_000;
   const tasks: Promise<unknown>[] = [];
   const result = await makeProvider().fetchMatchesForDate("2026-11-24", {
     ...options,
@@ -1393,7 +1393,10 @@ describe("stored facts and their age", () => {
     await world.list();
     world.nowMs += 60 * SECOND;
     assert.equal((await world.list()).detailFetchedAtMs, T0 + 60 * SECOND);
-    assert.deepEqual(world.requests, ["list", "detail", "list", "detail"]);
+    assert.deepEqual(world.requests, ["list", "detail", "detail"]);
+    world.nowMs = T0 + CACHE_TTL_MS.DATE_LIST;
+    assert.equal((await world.list()).detailFetchedAtMs, world.nowMs);
+    assert.deepEqual(world.requests, ["list", "detail", "detail", "list", "detail"]);
   });
 
   it("changes nothing else in the match", async () => {
@@ -1439,13 +1442,14 @@ describe("stored facts and their age", () => {
 
   for (const from of ["memory", "storage"] as const) {
     describe(`a new list with a detail from ${from}`, () => {
-      /** The list is 40 seconds old and expired, the detail 4 seconds and known only there. */
+      const EXPIRED_MS = T0 + CACHE_TTL_MS.DATE_LIST;
+      /** The list has just expired, the detail is 4 seconds old and known only there. */
       const withFreshDetail = async () => {
         const world = createWorld();
         await world.list();
-        world.nowMs = T0 + 36 * SECOND;
+        world.nowMs = EXPIRED_MS - 4 * SECOND;
         const detail = await world.detail();
-        world.nowMs = T0 + 40 * SECOND;
+        world.nowMs = EXPIRED_MS;
         world.requests.length = 0;
         if (from === "memory") world.repo.clear();
         else world.loseMemory();
@@ -1455,7 +1459,7 @@ describe("stored facts and their age", () => {
       it("reuses it with its own age", async () => {
         const { world, detail } = await withFreshDetail();
         assert.deepEqual(await world.list(), detail);
-        assert.equal(detail.detailFetchedAtMs, T0 + 36 * SECOND);
+        assert.equal(detail.detailFetchedAtMs, EXPIRED_MS - 4 * SECOND);
         assert.deepEqual(world.requests, ["list"]);
       });
 
@@ -1472,7 +1476,7 @@ describe("stored facts and their age", () => {
           world.item = item;
           const match = await world.list();
           assert.deepEqual(world.requests, ["list", "detail"]);
-          assert.equal(match.detailFetchedAtMs, T0 + 40 * SECOND);
+          assert.equal(match.detailFetchedAtMs, EXPIRED_MS);
           assert.equal(match.pricingFacts?.scoringTimeline.length, item.events?.length);
         }
       });
@@ -1486,7 +1490,7 @@ describe("stored facts and their age", () => {
     world.item = fixture(0, [0, 0], [], "NS");
     await world.list();
     for (const short of ["SUSP", "ABD"]) {
-      world.nowMs += 60 * SECOND;
+      world.nowMs += CACHE_TTL_MS.DATE_LIST;
       world.item = fixture(0, [0, 0], [], short);
       const match = await world.list();
       assert.equal(match.providerStatus, short);
@@ -1505,7 +1509,7 @@ describe("stored facts and their age", () => {
       await world.list();
       await world.detail();
       assert.deepEqual(world.requests, [], short);
-      world.nowMs += CACHE_TTL_MS.STATIC_FIXTURES;
+      world.nowMs += CACHE_TTL_MS.DATE_LIST;
       world.item = fixture(41, [1, 0], [goal(35, 1005)]);
       assert.equal((await world.list()).rawStatus, "1H", "until it goes on");
     }
@@ -1542,7 +1546,7 @@ describe("stored facts and their age", () => {
     const world = createWorld();
     const known = await world.list();
     world.loseMemory();
-    world.nowMs += 60 * SECOND;
+    world.nowMs += CACHE_TTL_MS.DATE_LIST;
     world.requests.length = 0;
     world.isQuotaUsedUp = true;
     assert.deepEqual([await world.list(), await world.list()], [known, known]);
@@ -1555,9 +1559,9 @@ describe("stored facts and their age", () => {
     world.hasDetailOutage = true;
     await world.list();
     const expiresAtMs = async () => (await world.repo.getStaleMatchesByDate(DATE))?.expiresAtMs;
-    assert.equal(await expiresAtMs(), T0 + CACHE_TTL_MS.STATIC_FIXTURES);
+    assert.equal(await expiresAtMs(), T0 + CACHE_TTL_MS.DATE_LIST);
     world.hasDetailOutage = false;
-    world.nowMs += CACHE_TTL_MS.STATIC_FIXTURES;
+    world.nowMs += CACHE_TTL_MS.DATE_LIST;
     assert.equal((await world.list()).events?.length, 1);
     assert.equal(await expiresAtMs(), null);
   });
@@ -1589,7 +1593,7 @@ describe("stored facts and their age", () => {
       { team: HOME, players: [{ player, statistics: [{ games: { minutes: 40, rating: "7.9" } }] }] },
     ];
     const known = await world.list();
-    world.nowMs += 60 * SECOND;
+    world.nowMs += CACHE_TTL_MS.DATE_LIST;
     world.hasDetailOutage = true;
     world.item = fixture(41, [2, 0], [goal(35, 1005), goal(41, 1006)]);
     const match = await world.list();
@@ -1609,7 +1613,7 @@ describe("stored facts and their age", () => {
     world.item = fixture(41, [2, 0], [goal(35, 1005), goal(41, 1006)], "INT");
     await world.detail();
     world.hasDetailOutage = true;
-    world.nowMs += CACHE_TTL_MS.STATIC_FIXTURES;
+    world.nowMs += CACHE_TTL_MS.DATE_LIST;
     assert.equal((await world.list()).events?.length, 2, "also from an interrupted match");
   });
 
@@ -1620,11 +1624,11 @@ describe("stored facts and their age", () => {
     assert.equal("detailFetchedAtMs" in (await world.list()), false);
     assert.equal(await world.repo.getStaleFixtureDetail(FIXTURE_ID), null);
 
-    world.nowMs += 60 * SECOND;
+    world.nowMs += CACHE_TTL_MS.DATE_LIST;
     world.latencyMs = 4 * SECOND;
     world.inline = ["lineups", "events"];
     const match = await world.list();
-    assert.equal(match.detailFetchedAtMs, T0 + 60 * SECOND);
+    assert.equal(match.detailFetchedAtMs, T0 + CACHE_TTL_MS.DATE_LIST);
     assert.deepEqual(match.pricingFacts?.score, { home: 1, away: 0 });
     assert.deepEqual(await world.stored(), match);
 
@@ -1655,10 +1659,10 @@ describe("stored facts and their age", () => {
     const rating = (match: Match) =>
       match.homeTeam.lineup?.find(({ id }) => id === "af-p-1005")?.rating;
     assert.equal(rating(await world.list()), 7.9);
-    world.nowMs += 60 * SECOND;
+    world.nowMs += CACHE_TTL_MS.DATE_LIST;
     world.inline = ["lineups", "events"];
     const match = await world.list();
-    assert.equal(match.detailFetchedAtMs, T0 + 60 * SECOND);
+    assert.equal(match.detailFetchedAtMs, T0 + CACHE_TTL_MS.DATE_LIST);
     assert.equal(rating(match), undefined);
   });
 
@@ -1700,8 +1704,9 @@ describe("stored facts and their age", () => {
       });
     };
     assert.deepEqual(await ids(), [MATCH_ID, "af-7002"]);
-    assert.deepEqual(await ids(), [MATCH_ID, "af-7002"]);
     assert.deepEqual(world.requests, ["list", "detail"]);
+    assert.deepEqual(await ids(), [MATCH_ID, "af-7002"]);
+    assert.deepEqual(world.requests, ["list", "detail", "detail"], "the detail of the other match");
   });
 
   for (const from of ["another instance", "this process while storage fails"] as const) {
@@ -1723,11 +1728,12 @@ describe("stored facts and their age", () => {
       };
       assert.equal((await world.list({ enrichTopDetailsCount: 1 })).status, "LIVE");
       world.requests.length = 0;
-      world.nowMs = T0 + 44 * SECOND;
-      await world.list();
+      const expiresAtMs = T0 + 10 * SECOND + CACHE_TTL_MS.DATE_LIST;
+      world.nowMs = expiresAtMs - SECOND;
+      await world.list({ enrichTopDetailsCount: 0 });
       assert.deepEqual(world.requests, []);
-      world.nowMs = T0 + 45 * SECOND;
-      await world.list();
+      world.nowMs = expiresAtMs;
+      await world.list({ enrichTopDetailsCount: 0 });
       assert.equal(world.requests[0], "list");
     });
   }
@@ -1750,15 +1756,15 @@ describe("stored facts and their age", () => {
   it("keeps a newer detail that another instance stored while the list was loading", async () => {
     const world = createWorld();
     const first = await world.list();
-    world.nowMs += 60 * SECOND;
+    world.nowMs += CACHE_TTL_MS.DATE_LIST;
     let newer = first;
     world.whileRequesting = async () => {
       world.nowMs += SECOND;
       newer = { ...first, minute: 41, detailFetchedAtMs: world.nowMs };
-      await world.repo.patchFixtureInCachedDates(newer);
+      await world.repo.patchFixturesInCachedDates([newer]);
     };
     assert.deepEqual(await world.list({ enrichTopDetailsCount: 0 }), newer);
-    assert.equal(newer.detailFetchedAtMs, T0 + 61 * SECOND);
+    assert.equal(newer.detailFetchedAtMs, T0 + CACHE_TTL_MS.DATE_LIST + SECOND);
     assert.deepEqual(await world.list(), newer, "from process memory");
     assert.deepEqual(world.requests, ["list", "detail", "list"]);
   });
@@ -1771,7 +1777,7 @@ describe("stored facts and their age", () => {
       minute: 41,
       detailFetchedAtMs: T0 + 2 * SECOND,
     };
-    await repo.patchFixtureInCachedDates(newer);
+    await repo.patchFixturesInCachedDates([newer]);
     world.loseMemory();
     world.nowMs = T0 + SECOND;
     assert.deepEqual(await world.list(), newer);
@@ -1808,7 +1814,8 @@ describe("stored facts and their age", () => {
     await world.list();
     const stored = await world.stored();
     repo.isFailing = true;
-    world.nowMs += 60 * SECOND;
+    const laterMs = T0 + CACHE_TTL_MS.DATE_LIST;
+    world.nowMs = laterMs;
     world.item = fixture(41, [2, 0], [goal(35, 1005), goal(41, 1006)]);
     // The second round reads process memory.
     for (const match of [
@@ -1818,8 +1825,8 @@ describe("stored facts and their age", () => {
       await world.detail(),
     ]) {
       assert.equal(match.homeTeam.score, 2);
-      assert.deepEqual(detectionTimes(match), [T0, T0 + 60 * SECOND]);
-      assert.equal(match.detailFetchedAtMs, T0 + 60 * SECOND);
+      assert.deepEqual(detectionTimes(match), [T0, laterMs]);
+      assert.equal(match.detailFetchedAtMs, laterMs);
       for (const key of ["pricingFacts", "unsettled", "haltedAtMs", "stoppagePlayed"] as const) {
         assert.equal(key in match, false, key);
       }
@@ -1830,10 +1837,10 @@ describe("stored facts and their age", () => {
     repo.isFailing = false;
     world.nowMs += 60 * SECOND;
     const recovered = await world.detail();
-    assert.equal(recovered.haltedAtMs, T0 + 120 * SECOND);
+    assert.equal(recovered.haltedAtMs, laterMs + 60 * SECOND);
     assert.deepEqual(
       detectionTimes(recovered),
-      [T0, T0 + 60 * SECOND],
+      [T0, laterMs],
       "the shown goal keeps its first time"
     );
   });

@@ -185,12 +185,14 @@ function extractNumericFixtureId(matchId?: string): number | null {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-/** Id of a real match that may be running by now, whatever its stored status says; else null. */
+/** Id of a real match that may be tradable and running by now, whatever its stored status says; else null. */
 function getRunningFixtureId(match: Match | null, nowMs: number): number | null {
   if (!match) return null;
-  const { isFinished, isLive } = resolveMatchClock(match);
+  const isClosed = resolveTradingStatus(match) === "FT";
   const isBeforeKickoff = nowMs < Date.parse(match.utcDate ?? "") - KICKOFF_GUARD_MS;
-  return isFinished || (isBeforeKickoff && !isLive) ? null : extractNumericFixtureId(match.id);
+  return isClosed || (isBeforeKickoff && !resolveMatchClock(match).isLive)
+    ? null
+    : extractNumericFixtureId(match.id);
 }
 
 function isInPlay(match: Match): boolean {
@@ -680,7 +682,7 @@ export function createOrderPriceVerifier(
     };
     const mayRun = (match: Match): boolean => getRunningFixtureId(match, nowMs) !== null;
     const isLive = (match: Match): boolean => resolveMatchClock(match).isLive;
-    const isFinished = (match: Match): boolean => resolveMatchClock(match).isFinished;
+    const isClosed = (match: Match): boolean => resolveTradingStatus(match) === "FT";
 
     const running = await findIn(rows.filter(({ match }) => mayRun(match)));
     running.sort((a, b) => Number(isLive(b)) - Number(isLive(a)));
@@ -688,7 +690,7 @@ export function createOrderPriceVerifier(
       return { running, match: running[0] ?? null, ...feed };
     }
     const others = await findIn(rows.filter(({ match }) => !mayRun(match)));
-    return { running, match: others.find(isFinished) ?? others[0] ?? null, ...feed };
+    return { running, match: others.find(isClosed) ?? others[0] ?? null, ...feed };
   }
 
   return {
