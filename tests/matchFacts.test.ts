@@ -824,6 +824,13 @@ describe("halts and detection times", () => {
     assert.equal(halt(first, [...first, yellow(35, " joao  silva")]), "now");
     assert.equal(halt(first, [...first, yellow(35, "Jo\u00e3o Silva", HOME)]), "kept", "other team");
     assert.equal(halt(first, [...first, yellow(35, "Jo\u00e3o Silva", AWAY, 101)]), "now", "id on one card");
+    const both = [...first, yellow(35, "Jo\u00e3o Silva")];
+    const red = { ...card(35, 101), player: { id: 101, name: "Jo\u00e3o Silva" } };
+    assert.equal(halt(both, [...both, red]), "kept", "the red card brings the id");
+  });
+
+  it("does not halt when a scorer named as the assister is corrected", () => {
+    assert.equal(halt([goal(10, 9, 9)], [goal(10, 9)]), "kept");
   });
 
   it("halts a first response only when it already has a goal or a red card", () => {

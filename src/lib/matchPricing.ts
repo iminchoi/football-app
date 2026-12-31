@@ -4,7 +4,7 @@ import {
   MATCH_PRICING_CONFIG,
   type MatchPricingConfig,
 } from "./matchPricingConfig.ts";
-import { computeOnPitchShares, type OnPitchShare } from "./matchRates.ts";
+import { computeOnPitchShares, toRateId, type OnPitchShare } from "./matchRates.ts";
 import { canonicalizeTeamKey } from "./matchSync.ts";
 import { roundToTen } from "./priceEngine.ts";
 import {
@@ -199,7 +199,7 @@ class Roster {
     entrySlot: number | undefined,
     config: MatchPricingConfig
   ) {
-    const id = lineupEntry.id ?? lineupEntry.externalId;
+    const id = toRateId(lineupEntry);
     // Without an id only an entry equal in all of these is the same player, not a namesake.
     const { name, shirtNumber, grid } = lineupEntry;
     const identity =
@@ -210,7 +210,7 @@ class Roster {
       return;
     }
     const positionRates = getPositionRates(lineupEntry, config);
-    const stored = id === undefined ? undefined : this.match.pricingRates?.players[String(id)];
+    const stored = id === undefined ? undefined : this.match.pricingRates?.players[id];
     const line = getPositionLine(normalizeDetailedPosition(lineupEntry.position));
     const entry: RosterEntry = {
       key: `${side}-${this.entries.length}`,
@@ -403,7 +403,7 @@ function collectEvents(match: Match, roster: Roster, asOfMs: number | undefined)
       if (!side) continue;
       const assistIndex = assists.findIndex(
         ({ position, player }) =>
-          player?.side === side && slotKey(position) === slotKey(item.position)
+          player?.side === side && player !== scorer && slotKey(position) === slotKey(item.position)
       );
       const [assist] = assistIndex >= 0 ? assists.splice(assistIndex, 1) : [];
       goals.push({ position: item.position, side, scorer, assister: assist?.player });

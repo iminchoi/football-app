@@ -1,3 +1,4 @@
+import type { ApiLineupPlayer } from "../types/index.ts";
 import { MATCH_PRICING_CONFIG, type MatchPricingConfig } from "./matchPricingConfig.ts";
 
 export interface TeamTotals {
@@ -15,6 +16,17 @@ export interface LeagueTotals {
 export interface OnPitchShare {
   goalShare: number;
   assistShare: number;
+}
+
+/**
+ * Id under which a lineup entry's rates are stored: `af-p-<number>` for every form of an
+ * API-Football id. `externalId` stands in for a missing or blank id.
+ */
+export function toRateId(entry: Pick<ApiLineupPlayer, "id" | "externalId">): string | undefined {
+  return [entry.id, entry.externalId]
+    .map((id) => String(id ?? "").trim())
+    .find((id) => id !== "")
+    ?.replace(/^(?:api-p-|af-p-)?(\d+)$/, "af-p-$1");
 }
 
 /** Expected goals of both teams from their league record, before kickoff. */

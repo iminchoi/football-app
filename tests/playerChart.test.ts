@@ -9,6 +9,7 @@ import {
   resolvePlayerChart,
   toLineCandles,
 } from "../src/lib/playerChart.ts";
+import { resolveHoldingPlayer } from "../src/lib/playerQuote.ts";
 import type { Match, Player, PricingClock } from "../src/types/index.ts";
 import {
   FACTS_AT_MS,
@@ -258,6 +259,18 @@ describe("chart of a real player whose match is not loaded", () => {
     const input = { player, match: undefined, status: "LIVE" as const, minute: 70 };
     assert.deepEqual(resolvePlayerChart(input), { points: [], events: [] });
     assert.deepEqual(buildPlayerCandles(input, 3), []);
+  });
+
+  it("draws only what is stored for a holding restored without its match", () => {
+    const saved = { openPrice: BASE, currentPrice: BASE + 300, previousPrice: BASE, priceHistory };
+    for (const playerId of ["af-p-1100", "api-p-1100"]) {
+      const holding = { playerId, quantity: 2, avgBuyPrice: BASE };
+      const player = resolveHoldingPlayer(holding, [], [], { [playerId]: saved });
+      for (const status of ["LIVE", "UPCOMING"] as const) {
+        const input = { player, match: undefined, status, minute: 70 };
+        assert.deepEqual(resolvePlayerChart(input).points, priceHistory);
+      }
+    }
   });
 
   it("still derives the series of a demo player", () => {

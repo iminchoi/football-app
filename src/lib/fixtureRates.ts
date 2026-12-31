@@ -8,11 +8,12 @@ import {
   MATCH_PRICING_CONFIG,
   type MatchPricingConfig,
 } from "./matchPricingConfig.ts";
-import { computePlayerRate, computeTeamGoals } from "./matchRates.ts";
+import { computePlayerRate, computeTeamGoals, toRateId } from "./matchRates.ts";
 import {
   normalizeApiFootballFixture,
   type ApiFootballRawFixtureItem,
 } from "./providers/ApiFootballProvider.ts";
+import { toStatusCode } from "./providers/apiFootballTimeline.ts";
 import { RADAR_SUPPORTED_LEAGUES, type SeasonFixtureRecord } from "./radarPercentile.ts";
 import { isRegularRound, MATCH_LENGTH_MS, SeasonTotals } from "./seasonTotals.ts";
 
@@ -30,7 +31,7 @@ export interface FixturePricingInputs {
 }
 
 /** Before full time, with a kickoff that stands. */
-const PRICED_STATUSES: readonly (string | undefined)[] = ["NS", "1H", "HT", "2H"];
+const PRICED_STATUSES: readonly string[] = ["NS", "1H", "HT", "2H"];
 
 export interface FixturePlayer {
   id: string;
@@ -48,10 +49,8 @@ export function listFixturePlayers(match: Match): FixturePlayer[] {
   for (const isStarter of [true, false]) {
     for (const team of [match.homeTeam, match.awayTeam]) {
       for (const entry of (isStarter ? team.lineup : team.bench) ?? []) {
-        const knownId = entry.id ?? entry.externalId;
-        if (knownId === undefined) continue;
-        const id = String(knownId);
-        if (players.has(id)) continue;
+        const id = toRateId(entry);
+        if (id === undefined || players.has(id)) continue;
         players.set(id, { id, entry, isHome: team === match.homeTeam, isStarter });
       }
     }
@@ -121,7 +120,7 @@ export function buildFixturePricingInputs(
     home === away ||
     !isRegularRound(round) ||
     !RADAR_SUPPORTED_LEAGUES.some((league) => league.apiLeagueId === apiLeagueId) ||
-    !PRICED_STATUSES.includes(item.fixture?.status?.short)
+    !PRICED_STATUSES.includes(toStatusCode(item.fixture?.status?.short))
   ) {
     return null;
   }

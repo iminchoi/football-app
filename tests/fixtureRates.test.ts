@@ -303,3 +303,23 @@ it("lists players by externalId without an id, and leaves out those without eith
   assert.equal("undefined" in players, false);
   assert.ok(players["af-p-9"].goalRate > players["af-p-2"].goalRate);
 });
+
+it("finds the season record by a bare externalId, and a player listed under both forms once", () => {
+  const match = referenceMatch();
+  const totals = new SeasonTotals();
+  totals.add(record(1, { players: [{ id: 9, minutes: 2700, goals: 30, assists: 0 }] }));
+  const expected = computeFixtureRates(match, { home: 1, away: 2 }, totals);
+  const starters = match.homeTeam.lineup ?? [];
+  match.homeTeam.bench?.push({ ...starters[8], id: undefined, externalId: "9" });
+  assert.equal(listFixturePlayers(match).filter(({ id }) => id === "af-p-9").length, 1);
+  match.homeTeam.lineup = starters.map((entry) => ({
+    ...entry,
+    id: "",
+    externalId: String(entry.id).replace("af-p-", ""),
+  }));
+  assert.deepEqual(computeFixtureRates(match, { home: 1, away: 2 }, totals), expected);
+});
+
+it("reads the status of a fixture in any letter case", () => {
+  assert.ok(build(records(3), withStatus(" 2h ")));
+});

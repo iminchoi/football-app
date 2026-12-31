@@ -796,4 +796,39 @@ describe("inconsistent provider data", () => {
       price("", withoutIds(match), { name: "Home Starter 7" })
     );
   });
+
+  it("gives each of two goals of one minute the assist of the other scorer", () => {
+    const teamName = "Home FC";
+    const match = referenceMatch({
+      scoringTimeline: undefined,
+      events: [
+        event("GOAL", "af-p-9", 23, { teamName }),
+        event("GOAL", "af-p-7", 23, { teamName }),
+        event("ASSIST", "af-p-9", 23, { teamName }),
+        event("ASSIST", "af-p-7", 23, { teamName }),
+      ],
+    });
+    for (const id of ["af-p-9", "af-p-7"]) {
+      assert.deepEqual(impacts(price(id, match), "GOAL"), [0.08], id);
+      assert.deepEqual(impacts(price(id, match), "ASSIST"), [0.04], id);
+    }
+  });
+
+  it("reads externalId, with or without a prefix, when the id is missing or blank", () => {
+    const match = referenceMatch({
+      scoringTimeline: [goal("HOME", 23, { scorerId: "af-p-9" })],
+    });
+    for (const id of [undefined, "", " "]) {
+      const { homeTeam } = match;
+      const lineup = homeTeam.lineup?.map((entry) => ({
+        ...entry,
+        id,
+        externalId: String(entry.id).replace("af-p-", ""),
+      }));
+      const external = { ...match, homeTeam: { ...homeTeam, lineup } };
+      for (const player of ["af-p-9", "af-p-10", "af-p-2"]) {
+        assert.deepEqual(price(player, external), price(player, match), `${id} ${player}`);
+      }
+    }
+  });
 });

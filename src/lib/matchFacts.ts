@@ -229,18 +229,20 @@ function letScoreWin(
   };
 }
 
+const isCard = ({ type }: ApiMatchEvent) => type === "YELLOW_CARD" || type === "RED_CARD";
+const toNameKey = ({ playerName, teamName }: ApiMatchEvent) =>
+  JSON.stringify([normalizePlayerNameKey(playerName), teamName]);
+
 /**
  * Team and minute at which each player was sent off, by a red card or a second yellow one.
  * Only the first of them counts, as in the prices, so a red card listed after its second yellow
  * is no new dismissal.
  */
-function listDismissals(events: readonly ApiMatchEvent[]): string[] {
-  const cards = events.filter(({ type }) => type === "YELLOW_CARD" || type === "RED_CARD");
-  const toNameKey = ({ playerName, teamName }: ApiMatchEvent) =>
-    JSON.stringify([normalizePlayerNameKey(playerName), teamName]);
-  const idByName = new Map(
-    cards.flatMap((card) => (card.playerId ? [[toNameKey(card), card.playerId] as const] : []))
-  );
+function listDismissals(
+  events: readonly ApiMatchEvent[],
+  idByName: ReadonlyMap<string, string>
+): string[] {
+  const cards = events.filter(isCard);
   const booked = new Set<string>();
   const dismissals = new Map<string, string>();
   for (const card of cards) {
@@ -260,11 +262,14 @@ function listDismissals(events: readonly ApiMatchEvent[]): string[] {
  * Goals and dismissals; a change of any of them halts trading. Beside a goal's id stands every
  * field that prices read and a correction can change without a new id.
  */
-function listHaltingFacts(facts: PricingFacts | undefined): string {
+function listHaltingFacts(
+  facts: PricingFacts | undefined,
+  idByName: ReadonlyMap<string, string>
+): string {
   const goals = facts?.scoringTimeline.map(({ id, assistId, isOwnGoal }) =>
     JSON.stringify([id, assistId, isOwnGoal])
   );
-  return JSON.stringify([goals?.sort() ?? [], listDismissals(facts?.events ?? [])]);
+  return JSON.stringify([goals?.sort() ?? [], listDismissals(facts?.events ?? [], idByName)]);
 }
 
 /**
@@ -374,7 +379,14 @@ export function resolveMatchFacts(
     score: { home: score.home, away: score.away },
     clock,
   };
-  const isHalted = !isOver && listHaltingFacts(next) !== listHaltingFacts(facts);
+  // From both states, because a card without an id can be followed by one that has it.
+  const idByName = new Map(
+    [...(facts?.events ?? []), ...next.events]
+      .filter(isCard)
+      .flatMap((card) => (card.playerId ? [[toNameKey(card), card.playerId] as const] : []))
+  );
+  const isHalted =
+    !isOver && listHaltingFacts(next, idByName) !== listHaltingFacts(facts, idByName);
   return toResult(next, undefined, isHalted ? nowMs : undefined);
 }
 

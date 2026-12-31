@@ -151,7 +151,9 @@ export function parseApiFootballTimeline(item: ApiFootballRawFixtureItem): Parse
       return;
     }
     const scorerId = toPlayerId(raw.player?.id);
-    const assistId = isOwnGoal ? undefined : toPlayerId(raw.assist?.id);
+    const namedAssistId = isOwnGoal ? undefined : toPlayerId(raw.assist?.id);
+    // Nobody assists their own goal.
+    const assistId = namedAssistId === scorerId ? undefined : namedAssistId;
     scoringTimeline.push({
       id: createId(`${matchId}-goal-${formatMinute(timed)}-${side}-${scorerId ?? "unknown"}`),
       minute,

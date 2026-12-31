@@ -4,6 +4,7 @@
  */
 import { buildCandles } from "./matchMarket.ts";
 import { isApiBackedMatch, isApiBackedMatchId } from "./matchSync.ts";
+import { isListablePlayerId } from "./playerListing.ts";
 import {
   deriveCandlesFromEvents,
   derivePlayerMarketData,
@@ -49,7 +50,9 @@ const HALF_MINUTES = 45;
 /** The prices come from a real match, which is not at hand while only the portfolio knows the player. */
 const isPricedByUnknownMatch = ({ player, match }: PlayerChartInput) =>
   match === undefined &&
-  [player.pricedMatchId, player.matchId].some((id) => id !== undefined && isApiBackedMatchId(id));
+  ([player.pricedMatchId, player.matchId].some((id) => id !== undefined && isApiBackedMatchId(id)) ||
+    // A holding restored from the ledger names no match (`resolveHoldingPlayer`).
+    (player.matchId === "unknown" && isListablePlayerId(player.id)));
 
 const isPricedByMatch = (input: PlayerChartInput) =>
   input.match !== undefined ? isApiBackedMatch(input.match) : isPricedByUnknownMatch(input);
