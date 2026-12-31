@@ -937,6 +937,41 @@ describe("atomic writes", () => {
     assert.deepEqual(minutes((await repo.getStaleMatchesByDate(DATE))?.matches), [71, 71]);
   });
 
+  onBoth("lets a detail expire by the time to its kickoff when it is read", async (repo) => {
+    const hourMs = 60 * 60 * SECOND;
+    const kickoffMs = T0 + 24 * hourMs;
+    const soonMs = kickoffMs - 2 * hourMs;
+    const isFresh = async (nowMs: number) => {
+      const isStored = (await repo.getFixtureDetail(7, nowMs)) !== null;
+      assert.equal((await repo.getFixtureDetails?.([7], nowMs))?.has(7), isStored);
+      return isStored;
+    };
+    const storeAt = (fetchedAtMs: number, ttlMs = 6 * hourMs) =>
+      repo.updateFixtureDetail({
+        fixtureId: 7,
+        fetchedAtMs,
+        ttlMs,
+        update: () =>
+          match(7, {
+            status: "UPCOMING",
+            rawStatus: "SCHEDULED",
+            providerStatus: "NS",
+            utcDate: new Date(kickoffMs).toISOString(),
+          }),
+      });
+    await storeAt(T0);
+    assert.equal(await isFresh(T0 + 6 * hourMs - 1), true);
+    assert.equal(await isFresh(T0 + 6 * hourMs), false);
+    await storeAt(soonMs - hourMs);
+    assert.equal(await isFresh(soonMs - 1), true);
+    assert.equal(await isFresh(soonMs), false);
+    await storeAt(soonMs);
+    assert.equal(await isFresh(soonMs + 300 * SECOND - 1), true);
+    assert.equal(await isFresh(soonMs + 300 * SECOND), false);
+    await storeAt(kickoffMs + 72 * hourMs, 300 * SECOND);
+    assert.equal(await isFresh(kickoffMs + 73 * hourMs), false, "stored for a shorter time");
+  });
+
   onBoth("keeps a list longer once its date is two days ago", async (repo) => {
     const minuteMs = 60 * SECOND;
     const midnightMs = Date.UTC(2026, 11, 28, 15); // 2026-12-29 00:00 in Korea

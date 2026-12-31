@@ -7,7 +7,7 @@ import {
   type FixtureCacheStatus,
 } from "../../db/schema.ts";
 import { getMatchDateRange, isInMatchDateRange } from "../matchDateRange.ts";
-import { getDateListTtlMs } from "../providers/refreshPlan.ts";
+import { getDateListTtlMs, getIdleDetailTtlMs } from "../providers/refreshPlan.ts";
 
 /**
  * Default cap on cache rows read for league valuation. Production held about
@@ -83,7 +83,10 @@ export interface CachedFixtureDetailRecord {
   match: Match;
   status: FixtureCacheStatus;
   fetchedAtMs: number;
-  /** `null` indicates permanent retention (finished FT match with full detail). */
+  /**
+   * `null` indicates permanent retention (finished FT match with full detail). Any other value is
+   * only the latest possible expiry: read `getDetailExpiryMs`.
+   */
   expiresAtMs: number | null;
 }
 
@@ -221,6 +224,21 @@ export function getDateListExpiryMs(
   return Math.min(list.expiresAtMs, list.fetchedAtMs + ttlMs);
 }
 
+/**
+ * When the detail expires, seen at `nowMs`; null for one kept for good. Before the kickoff the
+ * lifetime follows the time left, so it gets shorter for details already stored.
+ */
+export function getDetailExpiryMs(
+  detail: Pick<CachedFixtureDetailRecord, "match" | "fetchedAtMs" | "expiresAtMs">,
+  nowMs: number
+): number | null {
+  if (detail.expiresAtMs === null) return null;
+  const ttlMs = getIdleDetailTtlMs(detail.match, nowMs);
+  return ttlMs === null
+    ? detail.expiresAtMs
+    : Math.min(detail.expiresAtMs, detail.fetchedAtMs + ttlMs);
+}
+
 /** Whether `match` holds a detail fetched after `fetchedAtMs`. */
 export function holdsNewerDetail(match: Match, fetchedAtMs: number | undefined): boolean {
   return (match.detailFetchedAtMs ?? -Infinity) > (fetchedAtMs ?? -Infinity);
@@ -324,7 +342,7 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
   ): Promise<CachedFixtureDetailRecord | null> {
     const rec = this.byFixture.get(fixtureId);
     if (!rec) return null;
-    return isRecordFresh(rec.expiresAtMs, nowMs) ? rec : null;
+    return isRecordFresh(getDetailExpiryMs(rec, nowMs), nowMs) ? rec : null;
   }
 
   async getFixtureDetails(
@@ -334,7 +352,7 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
     const out = new Map<number, CachedFixtureDetailRecord>();
     for (const fixtureId of fixtureIds) {
       const rec = this.byFixture.get(fixtureId);
-      if (rec && isRecordFresh(rec.expiresAtMs, nowMs)) {
+      if (rec && isRecordFresh(getDetailExpiryMs(rec, nowMs), nowMs)) {
         out.set(fixtureId, rec);
       }
     }
@@ -557,7 +575,7 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
   ): Promise<CachedFixtureDetailRecord | null> {
     const rec = await this.getStaleFixtureDetail(fixtureId);
     if (!rec) return null;
-    return isRecordFresh(rec.expiresAtMs, nowMs) ? rec : null;
+    return isRecordFresh(getDetailExpiryMs(rec, nowMs), nowMs) ? rec : null;
   }
 
   async getFixtureDetails(
@@ -579,15 +597,14 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
           row.fixtureId ??
           Number(row.cacheKey.replace(/^fixture:/, ""));
         if (!Number.isFinite(fId)) continue;
-        const expiresAtMs = row.expiresAt ? row.expiresAt.getTime() : null;
-        if (!isRecordFresh(expiresAtMs, nowMs)) continue;
-        out.set(fId, {
+        const rec: CachedFixtureDetailRecord = {
           fixtureId: fId,
           match: row.payload as Match,
           status: row.status,
           fetchedAtMs: row.fetchedAt.getTime(),
-          expiresAtMs,
-        });
+          expiresAtMs: row.expiresAt ? row.expiresAt.getTime() : null,
+        };
+        if (isRecordFresh(getDetailExpiryMs(rec, nowMs), nowMs)) out.set(fId, rec);
       }
     } catch {
       // Non-fatal: caller falls back to upstream fetch

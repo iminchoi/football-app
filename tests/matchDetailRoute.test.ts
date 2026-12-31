@@ -137,6 +137,27 @@ describe("GET /api/matches?fixtureId=", () => {
     assert.equal(requests, 1);
   });
 
+  it("asks nothing for a stored match outside the dates that the app shows", async () => {
+    const todayMs = Date.parse(kstDateKey(Date.now())) + 3 * 60 * MINUTE; // noon in Korea
+    for (const [days, expected] of [[-61, 0], [-60, 1], [30, 1], [31, 0]]) {
+      const item = fixture(39, todayMs + days * DAY);
+      serve([item]);
+      await storeDetail(item);
+      const body = await get(`af-${FIXTURE_ID}`);
+      assert.equal(requests, expected, String(days));
+      if (expected === 0) assert.deepEqual(body, UNKNOWN);
+      ApiFootballProvider.clearCachesForTesting();
+    }
+  });
+
+  it("loads a match with an old detail that a list shows on a new date", async () => {
+    serve([fixture()]);
+    await storeDetail(fixture(39, Date.now() - 90 * DAY));
+    await storeList(fixture());
+    assert.equal((await get(`af-${FIXTURE_ID}`)).match?.id, `af-${FIXTURE_ID}`);
+    assert.equal(requests, 1);
+  });
+
   it("asks nothing for a stored match of a league that the app does not show", async () => {
     for (const store of [storeList, storeDetail]) {
       serve([fixture(9999)]);

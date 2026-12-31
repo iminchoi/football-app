@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   canChangeNow,
   getDateListTtlMs,
+  getIdleDetailTtlMs,
   getLiveRefreshMs,
   isListDue,
   listDueFixtureIds,
@@ -52,6 +53,29 @@ test("a list is good for longer the further its date is away", () => {
     ["2027-01-30", 6 * HOUR],
   ] as const) {
     assert.equal(getDateListTtlMs(date, "2026-12-31"), expected, date);
+  }
+});
+
+test("the detail of a match that does not run is good for 6 hours, near its kickoff for 5 minutes", () => {
+  const interrupted = (kickoffMs: number) =>
+    at(kickoffMs, { rawStatus: "SUSPENDED", providerStatus: "INT" });
+  for (const [name, match, expected] of [
+    ["more than 2 hours ahead", upcoming(NOW + 2 * HOUR + 1), 6 * HOUR],
+    ["2 hours ahead", upcoming(NOW + 2 * HOUR), 5 * MINUTE],
+    ["late", upcoming(NOW - 4 * HOUR), 5 * MINUTE],
+    ["never started", upcoming(NOW - 4 * HOUR - 1), 6 * HOUR],
+    ["unknown kickoff", { ...upcoming(NOW), utcDate: undefined }, 6 * HOUR],
+    ...["TBD", "PST", "CANC", "ABD"].flatMap((status) =>
+      [NOW - 72 * HOUR, NOW, NOW + HOUR].map(
+        (kickoffMs) => [status, upcoming(kickoffMs, status), 6 * HOUR] as const
+      )
+    ),
+    ["interrupted", interrupted(NOW - 6 * HOUR), 5 * MINUTE],
+    ["interrupted for days", interrupted(NOW - 6 * HOUR - 1), 6 * HOUR],
+    ["running", at(NOW - HOUR), null],
+    ["finished", at(NOW - 3 * HOUR, { status: "FT", rawStatus: "FINISHED" }), null],
+  ] as const) {
+    assert.equal(getIdleDetailTtlMs(match, NOW), expected, name);
   }
 });
 

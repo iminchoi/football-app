@@ -18,6 +18,7 @@ import {
   clearDefaultFixtureCacheRepositoryForTesting,
   deriveDateMatchesStatus,
   getDateListExpiryMs,
+  getDetailExpiryMs,
   getDefaultFixtureCacheRepository,
   holdsNewerDetail,
   kstDateKey,
@@ -36,6 +37,7 @@ import type {
 } from "./types.ts";
 import { resolveMatchFacts } from "../matchFacts.ts";
 import { isSupportedLeagueId } from "../matchDisplayFilter.ts";
+import { isInMatchDateRange } from "../matchDateRange.ts";
 import {
   enrichMatchFromFixture,
   formatDisplayLeagueMeta,
@@ -50,6 +52,7 @@ import {
   DATE_LIST_TTL_MS,
   getDateListTtlMs,
   getLiveRefreshMs,
+  IDLE_DETAIL_TTL_MS,
   isListDue,
   listDueFixtureIds,
 } from "./refreshPlan.ts";
@@ -108,10 +111,13 @@ export class ApiFootballError extends Error {
 export const CACHE_TTL_MS = {
   /** Lists of today and yesterday; others stay longer (`getDateListTtlMs`). */
   DATE_LIST: DATE_LIST_TTL_MS.NEAR,
-  /** Details before kickoff, until the lineups are out. */
-  PRE_LINEUPS: 300_000,
+  /** Details in the last 2 hours before kickoff; earlier they stay longer (`getIdleDetailTtlMs`). */
+  PRE_LINEUPS: IDLE_DETAIL_TTL_MS.NEAR,
   LOCKED_LINEUPS_OR_FT_EVENTS: 1_800_000,
 } as const;
+
+/** A detail that anybody can ask for is tried again only this long after it could not be loaded. */
+const DETAIL_RETRY_MS = 60_000;
 
 export const API_FOOTBALL_AVAILABLE_EVENT_TYPES = [
   "TEAM_GOAL",
@@ -298,6 +304,22 @@ function getMemoryListExpiryMs(
   nowMs: number
 ): number {
   return Math.min(expiresAt, getDateListExpiryMs(value, nowMs) ?? expiresAt);
+}
+
+type SharedDetailRequests = WeakMap<
+  FixtureCacheRepository,
+  Map<number, Promise<Match | null>>
+>;
+
+/** When a detail in memory expires, seen at `nowMs`. */
+function getMemoryDetailExpiryMs(
+  { value, expiresAt }: CacheRecord<Match>,
+  nowMs: number
+): number {
+  if (value.status === "FT") return expiresAt;
+  const fetchedAtMs = value.detailFetchedAtMs ?? -Infinity;
+  const detail = { match: value, fetchedAtMs, expiresAtMs: expiresAt };
+  return getDetailExpiryMs(detail, nowMs) ?? expiresAt;
 }
 
 /** Profile calls this process sent on the UTC day `dayKey`, including failed ones. */
@@ -1456,9 +1478,10 @@ const MAJOR_CIRCUIT_BREAKER_EVENT_TYPES = new Set<string>([
 ]);
 
 /**
- * Whether a list item still shows the status and score of a detail, so that the detail can stand
- * for it. `status` alone is too coarse: `NS` and `ABD` are both `UPCOMING`, `1H` and `HT` both
- * `LIVE`. A stored detail without a provider status is judged by the rest.
+ * Whether a list item still shows the status and score of a detail, and before the match its
+ * kickoff, so that the detail can stand for it. `status` alone is too coarse: `NS` and `ABD` are
+ * both `UPCOMING`, `1H` and `HT` both `LIVE`. A stored detail without a provider status is judged
+ * by the rest.
  */
 function isStateOf(detail: Match, item: ApiFootballRawFixtureItem): boolean {
   const listed = normalizeApiFootballFixture(item);
@@ -1466,7 +1489,21 @@ function isStateOf(detail: Match, item: ApiFootballRawFixtureItem): boolean {
     detail.status === listed.status &&
     (detail.providerStatus ?? listed.providerStatus) === listed.providerStatus &&
     detail.homeTeam.score === listed.homeTeam.score &&
-    detail.awayTeam.score === listed.awayTeam.score
+    detail.awayTeam.score === listed.awayTeam.score &&
+    // Lists and details name the same time in different time zones.
+    (listed.status !== "UPCOMING" ||
+      Date.parse(detail.utcDate ?? "") === Date.parse(listed.utcDate ?? ""))
+  );
+}
+
+/** Whether a detail response says which match it is and how it stands; the reader fills gaps. */
+function hasMatchState({ fixture, league, teams }: ApiFootballRawFixtureItem): boolean {
+  return Boolean(
+    fixture?.status?.short &&
+      Number.isFinite(Date.parse(fixture.date ?? "")) &&
+      league?.id &&
+      teams?.home?.name &&
+      teams.away?.name
   );
 }
 
@@ -1558,12 +1595,13 @@ export class ApiFootballProvider implements MatchDataProvider {
     FixtureCacheRepository,
     Map<string, Promise<MatchesForDateResult>>
   >();
-  private static inFlightFreshDetails = new WeakMap<
-    FixtureCacheRepository,
-    Map<number, Promise<Match | null>>
-  >();
+  /** Requests for orders, which need data that is newer than their own start. */
+  private static inFlightFreshDetails: SharedDetailRequests = new WeakMap();
+  private static inFlightDetails: SharedDetailRequests = new WeakMap();
   /** Last request of each detail that brought nothing, by fixture id. */
   private static failedDetailsAtMs = new Map<number, number>();
+  /** The same for `fetchFixtureDetail`. */
+  private static readonly failedLookupsAtMs = new Map<number, number>();
   /** Last look at the number of remaining calls that other instances stored. */
   private static quotaRead: { atMs: number; work: Promise<void> } | null = null;
   /** Until then the provider refuses calls, so lists and details are not requested. */
@@ -1604,7 +1642,9 @@ export class ApiFootballProvider implements MatchDataProvider {
     ApiFootballProvider.batchIdsSupported = null;
     ApiFootballProvider.inFlightDateRequests = new WeakMap();
     ApiFootballProvider.inFlightFreshDetails = new WeakMap();
+    ApiFootballProvider.inFlightDetails = new WeakMap();
     ApiFootballProvider.failedDetailsAtMs.clear();
+    ApiFootballProvider.failedLookupsAtMs.clear();
     ApiFootballProvider.pausedUntilMs = 0;
     ApiFootballProvider.quotaRead = null;
     clearDefaultFixtureCacheRepositoryForTesting();
@@ -1979,7 +2019,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     fetchedAtMs: number
   ): Promise<Match | null> {
     const fId = item.fixture?.id;
-    if (!fId) return null;
+    if (!fId || !hasMatchState(item)) return null;
 
     const match = await this.persistFixtureDetail(
       fId,
@@ -2030,12 +2070,8 @@ export class ApiFootballProvider implements MatchDataProvider {
 
   private getFixtureDetailTtlMs(match: Match): number {
     if (match.status === "FT") return CACHE_TTL_MS.LOCKED_LINEUPS_OR_FT_EVENTS;
-    return isMatchRunning(match) ? this.getLivePaceMs() : CACHE_TTL_MS.PRE_LINEUPS;
-  }
-
-  private getFixtureDetailDbTtlMs(match: Match): number | null {
-    // Permanent retention in DB cache
-    return match.status === "FT" ? null : this.getFixtureDetailTtlMs(match);
+    // The longest lifetime: `getDetailExpiryMs` shortens it by the kickoff at reading time.
+    return isMatchRunning(match) ? this.getLivePaceMs() : IDLE_DETAIL_TTL_MS.FAR;
   }
 
   /**
@@ -2051,10 +2087,14 @@ export class ApiFootballProvider implements MatchDataProvider {
   ): Promise<Match> {
     const fetched: Match = { ...match, detailFetchedAtMs: fetchedAtMs };
     const remembered = ApiFootballProvider.fixtureDetailCache.get(fixtureId)?.value;
+    const isPartial = !Array.isArray(item.lineups) || !Array.isArray(item.events);
+    const getTtlMs = (shown: Match): number =>
+      Math.min(this.getFixtureDetailTtlMs(shown), isPartial ? IDLE_DETAIL_TTL_MS.NEAR : Infinity);
     const stored = await this.cacheRepo.updateFixtureDetail({
       fixtureId,
       fetchedAtMs,
-      ttlMs: this.getFixtureDetailDbTtlMs(match),
+      // Permanent retention of finished matches in the DB cache.
+      ttlMs: match.status === "FT" ? null : getTtlMs(match),
       update: (previous) => {
         const now = this.nowFn();
         return {
@@ -2070,37 +2110,46 @@ export class ApiFootballProvider implements MatchDataProvider {
     ApiFootballProvider.fixtureDetailCache.set(fixtureId, {
       value: result,
       // By the age of the data, like the stored row; the answer may have taken seconds.
-      expiresAt: (result.detailFetchedAtMs ?? fetchedAtMs) + this.getFixtureDetailTtlMs(result),
+      expiresAt: (result.detailFetchedAtMs ?? fetchedAtMs) + getTtlMs(result),
     });
     return result;
   }
 
   /**
    * `fetchFixtureDetail` for an id that anybody may send: only a match of a supported league
-   * that a date list or an earlier detail already shows is loaded. Every other id would cost
-   * one of the day's calls, so it brings null without one.
+   * that a date list or an earlier detail already shows, on a date that the app shows, is
+   * loaded. Every other id would cost one of the day's calls, so it brings null without one.
    */
   async fetchKnownFixtureDetail(
     fixtureId: number
   ): Promise<{ match: Match | null; fromCache: boolean }> {
-    const known = await this.findKnownFixture(fixtureId);
-    return isSupportedLeagueId(known?.leagueId)
+    return (await this.isKnownFixture(fixtureId))
       ? this.fetchFixtureDetail(fixtureId)
       : { match: null, fromCache: false };
   }
 
-  /** The match from process memory, which also works without the database, or from storage. */
-  private async findKnownFixture(fixtureId: number): Promise<Match | null> {
+  /**
+   * Looks in process memory, which also works without the database, and in storage. An old
+   * detail can have a former date of a postponed match, so one place that knows it is enough.
+   */
+  private async isKnownFixture(fixtureId: number): Promise<boolean> {
     const matchId = `af-${fixtureId}`;
-    const remembered =
-      ApiFootballProvider.fixtureDetailCache.get(fixtureId)?.value ??
-      [...ApiFootballProvider.fixturesByDateCache.values()]
-        .flatMap(({ value }) => value.matches)
-        .find(({ id }) => id === matchId);
+    const now = this.nowFn();
+    const isShown = (match: Match | null | undefined): boolean => {
+      const kickoffMs = Date.parse(match?.utcDate ?? "");
+      return (
+        isSupportedLeagueId(match?.leagueId) &&
+        Number.isFinite(kickoffMs) &&
+        isInMatchDateRange(kstDateKey(kickoffMs), kstDateKey(now))
+      );
+    };
     return (
-      remembered ??
-      (await this.cacheRepo.getStaleFixtureDetail(fixtureId))?.match ??
-      this.cacheRepo.findListedMatch(matchId, this.nowFn())
+      isShown(ApiFootballProvider.fixtureDetailCache.get(fixtureId)?.value) ||
+      [...ApiFootballProvider.fixturesByDateCache.values()].some(({ value }) =>
+        value.matches.some((match) => match.id === matchId && isShown(match))
+      ) ||
+      isShown((await this.cacheRepo.getStaleFixtureDetail(fixtureId))?.match) ||
+      isShown(await this.cacheRepo.findListedMatch(matchId, now))
     );
   }
 
@@ -2114,7 +2163,7 @@ export class ApiFootballProvider implements MatchDataProvider {
   ): Promise<{ match: Match | null; fromCache: boolean }> {
     const now = this.nowFn();
     const cached = ApiFootballProvider.fixtureDetailCache.get(fixtureId);
-    if (cached && now < cached.expiresAt) {
+    if (cached && now < getMemoryDetailExpiryMs(cached, now)) {
       return { match: markDetailFetched(cached.value), fromCache: true };
     }
 
@@ -2129,7 +2178,9 @@ export class ApiFootballProvider implements MatchDataProvider {
     }
 
     await this.syncRemainingQuota();
-    if (!this.canRefresh()) {
+    const { failedLookupsAtMs } = ApiFootballProvider;
+    const hasJustFailed = now - (failedLookupsAtMs.get(fixtureId) ?? -Infinity) < DETAIL_RETRY_MS;
+    if (hasJustFailed || !this.canRefresh()) {
       if (cached) {
         return { match: markDetailFetched(cached.value), fromCache: true };
       }
@@ -2141,8 +2192,13 @@ export class ApiFootballProvider implements MatchDataProvider {
     }
 
     try {
-      const match = await this.requestFixtureDetail(fixtureId);
+      const match = await this.shareDetailRequest(
+        ApiFootballProvider.inFlightDetails,
+        fixtureId,
+        () => this.requestFixtureDetail(fixtureId)
+      );
       if (match) return { match, fromCache: false };
+      failedLookupsAtMs.set(fixtureId, now);
       if (cached) {
         return { match: markDetailFetched(cached.value), fromCache: true };
       }
@@ -2152,6 +2208,7 @@ export class ApiFootballProvider implements MatchDataProvider {
         fromCache: Boolean(staleDb),
       };
     } catch (err) {
+      failedLookupsAtMs.set(fixtureId, now);
       if (cached) {
         return { match: markDetailFetched(cached.value), fromCache: true };
       }
@@ -2194,7 +2251,11 @@ export class ApiFootballProvider implements MatchDataProvider {
     if (this.hasTooFewCallsForOrders()) return null;
     if (stored && now - (stored.detailFetchedAtMs ?? -Infinity) <= maxAgeMs) return stored;
     if (!ApiFootballProvider.isConfigured(this.apiKey)) return null;
-    const loaded = await this.runSharedDetailRequest(fixtureId);
+    const loaded = await this.shareDetailRequest(
+      ApiFootballProvider.inFlightFreshDetails,
+      fixtureId,
+      () => this.loadAndReadStoredDetail(fixtureId)
+    );
     // The last allowed call still counts; one that nobody allowed does not.
     return !isKnown && this.hasTooFewCallsForOrders() ? null : loaded;
   }
@@ -2204,15 +2265,17 @@ export class ApiFootballProvider implements MatchDataProvider {
     return remaining !== null && remaining < ORDER_MIN_REMAINING_QUOTA;
   }
 
-  /** Concurrent orders for the same fixture share one request. */
-  private runSharedDetailRequest(fixtureId: number): Promise<Match | null> {
-    const inFlight =
-      ApiFootballProvider.inFlightFreshDetails.get(this.cacheRepo) ??
-      new Map<number, Promise<Match | null>>();
-    ApiFootballProvider.inFlightFreshDetails.set(this.cacheRepo, inFlight);
+  /** Concurrent callers for the same fixture share one `load`. */
+  private shareDetailRequest(
+    requests: SharedDetailRequests,
+    fixtureId: number,
+    load: () => Promise<Match | null>
+  ): Promise<Match | null> {
+    const inFlight = requests.get(this.cacheRepo) ?? new Map<number, Promise<Match | null>>();
+    requests.set(this.cacheRepo, inFlight);
     const existing = inFlight.get(fixtureId);
     if (existing) return existing;
-    const work = this.loadAndReadStoredDetail(fixtureId).finally(() => inFlight.delete(fixtureId));
+    const work = load().finally(() => inFlight.delete(fixtureId));
     inFlight.set(fixtureId, work);
     return work;
   }
@@ -2532,7 +2595,11 @@ export class ApiFootballProvider implements MatchDataProvider {
           ).status;
 
           const remembered = ApiFootballProvider.fixtureDetailCache.get(fId);
-          if (remembered && now < remembered.expiresAt && isStateOf(remembered.value, item)) {
+          if (
+            remembered &&
+            now < getMemoryDetailExpiryMs(remembered, now) &&
+            isStateOf(remembered.value, item)
+          ) {
             details.set(fId, remembered.value);
           } else {
             missingMemoryCandidates.push({ fixtureId: fId, status: st, item });

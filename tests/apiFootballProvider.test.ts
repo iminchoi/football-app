@@ -1523,6 +1523,157 @@ describe("stored facts and their age", () => {
     });
   });
 
+  describe("the lifetime of a detail before kickoff", () => {
+    const MINUTE = 60 * SECOND;
+    const HOUR = 60 * MINUTE;
+    const KICKOFF = Date.UTC(2026, 11, 26, 20);
+    const createUpcoming = (nowMs: number, short = "NS") => {
+      const world = createWorld();
+      world.nowMs = nowMs;
+      world.item = fixture(0, [0, 0], [], short);
+      return world;
+    };
+    const countDetails = (world: ReturnType<typeof createWorld>) =>
+      world.requests.filter((kind) => kind === "detail").length;
+
+    for (const from of ["memory", "storage"] as const) {
+      it(`follows in ${from} the time to the kickoff when it is read`, async () => {
+        for (const [short, fetchedAtMs, lastFreshMs] of [
+          ["NS", KICKOFF - 20 * HOUR, 6 * HOUR],
+          ["NS", KICKOFF - 3 * HOUR, HOUR],
+          ["NS", KICKOFF - 2 * HOUR, 5 * MINUTE],
+          ["PST", KICKOFF + 72 * HOUR, 6 * HOUR],
+          ["CANC", KICKOFF - HOUR, 6 * HOUR],
+          ["TBD", KICKOFF - HOUR, 6 * HOUR],
+        ] as const) {
+          ApiFootballProvider.clearCachesForTesting();
+          const world = createUpcoming(fetchedAtMs, short);
+          await world.detail();
+          for (const [ageMs, expected] of [[lastFreshMs - 1, 1], [lastFreshMs, 2]]) {
+            world.nowMs = fetchedAtMs + ageMs;
+            if (from === "memory") world.repo.clear();
+            else world.loseMemory();
+            await world.detail();
+            assert.equal(countDetails(world), expected, `${short} ${ageMs}`);
+          }
+        }
+      });
+
+      it(`serves the next lists from ${from} until 2 hours before the kickoff`, async () => {
+        const world = createUpcoming(KICKOFF - 3 * HOUR);
+        await world.list();
+        for (const [untilKickoffMs, expected] of [[2 * HOUR + MINUTE, 1], [2 * HOUR - 5 * MINUTE, 2]]) {
+          world.nowMs = KICKOFF - untilKickoffMs;
+          if (from === "memory") world.repo.clear();
+          else world.loseMemory();
+          await world.list();
+          assert.equal(countDetails(world), expected);
+        }
+      });
+
+      it(`ends in ${from} when the list shows another kickoff`, async () => {
+        const world = createUpcoming(KICKOFF - 10 * HOUR);
+        await world.list();
+        world.nowMs += HOUR;
+        // The same time as the detail, in the time zone that lists are requested with.
+        const date = "2026-12-27T05:00:00+09:00";
+        world.item = { ...world.item, fixture: { ...world.item.fixture, date } };
+        if (from === "memory") world.repo.clear();
+        else world.loseMemory();
+        await world.list();
+        assert.equal(countDetails(world), 1);
+
+        world.nowMs += HOUR;
+        const moved = "2026-12-27T03:00:00+09:00";
+        world.item = { ...world.item, fixture: { ...world.item.fixture, date: moved } };
+        if (from === "memory") world.repo.clear();
+        else world.loseMemory();
+        assert.equal((await world.list()).utcDate, moved);
+        assert.equal(countDetails(world), 2);
+      });
+
+      it(`is 5 minutes in ${from} for an answer without lineups or events`, async () => {
+        for (const key of ["lineups", "events"] as const) {
+          ApiFootballProvider.clearCachesForTesting();
+          const world = createUpcoming(KICKOFF - 10 * HOUR);
+          const { [key]: _missing, ...partial } = world.item;
+          world.item = partial;
+          await world.detail();
+          for (const [ageMs, expected] of [[5 * MINUTE - 1, 1], [5 * MINUTE, 2]]) {
+            world.nowMs = KICKOFF - 10 * HOUR + ageMs;
+            if (from === "memory") world.repo.clear();
+            else world.loseMemory();
+            await world.detail();
+            assert.equal(countDetails(world), expected, key);
+          }
+        }
+      });
+    }
+
+    it("does not begin with an answer that lacks the state of the match", async () => {
+      const good = fixture(0, [0, 0], [], "NS");
+      for (const broken of [
+        { ...good, fixture: { ...good.fixture, status: undefined } },
+        { ...good, fixture: { ...good.fixture, date: undefined } },
+        { ...good, teams: undefined },
+        { ...good, league: undefined },
+      ]) {
+        ApiFootballProvider.clearCachesForTesting();
+        const world = createUpcoming(KICKOFF - 10 * HOUR);
+        world.item = broken;
+        assert.equal((await world.provider().fetchFixtureDetail(FIXTURE_ID)).match, null);
+        assert.equal(await world.repo.getStaleFixtureDetail(FIXTURE_ID), null);
+
+        world.item = good;
+        world.nowMs += MINUTE;
+        const known = await world.detail();
+        assert.equal(known.status, "UPCOMING");
+        world.item = broken;
+        world.nowMs += 6 * HOUR;
+        assert.deepEqual(await world.detail(), known, "the last good one stays");
+        assert.deepEqual(await world.stored(), known);
+      }
+    });
+
+    it("is loaded once for requests at the same time", async () => {
+      const world = createUpcoming(KICKOFF - 10 * HOUR);
+      const load = () => world.provider().fetchFixtureDetail(FIXTURE_ID);
+      const results = await Promise.all([load(), load(), load()]);
+      assert.equal(countDetails(world), 1);
+      assert.deepEqual(results.map(({ match }) => match?.id), Array(3).fill(`af-${FIXTURE_ID}`));
+      world.nowMs += 6 * HOUR;
+      await load();
+      assert.equal(countDetails(world), 2);
+    });
+
+    it("is not loaded for an order by the earlier request of a page", async () => {
+      const world = createUpcoming(KICKOFF - 10 * HOUR);
+      const page = world.provider().fetchFixtureDetail(FIXTURE_ID);
+      const order = world.provider().fetchFreshFixtureDetail(FIXTURE_ID, 0);
+      assert.equal((await order)?.id, (await page).match?.id);
+      assert.equal(countDetails(world), 2);
+    });
+
+    it("asks for a detail that could not be loaded once a minute", async () => {
+      for (const failure of ["outage", "unknown"]) {
+        ApiFootballProvider.clearCachesForTesting();
+        const world = createUpcoming(KICKOFF - 10 * HOUR);
+        const { item } = world;
+        world.hasDetailOutage = failure === "outage";
+        if (failure === "unknown") world.item = { ...item, fixture: { ...item.fixture, id: 1 } };
+        const load = () => world.provider().fetchFixtureDetail(FIXTURE_ID).catch(() => null);
+        await load();
+        world.nowMs += MINUTE - 1;
+        await load();
+        assert.equal(countDetails(world), 1, failure);
+        world.hasDetailOutage = false;
+        world.item = item;
+        world.nowMs += 1;
+        assert.equal((await load())?.match?.id, `af-${FIXTURE_ID}`, failure);
+      }
+    });
+  });
+
   it("changes nothing else in the match", async () => {
     const world = createWorld();
     const { events, ...expected } = normalizeApiFootballFixture(world.item);
@@ -2004,7 +2155,8 @@ describe("stored facts and their age", () => {
       const request = (item: ApiFootballRawFixtureItem) =>
         new ApiFootballProvider({
           apiKey: "valid-api_key-1234567890",
-          cacheRepo: world.repo,
+          // Another object for the same storage, because one instance would share the request.
+          cacheRepo: Object.create(world.repo),
           nowFn: () => world.nowMs,
           fetchImpl: () =>
             new Promise((resolve) => {
