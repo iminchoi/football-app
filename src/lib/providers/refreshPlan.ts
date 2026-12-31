@@ -16,7 +16,7 @@ export const DATE_LIST_TTL_MS = {
 
 /** How long a detail is good while its match does not run. */
 export const IDLE_DETAIL_TTL_MS = {
-  /** Around the kickoff, when the lineups come out, and while a match is interrupted. */
+  /** Around the kickoff, when the lineups come out, and for an interrupted or stuck match. */
   NEAR: 5 * MINUTE_MS,
   FAR: 6 * HOUR_MS,
 } as const;
@@ -67,15 +67,18 @@ export function canChangeNow(match: Match, nowMs: number): boolean {
 
 /**
  * How long the detail of `match` is good, seen at `nowMs`; null for a running or finished one,
- * which has its own rules. A match that is called off, has no time yet, or never started gets no
- * lineups, however close or long ago its kickoff is.
+ * which has its own rules, unless it runs for longer than a match can. A match that is called
+ * off, has no time yet, or never started gets no lineups, whenever its kickoff is.
  */
 export function getIdleDetailTtlMs(match: Match, nowMs: number): number | null {
   const { isLive, isUpcoming } = resolveMatchClock(match);
   const sinceKickoffMs = nowMs - Date.parse(match.utcDate ?? "");
+  const isTooLong = sinceKickoffMs > LONGEST_MATCH_MS;
   if (isLive && match.rawStatus === SUSPENDED_RAW_STATUS) {
-    return sinceKickoffMs > LONGEST_MATCH_MS ? IDLE_DETAIL_TTL_MS.FAR : IDLE_DETAIL_TTL_MS.NEAR;
+    return isTooLong ? IDLE_DETAIL_TTL_MS.FAR : IDLE_DETAIL_TTL_MS.NEAR;
   }
+  // Stuck in the feed, or an interrupted match that goes on the next day.
+  if (isLive && isTooLong) return IDLE_DETAIL_TTL_MS.NEAR;
   if (!isUpcoming) return null;
   const isAroundKickoff =
     !NOT_SCHEDULED.has(match.providerStatus ?? "") &&

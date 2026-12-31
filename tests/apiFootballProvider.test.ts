@@ -1523,7 +1523,7 @@ describe("stored facts and their age", () => {
     });
   });
 
-  describe("the lifetime of a detail before kickoff", () => {
+  describe("the lifetime of a detail", () => {
     const MINUTE = 60 * SECOND;
     const HOUR = 60 * MINUTE;
     const KICKOFF = Date.UTC(2026, 11, 26, 20);
@@ -1545,6 +1545,9 @@ describe("stored facts and their age", () => {
           ["PST", KICKOFF + 72 * HOUR, 6 * HOUR],
           ["CANC", KICKOFF - HOUR, 6 * HOUR],
           ["TBD", KICKOFF - HOUR, 6 * HOUR],
+          ["2H", KICKOFF + 6 * HOUR, 18 * SECOND],
+          ["2H", KICKOFF + 6 * HOUR + 1, 5 * MINUTE],
+          ["2H", KICKOFF + 72 * HOUR, 5 * MINUTE],
         ] as const) {
           ApiFootballProvider.clearCachesForTesting();
           const world = createUpcoming(fetchedAtMs, short);

@@ -51,6 +51,7 @@ import {
 import {
   DATE_LIST_TTL_MS,
   getDateListTtlMs,
+  getIdleDetailTtlMs,
   getLiveRefreshMs,
   IDLE_DETAIL_TTL_MS,
   isListDue,
@@ -1514,10 +1515,6 @@ function carriesDetail(item: ApiFootballRawFixtureItem): boolean {
   return Boolean(item.lineups?.length) && (isBeforeKickoff || Boolean(item.events?.length));
 }
 
-/** Whether the match changes from minute to minute; an interrupted one can stay so for hours. */
-const isMatchRunning = ({ status, rawStatus }: Match): boolean =>
-  status === "LIVE" && rawStatus !== SUSPENDED_RAW_STATUS;
-
 /** Fixture-detail cache entries always come from a per-fixture detail response. */
 function markDetailFetched(match: Match): Match {
   return match.detailFetched ? match : { ...match, detailFetched: true };
@@ -2070,8 +2067,10 @@ export class ApiFootballProvider implements MatchDataProvider {
 
   private getFixtureDetailTtlMs(match: Match): number {
     if (match.status === "FT") return CACHE_TTL_MS.LOCKED_LINEUPS_OR_FT_EVENTS;
-    // The longest lifetime: `getDetailExpiryMs` shortens it by the kickoff at reading time.
-    return isMatchRunning(match) ? this.getLivePaceMs() : IDLE_DETAIL_TTL_MS.FAR;
+    // The longest lifetime: `getDetailExpiryMs` shortens it at reading time.
+    return getIdleDetailTtlMs(match, this.nowFn()) === null
+      ? this.getLivePaceMs()
+      : IDLE_DETAIL_TTL_MS.FAR;
   }
 
   /**

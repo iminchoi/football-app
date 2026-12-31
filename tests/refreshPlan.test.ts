@@ -72,7 +72,9 @@ test("the detail of a match that does not run is good for 6 hours, near its kick
     ),
     ["interrupted", interrupted(NOW - 6 * HOUR), 5 * MINUTE],
     ["interrupted for days", interrupted(NOW - 6 * HOUR - 1), 6 * HOUR],
-    ["running", at(NOW - HOUR), null],
+    ["running", at(NOW - 6 * HOUR), null],
+    ["running for too long", at(NOW - 6 * HOUR - 1), 5 * MINUTE],
+    ["running since an unknown time", at(NOW, { utcDate: undefined }), null],
     ["finished", at(NOW - 3 * HOUR, { status: "FT", rawStatus: "FINISHED" }), null],
   ] as const) {
     assert.equal(getIdleDetailTtlMs(match, NOW), expected, name);
