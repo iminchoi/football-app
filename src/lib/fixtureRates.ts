@@ -39,13 +39,18 @@ export interface FixturePlayer {
   isStarter: boolean;
 }
 
-/** Starters and bench once each; a player listed twice counts as a starter. */
+/**
+ * Starters and bench once each; a player listed twice counts as a starter. Entries without any
+ * id are left out, because rates are stored by id; they are priced with position rates.
+ */
 export function listFixturePlayers(match: Match): FixturePlayer[] {
   const players = new Map<string, FixturePlayer>();
   for (const isStarter of [true, false]) {
     for (const team of [match.homeTeam, match.awayTeam]) {
       for (const entry of (isStarter ? team.lineup : team.bench) ?? []) {
-        const id = String(entry.id);
+        const knownId = entry.id ?? entry.externalId;
+        if (knownId === undefined) continue;
+        const id = String(knownId);
         if (players.has(id)) continue;
         players.set(id, { id, entry, isHome: team === match.homeTeam, isStarter });
       }

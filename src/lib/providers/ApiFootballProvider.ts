@@ -36,6 +36,7 @@ import type {
   ScoreSnapshot,
 } from "./types.ts";
 import { resolveMatchFacts } from "../matchFacts.ts";
+import { isShootoutEvent } from "./apiFootballTimeline.ts";
 import { isSupportedLeagueId } from "../matchDisplayFilter.ts";
 import { isInMatchDateRange } from "../matchDateRange.ts";
 import {
@@ -998,7 +999,7 @@ export function normalizeApiFootballEvents(
   let runningHome = 0;
   let runningAway = 0;
 
-  const sorted = [...rawEvents].sort((a, b) => {
+  const sorted = rawEvents.filter((event) => !isShootoutEvent(event)).sort((a, b) => {
     const aMin = (a.time?.elapsed ?? 0) + (a.time?.extra ?? 0) * 0.01;
     const bMin = (b.time?.elapsed ?? 0) + (b.time?.extra ?? 0) * 0.01;
     return aMin - bMin;

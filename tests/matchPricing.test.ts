@@ -699,3 +699,101 @@ describe("red-card team effects", () => {
     }
   });
 });
+
+describe("events ahead of the clock", () => {
+  const live = (match: Match, clock: PricingClock, id: string, asOfMs?: number) =>
+    createMatchPricer(match, { clock, asOfMs, includeAhead: true }, REFERENCE_CONFIG).price(
+      { id, name: id, position: "ST" },
+      10000
+    );
+  const CASES: [clock: PricingClock, minute: number, extraMinute?: number][] = [
+    [{ phase: "1H", minute: 0 }, 1],
+    [{ phase: "1H", minute: 40 }, 42],
+    [{ phase: "1H", minute: 44 }, 45, 2],
+    [{ phase: "1H", minute: 45 }, 45, 3],
+    [{ phase: "1H", minute: 45, stoppageMinute: 2 }, 45, 3],
+    [{ phase: "2H", minute: 74 }, 76],
+    [{ phase: "2H", minute: 90 }, 90, 3],
+  ];
+
+  it("adds only the event itself, without drift or clean-sheet value for time not played", () => {
+    for (const [clock, minute, extraMinute] of CASES) {
+      const label = `${JSON.stringify(clock)} ${minute}+${extraMinute ?? 0}`;
+      const scored = referenceMatch({
+        scoringTimeline: [goal("HOME", minute, { scorerId: "af-p-9", extraMinute })],
+      });
+      const now = (id: string) => last(live(referenceMatch(), clock, id));
+      close(last(live(scored, clock, "af-p-9")), now("af-p-9") + 0.08, 1e-12);
+      close(last(live(scored, clock, "af-p-2")), now("af-p-2") + 0.01, 1e-12);
+      close(last(live(scored, clock, "af-p-109")), now("af-p-109") - 0.02, 1e-12);
+      const [scoredEvent] = live(scored, clock, "af-p-9").events;
+      assert.deepEqual([scoredEvent.minute, scoredEvent.stoppageMinute], [minute, extraMinute], label);
+
+      const sentOff = referenceMatch({ events: [event("RED_CARD", "af-p-2", minute, { extraMinute })] });
+      const card = live(sentOff, clock, "af-p-2");
+      close(last(card), now("af-p-2") - 0.15, 1e-12);
+      assert.equal(card.isFinal, true, label);
+    }
+  });
+
+  it("gives the usual price once the clock has caught up", () => {
+    const match = referenceMatch({
+      scoringTimeline: [goal("AWAY", 90, { extraMinute: 3 })],
+      events: [event("RED_CARD", "af-p-103", 90, { extraMinute: 2 })],
+    });
+    const clock: PricingClock = { phase: "2H", minute: 90, stoppageMinute: 3 };
+    for (const id of ["af-p-2", "af-p-9", "af-p-103"]) {
+      assert.deepEqual(live(match, clock, id), price(id, match, { clock }));
+    }
+  });
+
+  it("stays hidden in a replay, before its detection, and in the other half", () => {
+    const clock: PricingClock = { phase: "1H", minute: 40 };
+    const ahead = referenceMatch({
+      scoringTimeline: [goal("HOME", 42, { scorerId: "af-p-9", detectedAt: 2000 })],
+    });
+    assert.deepEqual(price("af-p-9", ahead, { clock }).events, []);
+    assert.deepEqual(live(ahead, clock, "af-p-9", 1999).events, []);
+    assert.equal(live(ahead, clock, "af-p-9", 2000).events.length, 1);
+    const later = referenceMatch({ scoringTimeline: [goal("HOME", 60, { scorerId: "af-p-9" })] });
+    assert.deepEqual(live(later, clock, "af-p-9"), live(referenceMatch(), clock, "af-p-9"));
+  });
+});
+
+describe("inconsistent provider data", () => {
+  it("pays a scorer who is also named as the assister only for the goal", () => {
+    const match = referenceMatch({
+      scoringTimeline: [goal("HOME", 23, { scorerId: "af-p-9", assistId: "af-p-9" })],
+    });
+    assert.deepEqual(price("af-p-9", match).events.map(({ type }) => type), ["GOAL"]);
+  });
+
+  it("counts a player listed twice once", () => {
+    const match = referenceMatch();
+    const striker = match.homeTeam.lineup?.[8];
+    assert.ok(striker);
+    const twice = {
+      ...match,
+      homeTeam: {
+        ...match.homeTeam,
+        lineup: [...(match.homeTeam.lineup ?? []), { ...striker }],
+        bench: [...(match.homeTeam.bench ?? []), { ...striker }],
+      },
+    };
+    for (const id of ["af-p-9", "af-p-7", "af-p-109"]) {
+      assert.deepEqual(price(id, twice), price(id, match), id);
+    }
+    const withoutIds = (source: Match): Match => ({
+      ...source,
+      homeTeam: {
+        ...source.homeTeam,
+        lineup: source.homeTeam.lineup?.map((entry) => ({ ...entry, id: undefined })),
+        bench: [],
+      },
+    });
+    assert.deepEqual(
+      price("", withoutIds(twice), { name: "Home Starter 7" }),
+      price("", withoutIds(match), { name: "Home Starter 7" })
+    );
+  });
+});

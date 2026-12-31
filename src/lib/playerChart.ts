@@ -3,7 +3,7 @@
  * else; the series of demo matches comes from `priceEngine.ts`.
  */
 import { buildCandles } from "./matchMarket.ts";
-import { isApiBackedMatch } from "./matchSync.ts";
+import { isApiBackedMatch, isApiBackedMatchId } from "./matchSync.ts";
 import {
   deriveCandlesFromEvents,
   derivePlayerMarketData,
@@ -46,8 +46,13 @@ export interface ChartAxis {
 
 const HALF_MINUTES = 45;
 
-const isPricedByMatch = (match: Match | undefined) =>
-  match !== undefined && isApiBackedMatch(match);
+/** The prices come from a real match, which is not at hand while only the portfolio knows the player. */
+const isPricedByUnknownMatch = ({ player, match }: PlayerChartInput) =>
+  match === undefined &&
+  [player.pricedMatchId, player.matchId].some((id) => id !== undefined && isApiBackedMatchId(id));
+
+const isPricedByMatch = (input: PlayerChartInput) =>
+  input.match !== undefined ? isApiBackedMatch(input.match) : isPricedByUnknownMatch(input);
 
 function toDemoSeries({ player, status, minute }: PlayerChartInput) {
   const basePrice = roundToTen(player.basePrice ?? player.initialPrice ?? player.currentPrice);
@@ -63,8 +68,9 @@ function toDemoSeries({ player, status, minute }: PlayerChartInput) {
 }
 
 export function resolvePlayerChart(input: PlayerChartInput): PlayerChart {
-  const { player, match, status } = input;
-  if (status === "UPCOMING") {
+  const { player, status } = input;
+  // Without the match, the status is not that of the match behind the stored prices.
+  if (status === "UPCOMING" && !isPricedByUnknownMatch(input)) {
     const price = roundToTen(player.basePrice ?? player.initialPrice ?? player.currentPrice);
     return {
       points: [
@@ -73,8 +79,9 @@ export function resolvePlayerChart(input: PlayerChartInput): PlayerChart {
       events: [],
     };
   }
-  const isPriced = isPricedByMatch(match);
-  const derived = isPriced ? undefined : derivePlayerMarketData(toDemoSeries(input));
+  const derived = isPricedByMatch(input)
+    ? undefined
+    : derivePlayerMarketData(toDemoSeries(input));
   const history = derived?.priceHistory ?? player.priceHistory;
   return {
     points: history.map((point) => ({ ...point, slot: point.slot ?? point.minute })),
@@ -155,7 +162,7 @@ export function toLineCandles(chart: PlayerChart): CandleData[] {
 }
 
 export function buildPlayerCandles(input: PlayerChartInput, minutes: CandleMinutes): CandleData[] {
-  if (input.status !== "UPCOMING" && !isPricedByMatch(input.match)) {
+  if (input.status !== "UPCOMING" && !isPricedByMatch(input)) {
     return deriveCandlesFromEvents({ ...toDemoSeries(input), minutes });
   }
   const chart = resolvePlayerChart(input);

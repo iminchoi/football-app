@@ -28,39 +28,62 @@ const CARD_TYPES: Partial<Record<string, "YELLOW_CARD" | "RED_CARD">> = {
   "second yellow card": "RED_CARD",
 };
 
-const STATUSES_BEFORE_KICKOFF: readonly (string | undefined)[] = [undefined, "NS", "TBD"];
+const STATUSES_BEFORE_KICKOFF: readonly string[] = ["", "NS", "TBD"];
 
 /** Extra time and shootouts change `goals`, so only the full-time score counts. */
-const STATUSES_AFTER_REGULAR_TIME: readonly (string | undefined)[] = ["ET", "BT", "P", "AET", "PEN"];
-const RUNNING_STATUSES: readonly (string | undefined)[] = ["1H", "HT", "2H", "INT", "SUSP", "LIVE"];
+const EXTRA_TIME_STATUSES: readonly string[] = ["ET", "BT", "P", "AET", "PEN"];
+const RUNNING_STATUSES: readonly string[] = ["1H", "HT", "2H", "INT", "SUSP", "ABD", "LIVE"];
+
+/** The provider's status code, or an empty string without one. */
+export const toStatusCode = (short: string | undefined): string =>
+  (short ?? "").trim().toUpperCase();
+
+/** A kick of a shootout. Without extra time its minute is 90, as for a goal of regular time. */
+export const isShootoutEvent = ({ comments }: ApiFootballRawEvent): boolean =>
+  comments?.toLowerCase().includes("shootout") ?? false;
 
 type RawScore = { home?: number | null; away?: number | null };
 
+const isGoalCount = (value: number | null | undefined): value is number =>
+  Number.isInteger(value) && Number(value) >= 0;
+
 function readRegularScore(item: ApiFootballRawFixtureItem): ParsedTimeline["regularScore"] | null {
-  const status = item.fixture?.status?.short;
+  const status = toStatusCode(item.fixture?.status?.short);
   const read = (score: RawScore | undefined) =>
-    typeof score?.home === "number" && typeof score.away === "number"
+    isGoalCount(score?.home) && isGoalCount(score.away)
       ? { home: score.home, away: score.away }
       : null;
   if (RUNNING_STATUSES.includes(status)) return read(item.goals);
   const fullTime = read(item.score?.fulltime);
-  if (fullTime || STATUSES_AFTER_REGULAR_TIME.includes(status)) return fullTime;
+  if (fullTime || EXTRA_TIME_STATUSES.includes(status)) return fullTime;
   return read(item.goals) ?? (STATUSES_BEFORE_KICKOFF.includes(status) ? { home: 0, away: 0 } : null);
 }
 
 const toPlayerId = (id: number | null | undefined) =>
   id === null || id === undefined ? undefined : `af-p-${id}`;
 
+/** Latest minute above 90 that is read as stoppage time. */
+const MAX_STOPPAGE_AS_MINUTE = 95;
+
 /**
- * Regular-time events in order. Extra time and shootouts have minutes above 90; cards shown
- * outside the match, such as to a player already replaced, have minute -5.
+ * Regular-time events in order. Extra time has minutes above 90; without extra time, 91 to 95
+ * are stoppage time. Cards shown outside the match, such as to a player already replaced, have
+ * minute -5.
  */
-function getRegularTimeEvents(events: readonly ApiFootballRawEvent[]): TimedEvent[] {
+function getRegularTimeEvents(
+  events: readonly ApiFootballRawEvent[],
+  hasExtraTime: boolean
+): TimedEvent[] {
   return events
     .flatMap((raw): TimedEvent[] => {
       const minute = raw.time?.elapsed;
-      if (typeof minute !== "number" || minute < 1 || minute > 90) return [];
+      if (typeof minute !== "number" || minute < 1 || isShootoutEvent(raw)) return [];
       const extra = raw.time?.extra;
+      if (minute > 90) {
+        return hasExtraTime || extra || minute > MAX_STOPPAGE_AS_MINUTE
+          ? []
+          : [{ raw, minute: 90, extraMinute: minute - 90 }];
+      }
       return [{ raw, minute, ...(extra && extra > 0 ? { extraMinute: extra } : {}) }];
     })
     .sort((a, b) => a.minute - b.minute || (a.extraMinute ?? 0) - (b.extraMinute ?? 0));
@@ -189,7 +212,8 @@ export function parseApiFootballTimeline(item: ApiFootballRawFixtureItem): Parse
     addPlayerEvent(timed, "SUB_IN", entering, both);
   };
 
-  for (const timed of getRegularTimeEvents(item.events ?? [])) {
+  const hasExtraTime = EXTRA_TIME_STATUSES.includes(toStatusCode(item.fixture?.status?.short));
+  for (const timed of getRegularTimeEvents(item.events ?? [], hasExtraTime)) {
     const type = timed.raw.type?.toLowerCase();
     const detail = timed.raw.detail?.toLowerCase() ?? "";
     if (type === "goal") {

@@ -451,3 +451,45 @@ describe("candles", () => {
     assert.deepEqual(buildCandles([], 1), []);
   });
 });
+
+describe("settled events ahead of the provider's clock", () => {
+  const CASES: [clock: PricingClock, minute: number, extraMinute?: number][] = [
+    [{ phase: "2H", minute: 90 }, 90, 3],
+    [{ phase: "1H", minute: 45, stoppageMinute: 2 }, 45, 3],
+    [{ phase: "1H", minute: 0 }, 1],
+  ];
+
+  it("count at once, with no other change of the price", () => {
+    for (const [clock, minute, extraMinute] of CASES) {
+      const before = live(clock);
+      const scored = live(clock, { goals: [goal(minute, "af-p-9", { extraMinute })] });
+      const rise = quote(scored).currentPrice - quote(before).currentPrice;
+      assert.ok(Math.abs(rise - 800) <= 10, `${minute}: goal ${rise}`);
+      assert.deepEqual(createMatchMarket(scored, { nowMs: NOW })?.clock, clock);
+
+      const sentOff = live(clock, { events: [event("RED_CARD", "af-p-2", minute, { extraMinute })] });
+      const market = quote(sentOff, DEFENDER);
+      const fall = market.currentPrice - quote(before, DEFENDER).currentPrice;
+      assert.ok(Math.abs(fall + 1500) <= 10, `${minute}: red card ${fall}`);
+      assert.equal(market.isPriceFinal, true);
+    }
+  });
+
+  it("stay hidden at a given minute and before their detection", () => {
+    const [[clock, minute, extraMinute]] = CASES;
+    const scored = live(clock, {
+      goals: [goal(minute, "af-p-9", { extraMinute, detectedAt: NOW })],
+    });
+    const priceAt = (options: { asOfMs?: number; clock?: PricingClock }) =>
+      createMatchMarket(scored, { nowMs: NOW, ...options })?.quote(STRIKER, BASE).currentPrice;
+    const without = quote(live(clock)).currentPrice;
+    assert.equal(priceAt({ clock, asOfMs: NOW }), without);
+    assert.equal(priceAt({ asOfMs: NOW - 1 }), without);
+    assert.notEqual(priceAt({ asOfMs: NOW }), without);
+  });
+
+  it("reads the raw status in any letter case", () => {
+    const match = live({ phase: "2H", minute: 60 }, {}, { rawStatus: "2h" });
+    assert.equal(resolvePricingClock(match, NOW + 3 * MINUTE)?.minute, 63);
+  });
+});

@@ -215,3 +215,54 @@ describe("candles of a player", () => {
     assert.deepEqual(buildPlayerCandles(restored, 3), []);
   });
 });
+
+describe("chart of a real player whose match is not loaded", () => {
+  const events = (["TEAM_GOAL", "TEAM_RED_CARD", "SUB_OUT"] as const).map((type, index) => ({
+    id: `stored-${type}`,
+    playerId: STORED.id,
+    minute: 50 + index,
+    type,
+    description: "",
+    priceImpactPercent: 1,
+    source: "REAL" as const,
+  }));
+  const priceHistory = [0, 50, 51, 52].map((minute, slot) => ({
+    slot,
+    minute,
+    timeLabel: `${minute}'`,
+    price: BASE + slot * 100,
+    changePercentFromOpen: slot,
+  }));
+
+  it("draws only what is stored", () => {
+    for (const ids of [
+      { pricedMatchId: "af-123", matchId: "m-demo" },
+      { matchId: "af-123" },
+      { matchId: "fd-9" },
+    ]) {
+      const player: Player = { ...STORED, ...ids, events, priceHistory };
+      for (const status of ["LIVE", "FT", "UPCOMING"] as const) {
+        const input = { player, match: undefined, status, minute: 70 };
+        const chart = resolvePlayerChart(input);
+        assert.deepEqual(chart.points, priceHistory);
+        assert.deepEqual(chart.events, events);
+        const candles = buildPlayerCandles(input, 1);
+        assert.deepEqual(candles.map(({ close }) => close), [BASE + 100, BASE + 200, BASE + 300]);
+        assert.deepEqual(candles.map(({ matchEvent }) => matchEvent?.type), events.map(({ type }) => type));
+      }
+    }
+  });
+
+  it("has nothing to draw without a stored history", () => {
+    const player: Player = { ...STORED, pricedMatchId: "af-123", events: undefined };
+    const input = { player, match: undefined, status: "LIVE" as const, minute: 70 };
+    assert.deepEqual(resolvePlayerChart(input), { points: [], events: [] });
+    assert.deepEqual(buildPlayerCandles(input, 3), []);
+  });
+
+  it("still derives the series of a demo player", () => {
+    const player = { ...DEMO_PLAYER, matchId: "m-demo" };
+    const chart = resolvePlayerChart({ ...DEMO_INPUT, player, match: undefined });
+    assert.ok(chart.points.length > 10);
+  });
+});

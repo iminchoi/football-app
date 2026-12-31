@@ -265,6 +265,46 @@ describe("one price for a real match", () => {
     });
   }
 
+  it("with settled events ahead of the provider's clock", async (t) => {
+    const nowMs = FACTS_AT_MS + 15_000;
+    t.mock.timers.enable({ apis: ["Date"], now: nowMs });
+    for (const [clock, minute, extraMinute] of [
+      [{ phase: "2H", minute: 90 }, 90, 3],
+      [{ phase: "1H", minute: 45, stoppageMinute: 2 }, 45, 3],
+      [{ phase: "1H", minute: 0 }, 1, undefined],
+    ] as [PricingClock, number, number | undefined][]) {
+      const utcDate = new Date(FACTS_AT_MS - (minute + 20) * MINUTE).toISOString();
+      const pricesOf = async (facts: Parameters<typeof liveMatch>[1]) => {
+        const server = await createServer(liveMatch(clock, facts, { utcDate, pricingRates: undefined }));
+        const client = createClient();
+        client.receive(await server.respond(nowMs), nowMs);
+        const ranking = await server.rankingPrices(nowMs);
+        const prices = new Map<string, { change: number; isFinal?: boolean }>();
+        for (const id of PLAYERS) {
+          const shown = client.player(id);
+          const order = await server.orderPrice(shown, nowMs);
+          const label = `${describeClock(clock)} ${id}`;
+          assert.equal(order.currentPrice, shown.currentPrice, `${label}: order`);
+          assert.equal(order.isPriceFinal, shown.isPriceFinal, `${label}: final`);
+          assert.equal(ranking.get(id)?.price, shown.currentPrice, `${label}: ranking`);
+          const change = order.currentPrice / order.basePrice;
+          prices.set(id, { change, isFinal: order.isPriceFinal });
+        }
+        return prices;
+      };
+      const before = await pricesOf({});
+      const after = await pricesOf({
+        goals: [goal(minute, "af-p-9", { extraMinute })],
+        events: [event("RED_CARD", "af-p-103", minute, { extraMinute })],
+      });
+      const changeOf = (id: string) => (after.get(id)?.change ?? 0) - (before.get(id)?.change ?? 0);
+      assert.ok(Math.abs(changeOf("af-p-9") - 0.08) < 0.003, `goal ${changeOf("af-p-9")}`);
+      // The defender also concedes that goal, with its clean sheet.
+      assert.ok(changeOf("af-p-103") < -0.165, `red card ${changeOf("af-p-103")}`);
+      assert.equal(after.get("af-p-103")?.isFinal, true);
+    }
+  });
+
   it("of two namesakes whose lineups carry no ids", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: FACTS_AT_MS });
     const match = matchAt({ phase: "2H", minute: 60 });

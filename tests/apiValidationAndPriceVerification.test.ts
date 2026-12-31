@@ -2392,7 +2392,7 @@ describe("orders during a real match", () => {
           world.items = [fixture(short, 41)];
           await world.store();
           const stored = (await world.repo.getStaleFixtureDetail(FIXTURE_ID))?.match;
-          assert.equal(Boolean(stored?.pricingFacts), short !== "ABD" || !isFirstAnswer);
+          assert.ok(stored?.pricingFacts, short);
           assertAnswer(await world.order(playerId), STALE, `${short} ${playerId}`);
           assert.equal(await world.entries(), 0);
         }

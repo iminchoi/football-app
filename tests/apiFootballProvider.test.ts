@@ -2444,3 +2444,24 @@ test("resolveHoldingPlayer reads a stored price without a series", () => {
   assert.equal(player.currentPrice, 9_500);
   assert.equal(player.priceHistory.length, 1);
 });
+
+test("normalizeApiFootballEvents leaves out the kicks of a shootout", () => {
+  const kick = (elapsed: number, extra: number | null, id: number, comments: string | null) => ({
+    time: { elapsed, extra },
+    team: { id: 33, name: "Arsenal" },
+    player: { id, name: `Player ${id}` },
+    assist: { id: null, name: null },
+    type: "Goal",
+    detail: "Penalty",
+    comments,
+  });
+  const { apiEvents, teamEvents } = normalizeApiFootballEvents(
+    [kick(90, null, 2, "Penalty Shootout"), kick(90, 3, 1, null)],
+    "af-1",
+    33,
+    "Arsenal",
+    "Newcastle"
+  );
+  assert.deepEqual(apiEvents.map(({ playerId }) => playerId), ["af-p-1"]);
+  assert.equal(teamEvents.length, 1);
+});

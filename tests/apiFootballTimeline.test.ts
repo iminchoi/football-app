@@ -397,3 +397,61 @@ describe("substitutions", () => {
     ]);
   });
 });
+
+describe("limits of regular time", () => {
+  const withStatus = (
+    short: string,
+    events: ApiFootballRawEvent[],
+    score: { home: number | null; away: number | null },
+    goals = score
+  ) =>
+    parseApiFootballTimeline({
+      ...fixture(events, score, goals),
+      fixture: { id: 7, status: { short, elapsed: 90 } },
+    });
+  const minutes = (parsed: ReturnType<typeof parseApiFootballTimeline>) =>
+    parsed.scoringTimeline.map(({ minute, extraMinute }) => [minute, extraMinute]);
+
+  it("leaves out the kicks of a shootout right after 90 minutes", () => {
+    for (const comments of ["Penalty Shootout", "PENALTY SHOOTOUT"]) {
+      const kick = (team: typeof HOME, id: number) => goal(90, team, id, { detail: "Penalty", comments });
+      const events = [kick(HOME, 2), kick(AWAY, 12), goal(90, HOME, 1, { time: { elapsed: 90, extra: 3 } })];
+      for (const status of ["P", "PEN", "FT"]) {
+        const parsed = withStatus(status, events, { home: 1, away: 0 });
+        assert.deepEqual(parsed.scoringTimeline.map(({ scorerId }) => scorerId), ["af-p-1"], status);
+        assert.equal(parsed.isSettled, true, status);
+      }
+    }
+    const penalty = goal(90, HOME, 1, { detail: "Penalty", comments: null });
+    assert.equal(withStatus("FT", [penalty], { home: 1, away: 0 }).scoringTimeline.length, 1);
+  });
+
+  it("reads minutes 91 to 95 as stoppage time unless the match went to extra time", () => {
+    const events = [goal(92, HOME, 1), goal(95, AWAY, 11), goal(96, AWAY, 11)];
+    for (const status of ["2H", "FT", "2h", "AWD"]) {
+      assert.deepEqual(minutes(withStatus(status, events, { home: 1, away: 1 })), [[90, 2], [90, 5]], status);
+    }
+    for (const status of ["ET", "BT", "P", "AET", "PEN", " aet "]) {
+      assert.deepEqual(minutes(withStatus(status, events, { home: 0, away: 0 })), [], status);
+    }
+  });
+
+  it("takes only whole numbers from 0 up as a score", () => {
+    for (const bad of [NaN, -1, 1.5, Infinity]) {
+      for (const score of [{ home: bad, away: 0 }, { home: 0, away: bad }]) {
+        assert.equal(withStatus("2H", [], score).isScoreKnown, false, String(bad));
+        const finished = withStatus("FT", [], score, { home: 0, away: 0 });
+        assert.deepEqual([finished.isScoreKnown, finished.isSettled], [true, true], String(bad));
+      }
+    }
+  });
+
+  it("reads the status in any letter case and with spaces", () => {
+    const parse = (status: string) =>
+      withStatus(status, [], { home: 1, away: 0 }, { home: 2, away: 0 }).regularScore.home;
+    assert.equal(parse(" 2h "), 2);
+    assert.equal(parse("abd"), 2);
+    assert.equal(parse("aet"), 1);
+    assert.equal(withStatus("ns", [], { home: null, away: null }).isScoreKnown, true);
+  });
+});

@@ -15,7 +15,8 @@ import type {
 } from "../types/index.ts";
 import { API_LATENCY_BUFFER_SEC } from "./orderGate.ts";
 import type { ApiFootballRawFixtureItem } from "./providers/ApiFootballProvider.ts";
-import { parseApiFootballTimeline } from "./providers/apiFootballTimeline.ts";
+import { normalizePlayerNameKey } from "./playerDisplayName.ts";
+import { parseApiFootballTimeline, toStatusCode } from "./providers/apiFootballTimeline.ts";
 
 export type MatchFacts = Pick<
   Match,
@@ -37,21 +38,24 @@ const MINUTE_TOLERANCE = 2;
 
 /** The match is on, but the provider gives no running clock. */
 const PAUSED_STATUSES: readonly string[] = ["INT", "SUSP", "LIVE"];
-const STATUSES_AFTER_REGULAR_TIME: readonly string[] = ["ET", "BT", "P", "AET", "PEN", "FT"];
-const FINISHED_STATUSES: readonly string[] = ["AET", "PEN", "FT"];
+/** The result was decided off the pitch, so the score may count goals that nobody scored. */
+const AWARDED_STATUSES: readonly string[] = ["AWD", "WO"];
+const FINISHED_STATUSES: readonly string[] = ["AET", "PEN", "FT", ...AWARDED_STATUSES];
+const STATUSES_AFTER_REGULAR_TIME: readonly string[] = ["ET", "BT", "P", ...FINISHED_STATUSES];
 const FULL_TIME: PricingClock = { phase: "FT", minute: 90 };
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /** Clock of a status whose score counts, or null for any other. */
 function readClock(status: FixtureStatus, stored: PricingClock | undefined): PricingClock | null {
-  const short = status?.short ?? "";
+  const short = toStatusCode(status?.short);
   if (STATUSES_AFTER_REGULAR_TIME.includes(short)) return FULL_TIME;
   if (short === "HT") return { phase: "HT", minute: 45 };
 
   const elapsed = typeof status?.elapsed === "number" ? status.elapsed : undefined;
   let phase: "1H" | "2H";
-  if (PAUSED_STATUSES.includes(short)) {
+  // `ABD` with a minute was abandoned after kickoff, without one called off before.
+  if (PAUSED_STATUSES.includes(short) || (short === "ABD" && elapsed)) {
     if (stored) return stored;
     phase = (elapsed ?? 0) <= 45 ? "1H" : "2H";
   } else if (short === "1H" || short === "2H") {
@@ -86,10 +90,13 @@ function toEntryMinute(clock: PricingClock, played: StoppagePlayed | undefined):
   return { minute: Math.max(1, clock.minute), ...(extraMinute ? { extraMinute } : {}) };
 }
 
-/** Minutes since kickoff, so that 45+3 comes before 46. */
-const HALF_TIME_MINUTES = 15;
+/**
+ * Added to second-half minutes, so that all stoppage of the first half comes before 46. Longer
+ * than any stoppage time, not the length of half-time.
+ */
+const SECOND_HALF_OFFSET = 100;
 const toMatchTime = ({ minute, extraMinute = 0 }: EntryMinute) =>
-  minute + extraMinute + (minute > 45 ? HALF_TIME_MINUTES : 0);
+  minute + extraMinute + (minute > 45 ? SECOND_HALF_OFFSET : 0);
 
 /**
  * Match time after which a goal first seen at this minute cannot have been scored. Without a
@@ -98,7 +105,7 @@ const toMatchTime = ({ minute, extraMinute = 0 }: EntryMinute) =>
 const toLatestTime = (at: EntryMinute) =>
   toMatchTime(at) +
   (!at.extraMinute && (at.minute === 45 || at.minute === 90)
-    ? HALF_TIME_MINUTES - 1
+    ? SECOND_HALF_OFFSET - 1
     : MINUTE_TOLERANCE);
 
 /** One goal of the score: a stored one, or an increase of the score since then. */
@@ -223,17 +230,41 @@ function letScoreWin(
 }
 
 /**
- * Goals and red cards; a change of any of them halts trading. Beside the id stands every field
- * that prices read and a correction can change without a new id.
+ * Team and minute at which each player was sent off, by a red card or a second yellow one.
+ * Only the first of them counts, as in the prices, so a red card listed after its second yellow
+ * is no new dismissal.
+ */
+function listDismissals(events: readonly ApiMatchEvent[]): string[] {
+  const cards = events.filter(({ type }) => type === "YELLOW_CARD" || type === "RED_CARD");
+  const toNameKey = ({ playerName, teamName }: ApiMatchEvent) =>
+    JSON.stringify([normalizePlayerNameKey(playerName), teamName]);
+  const idByName = new Map(
+    cards.flatMap((card) => (card.playerId ? [[toNameKey(card), card.playerId] as const] : []))
+  );
+  const booked = new Set<string>();
+  const dismissals = new Map<string, string>();
+  for (const card of cards) {
+    const nameKey = toNameKey(card);
+    const player = card.playerId ?? idByName.get(nameKey) ?? nameKey;
+    if (card.type === "YELLOW_CARD" && !booked.has(player)) {
+      booked.add(player);
+    } else if (!dismissals.has(player)) {
+      const { teamName, minute, extraMinute } = card;
+      dismissals.set(player, JSON.stringify([player, teamName, minute, extraMinute]));
+    }
+  }
+  return [...dismissals.values()].sort();
+}
+
+/**
+ * Goals and dismissals; a change of any of them halts trading. Beside a goal's id stands every
+ * field that prices read and a correction can change without a new id.
  */
 function listHaltingFacts(facts: PricingFacts | undefined): string {
   const goals = facts?.scoringTimeline.map(({ id, assistId, isOwnGoal }) =>
     JSON.stringify([id, assistId, isOwnGoal])
   );
-  const reds = facts?.events
-    .filter(({ type }) => type === "RED_CARD")
-    .map(({ id, teamName }) => JSON.stringify([id, teamName]));
-  return JSON.stringify([goals?.sort() ?? [], reds?.sort() ?? []]);
+  return JSON.stringify([goals?.sort() ?? [], listDismissals(facts?.events ?? [])]);
 }
 
 /**
@@ -280,7 +311,7 @@ export function resolveMatchFacts(
     if (stored.isAgreed) matched = stored;
   }
   if (!matched) {
-    if (FINISHED_STATUSES.includes(status?.short ?? "")) return toResult(facts);
+    if (FINISHED_STATUSES.includes(toStatusCode(status?.short))) return toResult(facts);
     const { sinceMs, difference, seen } = wait ?? {
       sinceMs: nowMs,
       difference: { home: 0, away: 0 },
@@ -291,6 +322,7 @@ export function resolveMatchFacts(
 
   const { score, home, away, difference, isAgreed } = matched;
   if (!isAgreed) {
+    if (AWARDED_STATUSES.includes(toStatusCode(status?.short))) return toResult(facts);
     const isSame =
       wait?.difference.home === difference.home && wait.difference.away === difference.away;
     const sinceMs = isSame ? wait.sinceMs : nowMs;

@@ -109,6 +109,8 @@ interface Slot extends SlotPosition {
   /** Shares of a full match's goals and cards that fall in this slot. */
   goalTime: number;
   cardTime: number;
+  /** The slot, or the clock for a slot ahead of it: no clean-sheet time has passed there yet. */
+  playedUntil: SlotPosition;
   /** State before the slot's events. */
   state: PitchState;
   /** Clean-sheet value at the end of the slot. */
@@ -198,6 +200,15 @@ class Roster {
     config: MatchPricingConfig
   ) {
     const id = lineupEntry.id ?? lineupEntry.externalId;
+    // Without an id only an entry equal in all of these is the same player, not a namesake.
+    const { name, shirtNumber, grid } = lineupEntry;
+    const identity =
+      id === undefined ? JSON.stringify([side, name, shirtNumber, grid]) : normalizeId(id);
+    const known = this.byId.get(identity);
+    if (known?.side === side) {
+      this.byLineupEntry.set(lineupEntry, known);
+      return;
+    }
     const positionRates = getPositionRates(lineupEntry, config);
     const stored = id === undefined ? undefined : this.match.pricingRates?.players[String(id)];
     const line = getPositionLine(normalizeDetailedPosition(lineupEntry.position));
@@ -213,7 +224,7 @@ class Roster {
     };
     this.entries.push(entry);
     this.byLineupEntry.set(lineupEntry, entry);
-    if (id !== undefined && !this.byId.has(normalizeId(id))) this.byId.set(normalizeId(id), entry);
+    if (!known) this.byId.set(identity, entry);
   }
 
   findPlayer(player: PricedPlayer): RosterEntry | undefined {
@@ -263,11 +274,18 @@ class Roster {
   }
 }
 
-/** The played slots in order, cut at the clock; `latestStoppage` extends an ended half without drift. */
+/** The latest minute and stoppage minute with an event in each half. */
+type LatestEvents = Record<"firstHalf" | "secondHalf", { minute: number; stoppage: number }>;
+
+/**
+ * The played slots in order. `latest` extends an ended half, and with `includeAhead` also the
+ * running one, by slots without drift. Otherwise the running half ends at the clock.
+ */
 function buildSlots(
   match: Match,
   clock: PricingClock,
-  latestStoppage: { firstHalf: number; secondHalf: number },
+  latest: LatestEvents,
+  includeAhead: boolean,
   config: MatchPricingConfig
 ): Omit<Slot, "state" | "cleanSheet">[] {
   const { goalTiming, averageStoppageMinutes, cards } = config;
@@ -276,17 +294,26 @@ function buildSlots(
     const phase = half === "firstHalf" ? "1H" : "2H";
     const start = half === "firstHalf" ? 0 : 45;
     const end = start + 45;
-    const lastMinute = isRunning ? Math.min(end, Math.floor(clock.minute)) : end;
+    const playedMinute = isRunning ? Math.min(end, Math.floor(clock.minute)) : end;
+    const isExtended = !isRunning || includeAhead;
+    const lastMinute = isExtended ? Math.max(playedMinute, latest[half].minute) : playedMinute;
     const cardShare = half === "firstHalf" ? cards.firstHalfShare : 1 - cards.firstHalfShare;
     for (let minute = start + 1; minute <= lastMinute; minute += 1) {
-      slots.push({ phase, minute, goalTime: goalTiming[half] / 45, cardTime: cardShare / 45 });
+      const isPlayed = minute <= playedMinute;
+      slots.push({
+        phase,
+        minute,
+        goalTime: isPlayed ? goalTiming[half] / 45 : 0,
+        cardTime: isPlayed ? cardShare / 45 : 0,
+        playedUntil: { phase, minute: Math.min(minute, playedMinute) },
+      });
     }
     if (lastMinute < end) return;
     const average = averageStoppageMinutes[half];
     const played = isRunning
       ? (clock.stoppageMinute ?? 0)
       : (match.stoppagePlayed?.[half] ?? average);
-    const length = isRunning ? played : Math.max(played, latestStoppage[half]);
+    const length = isExtended ? Math.max(played, latest[half].stoppage) : played;
     for (let stoppageMinute = 1; stoppageMinute <= length; stoppageMinute += 1) {
       slots.push({
         phase,
@@ -294,6 +321,9 @@ function buildSlots(
         stoppageMinute,
         goalTime: stoppageMinute <= played ? goalTiming[`${half}Stoppage`] / average : 0,
         cardTime: 0,
+        playedUntil: isRunning
+          ? { phase, minute: playedMinute, stoppageMinute: Math.min(stoppageMinute, played) }
+          : { phase, minute: end, stoppageMinute },
       });
     }
   };
@@ -301,7 +331,8 @@ function buildSlots(
   if (clock.phase === "PRE") return slots;
   addHalf("firstHalf", clock.phase === "1H");
   if (clock.phase === "1H") return slots;
-  slots.push({ phase: "HT", minute: 45, goalTime: 0, cardTime: 0 });
+  const halfTime: SlotPosition = { phase: "HT", minute: 45 };
+  slots.push({ ...halfTime, goalTime: 0, cardTime: 0, playedUntil: halfTime });
   if (clock.phase === "HT") return slots;
   addHalf("secondHalf", clock.phase === "2H");
   return slots;
@@ -405,10 +436,14 @@ function collectEvents(match: Match, roster: Roster, asOfMs: number | undefined)
   return { goals, playerEvents };
 }
 
-/** Resolves the whole match once; price many players from it. */
+/**
+ * Resolves the whole match once; price many players from it. `includeAhead` is for settled facts
+ * at the present time: events of the running half count even if the provider's clock is behind
+ * them. Without it, events after the clock stay hidden, as a replay of an earlier minute needs.
+ */
 export function createMatchPricer(
   match: Match,
-  options: { clock: PricingClock; asOfMs?: number },
+  options: { clock: PricingClock; asOfMs?: number; includeAhead?: boolean },
   config: MatchPricingConfig = MATCH_PRICING_CONFIG
 ): MatchPricer {
   if (!hasTwoFullLineups(match) || options.clock.phase === "PRE") {
@@ -426,17 +461,21 @@ export function createMatchPricer(
   const { weights } = config;
   const roster = new Roster(match, config);
   const collected = collectEvents(match, roster, options.asOfMs);
-  const latestStoppage = { firstHalf: 0, secondHalf: 0 };
+  const latest: LatestEvents = {
+    firstHalf: { minute: 0, stoppage: 0 },
+    secondHalf: { minute: 0, stoppage: 0 },
+  };
   for (const { position } of [...collected.goals, ...collected.playerEvents]) {
-    const half = position.minute === 45 ? "firstHalf" : "secondHalf";
-    latestStoppage[half] = Math.max(latestStoppage[half], position.stoppageMinute ?? 0);
+    const half = latest[position.minute <= 45 ? "firstHalf" : "secondHalf"];
+    half.minute = Math.max(half.minute, position.minute);
+    half.stoppage = Math.max(half.stoppage, position.stoppageMinute ?? 0);
   }
-  const timing = buildSlots(match, options.clock, latestStoppage, config);
+  const timing = buildSlots(match, options.clock, latest, options.includeAhead ?? false, config);
   const slotIndex = new Map<string, number>();
   timing.forEach((slot, index) => {
     if (slot.phase !== "HT") slotIndex.set(slotKey(slot), index);
   });
-  /** Groups events by slot; events after the clock have no slot yet. */
+  /** Groups events by slot; events without a slot are after the priced time. */
   const bySlot = <T extends { position: EventPosition }>(items: T[]): Map<number, T[]> => {
     const groups = new Map<number, T[]>();
     for (const item of items) {
@@ -507,7 +546,8 @@ export function createMatchPricer(
 
   /** Applies all red cards of a slot together, so that their order in the feed does not matter. */
   const sendOff = (sentOff: readonly RosterEntry[], index: number) => {
-    let before = cleanSheetAt(timing[index]);
+    const { playedUntil } = timing[index];
+    let before = cleanSheetAt(playedUntil);
     for (const player of sentOff) {
       player.exitSlot = index;
       player.sentOffCleanSheet = before[player.side];
@@ -523,7 +563,7 @@ export function createMatchPricer(
           [opponent]: state.teamGoals[opponent] * config.redCard.opponent,
         },
       };
-      const after = cleanSheetAt(timing[index]);
+      const after = cleanSheetAt(playedUntil);
       for (const entry of roster.entries) {
         if (!isPlaying(entry) || entry.entrySlot === index) continue;
         const type = entry.side === side ? "TEAM_RED_CARD" : "OPPONENT_RED_CARD";
@@ -547,13 +587,13 @@ export function createMatchPricer(
       const conceding = otherSide(side);
       if (slot.phase === "1H") lost[conceding].halfTime = true;
       if (slot.minute <= 75) lost[conceding].minute75 = true;
-      const afterGoal = cleanSheetAt(slot)[conceding];
+      const afterGoal = cleanSheetAt(slot.playedUntil)[conceding];
       const cleanSheetLoss = afterGoal - cleanSheet[conceding];
       cleanSheet = { ...cleanSheet, [conceding]: afterGoal };
       for (const entry of roster.entries) {
         if (!isPlaying(entry)) continue;
         if (entry === scorer) addEvent(entry, "GOAL", index, weights.goal);
-        if (entry === assister) addEvent(entry, "ASSIST", index, weights.assist);
+        if (entry === assister && entry !== scorer) addEvent(entry, "ASSIST", index, weights.assist);
         if (entry.entrySlot === index) continue;
         if (entry.side === side) {
           if (entry !== scorer) addEvent(entry, "TEAM_GOAL", index, weights.teamGoal);
@@ -581,7 +621,7 @@ export function createMatchPricer(
       addEvent(player, "SUB_OUT", index, 0);
     }
     if (playerEvents.length > 0) state = { ...state, shares: computeShares() };
-    cleanSheet = cleanSheetAt(slot);
+    cleanSheet = cleanSheetAt(slot.playedUntil);
     return { ...slot, state: stateBefore, cleanSheet };
   });
 

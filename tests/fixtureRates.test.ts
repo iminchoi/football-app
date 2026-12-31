@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { prepareFixtures } from "../scripts/pricing/replay.ts";
 import { fixturePricingInputs } from "../src/db/schema.ts";
-import { buildFixturePricingInputs, type FixturePricingInputs } from "../src/lib/fixtureRates.ts";
+import {
+  buildFixturePricingInputs,
+  computeFixtureRates,
+  listFixturePlayers,
+  type FixturePricingInputs,
+} from "../src/lib/fixtureRates.ts";
 import { MATCH_PRICING_CONFIG as CONFIG } from "../src/lib/matchPricingConfig.ts";
 import { computePlayerRate } from "../src/lib/matchRates.ts";
 import {
@@ -15,6 +20,7 @@ import {
   PostgresFixturePricingInputsRepository,
 } from "../src/lib/repositories/fixturePricingInputsRepository.ts";
 import { SeasonTotals } from "../src/lib/seasonTotals.ts";
+import { referenceMatch } from "./support/matchPricingFixture.ts";
 import { MemoryDrizzleDb } from "./support/memoryDrizzleDb.ts";
 
 const HOUR_MS = 3_600_000;
@@ -282,4 +288,18 @@ it("memory inputs are not changed through an object given or returned", async ()
   assert.ok(returned);
   returned.rates.teamGoals.home = 8;
   assert.deepEqual((await repo.listByFixtureIds([900], "v3")).get(900), inputs());
+});
+
+it("lists players by externalId without an id, and leaves out those without either", () => {
+  const match = referenceMatch();
+  match.homeTeam.lineup = match.homeTeam.lineup?.map(({ id, ...entry }, index) => ({
+    ...entry,
+    ...(index < 9 ? { externalId: String(id) } : {}),
+  }));
+  match.homeTeam.bench = [];
+  const ids = listFixturePlayers(match).filter(({ isHome }) => isHome).map(({ id }) => id);
+  assert.deepEqual(ids, Array.from({ length: 9 }, (_, index) => `af-p-${index + 1}`));
+  const { players } = computeFixtureRates(match, { home: 1, away: 2 }, new SeasonTotals());
+  assert.equal("undefined" in players, false);
+  assert.ok(players["af-p-9"].goalRate > players["af-p-2"].goalRate);
 });

@@ -90,7 +90,7 @@ export function resolvePricingClock(match: Match, nowMs: number): PricingClock |
   if (
     dataAtMs === undefined ||
     (phase !== "1H" && phase !== "2H") ||
-    match.rawStatus !== phase ||
+    match.rawStatus?.toUpperCase() !== phase ||
     stoppageMinute !== undefined ||
     match.unsettled !== undefined ||
     match.isScoreSettling
@@ -208,8 +208,8 @@ export function hasPricingData(match: Match): boolean {
 
 /**
  * Prices of a real match at `nowMs`, or null when it cannot be priced now: the caller then
- * keeps the price it has. `clock` asks for another minute, `asOfMs` leaves out what was
- * detected later.
+ * keeps the price it has. `clock` asks for another minute and leaves out what happened after
+ * it, `asOfMs` leaves out what was detected later.
  */
 export function createMatchMarket(
   match: Match,
@@ -224,7 +224,9 @@ export function createMatchMarket(
   const priced = facts
     ? { ...match, scoringTimeline: facts.scoringTimeline, events: facts.events }
     : match;
-  const pricer = createMatchPricer(priced, { clock, asOfMs: options.asOfMs });
+  // Trading is open again after the halt, so a settled goal must count before the clock shows it.
+  const includeAhead = options.clock === undefined;
+  const pricer = createMatchPricer(priced, { clock, asOfMs: options.asOfMs, includeAhead });
   const findSide = createSideFinder(match);
   const isClosed = options.clock
     ? clock.phase === "FT"

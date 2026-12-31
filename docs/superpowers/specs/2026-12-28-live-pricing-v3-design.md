@@ -244,7 +244,7 @@ A snapshot is **settled** when its goal events add up to its score. After kickof
 - While unsettled (a goal without its scorer event, or a VAR cancellation in progress), prices stay on the last settled snapshot and orders for both teams are halted. The score display still updates, with a `득점 확인 중` label. This prevents buying a known scorer before the event arrives, and avoids guessing which goal was cancelled.
 - If this lasts 5 minutes, or the match ends first, the score wins. Missing goals are added without a scorer: team effects only, at the minute first seen. Surplus goals are removed, latest first. A scorer who arrives later takes the added goal closest in time. Orders resume unless the match is over. If the provider corrects its events later, the price follows and a new halt starts.
 - The waiting state and the last settled goals, cards, and clock are stored with the match in the database, so every instance sees the same state.
-- Any goal added, removed, or reattributed, and any red card, starts the existing 30-second halt for both teams. A goal moved to another minute counts as removed and added. A goal that becomes or stops being an own goal, and a red card given to the other team, also start one, although their ids can stay the same. Yellow cards, substitutions, and finished matches start none.
+- Any goal added, removed, or reattributed, and any dismissal (red card or second yellow, whichever comes first for a player), starts the existing 30-second halt for both teams. A goal moved to another minute counts as removed and added. A goal that becomes or stops being an own goal, and a red card given to the other team, also start one, although their ids can stay the same. First yellow cards, a red card listed after its second yellow, substitutions, and finished matches start none.
 
 These optional fields of `Match` hold the result (types in `src/types/index.ts`):
 
@@ -260,9 +260,10 @@ These optional fields of `Match` hold the result (types in `src/types/index.ts`)
 | Status | Score | Clock |
 | :-- | :-- | :-- |
 | `1H`, `HT`, `2H` | `goals` | own phase and minute |
-| `INT`, `SUSP`, `LIVE` (no running clock) | `goals` | as stored; without stored facts, `1H` up to minute 45, else `2H` |
+| `INT`, `SUSP`, `LIVE`, `ABD` with a minute (no running clock) | `goals` | as stored; without stored facts, `1H` up to minute 45, else `2H` |
 | `ET`, `BT`, `P`, `AET`, `PEN` | `score.fulltime`; never `goals`, which can hold extra-time goals | `FT` |
 | `FT` | `score.fulltime`, else `goals` | `FT` |
+| `AWD`, `WO` | as `FT`, but only if the listed goals agree: an awarded score counts goals that nobody scored, so otherwise the facts stay as stored | `FT` |
 | anything else | not read; facts stay as stored and a wait ends | as stored |
 
 After regular time without a score, the stored facts' score counts, but only when nothing is waiting and the listed goals agree with it. Otherwise there is no score: a goal scored since the stored facts is missing in their score and must not be ignored for that.
@@ -301,7 +302,7 @@ interface ScoringEntry {
 }
 ```
 
-- `ApiMatchEvent` also gains `extraMinute`, and the 95' clamp goes. Events after minute 90 without a stoppage minute (extra time, shootouts) are left out. The settled check compares against the regular-time score.
+- `ApiMatchEvent` also gains `extraMinute`, and the 95' clamp goes. Minutes 91 to 95 without a stoppage minute are read as 90+1 to 90+5 unless the status is one of extra time or a shootout; every other event after minute 90, and every event with a `Shootout` comment, is left out. The settled check compares against the regular-time score.
 - Event facts, counted over all 2,939 fixtures of season 2023 (`src/lib/providers/apiFootballTimeline.ts` reads them this way, and every fixture is then settled):
   - An own goal's `team` is the side that gained it (245 of 245). `normalizeApiFootballEvents` assumes the opposite.
   - Cancelled goals are not listed as goals; a `Var` event reports them.
@@ -323,6 +324,7 @@ interface ScoringEntry {
 - **States without a running clock:** `INT`, `SUSP`, and an `ABD` with a minute are `LIVE` with `rawStatus` `SUSPENDED` (`경기 중단`), so the last price stays; they are refreshed as rarely as an upcoming match. `ET`, `BT`, and `P` keep their own `rawStatus` (`연장전`, `연장 휴식`, `승부차기`).
 - **Orders:** the verifier reads the stored fixture, not process memory (`ApiFootballProvider.fetchFreshFixtureDetail`). From 60 seconds before the scheduled kickoff, a fixture over 20 seconds old is refreshed first, even if it still reads as upcoming. If that fails, the order is rejected with `503 QUOTE_STALE` and the message `실시간 시세를 갱신하고 있습니다. 잠시 후 다시 시도해주세요.` The same answer covers an interrupted match (`INT`, `SUSP`, `ABD`), fewer than 500 known remaining calls, and every player while no match list of today is stored. A requested fixture is loaded only when a stored list or detail knows it, because any other number would cost a call; an unknown one is ignored. The same holds for `GET /api/matches?fixtureId=`, which also requires a supported league (`fetchKnownFixtureDetail`). A waiting score gives `422 SCORE_UNSETTLED`. A player's running match sets the price, and without one a finished match of today closes trading, whichever match the request names; otherwise a postponed or later fixture would trade the player at the base price. It is looked up in the list of today, among the matches of yesterday that are live or kicked off within 4 hours (finished ones too), and in the list of tomorrow from 60 seconds before midnight, each time in the newer of list and detail. Demo matches and demo players (`pitch-*`, lineup-only `p-*`) are refused while real matches are used. The ledger stores the player under the id of the lineup entry (`canonicalPlayerId`), whichever alias the request uses.
 - **Clock:** client and server advance the minute from `detailFetchedAtMs`, not from when the client received it. The client reckons it as its own receive time minus `dataAgeMs`, so a wrong device clock changes nothing. A response known to be older than the newest one received changes nothing on the client, neither the match nor the prices.
+- **Events ahead of the clock:** the provider can list a goal or card a minute or two before its clock shows that minute, or while `extra` is missing. Once settled, events of the running half count at once (`includeAhead` in `createMatchPricer`). The slots after the clock carry no drift, and clean sheets keep the value of the clock. A price for a given `clock` (rankings at the end of a league, backtest) leaves such events out.
 - **Order screen:** `득점 확인 중` stands beside the score, and as the reason above the disabled order button, while `isScoreSettling` is true. Only the server fills orders: without a readable answer the order counts as failed, and the client reloads the wallet, because the server may have filled it.
 - **Client polling:** 20 seconds after the last request, through the existing `GET /api/matches`, while the tab is visible and a match is live or from a minute before its kickoff to four hours after (`pollTodayMatches`). A tab that is shown again asks at once. An answer without real matches (no network, `*_FALLBACK`) never replaces real matches on the screen. League rankings keep their own interval of 60 seconds.
 - A separate live endpoint and a refresh lease between instances are added only if measurements show a need.

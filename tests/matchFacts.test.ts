@@ -229,11 +229,13 @@ describe("score and clock by status", () => {
 
   it("reads nothing before kickoff, and ends a wait when the match is called off", () => {
     for (const status of ["NS", "TBD", "PST", "CANC", "ABD", "AWD", "WO"]) {
-      assert.deepEqual(createGame().at(1, { status, goals: [3, 0] }), {}, status);
+      // `ABD` with a minute was abandoned after kickoff.
+      const elapsed = status === "ABD" ? null : undefined;
+      assert.deepEqual(createGame().at(1, { status, elapsed, goals: [3, 0] }), {}, status);
       const game = createGame();
       const stored = game.at(20, { goals: [1, 0], events: [goal(10, 9)] });
       game.at(30, { goals: [2, 0], events: [goal(10, 9)] });
-      const after = game.at(40, { status, goals: [3, 0] });
+      const after = game.at(40, { status, elapsed, goals: [3, 0] });
       assert.deepEqual(after.pricingFacts, stored.pricingFacts, status);
       assert.equal(after.haltedAtMs, stored.haltedAtMs, status);
       assert.equal("unsettled" in after, false, status);
@@ -795,6 +797,35 @@ describe("halts and detection times", () => {
     }
   });
 
+  it("halts for a second yellow card as for a red one, and once when both arrive", () => {
+    const yellow = (at: number, id = 101) => card(at, id, "Yellow Card");
+    const first = [yellow(20)];
+    assert.equal(halt(first, [...first, yellow(35)]), "now");
+    assert.equal(halt([...first, yellow(35)], first), "now", "second yellow removed");
+    assert.equal(halt(first, [...first, yellow(35, 102)]), "kept", "another player");
+    for (const [name, after] of [
+      ["same minute", [...first, yellow(35), card(35, 101)]],
+      ["red listed first", [...first, card(35, 101), yellow(35)]],
+      ["a minute later", [...first, yellow(35), card(36, 101)]],
+      ["red instead of the second yellow", [...first, card(35, 101)]],
+    ] as const) {
+      assert.equal(halt([...first, yellow(35)], [...after]), "kept", name);
+      assert.equal(halt(first, [...after]), "now", `${name}, at once`);
+    }
+  });
+
+  it("knows a player without an id by name and team", () => {
+    const yellow = (at: number, name: string, team = AWAY, id: number | null = null) => ({
+      ...card(at, 101, "Yellow Card"),
+      team,
+      player: { id, name },
+    });
+    const first = [yellow(20, "Jo\u00e3o Silva")];
+    assert.equal(halt(first, [...first, yellow(35, " joao  silva")]), "now");
+    assert.equal(halt(first, [...first, yellow(35, "Jo\u00e3o Silva", HOME)]), "kept", "other team");
+    assert.equal(halt(first, [...first, yellow(35, "Jo\u00e3o Silva", AWAY, 101)]), "now", "id on one card");
+  });
+
   it("halts a first response only when it already has a goal or a red card", () => {
     const first = (goals: Score, events: ApiFootballRawEvent[]) =>
       createGame().at(30, { goals, events }).haltedAtMs;
@@ -1007,5 +1038,65 @@ describe("random provider delays", () => {
     }
     assert.ok(settledCount > 20_000, `${settledCount} settled snapshots`);
     assert.ok(longestWait >= 4, "no long wait was tried");
+  });
+});
+
+describe("limits of regular time and of the statuses", () => {
+  it("ends an awarded match and one that was a walkover", () => {
+    for (const status of ["AWD", "WO", "awd", " ft "]) {
+      const facts = createGame().at(60, { status, goals: [1, 0], events: [goal(10, 9)] });
+      assert.deepEqual(facts.pricingFacts?.clock, { phase: "FT", minute: 90 }, status);
+      const game = createGame();
+      game.at(30, { goals: [0, 0] });
+      const withoutScore = game.at(60, { status });
+      assert.equal(withoutScore.unsettled, undefined, status);
+      assert.deepEqual(withoutScore.pricingFacts?.clock, { phase: "FT", minute: 90 }, status);
+    }
+  });
+
+  it("keeps the clock of a match abandoned after kickoff", () => {
+    const game = createGame();
+    game.at(60, { goals: [1, 0], events: [goal(10, 9)] });
+    const abandoned = game.at(70, { status: "abd", elapsed: 63, goals: [1, 1], events: [goal(10, 9), goal(62, 109)] });
+    assert.deepEqual(abandoned.pricingFacts?.clock, { phase: "2H", minute: 60 });
+    assert.deepEqual(goalsOf(abandoned), ["10 9", "62 109"]);
+    for (const elapsed of [null, 0]) {
+      assert.equal(createGame().at(5, { status: "ABD", elapsed, goals: [0, 0] }).pricingFacts, undefined);
+    }
+  });
+
+  it("reads statuses in any letter case", () => {
+    const clock = createGame().at(60, { status: " 2h ", goals: [0, 0] }).pricingFacts?.clock;
+    assert.deepEqual(clock, { phase: "2H", minute: 60 });
+  });
+
+  it("settles again after a response with an impossible score", () => {
+    const game = createGame();
+    game.at(30, { goals: [0, 0] });
+    for (const score of [[NaN, 0], [-1, 0]] as const) {
+      const broken = game.at(31, { goals: score });
+      assert.equal(broken.unsettled?.isScoreMissing, true);
+      assert.deepEqual(broken.pricingFacts?.score, { home: 0, away: 0 });
+    }
+    const next = game.at(32, { goals: [0, 0] });
+    assert.equal(next.unsettled, undefined);
+    const finished = game.at(95, { status: "FT", fulltime: [NaN, 0], goals: [0, 0] });
+    assert.equal(finished.unsettled, undefined);
+    assert.equal(finished.pricingFacts?.clock.phase, "FT");
+  });
+
+  it("puts any first-half stoppage before minute 46", () => {
+    const events = [goal(46, 9), goal([45, 16], 109), goal([45, 15], 8)];
+    const facts = createGame().at(60, { goals: [2, 1], events });
+    assert.deepEqual(goalsOf(facts), ["45+15 8", "45+16 109", "46 9"]);
+  });
+
+  it("gives a goal first seen at 45 its scorer from any stoppage minute", () => {
+    const game = createGame();
+    game.at(44, { goals: [0, 0] });
+    game.at(45, { goals: [1, 0] });
+    assert.deepEqual(goalsOf(game.at(50, { status: "1H", elapsed: 45, goals: [1, 0] })), ["45 ?HOME"]);
+    const listed = game.at(62, { status: "1H", elapsed: 45, goals: [1, 0], events: [goal([45, 16], 9)] });
+    assert.deepEqual(goalsOf(listed), ["45+16 9"]);
   });
 });
