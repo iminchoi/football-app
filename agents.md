@@ -1,4 +1,4 @@
-# AGENTS.md
+# agents.md
 
 Think and work in English. Reply in Korean.
 
@@ -27,7 +27,7 @@ Covers code, identifiers, log/error messages, comments, docs, and examples. Comm
 - Write for a reader who has only the repo: what it is, its contract, how to run and maintain it, and the reason behind each value, exclusion, or exception.
 - Say what that reader needs once and briefly; link instead of repeating.
 - Never address the requester or session: no requests, no accounts of changes, nothing that needs the conversation or an earlier version to make sense. History belongs in VCS; change explanations in the reply.
-- Use English, imperative or neutral third person for all repo text, except user-facing text (UI copy and API `message` fields shown to users), which is Korean.
+- Use English, imperative or neutral third person for all repo text, except user-facing text (UI copy and API `message` fields shown to users) and Korean team workflow/QA docs (`docs/WORKFLOW.md`, `docs/MISTAKES.md`), which are Korean.
 
 ---
 
@@ -96,12 +96,12 @@ Covers code, identifiers, log/error messages, comments, docs, and examples. Comm
 
 ## 8. Project Status Tracking (`STATUS.md`)
 
-- **Auto-Update After Every Task:** Whenever a code modification task is completed, create or update `STATUS.md` in the project root (`football-app/STATUS.md`).
+- **Auto-Update After Every Task:** Whenever a code modification task is completed, create or update `STATUS.md` in the project root.
 - **Keep It Current & Concise:** Overwrite outdated entries with the latest snapshot (max ~30 lines) in neutral English documentation style (no conversational filler):
   - `## Current State`: Summary of working features and latest `tsc` / build verification status.
   - `## Recent Changes`: Bullet list of files modified in the last completed task and what changed.
   - `## Known Issues & Next Steps`: Remaining bugs, unverified items, or logical next tasks.
-- **Read First on New Sessions:** At the start of any new session, read `STATUS.md` and `docs/MISTAKES.md` alongside `AGENTS.md` to restore project context.
+- **Read First on New Sessions:** At the start of any new session, read `STATUS.md` and `docs/MISTAKES.md` alongside `agents.md` to restore project context.
 
 ---
 
