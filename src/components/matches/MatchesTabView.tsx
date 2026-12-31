@@ -13,6 +13,7 @@ import {
   filterPlayersForMatch,
 } from "@/store/useTradeStore";
 import { requestLogin } from "@/lib/auth/loginRequest";
+import { getMatchDateRange, isInMatchDateRange } from "@/lib/matchDateRange";
 import { filterDisplayableMatches, isDisplayableMatch } from "@/lib/matchDisplayFilter";
 import { INITIAL_MATCHES } from "@/data/dummyData";
 import {
@@ -379,6 +380,9 @@ export default function MatchesTabView({
     const firstDayOfWeek = new Date(year, month, 1).getDay();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
 
+    const { first, last } = getMatchDateRange(todayStr);
+    const viewedMonth = toLocalDateStr(calendarViewMonth).slice(0, 7);
+
     const cells: (number | null)[] = [];
     for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
     for (let d = 1; d <= daysInMonth; d++) cells.push(d);
@@ -392,7 +396,8 @@ export default function MatchesTabView({
             onClick={() =>
               setCalendarViewMonth(new Date(year, month - 1, 1))
             }
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#475569] hover:bg-[#EFF4F2] hover:text-[#0F172A]"
+            disabled={viewedMonth <= first.slice(0, 7)}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#475569] hover:bg-[#EFF4F2] hover:text-[#0F172A] disabled:pointer-events-none disabled:opacity-40"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
@@ -404,7 +409,8 @@ export default function MatchesTabView({
             onClick={() =>
               setCalendarViewMonth(new Date(year, month + 1, 1))
             }
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#475569] hover:bg-[#EFF4F2] hover:text-[#0F172A]"
+            disabled={viewedMonth >= last.slice(0, 7)}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#475569] hover:bg-[#EFF4F2] hover:text-[#0F172A] disabled:pointer-events-none disabled:opacity-40"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
@@ -445,7 +451,8 @@ export default function MatchesTabView({
                   setSelectedDateStr(cellDateStr);
                   setIsCalendarOpen(false);
                 }}
-                className={`relative flex h-8 w-full items-center justify-center rounded-xl font-mono text-[13px] tabular-nums transition ${
+                disabled={cellDateStr < first || cellDateStr > last}
+                className={`relative flex h-8 w-full items-center justify-center rounded-xl font-mono text-[13px] tabular-nums transition disabled:pointer-events-none disabled:opacity-40 ${
                   isSelected
                     ? "bg-[#00985F] font-black text-white shadow-sm"
                     : isToday
@@ -477,7 +484,8 @@ export default function MatchesTabView({
               setSelectedDateStr(getNearestSaturdayStr(selectedDateStr));
               setIsCalendarOpen(false);
             }}
-            className="font-bold text-[#475569] hover:text-[#0F172A]"
+            disabled={!isInMatchDateRange(getNearestSaturdayStr(selectedDateStr), todayStr)}
+            className="font-bold text-[#475569] hover:text-[#0F172A] disabled:pointer-events-none disabled:opacity-40"
           >
             이번 주말 보기
           </button>
@@ -487,6 +495,8 @@ export default function MatchesTabView({
   };
 
   const { badge, mainText } = formatKoreanDateLabel(selectedDateStr, todayStr);
+  const isPrevDisabled = !isInMatchDateRange(shiftDateStr(selectedDateStr, -1), todayStr);
+  const isNextDisabled = !isInMatchDateRange(shiftDateStr(selectedDateStr, 1), todayStr);
 
   return (
     <div className="pb-6">
@@ -498,6 +508,8 @@ export default function MatchesTabView({
         onPrev={() => setSelectedDateStr((prev) => shiftDateStr(prev, -1))}
         onToggleCalendar={() => setIsCalendarOpen((open) => !open)}
         onNext={() => setSelectedDateStr((prev) => shiftDateStr(prev, 1))}
+        isPrevDisabled={isPrevDisabled}
+        isNextDisabled={isNextDisabled}
         onRefresh={() => fetchMatchesByDate(selectedDateStr, true)}
       >
         {isCalendarOpen && renderMiniCalendar()}
@@ -558,6 +570,11 @@ export default function MatchesTabView({
           onNextDay={() => setSelectedDateStr((prev) => shiftDateStr(prev, 1))}
           onNearestWeekend={() =>
             setSelectedDateStr(getNearestSaturdayStr(selectedDateStr))
+          }
+          isPrevDisabled={isPrevDisabled}
+          isNextDisabled={isNextDisabled}
+          isWeekendDisabled={
+            !isInMatchDateRange(getNearestSaturdayStr(selectedDateStr), todayStr)
           }
           onOpenCalendar={() => setIsCalendarOpen(true)}
         />

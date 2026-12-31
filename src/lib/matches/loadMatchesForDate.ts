@@ -30,6 +30,7 @@ import {
   ApiFootballProvider,
   getActiveMatchDataProvider,
 } from "../providers/index.ts";
+import { isInMatchDateRange, MATCH_DATE_RANGE_DAYS } from "../matchDateRange.ts";
 import { filterDisplayableMatches } from "../matchDisplayFilter.ts";
 import { toClientMatch } from "../matchFacts.ts";
 import { attachPricingRates } from "../repositories/fixturePricingInputsRepository.ts";
@@ -648,6 +649,7 @@ export interface LoadMatchesForDateOptions {
 
 /**
  * Load the match list for `targetDate` (`YYYY-MM-DD`, KST). Never throws: falls back to demo fixtures.
+ * With a provider key, a date outside `getMatchDateRange` gets an empty list and a message.
  * Live-API lineup players are listed (`player_listings`) and carry their stored `basePrice`;
  * started matches carry their pricing rates.
  * The matches are ready for the client (`toClientMatch`).
@@ -681,10 +683,22 @@ async function loadUnlistedMatchesForDate(
     nowMs
   );
 
+  const toRefusal = (source: MatchesForDatePayload["source"]): MatchesForDatePayload | null =>
+    isInMatchDateRange(targetDate, getKstTodayStr())
+      ? null
+      : {
+          source,
+          date: targetDate,
+          message: `경기 일정은 오늘부터 앞뒤 ${MATCH_DATE_RANGE_DAYS}일까지만 볼 수 있습니다.`,
+          matches: [],
+        };
+
   let afErrorMessage: string | null = null;
 
   // Priority 1: API-Football v3 (`process.env.API_FOOTBALL_KEY`) with server memory cache & fallback
   if (isAfKeyConfigured) {
+    const refusal = toRefusal("API_FOOTBALL");
+    if (refusal) return refusal;
     try {
       const afProvider = new ApiFootballProvider();
       const afOptions = {
@@ -757,6 +771,9 @@ async function loadUnlistedMatchesForDate(
       matches: INITIAL_MATCHES.map((m) => enrichMatchMetadata(m, false)),
     };
   }
+
+  const refusal = toRefusal("FOOTBALL_DATA_API");
+  if (refusal) return refusal;
 
   // Fetch window [targetDate - 1, targetDate + 1] so both UTC and KST matches on targetDate are never missed
   const utcDateFrom = shiftDateString(targetDate, -1);
