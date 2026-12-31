@@ -23,6 +23,9 @@ export const IDLE_DETAIL_TTL_MS = {
 /** Lineups come out within the last hour or so before kickoff. */
 const LINEUPS_BEFORE_KICKOFF_MS = 2 * HOUR_MS;
 
+/** The longest wait before a detail that could not be loaded is requested again. */
+export const DETAIL_RETRY_MS = MINUTE_MS;
+
 const BEFORE_KICKOFF_MS = MINUTE_MS;
 /** A kickoff that the feed still lists as upcoming after this long was missed or called off. */
 const AFTER_KICKOFF_MS = 4 * HOUR_MS;
@@ -85,6 +88,18 @@ export function getIdleDetailTtlMs(match: Match, nowMs: number): number | null {
     sinceKickoffMs >= -LINEUPS_BEFORE_KICKOFF_MS &&
     sinceKickoffMs <= AFTER_KICKOFF_MS;
   return isAroundKickoff ? IDLE_DETAIL_TTL_MS.NEAR : IDLE_DETAIL_TTL_MS.FAR;
+}
+
+/** Note a failed request of `fixtureId`, and forget the ones that no longer delay anything. */
+export function rememberAttempt(
+  attempts: Map<number, number>,
+  fixtureId: number,
+  nowMs: number
+): void {
+  for (const [id, atMs] of attempts) {
+    if (nowMs - atMs >= DETAIL_RETRY_MS) attempts.delete(id);
+  }
+  attempts.set(fixtureId, nowMs);
 }
 
 /**

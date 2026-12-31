@@ -1597,18 +1597,45 @@ describe("stored facts and their age", () => {
 
       it(`is 5 minutes in ${from} for an answer without lineups or events`, async () => {
         for (const key of ["lineups", "events"] as const) {
+          for (const [short, fetchedAtMs] of [
+            ["NS", KICKOFF - 10 * HOUR],
+            ["FT", KICKOFF + 3 * HOUR],
+          ] as const) {
+            ApiFootballProvider.clearCachesForTesting();
+            const world = createUpcoming(fetchedAtMs, short);
+            const { [key]: _missing, ...partial } = world.item;
+            world.item = partial;
+            await world.detail();
+            for (const [ageMs, expected] of [[5 * MINUTE - 1, 1], [5 * MINUTE, 2]]) {
+              world.nowMs = fetchedAtMs + ageMs;
+              if (from === "memory") world.repo.clear();
+              else world.loseMemory();
+              await world.detail();
+              assert.equal(countDetails(world), expected, `${key} ${short}`);
+            }
+          }
+        }
+      });
+
+      it(`is 5 minutes in ${from} for a finished list with such an answer`, async () => {
+        for (const key of ["lineups", "events"] as const) {
           ApiFootballProvider.clearCachesForTesting();
-          const world = createUpcoming(KICKOFF - 10 * HOUR);
-          const { [key]: _missing, ...partial } = world.item;
-          world.item = partial;
-          await world.detail();
-          for (const [ageMs, expected] of [[5 * MINUTE - 1, 1], [5 * MINUTE, 2]]) {
-            world.nowMs = KICKOFF - 10 * HOUR + ageMs;
+          const world = createUpcoming(KICKOFF + 72 * HOUR, "FT");
+          const { item } = world;
+          const { [key]: _missing, ...partial } = item;
+          const listAfter = async (waitedMs: number) => {
+            world.nowMs += waitedMs;
             if (from === "memory") world.repo.clear();
             else world.loseMemory();
-            await world.detail();
-            assert.equal(countDetails(world), expected, key);
-          }
+            const match = await world.list();
+            return [match.detailFetched === true, countDetails(world)];
+          };
+          world.item = partial;
+          assert.deepEqual(await listAfter(0), [false, 1], key);
+          assert.deepEqual(await listAfter(5 * MINUTE - 1), [false, 1], key);
+          world.item = item;
+          assert.deepEqual(await listAfter(1), [true, 2], key);
+          assert.deepEqual(await listAfter(20 * MINUTE), [true, 2], "complete by now");
         }
       });
     }
@@ -2317,6 +2344,34 @@ describe("stored facts and their age", () => {
         world.whileRequesting = async () => {};
         assert.equal((await fresh(world))?.detailFetchedAtMs, world.nowMs);
         assert.equal(world.requests.length, 4);
+      } finally {
+        errorLog.mock.restore();
+      }
+    });
+
+    it("asks for a match that cannot change now only as often as a page does", async () => {
+      const errorLog = mock.method(console, "error", () => {});
+      try {
+        const world = await withStored();
+        const patient = () => world.provider().fetchFreshFixtureDetail(FIXTURE_ID, 300 * SECOND);
+        world.nowMs = T0 + 301 * SECOND;
+        world.hasDetailOutage = true;
+        assert.equal(await patient(), null);
+        world.hasDetailOutage = false;
+        world.nowMs += 60 * SECOND - 1;
+        assert.equal(await patient(), null);
+        assert.deepEqual(world.requests, ["detail"]);
+        world.nowMs += 1;
+        assert.equal((await patient())?.detailFetchedAtMs, world.nowMs);
+
+        world.nowMs += 301 * SECOND;
+        world.isQuotaUsedUp = true;
+        await world.list();
+        world.isQuotaUsedUp = false;
+        world.requests.length = 0;
+        assert.equal(await patient(), null, "the provider refuses calls for now");
+        assert.deepEqual(world.requests, []);
+        assert.equal((await fresh(world))?.detailFetchedAtMs, world.nowMs, "a running match cannot wait");
       } finally {
         errorLog.mock.restore();
       }

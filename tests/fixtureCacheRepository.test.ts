@@ -1041,6 +1041,60 @@ describe("atomic writes", () => {
     assert.equal(await repo.findListedMatch("7001", T0), null);
   });
 
+  it("looks through the stored lists once a minute, however many unknown matches are wanted", async () => {
+    const { db, repo } = createPostgres();
+    const other = new PostgresFixtureCacheRepository(db.asDb());
+    await repo.setMatchesByDate(listInput(T0, [match(1)]));
+    let reads = 0;
+    const select = db.select.bind(db);
+    db.select = (fields) => {
+      reads += 1;
+      return select(fields);
+    };
+    const findUnknown = (nowMs: number) =>
+      Promise.all(Array.from({ length: 50 }, (_, i) => repo.findListedMatch(`af-${900 + i}`, nowMs)));
+
+    assert.deepEqual(new Set(await findUnknown(T0)), new Set([null]));
+    await findUnknown(T0 + 60 * SECOND - 1);
+    assert.equal(reads, 1);
+    assert.equal((await repo.findListedMatch("af-1", T0))?.id, "af-1");
+    assert.equal(reads, 2, "a known match is read from the list of its date");
+    await findUnknown(T0 + 60 * SECOND);
+    assert.equal(reads, 3);
+
+    const nowMs = T0 + 61 * SECOND;
+    await other.setMatchesByDate(listInput(T0, [match(2)], "2026-12-28"));
+    assert.equal(await repo.findListedMatch("af-2", nowMs), null);
+    assert.equal((await repo.findListedMatch("af-2", nowMs + 60 * SECOND))?.id, "af-2");
+    await repo.setMatchesByDate(listInput(T0, [match(3)], "2026-12-29"));
+    assert.equal((await repo.findListedMatch("af-3", nowMs + 60 * SECOND))?.id, "af-3", "at once");
+  });
+
+  it("finds a listed match in its newest state, on its newest date, and on the day it comes into range", async () => {
+    const { repo } = createPostgres();
+    await repo.setMatchesByDate(listInput(T0 + SECOND, [match(1, { minute: 5 })], "2026-12-29"));
+    await repo.setMatchesByDate(listInput(T0, [match(1, { minute: 1 })], "2026-12-28"));
+    await repo.setMatchesByDate(listInput(T0, [match(2)], "2027-01-27"));
+    assert.equal((await repo.findListedMatch("af-1", T0))?.minute, 5);
+    await repo.setMatchesByDate(listInput(T0 + 2 * SECOND, [match(1, { minute: 6 })], "2026-12-29"));
+    assert.equal((await repo.findListedMatch("af-1", T0))?.minute, 6);
+    const midnightMs = T0 + 24 * 60 * 60 * SECOND;
+    assert.equal(await repo.findListedMatch("af-2", midnightMs - 1), null);
+    assert.equal((await repo.findListedMatch("af-2", midnightMs))?.id, "af-2");
+  });
+
+  it("looks through the lists again after a failure", async () => {
+    const { db, repo } = createPostgres();
+    await repo.setMatchesByDate(listInput(T0, [match(1)]));
+    const select = db.select.bind(db);
+    db.select = () => {
+      throw new Error("connection lost");
+    };
+    assert.equal(await repo.findListedMatch("af-1", T0), null);
+    db.select = select;
+    assert.equal((await repo.findListedMatch("af-1", T0))?.id, "af-1");
+  });
+
   it("returns null and logs no stored data when storage fails", async () => {
     const { db, repo } = createPostgres();
     const cause = new Error("connection lost");

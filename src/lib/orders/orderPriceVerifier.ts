@@ -54,6 +54,11 @@ import {
   attachPricingRates,
   type FixturePricingInputsRepository,
 } from "../repositories/fixturePricingInputsRepository.ts";
+import {
+  canChangeNow,
+  getDateListTtlMs,
+  IDLE_DETAIL_TTL_MS,
+} from "../providers/refreshPlan.ts";
 import type { PlayerListingRepository } from "../repositories/playerListingRepository.ts";
 import { WEIGHTS } from "../weights.ts";
 
@@ -196,6 +201,23 @@ function getRunningFixtureId(match: Match | null, nowMs: number): number | null 
     ? null
     : extractNumericFixtureId(match.id);
 }
+
+/**
+ * Age from which an order requests the match again, for one with `getRunningFixtureId`. One
+ * that cannot change from minute to minute is requested as seldom as for a page, because every
+ * signed-in user can send orders for it: interrupted, left running by the feed, called off, or
+ * never started. The last two are asked for as often as the list of their date.
+ */
+function getRefreshAgeMs(match: Match, nowMs: number): number {
+  if (canChangeNow(match, nowMs)) return MAX_ORDER_DATA_AGE_MS;
+  const kickoffMs = Date.parse(match.utcDate ?? "");
+  return resolveMatchClock(match).isLive || Number.isNaN(kickoffMs)
+    ? IDLE_DETAIL_TTL_MS.NEAR
+    : getDateListTtlMs(kstDateKey(kickoffMs), kstDateKey(nowMs));
+}
+
+const isOlderThan = (match: Match, maxAgeMs: number, nowMs: number): boolean =>
+  nowMs - (match.detailFetchedAtMs ?? -Infinity) > maxAgeMs;
 
 const isClosed = (match: Match): boolean => resolveTradingStatus(match) === "FT";
 
@@ -732,16 +754,24 @@ export function createOrderPriceVerifier(
 
       // Asking once per order keeps the answer when that call was the last one allowed.
       const freshMatches = new Map<number, Match | null>();
-      const loadFresh = async (fixtureId: number): Promise<Match | null> => {
+      const loadFresh = async (fixtureId: number, match: Match): Promise<Match | null> => {
         const known = freshMatches.get(fixtureId);
         if (known !== undefined) return known;
-        const fresh = (await deps.refreshFixture?.(fixtureId, MAX_ORDER_DATA_AGE_MS)) ?? null;
+        const load = async (maxAgeMs: number): Promise<Match | null> =>
+          (await deps.refreshFixture?.(fixtureId, maxAgeMs)) ?? null;
+        let fresh = await load(getRefreshAgeMs(match, nowMs));
+        // The stored detail can run while the list shows a match that was called off.
+        if (fresh && canChangeNow(fresh, nowMs) && isOlderThan(fresh, MAX_ORDER_DATA_AGE_MS, nowMs)) {
+          fresh = await load(MAX_ORDER_DATA_AGE_MS);
+        }
         freshMatches.set(fixtureId, fresh);
         return fresh;
       };
       const refreshIfRunning = async (match: Match | null): Promise<Match | null> => {
         const fixtureId = getRunningFixtureId(match, nowMs);
-        return deps.refreshFixture && fixtureId !== null ? loadFresh(fixtureId) : match;
+        return deps.refreshFixture && match && fixtureId !== null
+          ? loadFresh(fixtureId, match)
+          : match;
       };
 
       // 1. Resolve the match that prices the player, verifying that they take part in it.
@@ -861,6 +891,15 @@ export function createOrderPriceVerifier(
       }
       if (serverMatch && !isClosed(serverMatch)) {
         if (INTERRUPTED_STATUSES.has(serverMatch.providerStatus ?? "")) return QUOTE_STALE;
+        // Left running by the feed, so it was not requested again; it may be going on.
+        if (
+          deps.refreshFixture &&
+          matchFromCache &&
+          resolveMatchClock(serverMatch).isLive &&
+          isOlderThan(serverMatch, MAX_ORDER_DATA_AGE_MS, nowMs)
+        ) {
+          return QUOTE_STALE;
+        }
         if (serverMatch.unsettled) return SCORE_UNSETTLED;
       }
 

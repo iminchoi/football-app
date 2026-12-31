@@ -99,6 +99,9 @@ export interface DateListInput {
   ttlMs: number | null;
 }
 
+/** How long the matches of all stored lists are remembered by id. */
+export const LISTED_DATES_TTL_MS = 60_000;
+
 export interface FixtureDetailUpdate {
   fixtureId: number;
   /** When the request for the detail was sent. */
@@ -139,7 +142,10 @@ export interface FixtureCacheRepository {
   updateFixtureDetail(input: FixtureDetailUpdate): Promise<Match | null>;
   /** Puts details into the stored lists of their dates, unless a list shows newer data. */
   patchFixturesInCachedDates(matches: readonly Match[]): Promise<void>;
-  /** The match `matchId` in a stored list of any age, within `getMatchDateRange` of `nowMs`, or null. */
+  /**
+   * The match `matchId` in a stored list of any age, within `getMatchDateRange` of `nowMs`, or
+   * null. A list stored by another server instance can be missed for `LISTED_DATES_TTL_MS`.
+   */
   findListedMatch(matchId: string, nowMs: number): Promise<Match | null>;
   listRecentCachedMatches?(limit?: number): Promise<Match[]>;
   /**
@@ -494,6 +500,15 @@ const toDateRow = (list: CachedMatchesByDateRecord): FixtureCacheRow => ({
 export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
   readonly kind = "postgres" as const;
   private readonly db: PitchTradeDb;
+  /**
+   * Date of the list of each match, by match id. Anybody can ask for any id, and looking for one
+   * in the stored lists reads them all, so the ids are read once for all.
+   */
+  private listedDates: {
+    today: string;
+    readAtMs: number;
+    work: Promise<ReadonlyMap<string, string>>;
+  } | null = null;
 
   constructor(db: PitchTradeDb) {
     this.db = db;
@@ -566,6 +581,7 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
       const list = mergeDateList(current, toDateListRecord(input));
       return list === current ? null : toDateRow(list);
     });
+    this.listedDates = null;
     return toDateRecord(row ?? undefined);
   }
 
@@ -670,21 +686,40 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
     }
   }
 
+  private async readListedDates(today: string): Promise<ReadonlyMap<string, string>> {
+    const { first, last } = getMatchDateRange(today);
+    const rows = await this.db
+      .select({
+        date: fixturesCache.matchDate,
+        ids: sql<string[]>`jsonb_path_query_array(${fixturesCache.payload}, '$[*].id')`,
+      })
+      .from(fixturesCache)
+      .where(
+        and(eq(fixturesCache.kind, "DATE_LIST"), between(fixturesCache.matchDate, first, last))
+      )
+      // The newest list wins for a match that was moved to another date.
+      .orderBy(fixturesCache.fetchedAt);
+    return new Map(rows.flatMap(({ date, ids }) => (date ? ids.map((id) => [id, date]) : [])));
+  }
+
+  /** Concurrent callers share one read; a failed one is not kept. */
+  private getListedDates(nowMs: number): Promise<ReadonlyMap<string, string>> {
+    const today = kstDateKey(nowMs);
+    const known = this.listedDates;
+    if (known?.today === today && nowMs - known.readAtMs < LISTED_DATES_TTL_MS) return known.work;
+    const entry = { today, readAtMs: nowMs, work: this.readListedDates(today) };
+    this.listedDates = entry;
+    entry.work.catch(() => {
+      if (this.listedDates === entry) this.listedDates = null;
+    });
+    return entry.work;
+  }
+
   async findListedMatch(matchId: string, nowMs: number): Promise<Match | null> {
-    const { first, last } = getMatchDateRange(kstDateKey(nowMs));
     try {
-      const [row] = await this.db
-        .select()
-        .from(fixturesCache)
-        .where(
-          and(
-            eq(fixturesCache.kind, "DATE_LIST"),
-            between(fixturesCache.matchDate, first, last),
-            sql`${fixturesCache.payload} @> ${JSON.stringify([{ id: matchId }])}::text::jsonb`
-          )
-        )
-        .limit(1);
-      return toDateRecord(row)?.matches.find(({ id }) => id === matchId) ?? null;
+      const date = (await this.getListedDates(nowMs)).get(matchId);
+      const list = date ? await this.getStaleMatchesByDate(date) : null;
+      return list?.matches.find(({ id }) => id === matchId) ?? null;
     } catch {
       return null;
     }

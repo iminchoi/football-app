@@ -50,12 +50,14 @@ import {
 } from "../repositories/apiQuotaRepository.ts";
 import {
   DATE_LIST_TTL_MS,
+  DETAIL_RETRY_MS,
   getDateListTtlMs,
   getIdleDetailTtlMs,
   getLiveRefreshMs,
   IDLE_DETAIL_TTL_MS,
   isListDue,
   listDueFixtureIds,
+  rememberAttempt,
 } from "./refreshPlan.ts";
 import {
   PLAYER_PROFILE_DAILY_CALL_LIMIT,
@@ -116,9 +118,6 @@ export const CACHE_TTL_MS = {
   PRE_LINEUPS: IDLE_DETAIL_TTL_MS.NEAR,
   LOCKED_LINEUPS_OR_FT_EVENTS: 1_800_000,
 } as const;
-
-/** A detail that anybody can ask for is tried again only this long after it could not be loaded. */
-const DETAIL_RETRY_MS = 60_000;
 
 export const API_FOOTBALL_AVAILABLE_EVENT_TYPES = [
   "TEAM_GOAL",
@@ -1515,9 +1514,17 @@ function carriesDetail(item: ApiFootballRawFixtureItem): boolean {
   return Boolean(item.lineups?.length) && (isBeforeKickoff || Boolean(item.events?.length));
 }
 
-/** Fixture-detail cache entries always come from a per-fixture detail response. */
+/** Without these parts a detail response is broken; a match that has none sends empty lists. */
+function isCompleteDetail(item: ApiFootballRawFixtureItem): boolean {
+  return Array.isArray(item.lineups) && Array.isArray(item.events);
+}
+
+/**
+ * Fixture-detail cache entries always come from a per-fixture detail response, also those
+ * stored without the mark. An incomplete one is marked `false` and stays so.
+ */
 function markDetailFetched(match: Match): Match {
-  return match.detailFetched ? match : { ...match, detailFetched: true };
+  return match.detailFetched === undefined ? { ...match, detailFetched: true } : match;
 }
 
 /** Events inherit their detection time from `prevMatches`; the last one that has it counts. */
@@ -1597,7 +1604,7 @@ export class ApiFootballProvider implements MatchDataProvider {
   private static inFlightDetails: SharedDetailRequests = new WeakMap();
   /** Last request of each detail that brought nothing, by fixture id. */
   private static failedDetailsAtMs = new Map<number, number>();
-  /** The same for `fetchFixtureDetail`. */
+  /** The same for `fetchFixtureDetail` and `fetchFreshFixtureDetail`. */
   private static readonly failedLookupsAtMs = new Map<number, number>();
   /** Last look at the number of remaining calls that other instances stored. */
   private static quotaRead: { atMs: number; work: Promise<void> } | null = null;
@@ -2021,7 +2028,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     const match = await this.persistFixtureDetail(
       fId,
       item,
-      { ...normalizeApiFootballFixture(item), detailFetched: true },
+      { ...normalizeApiFootballFixture(item), detailFetched: isCompleteDetail(item) },
       fetchedAtMs
     );
     // The raw parts below stand in while details cannot be loaded; a late answer must not.
@@ -2086,14 +2093,14 @@ export class ApiFootballProvider implements MatchDataProvider {
   ): Promise<Match> {
     const fetched: Match = { ...match, detailFetchedAtMs: fetchedAtMs };
     const remembered = ApiFootballProvider.fixtureDetailCache.get(fixtureId)?.value;
-    const isPartial = !Array.isArray(item.lineups) || !Array.isArray(item.events);
+    const isComplete = isCompleteDetail(item);
     const getTtlMs = (shown: Match): number =>
-      Math.min(this.getFixtureDetailTtlMs(shown), isPartial ? IDLE_DETAIL_TTL_MS.NEAR : Infinity);
+      Math.min(this.getFixtureDetailTtlMs(shown), isComplete ? Infinity : IDLE_DETAIL_TTL_MS.NEAR);
     const stored = await this.cacheRepo.updateFixtureDetail({
       fixtureId,
       fetchedAtMs,
       // Permanent retention of finished matches in the DB cache.
-      ttlMs: match.status === "FT" ? null : getTtlMs(match),
+      ttlMs: match.status === "FT" && isComplete ? null : getTtlMs(match),
       update: (previous) => {
         const now = this.nowFn();
         return {
@@ -2178,8 +2185,7 @@ export class ApiFootballProvider implements MatchDataProvider {
 
     await this.syncRemainingQuota();
     const { failedLookupsAtMs } = ApiFootballProvider;
-    const hasJustFailed = now - (failedLookupsAtMs.get(fixtureId) ?? -Infinity) < DETAIL_RETRY_MS;
-    if (hasJustFailed || !this.canRefresh()) {
+    if (!this.canLookUp(fixtureId)) {
       if (cached) {
         return { match: markDetailFetched(cached.value), fromCache: true };
       }
@@ -2197,7 +2203,7 @@ export class ApiFootballProvider implements MatchDataProvider {
         () => this.requestFixtureDetail(fixtureId)
       );
       if (match) return { match, fromCache: false };
-      failedLookupsAtMs.set(fixtureId, now);
+      rememberAttempt(failedLookupsAtMs, fixtureId, now);
       if (cached) {
         return { match: markDetailFetched(cached.value), fromCache: true };
       }
@@ -2207,7 +2213,7 @@ export class ApiFootballProvider implements MatchDataProvider {
         fromCache: Boolean(staleDb),
       };
     } catch (err) {
-      failedLookupsAtMs.set(fixtureId, now);
+      rememberAttempt(failedLookupsAtMs, fixtureId, now);
       if (cached) {
         return { match: markDetailFetched(cached.value), fromCache: true };
       }
@@ -2217,6 +2223,12 @@ export class ApiFootballProvider implements MatchDataProvider {
       }
       throw err;
     }
+  }
+
+  /** Whether a match that can wait may be requested: no pause, and no failure just before. */
+  private canLookUp(fixtureId: number): boolean {
+    const failedAtMs = ApiFootballProvider.failedLookupsAtMs.get(fixtureId) ?? -Infinity;
+    return this.canRefresh() && this.nowFn() - failedAtMs >= DETAIL_RETRY_MS;
   }
 
   /** Request and store one detail; null when the provider does not know the fixture. */
@@ -2239,6 +2251,8 @@ export class ApiFootballProvider implements MatchDataProvider {
    * order of the checks counts: a finished match needs no call, and with too few known
    * calls left even fresh data is refused; a new instance learns their number from its own
    * request. Process memory is not read, because another instance may have stored newer data.
+   * A failed request is repeated at once only for a match that needs data younger than
+   * `DETAIL_RETRY_MS`, which is a running one.
    */
   async fetchFreshFixtureDetail(fixtureId: number, maxAgeMs: number): Promise<Match | null> {
     const stored = (await this.cacheRepo.getStaleFixtureDetail(fixtureId))?.match;
@@ -2250,11 +2264,13 @@ export class ApiFootballProvider implements MatchDataProvider {
     if (this.hasTooFewCallsForOrders()) return null;
     if (stored && now - (stored.detailFetchedAtMs ?? -Infinity) <= maxAgeMs) return stored;
     if (!ApiFootballProvider.isConfigured(this.apiKey)) return null;
+    if (maxAgeMs >= DETAIL_RETRY_MS && !this.canLookUp(fixtureId)) return null;
     const loaded = await this.shareDetailRequest(
       ApiFootballProvider.inFlightFreshDetails,
       fixtureId,
       () => this.loadAndReadStoredDetail(fixtureId)
     );
+    if (!loaded) rememberAttempt(ApiFootballProvider.failedLookupsAtMs, fixtureId, now);
     // The last allowed call still counts; one that nobody allowed does not.
     return !isKnown && this.hasTooFewCallsForOrders() ? null : loaded;
   }
@@ -2360,7 +2376,8 @@ export class ApiFootballProvider implements MatchDataProvider {
     }
 
     for (const fixtureId of fixtureIds) {
-      if (!result.has(fixtureId)) ApiFootballProvider.failedDetailsAtMs.set(fixtureId, startedAtMs);
+      if (result.has(fixtureId)) continue;
+      rememberAttempt(ApiFootballProvider.failedDetailsAtMs, fixtureId, startedAtMs);
     }
     this.patchCachedDateLists([...result.values()]);
 
@@ -2709,6 +2726,8 @@ export class ApiFootballProvider implements MatchDataProvider {
       // A finished match without its detail would otherwise never get lineups and events.
       const isFinal =
         dateStatus === "FT" && normalized.every(({ detailFetched }) => detailFetched);
+      const lacksDetails =
+        missingIds.length > 0 || normalized.some(({ detailFetched }) => detailFetched === false);
 
       ApiFootballProvider.planWindowErrorCache.delete(targetDate);
       const list: DateListInput = {
@@ -2717,7 +2736,7 @@ export class ApiFootballProvider implements MatchDataProvider {
         status: dateStatus,
         fetchedAtMs: now,
         // The longest lifetime: `getDateListExpiryMs` shortens it by the date at reading time.
-        ttlMs: isFinal ? null : missingIds.length > 0 ? DATE_LIST_TTL_MS.NEAR : DATE_LIST_TTL_MS.FAR,
+        ttlMs: isFinal ? null : lacksDetails ? DATE_LIST_TTL_MS.NEAR : DATE_LIST_TTL_MS.FAR,
       };
       const record = toDateListRecord(list);
       const shown = this.rememberDateList(record, record.expiresAtMs ?? now + ttl);

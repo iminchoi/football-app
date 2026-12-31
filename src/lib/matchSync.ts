@@ -648,6 +648,11 @@ const KST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
+/** Date in Korea, which names the match lists of the server, on a device in any time zone. */
+export function toKstDateStr(date: Date): string {
+  return KST_DATE_FORMATTER.format(date);
+}
+
 function toUtcDateStr(utcDateStr?: string): string | null {
   if (!utcDateStr) return null;
   const slice = utcDateStr.slice(0, 10);
@@ -661,7 +666,7 @@ function getMatchDateCandidates(match: Match): string[] {
   if (utc) dates.push(utc);
   const dt = new Date(match.utcDate);
   if (!Number.isNaN(dt.getTime())) {
-    const kst = KST_DATE_FORMATTER.format(dt);
+    const kst = toKstDateStr(dt);
     if (!dates.includes(kst)) dates.push(kst);
     const local = toLocalDateStr(dt);
     if (!dates.includes(local)) dates.push(local);

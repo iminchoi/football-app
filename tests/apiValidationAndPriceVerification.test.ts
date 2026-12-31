@@ -2878,6 +2878,109 @@ describe("orders during a real match", () => {
     }
   });
 
+  it("asks for a match that cannot change now as seldom as a page does", async () => {
+    const HOUR = 60 * MINUTE;
+    const cases: [short: string, sinceKickoffMs: number, waitMs: number][] = [
+      ["PST", 40 * MINUTE, 5 * MINUTE],
+      ["CANC", 3 * HOUR, 5 * MINUTE],
+      ["TBD", 3 * HOUR, 5 * MINUTE],
+      ["NS", 5 * HOUR, 5 * MINUTE],
+      ["PST", 24 * HOUR, 5 * MINUTE],
+      ["PST", 5 * 24 * HOUR, 6 * HOUR],
+      ["CANC", 50 * 24 * HOUR, 6 * HOUR],
+      ["TBD", 5 * 24 * HOUR, 6 * HOUR],
+      ["NS", 5 * 24 * HOUR, 6 * HOUR],
+    ];
+    for (const [short, sinceKickoffMs, waitMs] of cases) {
+      for (const lineups of [LINEUPS, []]) {
+        cleanup();
+        const label = `${short} ${sinceKickoffMs / HOUR} ${lineups.length}`;
+        const world = createWorld();
+        world.nowMs = KICKOFF + sinceKickoffMs;
+        world.items = [fixture(short, 0, [], { lineups })];
+        await world.store("2026-12-27");
+        await world.store();
+        const storedAtMs = world.nowMs;
+        for (const [ageMs, requests] of [[21 * SECOND, 0], [waitMs, 0], [waitMs + 1, 1], [waitMs + MINUTE, 1]]) {
+          world.nowMs = storedAtMs + ageMs;
+          // The page keeps the list of today; only the detail is old.
+          const [date, count] = [kstDateKey(world.nowMs), world.requests];
+          if (date !== "2026-12-27") {
+            await world.repo.setMatchesByDate({ date, matches: [], status: "PRE", fetchedAtMs: world.nowMs, ttlMs: MINUTE });
+          }
+          const answer = await world.order(HOME_PLAYER);
+          if (lineups.length > 0) assertBasePrice(answer, HOME_PLAYER);
+          assert.ok(world.requests >= count);
+          assert.equal(world.requests, requests, `${label} ${ageMs}`);
+        }
+      }
+    }
+  });
+
+  it("prices a match that the feed left running only on data of the last 20 seconds", async () => {
+    for (const playerId of ALL_PLAYERS) {
+      cleanup();
+      const world = createWorld();
+      world.nowMs = KICKOFF + 6 * 60 * MINUTE + 1;
+      world.items = [fixture("2H", 80)];
+      await world.store();
+      const storedAtMs = world.nowMs;
+      world.nowMs = storedAtMs + 20 * SECOND;
+      assertLivePrice(await world.order(playerId), playerId);
+      for (const ageMs of [20 * SECOND + 1, MINUTE, 5 * MINUTE]) {
+        world.nowMs = storedAtMs + ageMs;
+        assertAnswer(await world.order(playerId), STALE, `${playerId} ${ageMs}`);
+      }
+      assert.equal(world.requests, 0);
+      world.nowMs = storedAtMs + 5 * MINUTE + 1;
+      assertLivePrice(await world.order(playerId), playerId);
+      assert.equal(world.requests, 1);
+      world.nowMs += 5 * MINUTE + 1;
+      world.items = [fixture("FT", 90)];
+      assertAnswer(await world.order(playerId), GATE, playerId);
+    }
+  });
+
+  it("asks every 5 minutes at most for a match that is interrupted or was left running days ago", async () => {
+    for (const [short, days] of [["SUSP", 0], ["SUSP", 5], ["2H", 5]] as const) {
+      cleanup();
+      const world = createWorld();
+      world.nowMs += days * 24 * 60 * MINUTE;
+      world.items = [fixture(short, 60)];
+      await world.store("2026-12-27");
+      await world.store();
+      const storedAtMs = world.nowMs;
+      for (const [ageMs, requests] of [[MINUTE, 0], [5 * MINUTE, 0], [5 * MINUTE + 1, 1]]) {
+        world.nowMs = storedAtMs + ageMs;
+        const answer = await world.order(HOME_PLAYER);
+        if (short === "2H" && requests === 1) assertLivePrice(answer, HOME_PLAYER);
+        else assertAnswer(answer, STALE, `${short} ${days} ${ageMs}`);
+        assert.equal(world.requests, requests, `${short} ${days} ${ageMs}`);
+      }
+    }
+  });
+
+  it("asks again when the stored detail runs although the list shows a match called off", async () => {
+    for (const playerId of ALL_PLAYERS) {
+      cleanup();
+      const world = createWorld();
+      await world.store();
+      world.nowMs += 2 * MINUTE;
+      const calledOff = normalizeApiFootballFixture(fixture("PST", 0));
+      await world.repo.setMatchesByDate({
+        date: "2026-12-27",
+        matches: [calledOff],
+        status: "PRE",
+        fetchedAtMs: world.nowMs,
+        ttlMs: MINUTE,
+      });
+      world.nowMs += MINUTE;
+      world.items = [fixture("1H", 43)];
+      assertLivePrice(await world.order(playerId), playerId);
+      assert.equal(world.requests, 1);
+    }
+  });
+
   it("finds a finished match in the list by its number alone", async () => {
     const world = createWorld();
     world.nowMs = KICKOFF + 115 * MINUTE;

@@ -7,6 +7,7 @@ import {
   getLiveRefreshMs,
   isListDue,
   listDueFixtureIds,
+  rememberAttempt,
 } from "../src/lib/providers/refreshPlan.ts";
 import type { Match } from "../src/types/index.ts";
 import { referenceMatch } from "./support/matchPricingFixture.ts";
@@ -140,4 +141,16 @@ test("a list is due when it expires; the one of the previous day only while it c
   assert.equal(isListDue(list([finished, running]), NOW, whileActive), true);
   assert.equal(isListDue(list([finished, postponed]), NOW, whileActive), false);
   assert.equal(isListDue(list([{ ...finished, detailFetched: undefined }]), NOW, whileActive), true);
+});
+
+test("forgets failed requests after a minute", () => {
+  const attempts = new Map([
+    [1, NOW - MINUTE],
+    [2, NOW - MINUTE + 1],
+    [3, NOW - 10],
+  ]);
+  rememberAttempt(attempts, 3, NOW);
+  assert.deepEqual([...attempts], [[2, NOW - MINUTE + 1], [3, NOW]]);
+  for (let id = 0; id < 5_000; id += 1) rememberAttempt(attempts, id, NOW + id * SECOND);
+  assert.equal(attempts.size, 60);
 });

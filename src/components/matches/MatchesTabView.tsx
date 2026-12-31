@@ -20,6 +20,7 @@ import {
   resolveFetchedMatchesForDate,
   resolveMatchClock,
   resolveSyncedMatch,
+  toKstDateStr,
   toLocalDateStr,
 } from "@/lib/matchSync";
 import {
@@ -97,6 +98,18 @@ function getNearestSaturdayStr(dateStr: string): string {
   return toLocalDateStr(d);
 }
 
+const DATE_CHECK_INTERVAL_MS = 60_000;
+
+/** Today in Korea, by which the server limits the dates, also in a tab left open over midnight. */
+function useKstToday(): string {
+  const [today, setToday] = useState(() => toKstDateStr(new Date()));
+  useEffect(() => {
+    const timer = setInterval(() => setToday(toKstDateStr(new Date())), DATE_CHECK_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, []);
+  return today;
+}
+
 export default function MatchesTabView({
   onSelectPlayerTrade,
   onTrackRecentPlayer,
@@ -125,6 +138,7 @@ export default function MatchesTabView({
   const visibleHoldings = user ? holdings : EMPTY_HOLDINGS;
 
   const todayStr = useState(() => toLocalDateStr(new Date()))[0];
+  const kstToday = useKstToday();
   const [selectedDateStr, setSelectedDateStr] = useState<string>(todayStr);
 
   // Calendar popover state
@@ -380,7 +394,7 @@ export default function MatchesTabView({
     const firstDayOfWeek = new Date(year, month, 1).getDay();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
 
-    const { first, last } = getMatchDateRange(todayStr);
+    const { first, last } = getMatchDateRange(kstToday);
     const viewedMonth = toLocalDateStr(calendarViewMonth).slice(0, 7);
 
     const cells: (number | null)[] = [];
@@ -484,7 +498,7 @@ export default function MatchesTabView({
               setSelectedDateStr(getNearestSaturdayStr(selectedDateStr));
               setIsCalendarOpen(false);
             }}
-            disabled={!isInMatchDateRange(getNearestSaturdayStr(selectedDateStr), todayStr)}
+            disabled={!isInMatchDateRange(getNearestSaturdayStr(selectedDateStr), kstToday)}
             className="font-bold text-[#475569] hover:text-[#0F172A] disabled:pointer-events-none disabled:opacity-40"
           >
             이번 주말 보기
@@ -495,8 +509,8 @@ export default function MatchesTabView({
   };
 
   const { badge, mainText } = formatKoreanDateLabel(selectedDateStr, todayStr);
-  const isPrevDisabled = !isInMatchDateRange(shiftDateStr(selectedDateStr, -1), todayStr);
-  const isNextDisabled = !isInMatchDateRange(shiftDateStr(selectedDateStr, 1), todayStr);
+  const isPrevDisabled = !isInMatchDateRange(shiftDateStr(selectedDateStr, -1), kstToday);
+  const isNextDisabled = !isInMatchDateRange(shiftDateStr(selectedDateStr, 1), kstToday);
 
   return (
     <div className="pb-6">
@@ -574,7 +588,7 @@ export default function MatchesTabView({
           isPrevDisabled={isPrevDisabled}
           isNextDisabled={isNextDisabled}
           isWeekendDisabled={
-            !isInMatchDateRange(getNearestSaturdayStr(selectedDateStr), todayStr)
+            !isInMatchDateRange(getNearestSaturdayStr(selectedDateStr), kstToday)
           }
           onOpenCalendar={() => setIsCalendarOpen(true)}
         />
