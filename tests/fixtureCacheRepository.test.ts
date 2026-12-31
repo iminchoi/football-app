@@ -21,6 +21,7 @@ import {
   deriveDateMatchesStatus,
   deriveSingleFixtureStatus,
   fixtureDetailCacheKey,
+  getDateListExpiryMs,
   getDefaultFixtureCacheRepository,
   type FixtureCacheRepository,
 } from "../src/lib/repositories/fixtureCacheRepository.ts";
@@ -460,7 +461,7 @@ test("3. LIVE/PRE caches expire by TTL, trigger re-fetch, reuse already-FT DB de
 
   const liveDateRec = await dbRepo.getMatchesByDate("2026-11-24", nowMs);
   assert.equal(liveDateRec?.status, "LIVE");
-  assert.equal(liveDateRec?.expiresAtMs, nowMs + CACHE_TTL_MS.DATE_LIST);
+  assert.equal(liveDateRec && getDateListExpiryMs(liveDateRec, nowMs), nowMs + CACHE_TTL_MS.DATE_LIST);
 
   const ftFixtureRec = await dbRepo.getFixtureDetail(9001, nowMs);
   assert.equal(ftFixtureRec?.status, "FT");
@@ -934,6 +935,21 @@ describe("atomic writes", () => {
       repo.patchFixturesInCachedDates([match(8, { minute: 71, detailFetchedAtMs: at + 1 })]),
     ]);
     assert.deepEqual(minutes((await repo.getStaleMatchesByDate(DATE))?.matches), [71, 71]);
+  });
+
+  onBoth("keeps a list longer once its date is two days ago", async (repo) => {
+    const minuteMs = 60 * SECOND;
+    const midnightMs = Date.UTC(2026, 11, 28, 15); // 2026-12-29 00:00 in Korea
+    const isFresh = async (nowMs: number) => (await repo.getMatchesByDate(DATE, nowMs)) !== null;
+    const storeAt = (fetchedAtMs: number, ttlMs: number) =>
+      repo.setMatchesByDate({ ...listInput(fetchedAtMs, [match(7, { status: "UPCOMING" })]), ttlMs });
+    await storeAt(midnightMs - 6 * minuteMs, 6 * 60 * minuteMs);
+    assert.equal(await isFresh(midnightMs - 1), false, "yesterday");
+    assert.equal(await isFresh(midnightMs), true);
+    assert.equal(await isFresh(midnightMs + 354 * minuteMs - 1), true);
+    assert.equal(await isFresh(midnightMs + 354 * minuteMs), false);
+    await storeAt(midnightMs + 400 * minuteMs, 5 * minuteMs);
+    assert.equal(await isFresh(midnightMs + 405 * minuteMs), false, "stored for a shorter time");
   });
 
   onBoth("lets a list expire by how far its date is away when it is read", async (repo) => {

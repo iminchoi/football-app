@@ -6,12 +6,12 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
-/** How long a date list is good, by how far its date is away. */
+/** How long an unfinished date list is good, by how far its date is away. */
 export const DATE_LIST_TTL_MS = {
-  /** Also for past dates, whose lists are kept for good once every match is finished. */
-  TODAY: 5 * MINUTE_MS,
+  /** Today and yesterday; for any date while details of its matches could not be loaded. */
+  NEAR: 5 * MINUTE_MS,
   TOMORROW: HOUR_MS,
-  LATER: 6 * HOUR_MS,
+  FAR: 6 * HOUR_MS,
 } as const;
 
 const BEFORE_KICKOFF_MS = MINUTE_MS;
@@ -25,8 +25,8 @@ const NOT_SCHEDULED: ReadonlySet<string> = new Set(["TBD", "PST", "CANC", "ABD"]
 /** `date` and `today` are KST dates (`YYYY-MM-DD`). */
 export function getDateListTtlMs(date: string, today: string): number {
   const daysAhead = (Date.parse(date) - Date.parse(today)) / DAY_MS;
-  if (daysAhead >= 2) return DATE_LIST_TTL_MS.LATER;
-  return daysAhead === 1 ? DATE_LIST_TTL_MS.TOMORROW : DATE_LIST_TTL_MS.TODAY;
+  if (Math.abs(daysAhead) >= 2) return DATE_LIST_TTL_MS.FAR;
+  return daysAhead === 1 ? DATE_LIST_TTL_MS.TOMORROW : DATE_LIST_TTL_MS.NEAR;
 }
 
 /**

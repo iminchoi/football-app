@@ -106,8 +106,8 @@ export class ApiFootballError extends Error {
  * `getLiveRefreshMs`: about 212 calls per hour with up to 20 of them, of 7,500 per day.
  */
 export const CACHE_TTL_MS = {
-  /** Lists of today and past dates; later ones stay longer (`getDateListTtlMs`). */
-  DATE_LIST: DATE_LIST_TTL_MS.TODAY,
+  /** Lists of today and yesterday; others stay longer (`getDateListTtlMs`). */
+  DATE_LIST: DATE_LIST_TTL_MS.NEAR,
   /** Details before kickoff, until the lineups are out. */
   PRE_LINEUPS: 300_000,
   LOCKED_LINEUPS_OR_FT_EVENTS: 1_800_000,
@@ -1889,10 +1889,15 @@ export class ApiFootballProvider implements MatchDataProvider {
         );
       }
 
-      return {
-        response: (body.response ?? ([] as unknown as T)) as T,
-        paging: body.paging,
-      };
+      if (!Array.isArray(body.response)) {
+        // Read as an empty answer, it would be stored as a day without matches.
+        throw new ApiFootballError(
+          "UPSTREAM_ERROR",
+          "API-Football 데이터 조회 중 일시적인 오류가 발생했습니다.",
+          "API_FOOTBALL_NO_RESPONSE"
+        );
+      }
+      return { response: body.response, paging: body.paging };
     } catch (err) {
       if (err instanceof ApiFootballError) {
         throw err;
@@ -2452,7 +2457,9 @@ export class ApiFootballProvider implements MatchDataProvider {
     }
     if (options?.onlyWhileActive) {
       const list = cached?.value ?? (await this.cacheRepo.getStaleMatchesByDate(targetDate));
-      if (list && !isListDue(list, now, options)) {
+      const isDue =
+        list && isListDue({ ...list, expiresAtMs: getDateListExpiryMs(list, now) }, now, options);
+      if (list && !isDue) {
         return { matches: list.matches, fromCache: true, staleFallback: false };
       }
     }
@@ -2643,9 +2650,11 @@ export class ApiFootballProvider implements MatchDataProvider {
         matches: normalized,
         status: dateStatus,
         fetchedAtMs: now,
-        ttlMs: isFinal ? null : ttl,
+        // The longest lifetime: `getDateListExpiryMs` shortens it by the date at reading time.
+        ttlMs: isFinal ? null : missingIds.length > 0 ? DATE_LIST_TTL_MS.NEAR : DATE_LIST_TTL_MS.FAR,
       };
-      const shown = this.rememberDateList(toDateListRecord(list), now + ttl);
+      const record = toDateListRecord(list);
+      const shown = this.rememberDateList(record, record.expiresAtMs ?? now + ttl);
       const stored = await this.cacheRepo.setMatchesByDate(list);
 
       return {

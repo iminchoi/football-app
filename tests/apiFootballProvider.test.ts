@@ -1399,7 +1399,7 @@ describe("stored facts and their age", () => {
     assert.deepEqual(world.requests, ["list", "detail", "detail", "list", "detail"]);
   });
 
-  describe("a list requested before its date", () => {
+  describe("the lifetime of a list", () => {
     const MINUTE = 60 * SECOND;
     const HOUR = 60 * MINUTE;
     const MIDNIGHT = Date.UTC(2026, 11, 26, 15); // DATE begins in Korea
@@ -1413,7 +1413,7 @@ describe("stored facts and their age", () => {
       world.requests.filter((kind) => kind === "list").length;
 
     for (const from of ["memory", "storage"] as const) {
-      it(`is kept in ${from} for 6 hours, for one hour from the day before, and for 5 minutes on the day`, async () => {
+      it(`follows in ${from} the distance of its date when it is read`, async () => {
         for (const [fetchedAtMs, lastFreshMs] of [
           [MIDNIGHT - 40 * HOUR, 6 * HOUR],
           [MIDNIGHT - 25 * HOUR, HOUR],
@@ -1421,6 +1421,9 @@ describe("stored facts and their age", () => {
           [MIDNIGHT - 10 * MINUTE, 10 * MINUTE],
           [MIDNIGHT - MINUTE, 5 * MINUTE],
           [MIDNIGHT, 5 * MINUTE],
+          [MIDNIGHT + 47 * HOUR, 5 * MINUTE],
+          [MIDNIGHT + 48 * HOUR - MINUTE, 6 * HOUR],
+          [MIDNIGHT + 60 * 24 * HOUR, 6 * HOUR],
         ]) {
           ApiFootballProvider.clearCachesForTesting();
           const world = createUpcoming(fetchedAtMs);
@@ -1450,7 +1453,74 @@ describe("stored facts and their age", () => {
         await Promise.all(tasks);
         assert.equal(countLists(world), 2);
       });
+
+      it(`is 5 minutes in ${from} for every date while details are missing`, async () => {
+        for (const fetchedAtMs of [MIDNIGHT - 40 * HOUR, MIDNIGHT - 10 * HOUR, MIDNIGHT + 72 * HOUR]) {
+          ApiFootballProvider.clearCachesForTesting();
+          const world = createUpcoming(fetchedAtMs);
+          world.hasDetailOutage = true;
+          await world.list();
+          world.hasDetailOutage = false;
+          for (const [ageMs, expected] of [[5 * MINUTE - 1, 1], [5 * MINUTE, 2], [HOUR, 2]]) {
+            world.nowMs = fetchedAtMs + ageMs;
+            if (from === "memory") world.repo.clear();
+            else world.loseMemory();
+            await world.list();
+            assert.equal(countLists(world), expected, `${(fetchedAtMs - MIDNIGHT) / HOUR} ${ageMs}`);
+          }
+        }
+      });
     }
+
+    it("is 5 minutes for yesterday while a match of it runs after midnight", async () => {
+      const world = createWorld();
+      world.nowMs = MIDNIGHT + 24 * HOUR + 10 * MINUTE;
+      const load = () => world.provider().fetchMatchesForDate(DATE, { onlyWhileActive: true });
+      world.item = {
+        ...world.item,
+        fixture: { ...world.item.fixture, date: new Date(world.nowMs - HOUR).toISOString() },
+      };
+      await load();
+      world.nowMs += 5 * MINUTE;
+      await load();
+      assert.equal(countLists(world), 2);
+    });
+
+    it("follows the date also while the list cannot be stored", async () => {
+      const repo = new FailingRepository();
+      repo.isFailing = true;
+      const world = createWorld(repo);
+      world.item = fixture(0, [0, 0], [], "PST");
+      world.nowMs = MIDNIGHT + 48 * HOUR - MINUTE;
+      await world.list();
+      world.nowMs += HOUR;
+      await world.list();
+      assert.equal(countLists(world), 1);
+    });
+
+    it("does not begin with an answer that failed", async () => {
+      const repo = new MemoryFixtureCacheRepository();
+      const answers = [
+        new Response("", { status: 500 }),
+        Response.json({ errors: { server: "busy" }, response: [] }),
+        Response.json({ message: "busy" }),
+        Response.json({ errors: [], response: null }),
+      ];
+      for (const answer of answers) {
+        const provider = new ApiFootballProvider({
+          apiKey: "valid-api_key-1234567890",
+          cacheRepo: repo,
+          nowFn: () => MIDNIGHT + 72 * HOUR,
+          fetchImpl: async () => answer,
+        });
+        await assert.rejects(provider.fetchMatchesForDate(DATE), ApiFootballError);
+        assert.equal(await repo.getStaleMatchesByDate(DATE), null);
+      }
+      const world = createWorld(repo);
+      world.nowMs = MIDNIGHT + 72 * HOUR;
+      await world.list();
+      assert.equal(countLists(world), 1, "the next request asks again");
+    });
   });
 
   it("changes nothing else in the match", async () => {

@@ -43,6 +43,8 @@ test("the pace follows the calls left for the day", () => {
 
 test("a list is good for longer the further its date is away", () => {
   for (const [date, expected] of [
+    ["2026-11-01", 6 * HOUR],
+    ["2026-12-29", 6 * HOUR],
     ["2026-12-30", 5 * MINUTE],
     ["2026-12-31", 5 * MINUTE],
     ["2027-01-01", HOUR],

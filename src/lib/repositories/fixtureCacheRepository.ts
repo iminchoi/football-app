@@ -209,8 +209,8 @@ function isRecordFresh(
 }
 
 /**
- * When the list expires, seen at `nowMs`; null for one kept for good. A list stored for a later
- * date gets the shorter lifetime of tomorrow or today as soon as its date comes closer.
+ * When the list expires, seen at `nowMs`; null for one kept for good. The lifetime follows the
+ * distance of its date at that time, so it changes at midnight for lists already stored.
  */
 export function getDateListExpiryMs(
   list: CachedMatchesByDateRecord,
