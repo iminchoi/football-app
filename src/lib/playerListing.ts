@@ -102,6 +102,12 @@ export function isListablePlayerId(playerId: string): boolean {
   return playerId.startsWith("af-p-") || playerId.startsWith("api-p-");
 }
 
+/** Whether two ids mean the same player: `1100`, `af-p-1100`, and `api-p-1100` do. */
+export function isSamePlayerId(a: string, b: string): boolean {
+  const toNumber = (id: string) => /^(?:af-p-|api-p-)?(\d+)$/.exec(id)?.[1] ?? id;
+  return a !== "" && toNumber(a) === toNumber(b);
+}
+
 export function isInternationalListingMatch(match: Match): boolean {
   if (typeof match.isInternational === "boolean") return match.isInternational;
   return INTERNATIONAL_LEAGUE_IDS.has((match.leagueId || "").trim().toLowerCase());

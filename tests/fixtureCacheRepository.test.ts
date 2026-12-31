@@ -936,6 +936,25 @@ describe("atomic writes", () => {
     assert.deepEqual(minutes((await repo.getStaleMatchesByDate(DATE))?.matches), [71, 71]);
   });
 
+  onBoth("finds a match in the lists of the 60 days before and after now", async (repo) => {
+    const dayMs = 24 * 60 * 60 * SECOND;
+    const listed: [id: number, date: string][] = [
+      [1, "2026-10-27"],
+      [2, "2026-10-28"],
+      [3, DATE],
+      [4, "2027-02-25"],
+      [5, "2027-02-26"],
+    ];
+    for (const [id, date] of listed) {
+      await repo.setMatchesByDate(listInput(T0 - 90 * dayMs, [match(99), match(id)], date));
+    }
+    const found = await Promise.all(listed.map(([id]) => repo.findListedMatch(`af-${id}`, T0)));
+    assert.deepEqual(found.map((item) => item?.id), [undefined, "af-2", "af-3", "af-4", undefined]);
+    await store(repo, T0, 30);
+    assert.equal(await repo.findListedMatch("af-7", T0), null, "a detail is no list");
+    assert.equal(await repo.findListedMatch("7001", T0), null);
+  });
+
   it("returns null and logs no stored data when storage fails", async () => {
     const { db, repo } = createPostgres();
     const cause = new Error("connection lost");

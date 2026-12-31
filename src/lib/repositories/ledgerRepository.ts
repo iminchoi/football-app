@@ -27,6 +27,7 @@ import {
   markFileLeagueFirstFillIfUnset,
   resolveLeagueFilePathForLedger,
 } from "./fileLeagueStore.ts";
+import { isSamePlayerId } from "../playerListing.ts";
 import {
   checkListingForFill,
   getGlobalMemoryPlayerListingRepository,
@@ -401,7 +402,7 @@ function buildIdempotentReplayResult(params: {
 }): ExecuteOrderResult {
   const { existing } = params;
   if (
-    existing.playerId !== params.requestedPlayerId ||
+    !isSamePlayerId(existing.playerId, params.requestedPlayerId) ||
     existing.side !== params.requestedSide ||
     existing.quantity !== params.requestedQuantity
   ) {

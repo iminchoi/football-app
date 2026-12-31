@@ -5,6 +5,7 @@ import {
   createLeagueValuationService,
   estimatePricingClockAt,
 } from "../src/lib/leagues/leagueValuationService.ts";
+import { INITIAL_MATCHES, INITIAL_PLAYERS } from "../src/data/dummyData.ts";
 import { MATCH_PRICING_CONFIG } from "../src/lib/matchPricingConfig.ts";
 import { createMatchPricer } from "../src/lib/matchPricing.ts";
 import { MemoryFixtureCacheRepository } from "../src/lib/repositories/fixtureCacheRepository.ts";
@@ -260,6 +261,49 @@ describe("ranking prices of a real match", () => {
       const { value, base, priced } = await returnOf(match, { nowMs: FACTS_AT_MS });
       assert.equal(priced.source, "FT_CLOSE");
       close(value, expected(match, clock), base, clock.phase);
+    }
+  });
+});
+
+describe("demo players in a ranking", () => {
+  const DEMO_ID = "pitch-m-tot-ars-tot-start-0";
+  const holder: LeagueWalletSnapshot = {
+    ...wallet,
+    holdings: { [DEMO_ID]: { playerId: DEMO_ID, quantity: 1, avgBuyPrice: 1 } },
+  };
+  const valueWith = async (match: Match | null) => {
+    const fixtureCache = new MemoryFixtureCacheRepository();
+    if (match) {
+      await fixtureCache.updateFixtureDetail({
+        fixtureId: 1,
+        update: () => match,
+        fetchedAtMs: FACTS_AT_MS,
+        ttlMs: null,
+      });
+    }
+    const service = createLeagueValuationService({
+      fixtureCache,
+      playerListings: new MemoryPlayerListingRepository(),
+      pricingInputs: await storedRates(),
+      staticPlayers: INITIAL_PLAYERS,
+      staticMatches: INITIAL_MATCHES,
+    });
+    return Promise.all([
+      service.valueWalletsLive(FACTS_AT_MS, { wallets: [holder] }),
+      service.valueWalletsAt(FACTS_AT_MS, { wallets: [holder] }),
+    ]);
+  };
+
+  it("have a price only while no real match is stored", async () => {
+    for (const { priceByPlayerId, unpricedPlayerIds } of await valueWith(null)) {
+      assert.ok((priceByPlayerId.get(DEMO_ID)?.price ?? 0) > 0);
+      assert.deepEqual(unpricedPlayerIds, []);
+    }
+    const real = liveMatch({ phase: "1H", minute: 30 }, {}, { utcDate: kickoffBefore(30) });
+    for (const { priceByPlayerId, unpricedPlayerIds, hasLiveMatch } of await valueWith(real)) {
+      assert.equal(priceByPlayerId.get(DEMO_ID)?.source, "UNPRICED");
+      assert.deepEqual(unpricedPlayerIds, [DEMO_ID]);
+      assert.equal(typeof hasLiveMatch, "boolean");
     }
   });
 });

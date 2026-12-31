@@ -652,6 +652,7 @@ async function executeValidatedOrderPost(params: {
   let isPriceFinal: boolean | undefined;
   let verifiedLeagueId: string | undefined;
   let priceSource: string | undefined;
+  let playerId = parsedOrder.playerId;
 
   if (params.priceVerifier) {
     const verification = await params.priceVerifier.verify({
@@ -689,6 +690,7 @@ async function executeValidatedOrderPost(params: {
     isPriceFinal = verification.isPriceFinal;
     verifiedLeagueId = verification.verifiedLeagueId;
     priceSource = verification.priceSource;
+    playerId = verification.canonicalPlayerId;
   }
 
   // 3. Pre-transaction orderGate guard (before the FOR UPDATE locks)
@@ -727,7 +729,7 @@ async function executeValidatedOrderPost(params: {
     email: actor.email,
     idempotencyKey: parsedOrder.idempotencyKey,
     side: parsedOrder.side,
-    playerId: parsedOrder.playerId,
+    playerId,
     playerName: parsedOrder.playerName,
     teamShort: parsedOrder.teamShort,
     quantity: parsedOrder.quantity,

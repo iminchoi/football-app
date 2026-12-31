@@ -33,6 +33,7 @@ import type {
   ScoreSnapshot,
 } from "./types.ts";
 import { resolveMatchFacts } from "../matchFacts.ts";
+import { isSupportedLeagueId } from "../matchDisplayFilter.ts";
 import {
   enrichMatchFromFixture,
   formatDisplayLeagueMeta,
@@ -2050,6 +2051,35 @@ export class ApiFootballProvider implements MatchDataProvider {
       expiresAt: (result.detailFetchedAtMs ?? fetchedAtMs) + this.getFixtureDetailTtlMs(result),
     });
     return result;
+  }
+
+  /**
+   * `fetchFixtureDetail` for an id that anybody may send: only a match of a supported league
+   * that a date list or an earlier detail already shows is loaded. Every other id would cost
+   * one of the day's calls, so it brings null without one.
+   */
+  async fetchKnownFixtureDetail(
+    fixtureId: number
+  ): Promise<{ match: Match | null; fromCache: boolean }> {
+    const known = await this.findKnownFixture(fixtureId);
+    return isSupportedLeagueId(known?.leagueId)
+      ? this.fetchFixtureDetail(fixtureId)
+      : { match: null, fromCache: false };
+  }
+
+  /** The match from process memory, which also works without the database, or from storage. */
+  private async findKnownFixture(fixtureId: number): Promise<Match | null> {
+    const matchId = `af-${fixtureId}`;
+    const remembered =
+      ApiFootballProvider.fixtureDetailCache.get(fixtureId)?.value ??
+      [...ApiFootballProvider.fixturesByDateCache.values()]
+        .flatMap(({ value }) => value.matches)
+        .find(({ id }) => id === matchId);
+    return (
+      remembered ??
+      (await this.cacheRepo.getStaleFixtureDetail(fixtureId))?.match ??
+      this.cacheRepo.findListedMatch(matchId, this.nowFn())
+    );
   }
 
   /**

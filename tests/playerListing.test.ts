@@ -16,6 +16,7 @@ import {
   MemoryPlayerListingRepository,
   applyPlayerListings,
 } from "../src/lib/repositories/playerListingRepository.ts";
+import { handleOrdersPost } from "../src/lib/auth/apiAuthService.ts";
 import { FileLedgerRepository } from "../src/lib/repositories/ledgerRepository.ts";
 import { MemoryFixtureCacheRepository } from "../src/lib/repositories/fixtureCacheRepository.ts";
 import { createOrderPriceVerifier } from "../src/lib/orders/orderPriceVerifier.ts";
@@ -225,6 +226,58 @@ test("file ledger rejects a fill at a superseded base price and freezes the list
   assert.equal(listings.getListingSync(PLAYER_ID)?.isProvisional, false);
   FileLedgerRepository.clearMemoryForTesting(path.join(dir, "ledger.json"));
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("an order under an alias of the player id freezes the listing and fills the holding of the player", async () => {
+  const nowMs = Date.parse("2026-12-14T10:00:00Z");
+  for (const alias of ["4242", "api-p-4242", PLAYER_ID]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pt-listing-"));
+    const ledgerFilePath = path.join(dir, "ledger.json");
+    const playerListings = new MemoryPlayerListingRepository();
+    const ledger = new FileLedgerRepository({ ledgerFilePath, playerListings });
+    const fixtureCache = new MemoryFixtureCacheRepository();
+    await fixtureCache.updateFixtureDetail({
+      fixtureId: 900001,
+      update: () => makeLiveApiMatch({ leagueId: "wc", isInternational: true }),
+      fetchedAtMs: nowMs,
+      ttlMs: 300_000,
+    });
+    const { basePrice } = (await playerListings.ensureListings([candidate(null, null)])).get(PLAYER_ID)!;
+    assert.equal(playerListings.getListingSync(PLAYER_ID)?.isProvisional, true);
+
+    const { status, body } = await handleOrdersPost({
+      auth: {
+        authConfigured: true,
+        sessionUser: { id: "alias-trader", email: "a@example.com", nickname: "a", role: "user" },
+      },
+      repo: ledger,
+      priceVerifier: createOrderPriceVerifier({
+        pricingInputs: new MemoryFixturePricingInputsRepository(),
+        fixtureCache,
+        playerListings,
+        staticPlayers: [],
+        staticMatches: [],
+        resolveKstTodayStr: () => "2026-12-14",
+      }),
+      nowMs,
+      body: {
+        idempotencyKey: "alias",
+        side: "BUY",
+        playerId: alias,
+        quantity: 1,
+        matchStatus: "UPCOMING",
+        basePrice,
+        currentPrice: basePrice,
+        matchContext: { matchId: "af-900001", status: "PRE", homeScore: 0, awayScore: 0 },
+      },
+    });
+    assert.equal(status, 200, `${alias} ${JSON.stringify(body)}`);
+    assert.equal(playerListings.getListingSync(PLAYER_ID)?.isProvisional, false, alias);
+    const portfolio = await ledger.getPortfolio("alias-trader", { autoCreate: false });
+    assert.deepEqual(Object.keys(portfolio?.holdings ?? {}), [PLAYER_ID], alias);
+    FileLedgerRepository.clearMemoryForTesting(ledgerFilePath);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("client store lists new players at the server price and rebases them when it changes", () => {

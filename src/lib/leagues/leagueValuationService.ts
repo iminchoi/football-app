@@ -25,6 +25,7 @@ import {
   doesStaticPlayerBelongToTeam,
   findPlayerInMatchRoster,
   isInternationalMatch,
+  toMarketPlayer,
   type MatchedLineupEntry,
 } from "../orders/orderPriceVerifier.ts";
 import {
@@ -320,25 +321,24 @@ export function createLeagueValuationService(
 
   // Same deterministic synthetic roster as `OrderPriceVerifier` for `pitch-*` players.
   function getBuiltStaticRoster(match: Match): Map<string, Player> {
+    const map = new Map<string, Player>();
+    if (isApiBackedMatch(match)) return map;
     const cached = builtStaticRosterByMatchId.get(match.id);
     if (cached) return cached;
-    const map = new Map<string, Player>();
-    if (!isApiBackedMatch(match)) {
-      const matchers = {
-        isNationalTeamMatch: isInternationalMatch,
-        doesPlayerBelongToTeam: doesStaticPlayerBelongToTeam,
-      };
-      const players = [...deps.staticPlayers];
-      const home = buildTeamLineupForMatch(match, "HOME", players, matchers);
-      const away = buildTeamLineupForMatch(match, "AWAY", players, matchers);
-      for (const p of [
-        ...home.startingLineup,
-        ...home.benchLineup,
-        ...away.startingLineup,
-        ...away.benchLineup,
-      ]) {
-        if (!map.has(p.id)) map.set(p.id, p);
-      }
+    const matchers = {
+      isNationalTeamMatch: isInternationalMatch,
+      doesPlayerBelongToTeam: doesStaticPlayerBelongToTeam,
+    };
+    const players = [...deps.staticPlayers];
+    const home = buildTeamLineupForMatch(match, "HOME", players, matchers);
+    const away = buildTeamLineupForMatch(match, "AWAY", players, matchers);
+    for (const p of [
+      ...home.startingLineup,
+      ...home.benchLineup,
+      ...away.startingLineup,
+      ...away.benchLineup,
+    ]) {
+      if (!map.has(p.id)) map.set(p.id, p);
     }
     builtStaticRosterByMatchId.set(match.id, map);
     return map;
@@ -391,7 +391,8 @@ export function createLeagueValuationService(
     }
 
     if (playerId.startsWith("pitch-")) {
-      for (const m of staticMatches) {
+      // The pool holds the demo matches only while no real match is stored.
+      for (const m of pool) {
         const found = getBuiltStaticRoster(m).get(playerId);
         if (found) return { player: found, matches: [m], hasStaticQuote: true };
       }
@@ -446,7 +447,8 @@ export function createLeagueValuationService(
             });
       if (!market) throw new Error(`Match ${match.id} cannot be priced now`);
       const basePrice = player.basePrice ?? player.initialPrice ?? player.currentPrice;
-      return market.quote(player, basePrice).currentPrice;
+      const roster = findPlayerInMatchRoster(match, player.id, staticPlayerById.get(player.id));
+      return market.quote(toMarketPlayer(player, roster), basePrice).currentPrice;
     }
     // Simulated demo fixtures carry no events; the order path quotes the stored price.
     if (

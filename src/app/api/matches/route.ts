@@ -2,17 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   ApiFootballError,
   ApiFootballProvider,
-} from "@/lib/providers";
+} from "../../../lib/providers/index.ts";
 import {
   enrichMatchMetadata,
   getKstTodayStr,
   isValidDateStr,
   loadMatchesForDate,
-} from "@/lib/matches/loadMatchesForDate";
-import { toClientMatch } from "@/lib/matchFacts";
-import { attachPricingRates } from "@/lib/repositories/fixturePricingInputsRepository";
-import { applyPlayerListings } from "@/lib/repositories/playerListingRepository";
-import { parseMatchesGetQuery } from "@/lib/validation/apiSchemas";
+} from "../../../lib/matches/loadMatchesForDate.ts";
+import { toClientMatch } from "../../../lib/matchFacts.ts";
+import { attachPricingRates } from "../../../lib/repositories/fixturePricingInputsRepository.ts";
+import { applyPlayerListings } from "../../../lib/repositories/playerListingRepository.ts";
+import { parseMatchesGetQuery } from "../../../lib/validation/apiSchemas.ts";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
     }
     try {
       const afProvider = new ApiFootballProvider();
-      const detail = await afProvider.fetchFixtureDetail(numericFixtureId);
+      const detail = await afProvider.fetchKnownFixtureDetail(numericFixtureId);
       const [listedMatch] = detail.match
         ? await attachPricingRates(
             await applyPlayerListings([

@@ -18,7 +18,7 @@ import {
   eventOriginalMinute,
   MATCH_EVENT_PRICING_SPEC,
 } from "../marketPricingSpec.ts";
-import { createMatchMarket, resolveTradingStatus } from "../matchMarket.ts";
+import { createMatchMarket, resolveTradingStatus, type MarketPlayer } from "../matchMarket.ts";
 import { hasTwoFullLineups } from "../matchPricing.ts";
 import {
   canonicalizeTeamKey,
@@ -42,6 +42,7 @@ import {
   computeListingBasePrice,
   isListableMatch,
   isListablePlayerId,
+  isSamePlayerId,
 } from "../playerListing.ts";
 import {
   kstDateKey,
@@ -94,6 +95,8 @@ export interface VerifyOrderPriceRequest {
 
 export interface VerifiedOrderQuote {
   ok: true;
+  /** The one id of the player in listings, holdings, and the ledger; the request may use an alias. */
+  canonicalPlayerId: string;
   matchStatus: MatchStatus;
   basePrice: number;
   currentPrice: number;
@@ -188,12 +191,13 @@ function extractNumericFixtureId(matchId?: string): number | null {
 /** Id of a real match that may be tradable and running by now, whatever its stored status says; else null. */
 function getRunningFixtureId(match: Match | null, nowMs: number): number | null {
   if (!match) return null;
-  const isClosed = resolveTradingStatus(match) === "FT";
   const isBeforeKickoff = nowMs < Date.parse(match.utcDate ?? "") - KICKOFF_GUARD_MS;
-  return isClosed || (isBeforeKickoff && !resolveMatchClock(match).isLive)
+  return isClosed(match) || (isBeforeKickoff && !resolveMatchClock(match).isLive)
     ? null
     : extractNumericFixtureId(match.id);
 }
+
+const isClosed = (match: Match): boolean => resolveTradingStatus(match) === "FT";
 
 function isInPlay(match: Match): boolean {
   return (
@@ -202,7 +206,7 @@ function isInPlay(match: Match): boolean {
 }
 
 const isLiveApiPlayerId = (playerId: string): boolean =>
-  playerId.startsWith("af-p-") || playerId.startsWith("api-p-");
+  isListablePlayerId(playerId) || /^\d+$/.test(playerId);
 
 /** The newer of a list row and the stored detail; a newer row takes the lineups of the detail. */
 function mergeStoredMatch(
@@ -282,6 +286,10 @@ export interface MatchedLineupEntry {
   position: Position;
 }
 
+/**
+ * The lineup entry of the player. An equal id wins; without one a built-in player is found by
+ * name, first in their own team, because the other team may have a namesake.
+ */
 export function findPlayerInMatchRoster(
   match: Match,
   targetPlayerId: string,
@@ -289,8 +297,12 @@ export function findPlayerInMatchRoster(
 ): MatchedLineupEntry | null {
   const cleanId = targetPlayerId.trim();
   const sides: TeamInfo[] = [match.homeTeam, match.awayTeam].filter(Boolean);
+  const isAMatch = isInternationalMatch(match);
+  let namedEntry: (MatchedLineupEntry & { isOwnTeam: boolean }) | null = null;
 
   for (const team of sides) {
+    const isOwnTeam =
+      staticPlayer !== undefined && doesStaticPlayerBelongToTeam(staticPlayer, team, isAMatch);
     const roster = [
       ...(Array.isArray(team.lineup) ? team.lineup : []),
       ...(Array.isArray(team.bench) ? team.bench : []),
@@ -304,11 +316,9 @@ export function findPlayerInMatchRoster(
         entry.externalId !== undefined ? String(entry.externalId) : "";
 
       const idMatches =
-        canonicalId === cleanId ||
-        rawIdStr === cleanId ||
-        extIdStr === cleanId ||
-        (rawIdStr && `af-p-${rawIdStr}` === cleanId) ||
-        (rawIdStr && `api-p-${rawIdStr}` === cleanId);
+        isSamePlayerId(canonicalId, cleanId) ||
+        isSamePlayerId(rawIdStr, cleanId) ||
+        isSamePlayerId(extIdStr, cleanId);
 
       const staticIdentityMatches =
         Boolean(staticPlayer) &&
@@ -322,17 +332,34 @@ export function findPlayerInMatchRoster(
         const position = normalizeDetailedPosition(
           typeof entry.position === "string" ? entry.position : "CM"
         );
-        return {
-          entry,
-          team,
-          canonicalId,
-          position,
-        };
+        const matched = { entry, team, canonicalId, position };
+        if (idMatches) return matched;
+        if (!namedEntry || (isOwnTeam && !namedEntry.isOwnTeam)) {
+          namedEntry = { ...matched, isOwnTeam };
+        }
       }
     }
   }
 
-  return null;
+  return namedEntry;
+}
+
+/**
+ * The player as `match` lists them, for a quote. A built-in player keeps the club of the
+ * catalog after a transfer, which may be the opponent, so the lineup decides on team and id.
+ */
+export function toMarketPlayer(player: MarketPlayer, roster: MatchedLineupEntry | null): MarketPlayer {
+  if (!roster) return player;
+  const { entry, team, canonicalId } = roster;
+  return {
+    id: String(entry.id ?? canonicalId),
+    name: entry.name,
+    position: player.position,
+    // Decides between namesakes whose lineup entries carry no id.
+    teamId: team.id,
+    teamName: team.name,
+    teamShort: team.shortName,
+  };
 }
 
 function deriveEventsFromServerMatch(params: {
@@ -489,28 +516,27 @@ export function createOrderPriceVerifier(
   const builtStaticRosterByMatchId = new Map<string, Map<string, Player>>();
 
   function getBuiltRosterForStaticMatch(match: Match): Map<string, Player> {
+    const map = new Map<string, Player>();
+    if (isApiBackedMatch(match)) return map;
     const cached = builtStaticRosterByMatchId.get(match.id);
     if (cached) return cached;
 
-    const map = new Map<string, Player>();
-    if (!isApiBackedMatch(match)) {
-      const home = buildTeamLineupForMatch(match, "HOME", staticPlayersList, {
-        isNationalTeamMatch: isInternationalMatch,
-        doesPlayerBelongToTeam: doesStaticPlayerBelongToTeam,
-      });
-      const away = buildTeamLineupForMatch(match, "AWAY", staticPlayersList, {
-        isNationalTeamMatch: isInternationalMatch,
-        doesPlayerBelongToTeam: doesStaticPlayerBelongToTeam,
-      });
-      for (const p of [
-        ...home.startingLineup,
-        ...home.benchLineup,
-        ...away.startingLineup,
-        ...away.benchLineup,
-      ]) {
-        if (!map.has(p.id)) {
-          map.set(p.id, p);
-        }
+    const home = buildTeamLineupForMatch(match, "HOME", staticPlayersList, {
+      isNationalTeamMatch: isInternationalMatch,
+      doesPlayerBelongToTeam: doesStaticPlayerBelongToTeam,
+    });
+    const away = buildTeamLineupForMatch(match, "AWAY", staticPlayersList, {
+      isNationalTeamMatch: isInternationalMatch,
+      doesPlayerBelongToTeam: doesStaticPlayerBelongToTeam,
+    });
+    for (const p of [
+      ...home.startingLineup,
+      ...home.benchLineup,
+      ...away.startingLineup,
+      ...away.benchLineup,
+    ]) {
+      if (!map.has(p.id)) {
+        map.set(p.id, p);
       }
     }
     builtStaticRosterByMatchId.set(match.id, map);
@@ -518,19 +544,11 @@ export function createOrderPriceVerifier(
   }
 
   function findSyntheticPitchPlayer(
-    match: Match | null,
     playerId: string
   ): { player: Player; match: Match } | null {
-    if (match && !isApiBackedMatch(match)) {
-      const found = getBuiltRosterForStaticMatch(match).get(playerId);
-      if (found) return { player: found, match };
-    }
-    if (playerId.startsWith("pitch-")) {
-      for (const m of deps.staticMatches) {
-        if (m === match) continue;
-        const found = getBuiltRosterForStaticMatch(m).get(playerId);
-        if (found) return { player: found, match: m };
-      }
+    for (const match of deps.staticMatches) {
+      const player = getBuiltRosterForStaticMatch(match).get(playerId);
+      if (player) return { player, match };
     }
     return null;
   }
@@ -584,7 +602,8 @@ export function createOrderPriceVerifier(
   /** The stored match `matchId`, else the first one with the live-API player `playerId`. */
   async function findMatchInFixtureCache(
     { matchId, playerId = "" }: { matchId?: string; playerId?: string },
-    readList: ReadList
+    readList: ReadList,
+    nowMs: number
   ): Promise<Match | null> {
     const fixtureId = extractNumericFixtureId(matchId);
     const isWanted = (match: Match): boolean =>
@@ -603,6 +622,9 @@ export function createOrderPriceVerifier(
     }
     if (detail) return detail.match;
 
+    if (fixtureId !== null) {
+      return (await deps.fixtureCache?.findListedMatch(`af-${fixtureId}`, nowMs)) ?? null;
+    }
     // Matches further away, for players held longer than a day.
     const recentMatches = (await deps.fixtureCache?.listRecentCachedMatches?.(100)) ?? [];
     return recentMatches.find(isWanted) ?? null;
@@ -613,7 +635,7 @@ export function createOrderPriceVerifier(
     const roster = findPlayerInMatchRoster(match, playerId, staticPlayer);
     const pitchPlayer =
       !roster && !staticPlayer
-        ? findSyntheticPitchPlayer(match, playerId)?.player ?? null
+        ? getBuiltRosterForStaticMatch(match).get(playerId) ?? null
         : null;
     const isSquadPlayer =
       staticPlayer !== undefined &&
@@ -624,8 +646,7 @@ export function createOrderPriceVerifier(
 
   /**
    * The player's matches around now in the stored lists: `running` holds the ones that may be
-   * running, the likeliest first. `match` is the first of them or else, for a static player,
-   * another match of today.
+   * running, the likeliest first, and `findOthers` reads the rest, the closed ones first.
    */
   async function findCurrentMatches(
     playerId: string,
@@ -634,19 +655,20 @@ export function createOrderPriceVerifier(
     nowMs: number
   ): Promise<{
     running: Match[];
-    match: Match | null;
+    findOthers: () => Promise<Match[]>;
     hasTodayList: boolean;
     hasTodayRealFeed: boolean;
   }> {
     const today = getKstToday();
     const tomorrow = shiftDateString(today, 1);
     const guardedMs = nowMs + KICKOFF_GUARD_MS;
-    // A match kept from yesterday, or one that starts at midnight. The stored list may be
-    // older than the kickoff, so an upcoming match counts as well.
-    const isAroundNow = (match: Match): boolean => {
-      const { isLive, isFinished } = resolveMatchClock(match);
-      return isLive || (!isFinished && isWithinInPlayWindow(match, guardedMs));
-    };
+    // A match kept from yesterday, or one that starts at midnight. One that has just ended stays
+    // closed as long as the page shows it (`selectOvernightCarryoverMatches`), and the stored
+    // list may be older than the kickoff, so the status does not matter.
+    const isAroundNow = (match: Match): boolean =>
+      resolveMatchClock(match).isLive ||
+      isWithinInPlayWindow(match, nowMs) ||
+      isWithinInPlayWindow(match, guardedMs);
     const [todayList, ...otherLists] = await Promise.all(
       [
         today,
@@ -682,15 +704,14 @@ export function createOrderPriceVerifier(
     };
     const mayRun = (match: Match): boolean => getRunningFixtureId(match, nowMs) !== null;
     const isLive = (match: Match): boolean => resolveMatchClock(match).isLive;
-    const isClosed = (match: Match): boolean => resolveTradingStatus(match) === "FT";
 
     const running = await findIn(rows.filter(({ match }) => mayRun(match)));
     running.sort((a, b) => Number(isLive(b)) - Number(isLive(a)));
-    if (running.length > 0 || !staticPlayer) {
-      return { running, match: running[0] ?? null, ...feed };
-    }
-    const others = await findIn(rows.filter(({ match }) => !mayRun(match)));
-    return { running, match: others.find(isClosed) ?? others[0] ?? null, ...feed };
+    const findOthers = async (): Promise<Match[]> => {
+      const others = await findIn(rows.filter(({ match }) => !mayRun(match)));
+      return others.sort((a, b) => Number(isClosed(b)) - Number(isClosed(a)));
+    };
+    return { running, findOthers, ...feed };
   }
 
   return {
@@ -705,15 +726,9 @@ export function createOrderPriceVerifier(
 
       const staticPlayer = staticPlayerById.get(playerId);
       const readList = createListReader();
-      const current =
-        staticPlayer || isLiveApiPlayerId(playerId)
-          ? await findCurrentMatches(playerId, staticPlayer, readList, nowMs)
-          : null;
-      const hasTodayRealFeed = staticPlayer !== undefined && Boolean(current?.hasTodayRealFeed);
-      // Their match may be running without this server knowing it.
-      if (deps.hasRealFeed && staticPlayer && current && !current.hasTodayList && !current.match) {
-        return QUOTE_STALE;
-      }
+      const current = await findCurrentMatches(playerId, staticPlayer, readList, nowMs);
+      // Demo matches and demo players have no price next to real matches.
+      const isRealFeed = Boolean(deps.hasRealFeed) || current.hasTodayRealFeed;
 
       // Asking once per order keeps the answer when that call was the last one allowed.
       const freshMatches = new Map<number, Match | null>();
@@ -734,37 +749,55 @@ export function createOrderPriceVerifier(
       let matchFromCache = false;
       let rosterMatch: MatchedLineupEntry | null = null;
       let syntheticPitchPlayer: Player | null = null;
+      let closedMatch: Match | null = null;
 
       // A running match sets the price, whichever match the request names.
-      for (const candidate of current?.running ?? []) {
+      for (const candidate of current.running) {
         const fresh = await refreshIfRunning(candidate);
         if (!fresh) return QUOTE_STALE;
-        const participant = isInPlay(fresh) && findPlayerIn(fresh, playerId, staticPlayer);
-        if (participant) {
+        const participant = findPlayerIn(fresh, playerId, staticPlayer);
+        if (participant && isInPlay(fresh)) {
           serverMatch = fresh;
           matchFromCache = true;
           rosterMatch = participant.roster;
           break;
         }
+        if (participant && isClosed(fresh)) closedMatch ??= fresh;
+      }
+
+      const others = serverMatch ? [] : await current.findOthers();
+      const currentMatch = current.running[0] ?? others[0] ?? null;
+      // Their match may be running without this server knowing it.
+      if (deps.hasRealFeed && !current.hasTodayList && !currentMatch) return QUOTE_STALE;
+
+      // A match that is over closes trading, also when the request names one that is to come.
+      closedMatch ??= others.find(isClosed) ?? null;
+      if (!serverMatch && closedMatch) {
+        serverMatch = closedMatch;
+        matchFromCache = true;
+        rosterMatch = findPlayerInMatchRoster(closedMatch, playerId, staticPlayer);
       }
 
       if (!serverMatch && requestedMatchId) {
-        // When today's real API-Football feed is live on the server, all static demo
-        // fixtures (including m-new-ars) are inactive and must not be accepted.
-        const staticCandidate = staticMatchById.get(requestedMatchId) ?? null;
-        let candidateMatch: Match | null =
-          staticCandidate && !hasTodayRealFeed ? staticCandidate : null;
+        let candidateMatch = isRealFeed ? null : (staticMatchById.get(requestedMatchId) ?? null);
         let candidateFromCache = false;
 
         if (!candidateMatch) {
-          candidateMatch = await findMatchInFixtureCache({ matchId: requestedMatchId }, readList);
-          const fixtureId = extractNumericFixtureId(requestedMatchId);
-          if (candidateMatch) {
-            candidateFromCache = true;
-          } else if (deps.refreshFixture && fixtureId !== null) {
-            candidateMatch = await loadFresh(fixtureId);
+          // An id that nothing stored knows is never loaded: any number would cost a call.
+          candidateMatch = await findMatchInFixtureCache(
+            { matchId: requestedMatchId },
+            readList,
+            nowMs
+          );
+          candidateFromCache = candidateMatch !== null;
+          // Without real matches only the price of a demo match would be left.
+          if (!candidateMatch && !isRealFeed && extractNumericFixtureId(requestedMatchId) !== null) {
+            return QUOTE_STALE;
+          }
+          // A list from before the lineups were known cannot tell who plays.
+          if (candidateMatch && !hasTwoFullLineups(candidateMatch)) {
+            candidateMatch = await refreshIfRunning(candidateMatch);
             if (!candidateMatch) return QUOTE_STALE;
-            candidateFromCache = true;
           }
         }
 
@@ -779,15 +812,15 @@ export function createOrderPriceVerifier(
       }
 
       // Authoritative match lookup for static players (independent of client req.matchStatus):
-      // - In real-API mode (today's real feed cached), use today's/overnight real fixture;
+      // - In real-API mode, use today's/overnight real fixture;
       //   if none matches, leave unmatched (authoritative UPCOMING at basePrice).
-      // - In demo mode (no real today feed), enforce the player's own static fixture.
+      // - In demo mode, enforce the player's own static fixture.
       if (!serverMatch && staticPlayer) {
-        if (hasTodayRealFeed) {
-          if (current?.match) {
-            serverMatch = current.match;
+        if (isRealFeed) {
+          if (currentMatch) {
+            serverMatch = currentMatch;
             matchFromCache = true;
-            rosterMatch = findPlayerInMatchRoster(current.match, playerId, staticPlayer);
+            rosterMatch = findPlayerInMatchRoster(currentMatch, playerId, staticPlayer);
           }
         } else if (staticPlayer.matchId) {
           const ownStaticMatch =
@@ -803,8 +836,8 @@ export function createOrderPriceVerifier(
         }
       }
 
-      if (!serverMatch && !staticPlayer && playerId.startsWith("pitch-")) {
-        const pitchLookup = findSyntheticPitchPlayer(null, playerId);
+      if (!serverMatch && !isRealFeed && playerId.startsWith("pitch-")) {
+        const pitchLookup = findSyntheticPitchPlayer(playerId);
         if (pitchLookup) {
           serverMatch = pitchLookup.match;
           syntheticPitchPlayer = pitchLookup.player;
@@ -812,8 +845,7 @@ export function createOrderPriceVerifier(
       }
 
       if (!serverMatch && isLiveApiPlayerId(playerId)) {
-        serverMatch =
-          current?.match ?? (await findMatchInFixtureCache({ playerId }, readList));
+        serverMatch = currentMatch ?? (await findMatchInFixtureCache({ playerId }, readList, nowMs));
         matchFromCache = serverMatch !== null;
         rosterMatch = serverMatch && findPlayerInMatchRoster(serverMatch, playerId, undefined);
       }
@@ -827,7 +859,7 @@ export function createOrderPriceVerifier(
         serverMatch = participant ? fresh : null;
         rosterMatch = participant?.roster ?? null;
       }
-      if (serverMatch && resolveTradingStatus(serverMatch) !== "FT") {
+      if (serverMatch && !isClosed(serverMatch)) {
         if (INTERRUPTED_STATUSES.has(serverMatch.providerStatus ?? "")) return QUOTE_STALE;
         if (serverMatch.unsettled) return SCORE_UNSETTLED;
       }
@@ -843,6 +875,9 @@ export function createOrderPriceVerifier(
         };
       }
 
+      // A built-in player keeps the id of the catalog.
+      const canonicalPlayerId =
+        staticPlayer || !rosterMatch ? playerId : rosterMatch.canonicalId;
       const resolvedPlayerForBase = staticPlayer ?? syntheticPitchPlayer;
       const authoritativeBasePrice = resolvedPlayerForBase
         ? roundToTen(
@@ -854,7 +889,7 @@ export function createOrderPriceVerifier(
 
       // 3. Resolve authoritative match status (server overrides client spoofing)
       const isRealModeUnmatchedStatic =
-        Boolean(staticPlayer) && !serverMatch && hasTodayRealFeed;
+        Boolean(staticPlayer) && !serverMatch && isRealFeed;
       const authoritativeMatchStatus: MatchStatus = serverMatch
         ? resolveTradingStatus(serverMatch)
         : isRealModeUnmatchedStatic
@@ -871,6 +906,7 @@ export function createOrderPriceVerifier(
       if (authoritativeMatchStatus === "FT") {
         return {
           ok: true,
+          canonicalPlayerId,
           matchStatus: "FT",
           basePrice: authoritativeBasePrice,
           currentPrice: authoritativeBasePrice,
@@ -912,6 +948,7 @@ export function createOrderPriceVerifier(
 
         return {
           ok: true,
+          canonicalPlayerId,
           matchStatus: "UPCOMING",
           basePrice: authoritativeBasePrice,
           currentPrice: authoritativeBasePrice,
@@ -932,15 +969,10 @@ export function createOrderPriceVerifier(
         const market = createMatchMarket(ratedMatch, { nowMs });
         if (!market) return QUOTE_STALE;
         const { currentPrice, isPriceFinal } = market.quote(
-          staticPlayer ?? {
-            id: playerId,
-            name: rosterMatch?.entry.name ?? playerId,
-            position: rosterMatch?.position ?? "CM",
-            // Decides between namesakes whose lineup entries carry no id.
-            teamId: rosterMatch?.team.id,
-            teamName: rosterMatch?.team.name,
-            teamShort: rosterMatch?.team.shortName,
-          },
+          toMarketPlayer(
+            staticPlayer ?? { id: playerId, name: playerId, position: rosterMatch?.position ?? "CM" },
+            rosterMatch
+          ),
           authoritativeBasePrice
         );
         if (Math.abs(clientCurrent - currentPrice) > allowedSlippage) {
@@ -954,6 +986,7 @@ export function createOrderPriceVerifier(
         }
         return {
           ok: true,
+          canonicalPlayerId,
           matchStatus: "LIVE",
           basePrice: authoritativeBasePrice,
           currentPrice,
@@ -1023,6 +1056,7 @@ export function createOrderPriceVerifier(
 
         return {
           ok: true,
+          canonicalPlayerId,
           matchStatus: "LIVE",
           basePrice: authoritativeBasePrice,
           currentPrice: authoritativeCurrentPrice,
@@ -1059,6 +1093,7 @@ export function createOrderPriceVerifier(
 
       return {
         ok: true,
+        canonicalPlayerId,
         matchStatus: "LIVE",
         basePrice: authoritativeBasePrice,
         currentPrice: authoritativeCurrentPrice,

@@ -4,6 +4,7 @@ import { createStore } from "zustand/vanilla";
 import type { LeagueWalletSnapshot } from "../src/lib/leagues.ts";
 import { createLeagueValuationService } from "../src/lib/leagues/leagueValuationService.ts";
 import { buildHistoricalSnapshotsForView } from "../src/lib/historicalMatchPricing.ts";
+import { createMatchMarket } from "../src/lib/matchMarket.ts";
 import { toClientMatch } from "../src/lib/matchFacts.ts";
 import { MATCH_PRICING_CONFIG } from "../src/lib/matchPricingConfig.ts";
 import { toLocalDateStr } from "../src/lib/matchSync.ts";
@@ -121,7 +122,7 @@ const rates = (home: number): FixtureRates => ({
   teamGoals: { home, away: 1.1 },
 });
 
-async function createServer(match: Match) {
+async function createServer(match: Match, catalogPlayer = CATALOG_PLAYER) {
   const pricingInputs = new MemoryFixturePricingInputsRepository();
   const store = (home: number) =>
     pricingInputs.insertIfAbsent({
@@ -146,7 +147,7 @@ async function createServer(match: Match) {
     pricingInputs,
     fixtureCache,
     playerListings,
-    staticPlayers: [CATALOG_PLAYER],
+    staticPlayers: [catalogPlayer],
     staticMatches: [],
     resolveKstTodayStr: () => "2026-12-31",
     refreshFixture: async () => match,
@@ -155,7 +156,7 @@ async function createServer(match: Match) {
     fixtureCache,
     playerListings,
     pricingInputs,
-    staticPlayers: [CATALOG_PLAYER],
+    staticPlayers: [catalogPlayer],
     staticMatches: [],
   });
   const holdings: LeagueWalletSnapshot["holdings"] = {};
@@ -193,12 +194,12 @@ async function createServer(match: Match) {
 }
 
 /** A device that receives `response` at `nowMs`. */
-function createClient() {
+function createClient(catalogPlayer = CATALOG_PLAYER) {
   const store = createStore(
     createTradeStoreCreator({
       initialCash: 100_000,
       initialMatches: [],
-      initialPlayers: [CATALOG_PLAYER],
+      initialPlayers: [catalogPlayer],
     })
   );
   return {
@@ -286,6 +287,56 @@ describe("one price for a real match", () => {
     for (const kim of kims) {
       const order = await server.orderPrice(kim, FACTS_AT_MS);
       assert.equal(order.currentPrice, kim.currentPrice, kim.teamName);
+    }
+  });
+
+  it("of a built-in player who plays against the club of the catalog", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: FACTS_AT_MS });
+    const away = { teamId: "away", teamName: "Away FC", teamShort: "AWY" };
+    const transferred = { ...CATALOG_PLAYER, ...away };
+    const renamed = (match: Match, side: "homeTeam" | "awayTeam", index: number): Match => ({
+      ...match,
+      [side]: {
+        ...match[side],
+        lineup: match[side].lineup?.map((entry, at) =>
+          at === index ? { ...entry, name: CATALOG_PLAYER.name } : entry
+        ),
+      },
+    });
+    const withoutIds = (match: Match): Match => ({
+      ...match,
+      homeTeam: { ...match.homeTeam, lineup: match.homeTeam.lineup?.map((entry) => ({ ...entry, id: undefined })) },
+    });
+    const match = matchAt({ phase: "2H", minute: 60 });
+    const left = matchAt({ phase: "2H", minute: 60 });
+    left.pricingFacts?.events.push(
+      event("SUB", "af-p-10", 50, { playerOutId: "af-p-10", playerInId: "af-p-14" })
+    );
+    const cases: [label: string, match: Match, player: Player, entryId: string][] = [
+      ["home lineup", match, transferred, "af-p-10"],
+      ["home lineup without ids", withoutIds(match), transferred, ""],
+      ["substituted", left, transferred, "af-p-10"],
+      ["namesake in their own away club", renamed(match, "awayTeam", 8), transferred, "af-p-109"],
+      ["namesake in the other club", renamed(match, "awayTeam", 8), CATALOG_PLAYER, "af-p-10"],
+    ];
+    for (const [label, current, player, entryId] of cases) {
+      const server = await createServer(current, player);
+      const client = createClient(player);
+      client.receive(await server.respond(FACTS_AT_MS), FACTS_AT_MS);
+      const shown = client.player(player.id);
+      const order = await server.orderPrice(shown, FACTS_AT_MS);
+      const ranking = await server.rankingPrices(FACTS_AT_MS);
+      assert.notEqual(shown.currentPrice, player.basePrice, label);
+      assert.equal(order.currentPrice, shown.currentPrice, `${label}: order`);
+      assert.equal(order.isPriceFinal, shown.isPriceFinal, `${label}: final`);
+      assert.equal(order.isPriceFinal, label === "substituted", label);
+      assert.equal(ranking.get(player.id)?.price, shown.currentPrice, `${label}: ranking`);
+      if (entryId) {
+        const [rated] = await Promise.all([server.respond(FACTS_AT_MS)]);
+        const market = createMatchMarket(rated, { nowMs: FACTS_AT_MS });
+        const quote = market?.quote({ id: entryId, name: "", position: "CM" }, player.basePrice ?? 0);
+        assert.equal(shown.currentPrice, quote?.currentPrice, `${label}: ${entryId}`);
+      }
     }
   });
 

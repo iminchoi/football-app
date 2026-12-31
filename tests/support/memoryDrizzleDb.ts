@@ -2,7 +2,7 @@
  * In-memory stand-in for the Drizzle query builder, for repository unit tests.
  *
  * It evaluates the real Drizzle condition objects (`eq`, `gte`, `inArray`, `and`,
- * `is null`, and literal comparisons in partial-index predicates) against stored
+ * `between`, `is null`, `jsonb @>`, and literal comparisons in partial-index predicates) against stored
  * rows instead of pattern-matching parameter order, and derives primary keys,
  * unique indexes (including partial ones), defaults, and `ON DELETE CASCADE`
  * from the schema via `getTableConfig`. Supported surface: `select` (with
@@ -80,6 +80,17 @@ function compareValues(a: unknown, b: unknown): number {
   const right = b instanceof Date ? b.getTime() : b;
   if (typeof left === "number" && typeof right === "number") return left - right;
   return String(left).localeCompare(String(right));
+}
+
+/** `jsonb @>`: every array item and object key of `part` is in `whole`. */
+function containsJson(whole: unknown, part: unknown): boolean {
+  if (Array.isArray(part)) {
+    return Array.isArray(whole) && part.every((item) => whole.some((v) => containsJson(v, item)));
+  }
+  if (typeof part !== "object" || part === null) return whole === part;
+  if (typeof whole !== "object" || whole === null || Array.isArray(whole)) return false;
+  const values = new Map(Object.entries(whole));
+  return Object.entries(part).every(([key, value]) => containsJson(values.get(key), value));
 }
 
 export class MemoryDrizzleDb {
@@ -211,7 +222,7 @@ export class MemoryDrizzleDb {
       const text = chunkText(token);
       if (text !== null) {
         const trimmed = text.trim();
-        if (trimmed === "" || trimmed === "(" || trimmed === ")" || trimmed === "and") {
+        if (["", "(", ")", "and", "::text::jsonb"].includes(trimmed)) {
           index += 1;
           continue;
         }
@@ -240,7 +251,15 @@ export class MemoryDrizzleDb {
         continue;
       }
       const right = this.operandValue(tokens[index + 2], ctx);
-      if (op === "in") {
+      if (op === "between") {
+        const last = this.operandValue(tokens[index + 4], ctx);
+        result = result && this.compare(left, ">=", right) && this.compare(left, "<=", last);
+        index += 5;
+        continue;
+      }
+      if (op === "@>") {
+        result = result && containsJson(left, JSON.parse(String(right)));
+      } else if (op === "in") {
         result = result && Array.isArray(right) && right.some((v) => compareValues(left, v) === 0);
       } else {
         result = result && this.compare(left, op, right);

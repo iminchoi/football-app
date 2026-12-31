@@ -21,6 +21,7 @@ import {
 import {
   computeAutoBasePrice,
   createOrderPriceVerifier,
+  type OrderPriceVerifierDeps,
 } from "../src/lib/orders/orderPriceVerifier.ts";
 import {
   handleOrdersGet,
@@ -57,6 +58,7 @@ import {
   buildListingCandidate,
   computeListingBasePrice,
 } from "../src/lib/playerListing.ts";
+import { INITIAL_MATCHES, INITIAL_PLAYERS } from "../src/data/dummyData.ts";
 import { buildTeamLineupForMatch } from "../src/lib/lineupBuilder.ts";
 import { derivePlayerMarketData, roundToTen } from "../src/lib/priceEngine.ts";
 
@@ -2076,7 +2078,7 @@ describe("orders during a real match", () => {
   }
 
   /** One server with its storage and ledger, and an API-Football that shows `items`. */
-  function createWorld(hasKey = true) {
+  function createWorld(hasKey = true, changes: Partial<OrderPriceVerifierDeps> = {}) {
     const repo = new SwitchableRepository();
     const pricingInputs = new SwitchableRates();
     const ledger = new FileLedgerRepository({ ledgerFilePath: TEST_LEDGER_PATH });
@@ -2139,6 +2141,7 @@ describe("orders during a real match", () => {
       refreshFixture: (fixtureId, maxAgeMs) =>
         world.provider().fetchFreshFixtureDetail(fixtureId, maxAgeMs),
       hasRealFeed: hasKey,
+      ...changes,
     });
     const bodyFor = (playerId: string, matchId = MATCH_ID) => ({
       playerId,
@@ -2171,7 +2174,7 @@ describe("orders during a real match", () => {
     };
     const orderAtBasePrice = (playerId: string) => post(bodyFor(playerId));
     const portfolio = () => ledger.getPortfolio(TEST_USER.id, { autoCreate: false });
-    return Object.assign(world, { order, orderAtBasePrice, portfolio });
+    return Object.assign(world, { post, order, orderAtBasePrice, portfolio });
   }
   type World = ReturnType<typeof createWorld>;
   type OrderResult = Awaited<ReturnType<World["order"]>>;
@@ -2365,8 +2368,8 @@ describe("orders during a real match", () => {
       for (const playerId of ALL_PLAYERS) {
         cleanup();
         const world = createWorld();
-        world.items = isStored ? [fixture("1H", 40)] : [];
-        await world.store();
+        if (isStored) await world.store();
+        else await world.storeBareList("2026-12-27");
         world.nowMs += MINUTE;
         world.items = [fixture("1H", 41)];
         recordApiFootballRemainingQuota("500", world.nowMs);
@@ -2645,21 +2648,24 @@ describe("orders during a real match", () => {
     assert.equal(await world.entries(), 0);
   });
 
-  it("loads a requested match that is not stored, or rejects the order", async () => {
+  it("loads a requested match that only a list knows, or rejects the order", async () => {
     for (const playerId of ALL_PLAYERS) {
       cleanup();
       const world = createWorld();
-      world.items = [];
-      await world.store();
-      world.items = [fixture("1H", 40)];
+      await world.storeBareList("2026-12-27");
+      world.nowMs += MINUTE;
       world.failure = () => new Response("", { status: 500 });
       assertAnswer(await world.order(playerId), STALE, playerId);
       assert.equal(await world.entries(), 0);
       world.failure = null;
       assertLivePrice(await world.order(playerId), playerId);
       assert.equal(world.requests, 2);
-      // No list holds the match, so only its stored detail tells that it is running.
+      // Without the match in a list, only its stored detail tells that it is running.
       world.nowMs += MINUTE;
+      const items = world.items;
+      world.items = [];
+      await world.storeBareList("2026-12-27");
+      world.items = items;
       assertLivePrice(await world.order(playerId), playerId);
       assert.equal(world.requests, 3);
     }
@@ -2677,6 +2683,8 @@ describe("orders during a real match", () => {
     world.items = [{ ...earlier, fixture: { ...earlier.fixture, id: FIXTURE_ID - 1 } }];
     await world.store("2026-12-26");
     world.items = [fixture("1H", 40)];
+    await world.storeBareList("2026-12-27");
+    world.nowMs += MINUTE;
     assertLivePrice(await world.order(HOME_PLAYER), HOME_PLAYER);
   });
 
@@ -2881,5 +2889,247 @@ describe("orders during a real match", () => {
       assertAnswer(await world.order(STAR.id, { matchId }), GATE, matchId);
     }
     assert.equal(world.requests, 0);
+  });
+
+  const DAY = 24 * 60 * MINUTE;
+  const NEXT_WEEK_ID = FIXTURE_ID + 50;
+  const nextWeek = (lineups: ApiFootballRawLineup[] = LINEUPS) =>
+    withId(fixture("NS", 0, [], { lineups, kickoffMs: KICKOFF + 7 * DAY }), NEXT_WEEK_ID);
+
+  it("keeps a finished match of today closed, whichever match the order names", async () => {
+    const postponed = withId(fixture("PST", 0, [], { kickoffMs: KICKOFF - 60 * MINUTE }), FIXTURE_ID + 9);
+    for (const others of [[], [postponed]]) {
+      for (const isListed of [true, false]) {
+        cleanup();
+        const world = createWorld();
+        world.nowMs = KICKOFF + 120 * MINUTE;
+        if (isListed) {
+          world.items = [nextWeek()];
+          await world.store(kstDateKey(KICKOFF + 7 * DAY));
+        }
+        world.items = [...others, fixture("FT", 90)];
+        await world.store();
+        world.items.push(nextWeek());
+        for (const playerId of ALL_PLAYERS) {
+          for (const matchId of [`af-${NEXT_WEEK_ID}`, String(NEXT_WEEK_ID), "m-demo", MATCH_ID, ""]) {
+            for (const side of ["BUY", "SELL"]) {
+              const answer = await world.order(playerId, { matchId, side });
+              assertAnswer(answer, GATE, `${playerId} ${matchId} ${side} ${isListed} ${others.length}`);
+            }
+          }
+        }
+        assert.equal(await world.entries(), 0);
+        assert.equal(world.requests, 0);
+      }
+    }
+  });
+
+  it("closes trading with a match that the list still shows as live, whichever match the order names", async () => {
+    for (const playerId of ALL_PLAYERS) {
+      cleanup();
+      const world = createWorld();
+      world.items = [nextWeek()];
+      await world.store(kstDateKey(KICKOFF + 7 * DAY));
+      world.items = [fixture("1H", 40)];
+      await world.store();
+      world.nowMs = KICKOFF + 115 * MINUTE;
+      world.items = [fixture("FT", 90)];
+      for (const matchId of [`af-${NEXT_WEEK_ID}`, "af-1", MATCH_ID, ""]) {
+        assertAnswer(await world.order(playerId, { matchId }), GATE, `${playerId} ${matchId}`);
+      }
+      assert.equal(world.requests, 1);
+    }
+  });
+
+  it("asks nothing for an order that names a match which is not stored", async () => {
+    const world = createWorld();
+    world.items = [];
+    await world.store();
+    world.items = [fixture("1H", 40), nextWeek()];
+    for (const matchId of [MATCH_ID, String(FIXTURE_ID), `af-${NEXT_WEEK_ID}`, "af-1", "af-999999999999"]) {
+      assertBasePrice(await world.order(STAR.id, { matchId }), STAR.id);
+      for (const playerId of [HOME_PLAYER, AWAY_PLAYER]) {
+        const answer = await world.order(playerId, { matchId });
+        assertAnswer(answer, { status: 422, code: "PLAYER_NOT_FOUND" }, `${playerId} ${matchId}`);
+      }
+    }
+    assert.equal(world.requests, 0);
+  });
+
+  it("finds a match of another week among many stored ones", async () => {
+    const world = createWorld();
+    const others = Array.from({ length: 120 }, (_, index) =>
+      withId(fixture("NS", 0, [], { lineups: [], kickoffMs: KICKOFF + 7 * DAY }), FIXTURE_ID + 100 + index)
+    );
+    await world.repo.setMatchesByDate({
+      date: kstDateKey(KICKOFF + 7 * DAY),
+      matches: [...others, nextWeek()].map(normalizeApiFootballFixture),
+      status: "PRE",
+      fetchedAtMs: world.nowMs,
+      ttlMs: MINUTE,
+    });
+    world.items = [];
+    await world.store();
+    for (const playerId of ALL_PLAYERS) {
+      assertBasePrice(await world.order(playerId, { matchId: `af-${NEXT_WEEK_ID}` }), playerId);
+    }
+    assert.equal(world.requests, 0);
+  });
+
+  it("trades no demo player and no demo match while real matches are used", async () => {
+    const builtIn = { staticPlayers: INITIAL_PLAYERS, staticMatches: INITIAL_MATCHES };
+    const newcastle = INITIAL_MATCHES.find(({ id }) => id === "m-new-ars");
+    assert.ok(newcastle);
+    const built = buildTeamLineupForMatch(
+      INITIAL_MATCHES.find(({ id }) => id === "m-tot-ars") ?? newcastle,
+      "HOME",
+      [...INITIAL_PLAYERS]
+    );
+    const pitchPlayer = built.startingLineup.find(({ id }) => id.startsWith("pitch-"));
+    assert.ok(pitchPlayer);
+    const demoPlayers = [
+      { playerId: pitchPlayer.id, matchIds: ["", "m-tot-ars", "m-new-ars", MATCH_ID] },
+      { playerId: "p-new-osula", matchIds: ["", "m-new-ars", MATCH_ID] },
+    ];
+    const orderOf = (playerId: string, matchId: string) => ({
+      playerId,
+      matchStatus: "LIVE",
+      basePrice: pitchPlayer.basePrice ?? 0,
+      currentPrice: pitchPlayer.basePrice ?? 0,
+      ...(matchId ? { matchContext: { matchId, status: "LIVE", homeScore: 0, awayScore: 0 } } : {}),
+    });
+    const NOT_FOUND = { status: 422, code: "PLAYER_NOT_FOUND" };
+    for (const [hasKey, hasTodayList, expected] of [
+      [true, true, NOT_FOUND],
+      [false, true, NOT_FOUND],
+      [true, false, STALE],
+    ] as const) {
+      cleanup();
+      const world = createWorld(hasKey, builtIn);
+      if (hasTodayList) await world.storeBareList("2026-12-27");
+      for (const { playerId, matchIds } of demoPlayers) {
+        for (const matchId of matchIds) {
+          const answer = await world.post(orderOf(playerId, matchId));
+          // A real match is loaded before its lineups are read.
+          const isUnloaded = !hasKey && matchId === MATCH_ID;
+          assertAnswer(answer, isUnloaded ? STALE : expected, `${playerId} ${matchId} ${hasKey}`);
+        }
+      }
+      assert.equal(await world.entries(), 0);
+      for (const { id } of INITIAL_PLAYERS.filter(({ matchId }) => matchId.startsWith("m-"))) {
+        const answer = await world.post(orderOf(id, "m-new-ars"));
+        assert.notEqual(answer.body.priceSource, "static_match_deterministic", id);
+        assert.notEqual(answer.body.priceSource, "static_match_simulated_bounded", id);
+      }
+    }
+
+    cleanup();
+    const demo = createWorld(false, builtIn);
+    const answer = await demo.post(orderOf(pitchPlayer.id, "m-tot-ars"));
+    assert.notEqual(answer.body.code, "PLAYER_NOT_FOUND", "the demo itself goes on");
+  });
+
+  it("loads a running match whose lineups are not stored before it looks for the player", async () => {
+    for (const lineups of [[], [LINEUPS[0]], [LINEUPS[1]]]) {
+      for (const playerId of ALL_PLAYERS) {
+        cleanup();
+        const world = createWorld();
+        world.nowMs = KICKOFF - 90 * MINUTE;
+        world.items = [fixture("NS", 0, [], { lineups })];
+        await world.store();
+        world.nowMs = KICKOFF + 40 * MINUTE;
+        world.failure = () => new Response("", { status: 500 });
+        assertAnswer(await world.order(playerId), STALE, playerId);
+        world.failure = null;
+        world.items = [fixture("1H", 40)];
+        world.requests = 0;
+        assertLivePrice(await world.order(playerId), playerId);
+        assert.equal(world.requests, 1);
+      }
+    }
+  });
+
+  it("rejects every order while the matches of today are unknown", async () => {
+    const world = createWorld();
+    const kickoffMs = KICKOFF - DAY;
+    world.items = [fixture("FT", 90, [], { kickoffMs })];
+    await world.store("2026-12-26");
+    for (const playerId of ALL_PLAYERS) {
+      for (const matchId of ["", MATCH_ID]) {
+        assertAnswer(await world.order(playerId, { matchId }), STALE, `${playerId} ${matchId}`);
+      }
+    }
+    assert.equal(world.requests, 0);
+  });
+
+  it("keeps a match closed that started yesterday and has just ended", async () => {
+    const kickoffMs = Date.UTC(2026, 11, 26, 14, 0);
+    for (const hasTodayList of [true, false]) {
+      for (const playerId of ALL_PLAYERS) {
+        cleanup();
+        const world = createWorld();
+        world.nowMs = kickoffMs + 115 * MINUTE;
+        world.items = [fixture("FT", 90, [], { kickoffMs })];
+        await world.store("2026-12-26");
+        world.items = [];
+        if (hasTodayList) await world.store("2026-12-27");
+        assert.equal(kstDateKey(world.nowMs), "2026-12-27");
+        for (const nowMs of [world.nowMs, kickoffMs + 4 * 60 * MINUTE - 1]) {
+          world.nowMs = nowMs;
+          for (const matchId of ["", MATCH_ID, `af-${NEXT_WEEK_ID}`]) {
+            assertAnswer(await world.order(playerId, { matchId }), GATE, `${playerId} ${matchId}`);
+          }
+        }
+        assert.equal(world.requests, 0);
+        assert.equal(await world.entries(), 0);
+      }
+    }
+  });
+
+  it("trades one player under one id, whichever alias the order uses", async () => {
+    const aliases = ["1005", "api-p-1005", HOME_PLAYER];
+    for (const [isLive, matchId] of [[true, MATCH_ID], [true, ""], [false, MATCH_ID], [false, ""]] as const) {
+      for (const first of aliases) {
+        cleanup();
+        const world = createWorld();
+        if (!isLive) world.items = [fixture("NS", 0, [], { kickoffMs: KICKOFF + 3 * 60 * MINUTE })];
+        await world.store();
+        const buy = (playerId: string, side = "BUY") => ({
+          idempotencyKey: `alias-${side}-${playerId}`,
+          playerId,
+          side,
+          matchStatus: "LIVE",
+          basePrice: basePriceOf(HOME_PLAYER),
+          currentPrice: basePriceOf(HOME_PLAYER),
+          ...(matchId ? { matchContext: { matchId, status: "LIVE", homeScore: 0, awayScore: 0 } } : {}),
+        });
+        const send = async (body: ReturnType<typeof buy>) => {
+          const answer = await world.post(body);
+          return answer.body.code === "PRICE_MISMATCH"
+            ? world.post({ ...body, currentPrice: answer.body.executedPrice })
+            : answer;
+        };
+        const bought = await send(buy(first));
+        assert.equal(bought.status, 200, JSON.stringify(bought.body));
+        for (const alias of aliases) {
+          const replay = await world.post({ ...buy(first), playerId: alias });
+          assert.equal(replay.status, 200, `${alias} ${JSON.stringify(replay.body)}`);
+          assert.equal(replay.body.idempotentReplay, true, alias);
+        }
+        const other = await world.post({ ...buy(first), playerId: AWAY_PLAYER });
+        assert.equal(other.body.code, "CONFLICT");
+        assert.deepEqual(Object.keys((await world.portfolio())?.holdings ?? {}), [HOME_PLAYER]);
+        assert.equal((await world.portfolio())?.entries[0].playerId, HOME_PLAYER);
+        for (const alias of aliases) {
+          const sold = await send(buy(alias, "SELL"));
+          const isFirst = alias === aliases[0];
+          assert.equal(sold.status, isFirst ? 200 : 422, `${alias} ${JSON.stringify(sold.body)}`);
+        }
+        assert.deepEqual(Object.keys((await world.portfolio())?.holdings ?? {}), []);
+        assert.equal((await world.order(STAR.id, { matchId })).status, 200);
+        const built = Object.keys((await world.portfolio())?.holdings ?? {});
+        assert.deepEqual(built, [STAR.id], "a built-in player keeps the catalog id");
+      }
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { desc, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, between, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import type { Match } from "../../types/index.ts";
 import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import {
@@ -14,6 +14,9 @@ import {
  */
 export const DEFAULT_VALUATION_CACHE_ROW_LIMIT = 300;
 const MAX_VALUATION_CACHE_ROW_LIMIT = 2_000;
+
+/** `findListedMatch` reads the lists of this many days before and after now, so its cost stays bounded. */
+const LISTED_MATCH_DAYS = 60;
 
 export interface ListCachedMatchesForValuationOptions {
   /** Inclusive upper bound on `match_date` (`YYYY-MM-DD`); rows without a date are skipped. */
@@ -131,6 +134,8 @@ export interface FixtureCacheRepository {
   updateFixtureDetail(input: FixtureDetailUpdate): Promise<Match | null>;
   /** Puts details into the stored lists of their dates, unless a list shows newer data. */
   patchFixturesInCachedDates(matches: readonly Match[]): Promise<void>;
+  /** The match `matchId` as a stored date list around `nowMs` shows it, of any age, or null. */
+  findListedMatch(matchId: string, nowMs: number): Promise<Match | null>;
   listRecentCachedMatches?(limit?: number): Promise<Match[]>;
   /**
    * Cached matches for league valuation, merged per match id with fixture
@@ -153,6 +158,12 @@ const KST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
 /** Date lists are keyed by KST date (API-Football is queried with `timezone=Asia/Seoul`). */
 export function kstDateKey(ms: number): string {
   return KST_DATE_FORMATTER.format(new Date(ms));
+}
+
+/** First and last date of the lists that `findListedMatch` reads. */
+function listedDatesAround(nowMs: number): [string, string] {
+  const spanMs = LISTED_MATCH_DAYS * 24 * 60 * 60 * 1000;
+  return [kstDateKey(nowMs - spanMs), kstDateKey(nowMs + spanMs)];
 }
 
 /** Date of the list that holds the match, or null without a valid kickoff. */
@@ -351,6 +362,15 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
       const list = this.byDate.get(date);
       if (list) this.byDate.set(date, patchDateList(list, details) ?? list);
     }
+  }
+
+  async findListedMatch(matchId: string, nowMs: number): Promise<Match | null> {
+    const [first, last] = listedDatesAround(nowMs);
+    for (const { date, matches } of this.byDate.values()) {
+      const match = date >= first && date <= last && matches.find(({ id }) => id === matchId);
+      if (match) return match;
+    }
+    return null;
   }
 
   async listRecentCachedMatches(limit = 100): Promise<Match[]> {
@@ -621,6 +641,25 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
         const patched = list && patchDateList(list, details);
         return patched && toDateRow(patched);
       });
+    }
+  }
+
+  async findListedMatch(matchId: string, nowMs: number): Promise<Match | null> {
+    try {
+      const [row] = await this.db
+        .select()
+        .from(fixturesCache)
+        .where(
+          and(
+            eq(fixturesCache.kind, "DATE_LIST"),
+            between(fixturesCache.matchDate, ...listedDatesAround(nowMs)),
+            sql`${fixturesCache.payload} @> ${JSON.stringify([{ id: matchId }])}::text::jsonb`
+          )
+        )
+        .limit(1);
+      return toDateRecord(row)?.matches.find(({ id }) => id === matchId) ?? null;
+    } catch {
+      return null;
     }
   }
 
