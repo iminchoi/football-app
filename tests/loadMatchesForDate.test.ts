@@ -84,7 +84,7 @@ describe("loadMatchesForDate fallback messages", () => {
     ]);
   });
 
-  it("asks a provider only for the 60 days before and after today", async (t) => {
+  it("asks a provider only for the 60 days before and 30 days after today", async (t) => {
     // 01:00 on 2026-12-27 in Korea.
     t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 26, 16) });
     const sources = { API_FOOTBALL_KEY: "API_FOOTBALL", FOOTBALL_DATA_API_KEY: "FOOTBALL_DATA_API" };
@@ -100,16 +100,16 @@ describe("loadMatchesForDate fallback messages", () => {
         calls += 1;
         return Response.json({ matches: [] });
       };
-      for (const date of ["0001-01-01", "2026-10-27", "2027-02-26", "9999-12-31"]) {
+      for (const date of ["0001-01-01", "2026-10-27", "2027-01-27", "9999-12-31"]) {
         const payload = await loadMatchesForDate(date);
         assert.equal(payload.source, source, date);
         assert.deepEqual(payload.matches, []);
-        assert.equal(payload.message, "경기 일정은 오늘부터 앞뒤 60일까지만 볼 수 있습니다.");
+        assert.equal(payload.message, "경기 일정은 60일 전부터 30일 뒤까지만 볼 수 있습니다.");
       }
       assert.equal(calls, 0, key);
-      for (const date of ["2026-10-28", "2027-02-25"]) {
+      for (const date of ["2026-10-28", "2027-01-26"]) {
         calls = 0;
-        assert.doesNotMatch((await loadMatchesForDate(date)).message ?? "", /60일까지만/, date);
+        assert.doesNotMatch((await loadMatchesForDate(date)).message ?? "", /뒤까지만/, date);
         assert.ok(calls > 0, date);
       }
     }

@@ -17,8 +17,10 @@ import {
 import {
   clearDefaultFixtureCacheRepositoryForTesting,
   deriveDateMatchesStatus,
+  getDateListExpiryMs,
   getDefaultFixtureCacheRepository,
   holdsNewerDetail,
+  kstDateKey,
   mergeDateList,
   patchDateList,
   toDateListRecord,
@@ -44,7 +46,13 @@ import {
   type ApiQuotaRepository,
   type ApiQuotaSnapshot,
 } from "../repositories/apiQuotaRepository.ts";
-import { getLiveRefreshMs, isListDue, listDueFixtureIds } from "./refreshPlan.ts";
+import {
+  DATE_LIST_TTL_MS,
+  getDateListTtlMs,
+  getLiveRefreshMs,
+  isListDue,
+  listDueFixtureIds,
+} from "./refreshPlan.ts";
 import {
   PLAYER_PROFILE_DAILY_CALL_LIMIT,
   PLAYER_PROFILE_MIN_REMAINING_QUOTA,
@@ -98,7 +106,8 @@ export class ApiFootballError extends Error {
  * `getLiveRefreshMs`: about 212 calls per hour with up to 20 of them, of 7,500 per day.
  */
 export const CACHE_TTL_MS = {
-  DATE_LIST: 300_000,
+  /** Lists of today and past dates; later ones stay longer (`getDateListTtlMs`). */
+  DATE_LIST: DATE_LIST_TTL_MS.TODAY,
   /** Details before kickoff, until the lineups are out. */
   PRE_LINEUPS: 300_000,
   LOCKED_LINEUPS_OR_FT_EVENTS: 1_800_000,
@@ -281,6 +290,14 @@ export interface MatchesForDateResult {
 interface CacheRecord<T> {
   value: T;
   expiresAt: number;
+}
+
+/** When a list in memory expires, seen at `nowMs`. One kept for good is compared with storage then. */
+function getMemoryListExpiryMs(
+  { value, expiresAt }: CacheRecord<CachedMatchesByDateRecord>,
+  nowMs: number
+): number {
+  return Math.min(expiresAt, getDateListExpiryMs(value, nowMs) ?? expiresAt);
 }
 
 /** Profile calls this process sent on the UTC day `dayKey`, including failed ones. */
@@ -2365,7 +2382,9 @@ export class ApiFootballProvider implements MatchDataProvider {
     const cached = ApiFootballProvider.fixturesByDateCache.get(targetDate);
     const list = cached?.value ?? (await this.cacheRepo.getStaleMatchesByDate(targetDate));
     if (!list) return null;
-    const expiresAtMs = cached?.expiresAt ?? list.expiresAtMs;
+    const expiresAtMs = cached
+      ? getMemoryListExpiryMs(cached, now)
+      : getDateListExpiryMs(list, now);
     const isRevalidatable =
       expiresAtMs !== null && now >= expiresAtMs
         ? now - expiresAtMs <= staleWindowMs
@@ -2411,7 +2430,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     const remembered = lists.get(targetDate);
     if (
       remembered &&
-      now < remembered.expiresAt &&
+      now < getMemoryListExpiryMs(remembered, now) &&
       this.listDueDetails(remembered.value.matches, options).length === 0
     ) {
       return { matches: remembered.value.matches, fromCache: true, staleFallback: false };
@@ -2427,7 +2446,7 @@ export class ApiFootballProvider implements MatchDataProvider {
       );
     }
     const cached = lists.get(targetDate);
-    if (cached && now < cached.expiresAt) {
+    if (cached && now < getMemoryListExpiryMs(cached, now)) {
       const dueIds = this.listDueDetails(cached.value.matches, options);
       return this.refreshDetails(targetDate, cached.value, dueIds);
     }
@@ -2612,7 +2631,7 @@ export class ApiFootballProvider implements MatchDataProvider {
       };
       const normalized = await Promise.all(selectedRaw.map(toListMatch));
 
-      const ttl = CACHE_TTL_MS.DATE_LIST;
+      const ttl = getDateListTtlMs(targetDate, kstDateKey(now));
       const dateStatus = deriveDateMatchesStatus(normalized);
       // A finished match without its detail would otherwise never get lineups and events.
       const isFinal =

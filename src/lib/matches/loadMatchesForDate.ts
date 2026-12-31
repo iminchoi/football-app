@@ -689,7 +689,7 @@ async function loadUnlistedMatchesForDate(
       : {
           source,
           date: targetDate,
-          message: `경기 일정은 오늘부터 앞뒤 ${MATCH_DATE_RANGE_DAYS}일까지만 볼 수 있습니다.`,
+          message: `경기 일정은 ${MATCH_DATE_RANGE_DAYS.PAST}일 전부터 ${MATCH_DATE_RANGE_DAYS.FUTURE}일 뒤까지만 볼 수 있습니다.`,
           matches: [],
         };
 

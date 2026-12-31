@@ -7,6 +7,7 @@ import {
   type FixtureCacheStatus,
 } from "../../db/schema.ts";
 import { getMatchDateRange, isInMatchDateRange } from "../matchDateRange.ts";
+import { getDateListTtlMs } from "../providers/refreshPlan.ts";
 
 /**
  * Default cap on cache rows read for league valuation. Production held about
@@ -70,7 +71,10 @@ export interface CachedMatchesByDateRecord {
   matches: Match[];
   status: FixtureCacheStatus;
   fetchedAtMs: number;
-  /** `null` indicates permanent retention (e.g., all fixtures on date are FT). */
+  /**
+   * `null` indicates permanent retention (e.g., all fixtures on date are FT). Any other value is
+   * only the latest possible expiry: read `getDateListExpiryMs`.
+   */
   expiresAtMs: number | null;
 }
 
@@ -204,6 +208,19 @@ function isRecordFresh(
   return nowMs < expiresAtMs;
 }
 
+/**
+ * When the list expires, seen at `nowMs`; null for one kept for good. A list stored for a later
+ * date gets the shorter lifetime of tomorrow or today as soon as its date comes closer.
+ */
+export function getDateListExpiryMs(
+  list: CachedMatchesByDateRecord,
+  nowMs: number
+): number | null {
+  if (list.expiresAtMs === null) return null;
+  const ttlMs = getDateListTtlMs(list.date, kstDateKey(nowMs));
+  return Math.min(list.expiresAtMs, list.fetchedAtMs + ttlMs);
+}
+
 /** Whether `match` holds a detail fetched after `fetchedAtMs`. */
 export function holdsNewerDetail(match: Match, fetchedAtMs: number | undefined): boolean {
   return (match.detailFetchedAtMs ?? -Infinity) > (fetchedAtMs ?? -Infinity);
@@ -285,7 +302,7 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
   ): Promise<CachedMatchesByDateRecord | null> {
     const rec = this.byDate.get(date.trim());
     if (!rec) return null;
-    return isRecordFresh(rec.expiresAtMs, nowMs) ? rec : null;
+    return isRecordFresh(getDateListExpiryMs(rec, nowMs), nowMs) ? rec : null;
   }
 
   async getStaleMatchesByDate(
@@ -506,7 +523,7 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
   ): Promise<CachedMatchesByDateRecord | null> {
     const rec = await this.getStaleMatchesByDate(date);
     if (!rec) return null;
-    return isRecordFresh(rec.expiresAtMs, nowMs) ? rec : null;
+    return isRecordFresh(getDateListExpiryMs(rec, nowMs), nowMs) ? rec : null;
   }
 
   async getStaleMatchesByDate(

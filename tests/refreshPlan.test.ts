@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   canChangeNow,
+  getDateListTtlMs,
   getLiveRefreshMs,
   isListDue,
   listDueFixtureIds,
@@ -37,6 +38,18 @@ test("the pace follows the calls left for the day", () => {
     [0, null],
   ] as const) {
     assert.equal(getLiveRefreshMs(remaining), expected, String(remaining));
+  }
+});
+
+test("a list is good for longer the further its date is away", () => {
+  for (const [date, expected] of [
+    ["2026-12-30", 5 * MINUTE],
+    ["2026-12-31", 5 * MINUTE],
+    ["2027-01-01", HOUR],
+    ["2027-01-02", 6 * HOUR],
+    ["2027-01-30", 6 * HOUR],
+  ] as const) {
+    assert.equal(getDateListTtlMs(date, "2026-12-31"), expected, date);
   }
 });
 

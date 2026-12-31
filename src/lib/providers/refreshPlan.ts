@@ -4,6 +4,15 @@ import type { Match } from "../../types/index.ts";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+/** How long a date list is good, by how far its date is away. */
+export const DATE_LIST_TTL_MS = {
+  /** Also for past dates, whose lists are kept for good once every match is finished. */
+  TODAY: 5 * MINUTE_MS,
+  TOMORROW: HOUR_MS,
+  LATER: 6 * HOUR_MS,
+} as const;
 
 const BEFORE_KICKOFF_MS = MINUTE_MS;
 /** A kickoff that the feed still lists as upcoming after this long was missed or called off. */
@@ -12,6 +21,13 @@ const AFTER_KICKOFF_MS = 4 * HOUR_MS;
 const LONGEST_MATCH_MS = 6 * HOUR_MS;
 /** Not started, and the kickoff time says nothing about when it will. */
 const NOT_SCHEDULED: ReadonlySet<string> = new Set(["TBD", "PST", "CANC", "ABD"]);
+
+/** `date` and `today` are KST dates (`YYYY-MM-DD`). */
+export function getDateListTtlMs(date: string, today: string): number {
+  const daysAhead = (Date.parse(date) - Date.parse(today)) / DAY_MS;
+  if (daysAhead >= 2) return DATE_LIST_TTL_MS.LATER;
+  return daysAhead === 1 ? DATE_LIST_TTL_MS.TOMORROW : DATE_LIST_TTL_MS.TODAY;
+}
 
 /**
  * Time between two requests for a running match, by the calls left for the day; null stops

@@ -309,7 +309,7 @@ test("2. DB cache hit serves permanently retained FT fixture (lineups, events, s
 test("3. LIVE/PRE caches expire by TTL, trigger re-fetch, reuse already-FT DB details, and upgrade to permanent retention upon FT", async () => {
   ApiFootballProvider.clearCachesForTesting();
   const dbRepo = new MemoryFixtureCacheRepository();
-  let nowMs = 1_760_000_000_000;
+  let nowMs = Date.UTC(2026, 10, 24, 13);
   let phase: "LIVE" | "FT" = "LIVE";
   const requestedUrls: string[] = [];
 
@@ -936,14 +936,49 @@ describe("atomic writes", () => {
     assert.deepEqual(minutes((await repo.getStaleMatchesByDate(DATE))?.matches), [71, 71]);
   });
 
-  onBoth("finds a match in the lists of the 60 days before and after now", async (repo) => {
+  onBoth("lets a list expire by how far its date is away when it is read", async (repo) => {
+    const minuteMs = 60 * SECOND;
+    const midnightMs = Date.UTC(2026, 11, 26, 15); // 2026-12-27 00:00 in Korea
+    const isFresh = async (nowMs: number) => (await repo.getMatchesByDate(DATE, nowMs)) !== null;
+    const storeAt = (fetchedAtMs: number, ttlMs: number) =>
+      repo.setMatchesByDate({ ...listInput(fetchedAtMs, [match(7, { status: "UPCOMING" })]), ttlMs });
+
+    // Two days ahead, then tomorrow.
+    const eveningMs = midnightMs - 25 * 60 * minuteMs;
+    await storeAt(eveningMs, 6 * 60 * minuteMs);
+    assert.equal(await isFresh(eveningMs + 59 * minuteMs), true);
+    assert.equal(await isFresh(eveningMs + 60 * minuteMs), false, "tomorrow by now");
+
+    // Tomorrow, then today.
+    const lateMs = midnightMs - 10 * minuteMs;
+    await storeAt(lateMs, 60 * minuteMs);
+    assert.equal(await isFresh(midnightMs - 1), true);
+    assert.equal(await isFresh(midnightMs), false, "today by now, and older than 5 minutes");
+    await storeAt(midnightMs - minuteMs, 60 * minuteMs);
+    assert.equal(await isFresh(midnightMs + 4 * minuteMs - 1), true);
+    assert.equal(await isFresh(midnightMs + 4 * minuteMs), false);
+    assert.notEqual(await repo.getStaleMatchesByDate(DATE), null);
+  });
+
+  onBoth("lets a list kept for good expire at once when a match in it runs again", async (repo) => {
+    await repo.setMatchesByDate({
+      ...listInput(T0, [match(7, { status: "FT" })]),
+      status: "FT",
+      ttlMs: null,
+    });
+    assert.notEqual(await repo.getMatchesByDate(DATE, T0 + 90 * 24 * 60 * 60 * SECOND), null);
+    await repo.patchFixturesInCachedDates([match(7, { detailFetchedAtMs: T0 + SECOND })]);
+    assert.equal(await repo.getMatchesByDate(DATE, T0 + SECOND), null);
+  });
+
+  onBoth("finds a match in the lists of the 60 days before and 30 days after now", async (repo) => {
     const dayMs = 24 * 60 * 60 * SECOND;
     const listed: [id: number, date: string][] = [
       [1, "2026-10-27"],
       [2, "2026-10-28"],
       [3, DATE],
-      [4, "2027-02-25"],
-      [5, "2027-02-26"],
+      [4, "2027-01-26"],
+      [5, "2027-01-27"],
     ];
     for (const [id, date] of listed) {
       await repo.setMatchesByDate(listInput(T0 - 90 * dayMs, [match(99), match(id)], date));

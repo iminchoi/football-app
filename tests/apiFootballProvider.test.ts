@@ -1022,7 +1022,7 @@ test("8. Mocked full API-Football fixture payload maps passes, shots, tackles, d
 test("9. staleWhileRevalidateMs serves an expired date list at once and refreshes it with one shared upstream call", async () => {
   ApiFootballProvider.clearCachesForTesting();
 
-  let currentTimeMs = 1_700_000_000_000;
+  let currentTimeMs = Date.UTC(2026, 10, 23, 13);
   let callCount = 0;
   let homeGoals = 0;
   let releaseUpstream: (() => void) | null = null;
@@ -1107,7 +1107,7 @@ test("9. staleWhileRevalidateMs serves an expired date list at once and refreshe
 
 test("10. staleWhileRevalidateMs also serves an expired DB cache entry when the server memory is empty", async () => {
   ApiFootballProvider.clearCachesForTesting();
-  let nowMs = 1_700_000_000_000;
+  let nowMs = Date.UTC(2026, 10, 24, 13, 30);
   let upstreamCalls = 0;
   const cacheRepo = new MemoryFixtureCacheRepository();
   const fixtureBody = JSON.stringify({
@@ -1397,6 +1397,60 @@ describe("stored facts and their age", () => {
     world.nowMs = T0 + CACHE_TTL_MS.DATE_LIST;
     assert.equal((await world.list()).detailFetchedAtMs, world.nowMs);
     assert.deepEqual(world.requests, ["list", "detail", "detail", "list", "detail"]);
+  });
+
+  describe("a list requested before its date", () => {
+    const MINUTE = 60 * SECOND;
+    const HOUR = 60 * MINUTE;
+    const MIDNIGHT = Date.UTC(2026, 11, 26, 15); // DATE begins in Korea
+    const createUpcoming = (nowMs: number) => {
+      const world = createWorld();
+      world.nowMs = nowMs;
+      world.item = fixture(0, [0, 0], [], "NS");
+      return world;
+    };
+    const countLists = (world: ReturnType<typeof createWorld>) =>
+      world.requests.filter((kind) => kind === "list").length;
+
+    for (const from of ["memory", "storage"] as const) {
+      it(`is kept in ${from} for 6 hours, for one hour from the day before, and for 5 minutes on the day`, async () => {
+        for (const [fetchedAtMs, lastFreshMs] of [
+          [MIDNIGHT - 40 * HOUR, 6 * HOUR],
+          [MIDNIGHT - 25 * HOUR, HOUR],
+          [MIDNIGHT - 10 * HOUR, HOUR],
+          [MIDNIGHT - 10 * MINUTE, 10 * MINUTE],
+          [MIDNIGHT - MINUTE, 5 * MINUTE],
+          [MIDNIGHT, 5 * MINUTE],
+        ]) {
+          ApiFootballProvider.clearCachesForTesting();
+          const world = createUpcoming(fetchedAtMs);
+          await world.list();
+          for (const [ageMs, expected] of [[lastFreshMs - 1, 1], [lastFreshMs, 2]]) {
+            world.nowMs = fetchedAtMs + ageMs;
+            if (from === "memory") world.repo.clear();
+            else world.loseMemory();
+            await world.list();
+            assert.equal(countLists(world), expected, `${(fetchedAtMs - MIDNIGHT) / MINUTE} ${ageMs}`);
+          }
+        }
+      });
+
+      it(`is shown from ${from} right after midnight while a new one is loaded`, async () => {
+        const world = createUpcoming(MIDNIGHT - 10 * MINUTE);
+        await world.list();
+        if (from === "memory") world.repo.clear();
+        else world.loseMemory();
+        world.nowMs = MIDNIGHT + SECOND;
+        const tasks: Promise<unknown>[] = [];
+        const result = await world.provider().fetchMatchesForDate(DATE, {
+          staleWhileRevalidateMs: HOUR,
+          waitUntil: (task) => tasks.push(task),
+        });
+        assert.equal(result.revalidating, true);
+        await Promise.all(tasks);
+        assert.equal(countLists(world), 2);
+      });
+    }
   });
 
   it("changes nothing else in the match", async () => {
