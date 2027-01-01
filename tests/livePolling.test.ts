@@ -3,7 +3,7 @@ import { afterEach, describe, it, type TestContext } from "node:test";
 import { createStore } from "zustand/vanilla";
 import { LIVE_SCORE_REFRESH_MS } from "../src/lib/leagues.ts";
 import { toClientMatch } from "../src/lib/matchFacts.ts";
-import { LIVE_MATCH_POLL_MS, toLocalDateStr } from "../src/lib/matchSync.ts";
+import { LIVE_MATCH_POLL_MS, toKstDateStr } from "../src/lib/matchSync.ts";
 import { createTradeStoreCreator } from "../src/store/slices/composeTradeStore.ts";
 import type { Match } from "../src/types/index.ts";
 import { FACTS_AT_MS, goal, liveMatch, referenceMatch } from "./support/matchPricingFixture.ts";
@@ -42,7 +42,7 @@ describe("polling of today's matches", () => {
       answer: async (): Promise<Response> => Response.json({ source: "API_FOOTBALL", matches: [] }),
       seed: (...matches: Match[]) =>
         store.getState().seedTodayMatches({
-          date: toLocalDateStr(new Date()),
+          date: toKstDateStr(new Date()),
           source: "API_FOOTBALL",
           matches: matches.map((match) => toClientMatch(match, Date.now())),
         }),
@@ -205,5 +205,72 @@ describe("polling of today's matches", () => {
   it("leaves league rankings at 60 seconds", () => {
     assert.equal(LIVE_SCORE_REFRESH_MS, MINUTE);
     assert.equal(LIVE_MATCH_POLL_MS, 20 * SECOND);
+  });
+
+  it("publishes the source and message of today's list with every answer", async (t) => {
+    const page = openPage(t);
+    const feed = () => page.store.getState().todayFeed;
+    const load = async (body: object) => {
+      page.answer = async () => Response.json(body);
+      await page.store.getState().fetchTodayMatches();
+    };
+    assert.equal(feed(), null);
+    await load({ source: "MOCK_DEMO", message: "데모 경기", matches: [demoMatch] });
+    assert.deepEqual(feed(), { source: "MOCK_DEMO", message: "데모 경기" });
+    assert.deepEqual(page.store.getState().todayMatches.map(({ id }) => id), ["m-demo"]);
+
+    const second = { ...realMatch(), id: "af-2", homeTeam: { ...realMatch().homeTeam, id: "x", name: "Other FC", shortName: "OTH" } };
+    page.serve(realMatch(), second);
+    await page.store.getState().fetchTodayMatches();
+    assert.deepEqual(feed(), { source: "API_FOOTBALL", message: null });
+    assert.deepEqual(page.store.getState().todayMatches.map(({ id }) => id), ["af-1", "af-2"]);
+    page.serve(realMatch());
+    await page.store.getState().fetchTodayMatches();
+    assert.deepEqual(page.store.getState().todayMatches.map(({ id }) => id), ["af-1"]);
+
+    await load({ source: "MOCK_DEMO", matches: [demoMatch] });
+    assert.equal(feed()?.source, "LAST_KNOWN");
+    assert.match(feed()?.message ?? "", /마지막으로 받은 정보/);
+    page.store.getState().resetAll();
+    assert.equal(feed(), null);
+  });
+
+  it("keeps the detail of a finished match in today's list, also after the next list", async (t) => {
+    const page = openPage(t);
+    const full = referenceMatch({ detailFetched: true, usesDummyLineup: false });
+    const listed: Match = {
+      ...full,
+      detailFetched: undefined,
+      usesDummyLineup: true,
+      homeTeam: { ...full.homeTeam, lineup: undefined, bench: undefined },
+      awayTeam: { ...full.awayTeam, lineup: undefined, bench: undefined },
+    };
+    page.seed(listed);
+    const shown = () => page.store.getState().todayMatches[0];
+    assert.equal(shown().homeTeam.lineup, undefined);
+    page.store.getState().syncPlayersFromMatches([toClientMatch(full, Date.now())]);
+    assert.equal(shown().homeTeam.lineup?.length, 11);
+    assert.equal(shown().detailFetched, true);
+    page.serve(listed);
+    await page.store.getState().fetchTodayMatches();
+    assert.equal(shown().homeTeam.lineup?.length, 11);
+    assert.equal(shown().usesDummyLineup, false);
+  });
+
+  it("takes today from the clock of Korea, as the server does", async (t) => {
+    const page = openPage(t);
+    const urls: string[] = [];
+    globalThis.fetch = async (input) => {
+      urls.push(String(input));
+      return page.answer();
+    };
+    for (const [now, date] of [
+      ["2026-12-31T14:59:59Z", "2026-12-31"],
+      ["2026-12-31T15:00:00Z", "2027-01-01"],
+    ]) {
+      t.mock.timers.setTime(Date.parse(now));
+      await page.store.getState().fetchTodayMatches();
+      assert.equal(urls.at(-1), `/api/matches?date=${date}`);
+    }
   });
 });

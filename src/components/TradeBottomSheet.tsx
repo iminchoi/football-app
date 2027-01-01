@@ -69,8 +69,6 @@ interface TradeBottomSheetProps {
   onRequireAuth?: () => void;
   /** Fixture the sheet was opened from; may differ from the fixture pricing the player. */
   viewedMatchContext?: ActiveMatchContext | null;
-  /** While the AuthModal is open, Escape belongs to it and must not close the sheet. */
-  isAuthModalOpen?: boolean;
   /**
    * Finished past fixture the sheet was opened from: price, change, chart, and
    * stats render from its display snapshot, and ordering stays closed.
@@ -96,7 +94,6 @@ function TradeBottomSheetInner({
   onClose,
   onRequireAuth,
   viewedMatchContext,
-  isAuthModalOpen = false,
   historicalView = null,
 }: Omit<TradeBottomSheetProps, "playerId"> & { playerId: string }) {
   const user = useTradeStore((state) => state.user);
@@ -386,15 +383,17 @@ function TradeBottomSheetInner({
   const maxSellQty = ownedQty;
   const maxQty = tradeType === "BUY" ? maxBuyQty : maxSellQty;
 
-  const totalAmount = roundToTen(currentPrice * quantity);
+  // At the price limit no share can be ordered, so the quantity and every sum show zero.
+  const shownQuantity = isPriceLimitLocked ? 0 : quantity;
+  const totalAmount = roundToTen(currentPrice * shownQuantity);
   const balanceAfter =
     tradeType === "BUY"
       ? roundToTen(cash - totalAmount)
       : roundToTen(cash + totalAmount);
   const holdingsAfter =
     tradeType === "BUY"
-      ? ownedQty + quantity
-      : Math.max(0, ownedQty - quantity);
+      ? ownedQty + shownQuantity
+      : Math.max(0, ownedQty - shownQuantity);
 
   // Closed trading is closed for everyone, so the button is disabled even when
   // logged out; otherwise an unauthenticated click opens the AuthModal.
@@ -478,14 +477,7 @@ function TradeBottomSheetInner({
   };
 
   return (
-    <ModalPortal
-      onClose={() => {
-        // Escape closes only the topmost modal while a child or the AuthModal is open.
-        if (!isDetailModalOpen && !isCandleModalOpen && !isAuthModalOpen) {
-          onClose();
-        }
-      }}
-    >
+    <ModalPortal onClose={onClose}>
       <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 animate-fadeIn">
         {/* Top-Center Floating Order Execution Toast Notification */}
         {toast && (
@@ -888,7 +880,7 @@ function TradeBottomSheetInner({
                     max={tradeType === "BUY" ? availableShares : undefined}
                     step={1}
                     disabled={isQuantityLocked}
-                    value={isPriceLimitLocked ? 0 : quantity}
+                    value={shownQuantity}
                     onChange={(e) => {
                       const v = parseInt(e.target.value, 10);
                       if (Number.isNaN(v) || v < 1) {

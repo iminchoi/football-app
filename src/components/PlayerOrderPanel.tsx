@@ -261,6 +261,7 @@ export default function PlayerOrderPanel({
   });
   const isTradingClosed = orderBlock?.reason === "CLOSED";
   const isCircuitLocked = !isTradingClosed && cbRemainingSec > 0;
+  const isQuantityLocked = orderBlock !== null || isCircuitLocked;
 
   const maxBuyQty =
     user && displayPrice > 0 ? Math.floor(cash / Math.max(1, displayPrice)) : 0;
@@ -532,30 +533,34 @@ export default function PlayerOrderPanel({
               <button
                 type="button"
                 aria-label="수량 감소"
+                disabled={isQuantityLocked || quantity <= 1}
                 onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] hover:bg-[#D5DDE5]/60"
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] hover:bg-[#D5DDE5]/60 disabled:pointer-events-none disabled:opacity-40"
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
               <input
                 type="number"
+                aria-label="주문 수량"
+                disabled={isQuantityLocked}
                 min={1}
                 max={Math.max(1, maxQty || 999)}
                 value={quantity}
                 onChange={(e) =>
                   setQuantity(Math.max(1, Number(e.target.value) || 1))
                 }
-                className="w-14 text-center font-mono text-[14px] font-black text-[#0F172A] tabular-nums focus:outline-none"
+                className="w-14 text-center font-mono text-[14px] font-black text-[#0F172A] tabular-nums focus:outline-none disabled:bg-transparent disabled:opacity-50"
               />
               <button
                 type="button"
                 aria-label="수량 증가"
+                disabled={isQuantityLocked}
                 onClick={() =>
                   setQuantity((q) =>
                     Math.min(Math.max(1, maxQty || 999), q + 1)
                   )
                 }
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] hover:bg-[#D5DDE5]/60"
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] hover:bg-[#D5DDE5]/60 disabled:pointer-events-none disabled:opacity-40"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
@@ -573,11 +578,11 @@ export default function PlayerOrderPanel({
               <button
                 key={btn.label}
                 type="button"
-                disabled={!user || maxQty <= 0}
+                disabled={isQuantityLocked || !user || maxQty <= 0}
                 onClick={() =>
                   setQuantity(Math.max(1, Math.floor(maxQty * btn.ratio)))
                 }
-                className="rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] py-1 text-[12px] font-extrabold text-[#475569] transition hover:border-[#00985F] hover:text-[#0F172A] disabled:opacity-40"
+                className="rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] py-1 text-[12px] font-extrabold text-[#475569] transition hover:border-[#00985F] hover:text-[#0F172A] disabled:pointer-events-none disabled:opacity-40"
               >
                 {btn.label}
               </button>
@@ -630,8 +635,7 @@ export default function PlayerOrderPanel({
               type="button"
               disabled={
                 isSubmittingOrder ||
-                orderBlock !== null ||
-                isCircuitLocked ||
+                isQuantityLocked ||
                 (tradeType === "SELL" && holdingQty <= 0)
               }
               onClick={handleSubmitOrder}

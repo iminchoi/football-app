@@ -29,7 +29,8 @@ import {
 } from "lightweight-charts";
 import { useTradeStore, doesPlayerBelongToMatch } from "@/store/useTradeStore";
 import { requestLogin } from "@/lib/auth/loginRequest";
-import { resolveTradingStatus } from "@/lib/matchMarket";
+import { isRegularTimeOver, resolveTradingStatus } from "@/lib/matchMarket";
+import { resolveOrderBlocks } from "@/lib/orderAvailability";
 import {
   buildPlayerCandles,
   findCandleIndex,
@@ -78,6 +79,11 @@ const COLOR_DOWN = "#E11D48";
 const COLOR_TEXT = "#0F172A";
 const COLOR_MUTED = "#475569";
 const BASE_TIMESTAMP_SEC = 1700000000;
+
+const ORDER_BUTTONS: readonly { side: TradeType; name: string; className: string }[] = [
+  { side: "BUY", name: "매수", className: "bg-[#00985F] hover:bg-[#007A4D]" },
+  { side: "SELL", name: "매도", className: "bg-[#E11D48] hover:bg-[#BE123C]" },
+];
 
 const CANDLE_LENGTHS: readonly CandleMinutes[] = [1, 3, 15];
 
@@ -132,7 +138,7 @@ const CrosshairHud = React.memo(function CrosshairHud({
   if (!hoveredCandle) return null;
 
   return (
-    <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-10 flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF]/95 px-2.5 py-1 font-sans tabular-nums text-[12px] text-[#64748B] shadow-sm backdrop-blur-sm">
+    <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-10 flex items-center justify-between gap-2 rounded-lg border border-[#D5DDE5] bg-[#FFFFFF]/95 px-2.5 py-1 font-sans tabular-nums text-[12px] text-[#475569] shadow-sm backdrop-blur-sm">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 whitespace-nowrap">
         <span className="font-bold text-[#0F172A]">
           {hoveredCandle.label}
@@ -345,7 +351,7 @@ export default function FullScreenCandleChartModal({
         textColor: COLOR_MUTED,
         fontFamily:
           "var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif",
-        fontSize: 10,
+        fontSize: 12,
         attributionLogo: false,
       },
       grid: {
@@ -411,7 +417,7 @@ export default function FullScreenCandleChartModal({
       },
     });
 
-    // Subtle #E8F5EF vertical highlight column behind GOAL candles
+    // Subtle vertical highlight column behind GOAL candles
     const goalHighlightSeries = chart.addSeries(HistogramSeries, {
       priceScaleId: "goal-bg",
       base: 0,
@@ -452,8 +458,8 @@ export default function FullScreenCandleChartModal({
 
     const areaSeries = chart.addSeries(AreaSeries, {
       lineColor: COLOR_UP,
-      topColor: "rgba(0, 168, 120, 0.22)",
-      bottomColor: "rgba(0, 168, 120, 0.01)",
+      topColor: "rgba(0, 152, 95, 0.22)",
+      bottomColor: "rgba(0, 152, 95, 0.01)",
       lineWidth: 2,
       lineType: LineType.Simple,
       crosshairMarkerVisible: true,
@@ -618,7 +624,7 @@ export default function FullScreenCandleChartModal({
       volumeData.push({
         time: t,
         value: c.volume,
-        color: isUp ? "rgba(0, 168, 120, 0.25)" : "rgba(240, 120, 104, 0.25)",
+        color: isUp ? "rgba(0, 152, 95, 0.25)" : "rgba(225, 29, 72, 0.25)",
       });
 
       if (c.matchEvent) {
@@ -640,11 +646,11 @@ export default function FullScreenCandleChartModal({
 
     const lineAccent = isDownOverall ? COLOR_DOWN : COLOR_UP;
     const areaTop = isDownOverall
-      ? "rgba(240, 120, 104, 0.22)"
-      : "rgba(0, 168, 120, 0.22)";
+      ? "rgba(225, 29, 72, 0.22)"
+      : "rgba(0, 152, 95, 0.22)";
     const areaBottom = isDownOverall
-      ? "rgba(240, 120, 104, 0.01)"
-      : "rgba(0, 168, 120, 0.01)";
+      ? "rgba(225, 29, 72, 0.01)"
+      : "rgba(0, 152, 95, 0.01)";
 
     // Balance Y-axis scale with generous breathing room so single-event spikes look well-proportioned
     if (candles.length > 0) {
@@ -710,7 +716,19 @@ export default function FullScreenCandleChartModal({
 
   const isWatched = isSignedIn && watchlist.includes(player.id);
   const isPreWaiting = tradingStatus === "UPCOMING";
-  const { isHalfTime } = matchClock;
+  // Trading closes at the end of regular time, while the match itself may go on.
+  const isExtraTime = playerMatch !== undefined && isRegularTimeOver(playerMatch);
+  const isHalfTime = matchClock.isHalfTime && !isExtraTime;
+  const orderBlocks = resolveOrderBlocks({
+    match: playerMatch,
+    status: tradingStatus,
+    basePrice: quote.basePrice,
+    currentPrice: quote.currentPrice,
+    isPriceFinal: player.isPriceFinal,
+  });
+  const orderNotices = [
+    ...new Set([orderBlocks.BUY, orderBlocks.SELL].flatMap((block) => block?.notice ?? [])),
+  ];
 
   const progressPct =
     tradingStatus === "FT"
@@ -869,7 +887,7 @@ export default function FullScreenCandleChartModal({
             <div className="mx-4 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2 font-sans tabular-nums text-xs">
               <div className="flex items-center gap-1">
                 <span className="text-[#475569]">
-                  최종 종가
+                  {isExtraTime ? "정규시간 종가" : "최종 종가"}
                 </span>
                 <strong className="font-bold text-[#0F172A]">
                   {quote.currentPrice.toLocaleString()}P
@@ -955,6 +973,10 @@ export default function FullScreenCandleChartModal({
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
                       <span>PRE</span>
                       <span className="text-[#475569] font-semibold">KICK-OFF 예정</span>
+                    </span>
+                  ) : isExtraTime ? (
+                    <span className="inline-flex items-center whitespace-nowrap rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
+                      {matchClock.chartLabel}
                     </span>
                   ) : isHalfTime ? (
                     <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold text-white">
@@ -1083,27 +1105,36 @@ export default function FullScreenCandleChartModal({
 
           {/* Bottom Safe-Area Action Bar: Direct Buy / Sell Trigger */}
           <div className="shrink-0 bg-[#F6F8F7] px-4 pt-1.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
+            {orderNotices.map((notice) => (
+              <p
+                key={notice}
+                className="pb-1.5 text-center text-[12px] font-semibold text-[#475569]"
+              >
+                {notice}
+              </p>
+            ))}
             <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  if (onSelectTrade) onSelectTrade(player, "BUY");
-                }}
-                className="flex h-12 items-center justify-center rounded-xl bg-[#00985F] text-sm font-semibold text-white transition hover:bg-[#007A4D] active:scale-[0.98]"
-              >
-                매수 주문하기
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  if (onSelectTrade) onSelectTrade(player, "SELL");
-                }}
-                className="flex h-12 items-center justify-center rounded-xl bg-[#E11D48] text-sm font-semibold text-white transition hover:bg-[#BE123C] active:scale-[0.98]"
-              >
-                매도 주문하기
-              </button>
+              {ORDER_BUTTONS.map(({ side, name, className }) => {
+                const isBlocked = orderBlocks[side] !== null;
+                return (
+                  <button
+                    key={side}
+                    type="button"
+                    disabled={isBlocked}
+                    onClick={() => {
+                      onClose();
+                      onSelectTrade?.(player, side);
+                    }}
+                    className={`flex h-12 items-center justify-center rounded-xl text-sm font-semibold transition ${
+                      isBlocked
+                        ? "cursor-not-allowed border border-[#D5DDE5] bg-[#EFF4F2] text-[#475569]"
+                        : `text-white active:scale-[0.98] ${className}`
+                    }`}
+                  >
+                    {isBlocked ? `${name} 불가` : `${name} 주문하기`}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

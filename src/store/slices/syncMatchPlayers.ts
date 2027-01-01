@@ -30,7 +30,7 @@ import {
   resolveMatchForPlayerView,
   resolveSyncedMatch,
   syncActiveMatchContext,
-  toLocalDateStr,
+  toKstDateStr,
 } from "../../lib/matchSync.ts";
 import {
   canonicalizeIncomingPlayerNames,
@@ -105,12 +105,23 @@ function hasDetailChange(incoming: Match, previous: Match): boolean {
 
 /**
  * A row of a date list may be newer than the last detail and carry no facts, and its rates may
- * have been unreadable: the match then goes on with what is known, at the age of that data.
+ * have been unreadable: the match then goes on with what is known, at the age of that data. A
+ * score that was being checked is settled only by facts.
  */
 function keepPricingData(incoming: Match, previous: Match): Match {
   const { pricingFacts, stoppagePlayed, pricingRates, areRatesUnknown, dataAtMs } = previous;
   if (!incoming.pricingFacts && pricingFacts) {
-    return { ...incoming, pricingFacts, stoppagePlayed, pricingRates, areRatesUnknown, dataAtMs };
+    return {
+      ...incoming,
+      pricingFacts,
+      stoppagePlayed,
+      pricingRates,
+      areRatesUnknown,
+      dataAtMs,
+      ...(previous.isScoreSettling && resolveMatchClock(incoming).isLive
+        ? { isScoreSettling: true }
+        : {}),
+    };
   }
   const hadRates = !areRatesUnknown && !resolveMatchClock(previous).isUpcoming;
   return incoming.areRatesUnknown && hadRates
@@ -1031,7 +1042,7 @@ export function computeMatchPlayerSync(
   // Merge incomingMatches into state.matches through a single deduplicated path
   // so live API fixtures supersede local mock duplicates for the same canonical match
   // without letting past/future date views clobber today's live fixtures.
-  const todayStr = input.todayStr ?? toLocalDateStr(new Date());
+  const todayStr = input.todayStr ?? toKstDateStr(new Date());
   const existingMatchMap = new Map(
     input.matches.map((m) => [m.id, m] as const)
   );

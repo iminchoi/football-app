@@ -356,7 +356,6 @@ export default function HomeClient({
             onClose={handleCloseTradeSheet}
             onRequireAuth={handleOpenAuthModal}
             viewedMatchContext={viewedMatchContext}
-            isAuthModalOpen={isAuthModalOpen}
             historicalView={historicalView}
           />
         </div>

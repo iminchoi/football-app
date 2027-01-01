@@ -17,8 +17,9 @@ export interface RadarChartAxis {
  * down there and 12-unit text stays at 12px or more.
  */
 const VIEW_WIDTH = 288;
-const VIEW_HEIGHT = 212;
-const FRAME: RadarFrame = { centerX: VIEW_WIDTH / 2, centerY: 106, radius: 80 };
+const VIEW_HEIGHT = 196;
+/** The radius leaves 73 units beside the hexagon; five Korean letters and a space need up to 64. */
+const FRAME: RadarFrame = { centerX: VIEW_WIDTH / 2, centerY: 98, radius: 72 };
 /** Labels sit on a slightly larger hexagon than the outer ring. */
 const LABEL_FRAME: RadarFrame = { ...FRAME, radius: FRAME.radius + 10 };
 

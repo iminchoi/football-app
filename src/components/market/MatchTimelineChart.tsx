@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -177,13 +177,15 @@ export default function MatchTimelineChart({
 
   const playerDisplayName = formatPlayerDisplayName(player, "full");
 
-  // Unified PitchTrade Light Palette: Up = #00985F, Down = #E11D48, Flat = #64748B
+  // Unified PitchTrade Light Palette: Up = #00985F, Down = #E11D48, Flat = #475569
   const strokeColor = isUpFromOpen
     ? "#00985F"
     : isDownFromOpen
     ? "#E11D48"
-    : "#64748B";
-  const gradientId = `matchAreaGrad-${player.id}`;
+    : "#475569";
+  // Two charts of one player can be on the page, and `url(#…)` takes the first element with
+  // the id. `useId` has characters that such a reference cannot hold.
+  const gradientId = `matchAreaGrad-${useId().replace(/\W/g, "")}`;
   const hasScheduledMatch = Boolean(playerMatch || activeMatchContext);
 
   return (
@@ -263,7 +265,7 @@ export default function MatchTimelineChart({
             </span>
           )}
           {hasSimulatedEvents && (
-            <span className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-extrabold text-amber-900">
+            <span className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[12px] font-extrabold text-amber-900">
               시뮬레이션 이벤트 포함
             </span>
           )}
@@ -297,8 +299,8 @@ export default function MatchTimelineChart({
           >
             <div className="pointer-events-none absolute inset-x-4 top-1/2 -translate-y-1/2 border-t border-dashed border-[#CBD5E1]" />
             <div
-              className={`relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D5DDE5] bg-[#FFFFFF]/95 font-bold text-[#0F172A] shadow-sm backdrop-blur-sm ${
-                compact ? "px-3 py-1 text-[11px]" : "px-3.5 py-2 text-[12px]"
+              className={`relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D5DDE5] bg-[#FFFFFF]/95 text-[12px] font-bold text-[#0F172A] shadow-sm backdrop-blur-sm ${
+                compact ? "px-3 py-1" : "px-3.5 py-2"
               }`}
             >
               <span>
@@ -361,7 +363,7 @@ export default function MatchTimelineChart({
 
                 <CartesianGrid
                   strokeDasharray="3 3"
-                  stroke="#f1f5f9"
+                  stroke="#EFF4F2"
                   vertical={false}
                 />
 
@@ -373,8 +375,8 @@ export default function MatchTimelineChart({
                   tickFormatter={(slot: number) =>
                     axis.ticks.find((tick) => tick.slot === slot)?.label ?? ""
                   }
-                  tick={{ fontSize: 10, fill: "#64748b", fontWeight: 700 }}
-                  axisLine={{ stroke: "#e2e8f0" }}
+                  tick={{ fontSize: 12, fill: "#475569", fontWeight: 700 }}
+                  axisLine={{ stroke: "#D5DDE5" }}
                   tickLine={false}
                 />
 
@@ -383,7 +385,7 @@ export default function MatchTimelineChart({
                   orientation="right"
                   width={52}
                   tickFormatter={(v: number) => `${v.toLocaleString()}`}
-                  tick={{ fontSize: 10, fill: "#94a3b8", fontWeight: 600 }}
+                  tick={{ fontSize: 12, fill: "#475569", fontWeight: 600 }}
                   axisLine={false}
                   tickLine={false}
                 />
@@ -397,21 +399,21 @@ export default function MatchTimelineChart({
                     value: "HT 45'",
                     position: "insideTop",
                     fill: "#d97706",
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: 800,
                   }}
                 />
 
                 <ReferenceLine
                   y={openPrice}
-                  stroke="#94a3b8"
+                  stroke="#475569"
                   strokeDasharray="4 3"
                   strokeWidth={1.1}
                   label={{
                     value: `시가 ${openPrice.toLocaleString()}P`,
                     position: "insideBottomLeft",
-                    fill: "#64748b",
-                    fontSize: 10,
+                    fill: "#475569",
+                    fontSize: 12,
                     fontWeight: 800,
                   }}
                 />
@@ -516,6 +518,8 @@ export default function MatchTimelineChart({
                       const cfg =
                         EVENT_TYPE_META[ev.type] ?? EVENT_TYPE_META.GOAL;
                       const isSelected = activeSlot === payload.slot;
+                      // 7.5px for each character of the 12px monospace label.
+                      const labelWidth = (payload.timeLabel?.length ?? 0) * 7.5 + 6;
 
                       return (
                         <g
@@ -552,20 +556,20 @@ export default function MatchTimelineChart({
                             {cfg.icon}
                           </text>
                           <rect
-                            x={cx - 14}
-                            y={Math.max(2, cy - 26)}
-                            width={28}
-                            height={13}
+                            x={cx - labelWidth / 2}
+                            y={Math.max(0, cy - 29)}
+                            width={labelWidth}
+                            height={16}
                             rx={4}
                             fill="#0f172a"
                             opacity={0.9}
                           />
                           <text
                             x={cx}
-                            y={Math.max(11, cy - 17)}
+                            y={Math.max(12, cy - 17)}
                             textAnchor="middle"
                             fill="#ffffff"
-                            fontSize={8.5}
+                            fontSize={12}
                             fontWeight={800}
                             fontFamily="monospace"
                           >
@@ -587,7 +591,7 @@ export default function MatchTimelineChart({
                                 ? "rgba(0, 152, 95, 0.22)"
                                 : isDownFromOpen
                                 ? "rgba(225, 29, 72, 0.22)"
-                                : "rgba(100, 116, 139, 0.22)"
+                                : "rgba(71, 85, 105, 0.22)"
                             }
                           />
                           <circle

@@ -23,7 +23,7 @@ import {
   resolveMatchForPlayerView,
   resolveSyncedMatch,
   syncActiveMatchContext,
-  toLocalDateStr,
+  toKstDateStr,
 } from "../../lib/matchSync.ts";
 import { canonicalizeIncomingPlayerNames } from "../../lib/playerDisplayName.ts";
 import { resolveClubPrimaryColor } from "../../lib/teamColors.ts";
@@ -129,12 +129,12 @@ export function createMarketSlice(
           body?.source === "FOOTBALL_DATA_API");
       const shown = get().todayMatches;
       if (!isRealApiSource && shown.some(({ id }) => isApiBackedMatchId(id))) {
-        set({ isLoadingTodayMatches: false });
-        return {
+        const todayFeed = {
           source: "LAST_KNOWN",
           message: "새 경기 정보를 받지 못해 마지막으로 받은 정보를 표시합니다.",
-          matches: shown,
         };
+        set({ isLoadingTodayMatches: false, todayFeed });
+        return { ...todayFeed, matches: shown };
       }
       const resolved = resolveFetchedMatchesForDate({
         source: clientFallback
@@ -225,13 +225,7 @@ export function createMarketSlice(
           };
         }
       }
-      set({
-        todayMatches: syncedToday,
-        isLoadingTodayMatches: false,
-        hasFetchedTodayMatches: true,
-        ...(normalizedPlayersPatch ?? {}),
-      });
-      const result: TodayMatchesFetchResult = {
+      const todayFeed = {
         source: clientFallback
           ? "CLIENT_FALLBACK"
           : typeof body?.source === "string" && body.source
@@ -241,8 +235,15 @@ export function createMarketSlice(
           !clientFallback && typeof body?.message === "string"
             ? body.message
             : null,
-        matches: resolved,
       };
+      set({
+        todayMatches: syncedToday,
+        todayFeed,
+        isLoadingTodayMatches: false,
+        hasFetchedTodayMatches: true,
+        ...(normalizedPlayersPatch ?? {}),
+      });
+      const result: TodayMatchesFetchResult = { ...todayFeed, matches: resolved };
       lastTodayMatches = { dateStr: todayStr, atMs: Date.now(), result };
       return result;
     };
@@ -250,6 +251,7 @@ export function createMarketSlice(
     return {
       matches: initialMatches,
       todayMatches: [],
+      todayFeed: null,
       isLoadingTodayMatches: true,
       hasFetchedTodayMatches: false,
       players: initialPlayers,
@@ -536,8 +538,8 @@ export function createMarketSlice(
       },
 
       seedTodayMatches: (seed) => {
-        const todayStr = toLocalDateStr(new Date());
-        // A device whose local date differs from the server's KST date loads its own list.
+        const todayStr = toKstDateStr(new Date());
+        // A page that the server drew before midnight loads the list of the new day.
         if (seed.date !== todayStr) return false;
         lastTodayRequestAtMs = Date.now();
         commitTodayMatches(
@@ -553,7 +555,7 @@ export function createMarketSlice(
           lastTodayMatches &&
           // `resetAll` clears todayMatches; a result from before it is not reused.
           get().hasFetchedTodayMatches &&
-          lastTodayMatches.dateStr === toLocalDateStr(new Date()) &&
+          lastTodayMatches.dateStr === toKstDateStr(new Date()) &&
           isWithin(lastTodayMatches.atMs, reuseWithinMs)
         ) {
           return lastTodayMatches.result;
@@ -564,7 +566,7 @@ export function createMarketSlice(
       fetchTodayMatches: async (options) => {
         const reusable = get().peekTodayMatches(options?.reuseWithinMs ?? 0);
         if (reusable) return reusable;
-        const todayStr = toLocalDateStr(new Date());
+        const todayStr = toKstDateStr(new Date());
         if (inFlightTodayMatchesPromise) {
           return inFlightTodayMatchesPromise;
         }
@@ -893,7 +895,7 @@ export function createMarketSlice(
           return;
         }
 
-        const tickTodayStr = toLocalDateStr(new Date());
+        const tickTodayStr = toKstDateStr(new Date());
         const nextTodayMatches = todayMatches.map((tm) =>
           resolveSyncedMatch(tm, updatedMatches, tickTodayStr)
         );

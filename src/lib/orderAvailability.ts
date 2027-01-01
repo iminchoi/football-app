@@ -77,3 +77,13 @@ export function resolveOrderBlock(input: OrderBlockInput): OrderBlock | null {
     button: `${name} 도달 · ${action} 제한`,
   };
 }
+
+/** The blocks of both sides, for buttons that lead to an order form. */
+export function resolveOrderBlocks(
+  input: Omit<OrderBlockInput, "side">
+): Record<TradeType, OrderBlock | null> {
+  return {
+    BUY: resolveOrderBlock({ ...input, side: "BUY" }),
+    SELL: resolveOrderBlock({ ...input, side: "SELL" }),
+  };
+}

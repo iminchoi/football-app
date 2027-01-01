@@ -21,7 +21,7 @@ import {
   MATCH_EVENT_PRICING_SPEC,
 } from "../src/lib/marketPricingSpec.ts";
 import { computeAutoBasePrice as verifierComputeAutoBasePrice } from "../src/lib/orders/orderPriceVerifier.ts";
-import { toLocalDateStr } from "../src/lib/matchSync.ts";
+import { toKstDateStr } from "../src/lib/matchSync.ts";
 import { INITIAL_MATCHES, INITIAL_PLAYERS } from "../src/data/dummyData.ts";
 import { resolveHoldingMarketQuote } from "../src/lib/playerQuote.ts";
 import { asProviderMatch } from "./support/matchPricingFixture.ts";
@@ -1340,7 +1340,7 @@ describe("P2 TradeStore domain slices", () => {
         initialPlayers: [makePlayer()],
       })
     );
-    const todayStr = toLocalDateStr(new Date());
+    const todayStr = toKstDateStr(new Date());
 
     const prevWindow = globalThis.window;
     const prevFetch = globalThis.fetch;
@@ -1512,7 +1512,7 @@ describe("P2 TradeStore domain slices", () => {
   });
 
   it("seedTodayMatches prunes unpinned demo & past-date matches in real API mode, clears stale activeMatchContext, and resets unmatched players to basePrice immediately", () => {
-    const todayStr = toLocalDateStr(new Date());
+    const todayStr = toKstDateStr(new Date());
     const pinnedDemo = makeMatch({
       id: "m-new-ars",
       status: "LIVE",
@@ -1611,7 +1611,7 @@ describe("P2 TradeStore domain slices", () => {
   });
 
   it("real API-Football matches strip stale dummy seed events (e.g. Nico Williams m-eng-esp goal) and never fabricate simulated tick events", () => {
-    const todayStr = toLocalDateStr(new Date());
+    const todayStr = toKstDateStr(new Date());
     const demoEngEsp = makeMatch({
       id: "m-eng-esp",
       status: "LIVE",

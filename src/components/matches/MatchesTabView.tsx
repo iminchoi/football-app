@@ -14,7 +14,7 @@ import {
 } from "@/store/useTradeStore";
 import { requestLogin } from "@/lib/auth/loginRequest";
 import { getMatchDateRange, isInMatchDateRange } from "@/lib/matchDateRange";
-import { filterDisplayableMatches, isDisplayableMatch } from "@/lib/matchDisplayFilter";
+import { filterDisplayableMatches } from "@/lib/matchDisplayFilter";
 import { INITIAL_MATCHES } from "@/data/dummyData";
 import {
   resolveFetchedMatchesForDate,
@@ -76,7 +76,19 @@ const TODAY_RESULT_REUSE_MS = 60_000;
 const NETWORK_FALLBACK_MESSAGE =
   "네트워크 연결 상태를 확인해주세요. 데모 경기를 표시합니다.";
 
-function todayStatusMessage(result: TodayMatchesFetchResult): string | null {
+/** The list of one day other than today. */
+interface DatedMatches {
+  dateStr: string;
+  source: string;
+  message: string | null;
+  matches: Match[];
+}
+
+const EMPTY_MATCHES: Match[] = [];
+
+function toStatusMessage(
+  result: Pick<TodayMatchesFetchResult, "source" | "message">
+): string | null {
   if (result.source === "CLIENT_FALLBACK") return NETWORK_FALLBACK_MESSAGE;
   if (result.source === "FOOTBALL_DATA_API" || result.source === "API_FOOTBALL") {
     return null;
@@ -137,9 +149,13 @@ export default function MatchesTabView({
 
   const visibleHoldings = user ? holdings : EMPTY_HOLDINGS;
 
-  const todayStr = useState(() => toLocalDateStr(new Date()))[0];
-  const kstToday = useKstToday();
-  const [selectedDateStr, setSelectedDateStr] = useState<string>(todayStr);
+  const todayStr = useKstToday();
+  // null stands for today, so a view left on today moves on with it at midnight.
+  const [pickedDateStr, setPickedDateStr] = useState<string | null>(null);
+  const selectedDateStr = pickedDateStr ?? todayStr;
+  const isToday = selectedDateStr === todayStr;
+  const selectDate = (dateStr: string) =>
+    setPickedDateStr(dateStr === todayStr ? null : dateStr);
 
   // Calendar popover state
   const [isCalendarOpen, setIsCalendarOpen] = useState<boolean>(false);
@@ -149,21 +165,30 @@ export default function MatchesTabView({
   const calendarRef = useRef<HTMLDivElement | null>(null);
   const fetchControllerRef = useRef<AbortController | null>(null);
 
-  // Start from a reusable today list (the server seed on first load) so the
+  // Today's list, source, and message are the store's, which the polls and the page's own
+  // refresh keep current. A list of another day stays in this view, so that browsing never
+  // changes today's market, and is shown only for the day it was requested for.
+  const todayMatches = useTradeStore((s) => s.todayMatches);
+  const todayFeed = useTradeStore((s) => s.todayFeed);
+  const hasFetchedTodayMatches = useTradeStore((s) => s.hasFetchedTodayMatches);
+  const [otherDay, setOtherDay] = useState<DatedMatches | null>(null);
+  const shownOtherDay = otherDay?.dateStr === selectedDateStr ? otherDay : null;
+  const isTodayMissing = isToday && !hasFetchedTodayMatches;
+
+  const shownMatches =
+    (isToday ? hasFetchedTodayMatches && todayMatches : shownOtherDay?.matches) ||
+    EMPTY_MATCHES;
+  const shownFeed = isToday ? todayFeed : shownOtherDay;
+  const dataSource = shownFeed?.source ?? "LOADING";
+
+  // A reusable today list (the server seed on first load) needs no request, so the
   // first render shows the list the server preview drew, not a skeleton.
-  const [initialToday] = useState(() =>
-    useTradeStore.getState().peekTodayMatches(TODAY_RESULT_REUSE_MS)
+  const [hadTodayAtMount] = useState(
+    () => useTradeStore.getState().peekTodayMatches(TODAY_RESULT_REUSE_MS) !== null
   );
-  const [apiMatches, setApiMatches] = useState<Match[]>(
-    () => initialToday?.matches ?? []
-  );
-  const [dataSource, setDataSource] = useState<string>(
-    () => initialToday?.source ?? "LOADING"
-  );
-  const [statusMessage, setStatusMessage] = useState<string | null>(() =>
-    initialToday ? todayStatusMessage(initialToday) : null
-  );
-  const [isLoading, setIsLoading] = useState<boolean>(!initialToday);
+  const [isRequesting, setIsRequesting] = useState<boolean>(!hadTodayAtMount);
+  const isLoading = isRequesting || isTodayMissing || (!isToday && !shownOtherDay);
+  const statusMessage = shownFeed && !isLoading ? toStatusMessage(shownFeed) : null;
   const [loadingDetailIds, setLoadingDetailIds] = useState<string[]>([]);
   const requestedDetailIdsRef = useRef<Set<string>>(new Set());
 
@@ -189,27 +214,20 @@ export default function MatchesTabView({
       const controller = new AbortController();
       fetchControllerRef.current = controller;
 
-      setIsLoading(true);
-      setStatusMessage(null);
+      setIsRequesting(true);
       requestedDetailIdsRef.current.clear();
       setLoadingDetailIds([]);
 
       // Today's list comes from the store, which the page seeds with the
       // server-loaded list, so the first load sends no `/api/matches` request.
       if (dateStr === todayStr) {
-        const result = await fetchTodayMatches({
+        await fetchTodayMatches({
           reuseWithinMs: forceRefresh ? 0 : TODAY_RESULT_REUSE_MS,
         });
-        if (controller.signal.aborted) return;
-        setDataSource(result.source);
-        setApiMatches(result.matches);
-        setStatusMessage(todayStatusMessage(result));
-        setIsLoading(false);
+        if (!controller.signal.aborted) setIsRequesting(false);
         return;
       }
 
-      // Non-today dates stay isolated in local `apiMatches` state so browsing
-      // past/future fixtures never pollutes today's active market match pool.
       const fallbackMatches = INITIAL_MATCHES;
 
       try {
@@ -219,9 +237,7 @@ export default function MatchesTabView({
         );
         const data = await res.json();
 
-        setDataSource(data.source || "UNKNOWN");
-
-        const mergedList = resolveFetchedMatchesForDate({
+        const matches = resolveFetchedMatchesForDate({
           source: data.source,
           matches: Array.isArray(data.matches) ? (data.matches as Match[]) : null,
           fallbackMatches,
@@ -230,17 +246,16 @@ export default function MatchesTabView({
           todayStr,
         });
 
-        setApiMatches(mergedList);
-        setStatusMessage(
-          data.source === "FOOTBALL_DATA_API" || data.source === "API_FOOTBALL"
-            ? null
-            : data.message || null
-        );
+        setOtherDay({
+          dateStr,
+          source: data.source || "UNKNOWN",
+          message: data.message || null,
+          matches,
+        });
       } catch {
         // An aborted request is superseded by a newer one that owns the state.
         if (controller.signal.aborted) return;
-        setDataSource("CLIENT_FALLBACK");
-        const fallbackList = resolveFetchedMatchesForDate({
+        const matches = resolveFetchedMatchesForDate({
           source: "CLIENT_FALLBACK",
           matches: null,
           fallbackMatches,
@@ -248,19 +263,18 @@ export default function MatchesTabView({
           requestedDateStr: dateStr,
           todayStr,
         });
-        setApiMatches(fallbackList);
-        setStatusMessage(NETWORK_FALLBACK_MESSAGE);
+        setOtherDay({ dateStr, source: "CLIENT_FALLBACK", message: null, matches });
       } finally {
-        if (!controller.signal.aborted) setIsLoading(false);
+        if (!controller.signal.aborted) setIsRequesting(false);
       }
     },
     [fetchTodayMatches, todayStr]
   );
 
-  const skipInitialFetchRef = useRef(initialToday !== null);
+  const skipInitialFetchRef = useRef(hadTodayAtMount);
   useEffect(() => {
     if (skipInitialFetchRef.current) {
-      // The list is already in state from `initialToday`.
+      // The store already has the list.
       skipInitialFetchRef.current = false;
     } else {
       fetchMatchesByDate(selectedDateStr);
@@ -268,6 +282,12 @@ export default function MatchesTabView({
     // Sync calendar view month with selected date
     setCalendarViewMonth(parseDateStr(selectedDateStr));
   }, [fetchMatchesByDate, selectedDateStr]);
+
+  // `resetAll` empties today's list while this view may be open. On mount this joins the
+  // request above, because the store sends one at a time.
+  useEffect(() => {
+    if (isTodayMissing) void fetchMatchesByDate(todayStr);
+  }, [isTodayMissing, fetchMatchesByDate, todayStr]);
 
   useEffect(() => () => fetchControllerRef.current?.abort(), []);
 
@@ -292,29 +312,40 @@ export default function MatchesTabView({
         const data = await res.json();
         const detailedMatch = data?.match as Match | null | undefined;
         if (!detailedMatch || detailedMatch.id !== match.id) return;
-        if (!isDisplayableMatch(detailedMatch)) {
-          setApiMatches((prev) => prev.filter((m) => m.id !== detailedMatch.id));
+        if (isToday) {
+          syncPlayersFromMatches([detailedMatch]);
           return;
         }
-
-        setApiMatches((prev) =>
-          prev.map((m) => (m.id === detailedMatch.id ? detailedMatch : m))
+        setOtherDay(
+          (prev) =>
+            prev && {
+              ...prev,
+              matches: prev.matches.map((m) =>
+                m.id === detailedMatch.id ? detailedMatch : m
+              ),
+            }
         );
-
-        if (selectedDateStr === todayStr) {
-          syncPlayersFromMatches([detailedMatch]);
-        }
       } catch {
         // Leave existing match state untouched on transient network error
       } finally {
         setLoadingDetailIds((prev) => prev.filter((id) => id !== match.id));
       }
     },
-    [selectedDateStr, syncPlayersFromMatches, todayStr]
+    [isToday, syncPlayersFromMatches]
+  );
+
+  // Overlay live store match state (clock/scores) through the single synced resolver;
+  // finished matches keep their FT state so a past date never shows LIVE.
+  const resolvedMatches = useMemo(
+    () =>
+      filterDisplayableMatches(
+        shownMatches.map((m) => resolveSyncedMatch(m, storeMockMatches, todayStr))
+      ),
+    [shownMatches, storeMockMatches, todayStr]
   );
 
   useEffect(() => {
-    for (const m of apiMatches) {
+    for (const m of resolvedMatches) {
       if (
         expandedMatchIds.includes(m.id) &&
         m.id.startsWith("af-") &&
@@ -325,17 +356,7 @@ export default function MatchesTabView({
         void requestMatchDetail(m);
       }
     }
-  }, [apiMatches, expandedMatchIds, requestMatchDetail]);
-
-  // Overlay live store match state (clock/scores) through the single synced resolver;
-  // finished matches keep their FT state so a past date never shows LIVE.
-  const resolvedMatches = useMemo(
-    () =>
-      filterDisplayableMatches(
-        apiMatches.map((m) => resolveSyncedMatch(m, storeMockMatches, todayStr))
-      ),
-    [apiMatches, storeMockMatches, todayStr]
-  );
+  }, [resolvedMatches, expandedMatchIds, requestMatchDetail]);
 
   const followedMatches = useMemo(
     () =>
@@ -394,7 +415,7 @@ export default function MatchesTabView({
     const firstDayOfWeek = new Date(year, month, 1).getDay();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
 
-    const { first, last } = getMatchDateRange(kstToday);
+    const { first, last } = getMatchDateRange(todayStr);
     const viewedMonth = toLocalDateStr(calendarViewMonth).slice(0, 7);
 
     const cells: (number | null)[] = [];
@@ -462,7 +483,7 @@ export default function MatchesTabView({
                 key={cellDateStr}
                 type="button"
                 onClick={() => {
-                  setSelectedDateStr(cellDateStr);
+                  selectDate(cellDateStr);
                   setIsCalendarOpen(false);
                 }}
                 disabled={cellDateStr < first || cellDateStr > last}
@@ -485,7 +506,7 @@ export default function MatchesTabView({
           <button
             type="button"
             onClick={() => {
-              setSelectedDateStr(todayStr);
+              selectDate(todayStr);
               setIsCalendarOpen(false);
             }}
             className="font-extrabold text-[#007A4D] hover:underline"
@@ -495,10 +516,10 @@ export default function MatchesTabView({
           <button
             type="button"
             onClick={() => {
-              setSelectedDateStr(getNearestSaturdayStr(selectedDateStr));
+              selectDate(getNearestSaturdayStr(selectedDateStr));
               setIsCalendarOpen(false);
             }}
-            disabled={!isInMatchDateRange(getNearestSaturdayStr(selectedDateStr), kstToday)}
+            disabled={!isInMatchDateRange(getNearestSaturdayStr(selectedDateStr), todayStr)}
             className="font-bold text-[#475569] hover:text-[#0F172A] disabled:pointer-events-none disabled:opacity-40"
           >
             이번 주말 보기
@@ -509,8 +530,8 @@ export default function MatchesTabView({
   };
 
   const { badge, mainText } = formatKoreanDateLabel(selectedDateStr, todayStr);
-  const isPrevDisabled = !isInMatchDateRange(shiftDateStr(selectedDateStr, -1), kstToday);
-  const isNextDisabled = !isInMatchDateRange(shiftDateStr(selectedDateStr, 1), kstToday);
+  const isPrevDisabled = !isInMatchDateRange(shiftDateStr(selectedDateStr, -1), todayStr);
+  const isNextDisabled = !isInMatchDateRange(shiftDateStr(selectedDateStr, 1), todayStr);
 
   return (
     <div className="pb-6">
@@ -519,9 +540,9 @@ export default function MatchesTabView({
         badge={badge}
         mainText={mainText}
         isLoading={isLoading}
-        onPrev={() => setSelectedDateStr((prev) => shiftDateStr(prev, -1))}
+        onPrev={() => selectDate(shiftDateStr(selectedDateStr, -1))}
         onToggleCalendar={() => setIsCalendarOpen((open) => !open)}
-        onNext={() => setSelectedDateStr((prev) => shiftDateStr(prev, 1))}
+        onNext={() => selectDate(shiftDateStr(selectedDateStr, 1))}
         isPrevDisabled={isPrevDisabled}
         isNextDisabled={isNextDisabled}
         onRefresh={() => fetchMatchesByDate(selectedDateStr, true)}
@@ -580,15 +601,15 @@ export default function MatchesTabView({
       ) : resolvedMatches.length === 0 ? (
         <NoMatchesForDateState
           dateStr={selectedDateStr}
-          onPrevDay={() => setSelectedDateStr((prev) => shiftDateStr(prev, -1))}
-          onNextDay={() => setSelectedDateStr((prev) => shiftDateStr(prev, 1))}
+          onPrevDay={() => selectDate(shiftDateStr(selectedDateStr, -1))}
+          onNextDay={() => selectDate(shiftDateStr(selectedDateStr, 1))}
           onNearestWeekend={() =>
-            setSelectedDateStr(getNearestSaturdayStr(selectedDateStr))
+            selectDate(getNearestSaturdayStr(selectedDateStr))
           }
           isPrevDisabled={isPrevDisabled}
           isNextDisabled={isNextDisabled}
           isWeekendDisabled={
-            !isInMatchDateRange(getNearestSaturdayStr(selectedDateStr), kstToday)
+            !isInMatchDateRange(getNearestSaturdayStr(selectedDateStr), todayStr)
           }
           onOpenCalendar={() => setIsCalendarOpen(true)}
         />

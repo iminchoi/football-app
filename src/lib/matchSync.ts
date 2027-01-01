@@ -7,6 +7,7 @@ import {
   type Player,
   type TeamInfo,
 } from "../types/index.ts";
+import { isCircuitBreakerActive } from "./orderGate.ts";
 import { doesPlayerNameMatch } from "./playerDisplayName.ts";
 import { resolveMatchTeamColors } from "./teamColors.ts";
 
@@ -778,6 +779,50 @@ export function keepMatchFacts(match: Match, earlier: Match): Match {
 }
 
 /**
+ * `match` with the details that only `other` has: lineups, benches, events, prices, and rates.
+ * Clock, status, and score stay those of `match`, and so does everything it knows itself.
+ * Returns the same object when nothing is missing.
+ */
+function addMissingDetail(match: Match, other: Match): Match {
+  const { isFinished, isUpcoming } = resolveMatchClock(match);
+  const isSamePhase = isFinished === resolveMatchClock(other).isFinished;
+  const lacksLineup = (["homeTeam", "awayTeam"] as const).some((side) =>
+    (["lineup", "bench"] as const).some(
+      (key) => !match[side][key]?.length && other[side][key]?.length
+    )
+  );
+  // After a fetched detail an empty list means that there are no events.
+  const lacksEvents =
+    !isUpcoming &&
+    match.providerMode !== "SCORE_ONLY" &&
+    !match.detailFetched &&
+    !match.events?.length &&
+    Boolean(other.events?.length);
+  const lacksFacts = isFinished
+    ? isSamePhase && !match.pricingFacts && other.pricingFacts !== undefined
+    : keepMatchFacts(match, other) !== match;
+  const lacksRates = !match.pricingRates && other.pricingRates !== undefined;
+  const lacksTimeline = isFinished && isSamePhase && !match.scoringTimeline && other.scoringTimeline;
+  // An empty lineup is final only for the status it was fetched in.
+  const lacksFetched =
+    !match.detailFetched && other.detailFetched === true && match.rawStatus === other.rawStatus;
+  if (!(lacksLineup || lacksEvents || lacksFacts || lacksRates || lacksTimeline || lacksFetched)) {
+    return match;
+  }
+  const merged = enrichMatchFromFixture(match, other);
+  return {
+    ...merged,
+    events: lacksEvents ? merged.events : match.events,
+    ...(lacksFacts
+      ? { pricingFacts: other.pricingFacts, stoppagePlayed: other.stoppagePlayed }
+      : {}),
+    ...(lacksRates ? { pricingRates: other.pricingRates, areRatesUnknown: undefined } : {}),
+    ...(lacksTimeline ? { scoringTimeline: other.scoringTimeline } : {}),
+    ...(lacksFetched ? { detailFetched: true } : {}),
+  };
+}
+
+/**
  * Enrich an authoritative primary match record (e.g., live API match) with
  * structural metadata from a matching fixture record without overwriting live
  * clock, status, score, or polluting `SCORE_ONLY` data with dummy replay events. A running
@@ -1317,11 +1362,17 @@ export function resolveFetchedMatchesForDate(params: {
 export function resolveSyncedMatch(
   match: Match,
   storeMatches: Match[],
-  todayDateStr: string = toLocalDateStr(new Date())
+  todayDateStr: string = toKstDateStr(new Date())
 ): Match {
   const matchClock = resolveMatchClock(match);
   if (matchClock.isFinished) {
-    return match;
+    // The detail of a finished real match is requested on demand and is then only in the store.
+    const stored = isApiBackedMatch(match)
+      ? storeMatches.find(({ id }) => id === match.id)
+      : undefined;
+    return stored && resolveMatchClock(stored).isFinished
+      ? addMissingDetail(match, stored)
+      : match;
   }
 
   const exact = storeMatches.find((s) => s.id === match.id);
@@ -1804,9 +1855,10 @@ export function extrapolateProviderMinute(
 
 /**
  * Record an incoming provider snapshot's live minute, which was true `dataAgeMs` ago;
- * without an age it counts as current. A snapshot known to be older leaves the stored
- * match as it is. Otherwise the stored clock wins while the status is unchanged and the
- * incoming minute is not ahead of the stored display minute. A halt is kept as client time.
+ * without an age it counts as current. A snapshot known to be older, if only by network
+ * jitter, changes nothing but adds the details that the stored match lacks. Otherwise the
+ * stored clock wins while the status is unchanged and the incoming minute is not ahead of
+ * the stored display minute. A halt is kept as client time.
  */
 export function stampProviderClock(
   incoming: Match,
@@ -1822,12 +1874,21 @@ export function stampProviderClock(
     dataAtMs < previous.dataAtMs &&
     previous.dataAtMs <= nowMs
   ) {
-    return previous;
+    return addMissingDetail(
+      previous,
+      incoming.haltAgeMs === undefined
+        ? incoming
+        : { ...incoming, haltedAtMs: nowMs - incoming.haltAgeMs }
+    );
   }
+  // Only settled facts can tell that a running halt is over.
+  const isHaltKept =
+    incoming.dataAgeMs === undefined ||
+    (!incoming.pricingFacts && isCircuitBreakerActive(previous?.haltedAtMs, nowMs));
   const haltedAtMs =
     incoming.haltAgeMs !== undefined
       ? nowMs - incoming.haltAgeMs
-      : incoming.dataAgeMs === undefined
+      : isHaltKept
         ? previous?.haltedAtMs
         : undefined;
   const received: Match = {

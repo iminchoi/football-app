@@ -6,7 +6,7 @@ import {
   hasConflictingAuthoritativeIds,
 } from "../src/lib/lineupStatus.ts";
 import { canonicalizeIncomingPlayerNames } from "../src/lib/playerDisplayName.ts";
-import { toLocalDateStr } from "../src/lib/matchSync.ts";
+import { toKstDateStr } from "../src/lib/matchSync.ts";
 import type {
   ApiLineupPlayer,
   ApiMatchEvent,
@@ -20,7 +20,7 @@ import type {
 // replaces: an exact-id hit (first index per id) wins, otherwise the lowest index
 // that passes the eligibility and identity checks.
 
-const TODAY = toLocalDateStr(new Date());
+const TODAY = toKstDateStr(new Date());
 const NOW_MS = Date.parse(`${TODAY}T12:00:00Z`);
 
 function makePlayer(overrides: Partial<Player> & Pick<Player, "id" | "name">): Player {

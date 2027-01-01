@@ -6,6 +6,7 @@ import {
   type PointTransaction,
 } from "../../types/index.ts";
 import {
+  isApiBackedMatch,
   resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchForPlayerView,
@@ -74,6 +75,18 @@ interface ServerOrderResponsePayload {
     entries: ServerLedgerEntryPayload[];
   };
 }
+
+/** How long an order waits for its whole answer. */
+const ORDER_TIMEOUT_MS = 15_000;
+
+/** Refusals caused by a price or match state that this device does not show yet. */
+const STALE_MARKET_CODES: ReadonlySet<string | undefined> = new Set([
+  "PRICE_MISMATCH",
+  "QUOTE_STALE",
+  "SCORE_UNSETTLED",
+  "LINEUP_UNCONFIRMED",
+  "ORDER_GATE_REJECTED",
+]);
 
 function readNonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value ? value : null;
@@ -826,13 +839,13 @@ export function createPortfolioSlice(
       }
       const requestUserKey = normalizeAccountKey(user.id);
       const requestWalletId = get().activeWalletId;
-      const isCurrentUserMatchingRequest = (): boolean => {
+      const requestAuthEpoch = epochRef.current;
+      const isSameUser = (): boolean => {
         const currentUser = get().user;
-        return (
-          Boolean(currentUser) &&
-          normalizeAccountKey(currentUser!.id) === requestUserKey
-        );
+        return currentUser !== null && normalizeAccountKey(currentUser.id) === requestUserKey;
       };
+      const isSameSession = (): boolean =>
+        epochRef.current === requestAuthEpoch && isSameUser();
 
       const reloadOrderWallet = (): void => {
         const walletId = requestWalletId ?? get().defaultWalletId;
@@ -907,10 +920,13 @@ export function createPortfolioSlice(
           ? crypto.randomUUID()
           : `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), ORDER_TIMEOUT_MS);
       try {
         const res = await fetch("/api/orders", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             userId: user.id,
             ...(requestWalletId ? { walletId: requestWalletId } : {}),
@@ -930,15 +946,28 @@ export function createPortfolioSlice(
         });
 
         const data = (await res.json()) as ServerOrderResponsePayload;
+        if (!isSameSession()) {
+          // The same user after a new sign-in: that wallet may have been read before the fill.
+          if (isSameUser()) reloadOrderWallet();
+          return {
+            success: false,
+            message:
+              "로그인 상태가 바뀌어 주문 결과를 표시하지 않았습니다. 거래 내역에서 체결 여부를 확인해주세요.",
+          };
+        }
         if (!res.ok || !data.success || !data.portfolio) {
+          if (STALE_MARKET_CODES.has(data.code)) {
+            void get().fetchTodayMatches({ reuseWithinMs: 0 });
+          }
           if (
-            (data.code === "INSUFFICIENT_FUNDS" ||
-              data.code === "INSUFFICIENT_HOLDINGS") &&
-            isCurrentUserMatchingRequest()
+            data.code === "INSUFFICIENT_FUNDS" ||
+            data.code === "INSUFFICIENT_HOLDINGS"
           ) {
             reloadOrderWallet();
           } else if (
             data.code === "PRICE_MISMATCH" &&
+            // The price of a real match follows from the match, together with its chart.
+            !(playerMatch && isApiBackedMatch(playerMatch)) &&
             typeof data.executedPrice === "number" &&
             Number.isFinite(data.executedPrice) &&
             data.executedPrice > 0
@@ -980,17 +1009,6 @@ export function createPortfolioSlice(
         }
 
         const latestState = get();
-        if (
-          !latestState.user ||
-          normalizeAccountKey(latestState.user.id) !== requestUserKey
-        ) {
-          return {
-            success: true,
-            executedPrice: data.executedPrice,
-            message: data.message,
-          };
-        }
-
         const responseWalletId =
           readNonEmptyString(data.portfolio.walletId) ??
           requestWalletId ??
@@ -1054,7 +1072,8 @@ export function createPortfolioSlice(
           message: data.message,
         };
       } catch {
-        if (!isCurrentUserMatchingRequest()) {
+        if (!isSameSession()) {
+          if (isSameUser()) reloadOrderWallet();
           return {
             success: false,
             message: "사용자 세션이 변경되어 주문을 취소했습니다.",
@@ -1064,9 +1083,12 @@ export function createPortfolioSlice(
         reloadOrderWallet();
         return {
           success: false,
-          message:
-            "네트워크 오류로 주문을 처리하지 못했습니다. 다시 시도해주세요.",
+          message: controller.signal.aborted
+            ? "서버 응답이 늦어 주문 결과를 확인하지 못했습니다. 보유 내역을 확인한 뒤 다시 주문해주세요."
+            : "네트워크 오류로 주문을 처리하지 못했습니다. 다시 시도해주세요.",
         };
+      } finally {
+        clearTimeout(timeout);
       }
     },
 

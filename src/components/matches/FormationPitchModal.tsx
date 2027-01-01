@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -955,6 +955,7 @@ export function FormationPitchContent({
     [match, storeMatches]
   );
   const clock = useMemo(() => resolveMatchClock(syncedMatch), [syncedMatch]);
+  const tradingStatus = resolveTradingStatus(syncedMatch);
 
   const [selectedSide, setSelectedSide] = useState<"HOME" | "AWAY">("HOME");
   const [isBenchOpen, setIsBenchOpen] = useState<boolean>(true);
@@ -1083,7 +1084,7 @@ export function FormationPitchContent({
       }
       const priceMatch = resolveMatchForPlayerView({
         player: stored,
-        storeMatches,
+        storeMatches: activeTodayMatches,
         activeMatchContext: matchCtx,
         belongsToMatch: doesPlayerBelongToMatch,
       });
@@ -1094,7 +1095,7 @@ export function FormationPitchContent({
       });
     }
     return result;
-  }, [startingPlayers, benchPlayers, historicalById, storePlayersForPrice, storeMatches, matchCtx, syncedMatch, match.id]);
+  }, [startingPlayers, benchPlayers, historicalById, storePlayersForPrice, activeTodayMatches, matchCtx, syncedMatch, match.id]);
 
   const historicalViewFor = useCallback(
     (player: Player) => toHistoricalMatchView(syncedMatch, player, historicalById),
@@ -1115,14 +1116,14 @@ export function FormationPitchContent({
       const source = priceSourceById.get(p.id);
       const q = source
         ? resolvePlayerQuote(source.player, source.status)
-        : resolvePlayerQuote(p, clock.status);
+        : resolvePlayerQuote(p, tradingStatus);
       if (q.changePct > bestPct) {
         bestPct = q.changePct;
         best = p;
       }
     }
     return best;
-  }, [startingPlayers, priceSourceById, clock.status]);
+  }, [startingPlayers, priceSourceById, tradingStatus]);
 
   const selectedDockPlayer = useMemo(() => {
     if (dockDisplayId) {
@@ -1137,13 +1138,18 @@ export function FormationPitchContent({
     [selectedDockPlayer, historicalViewFor]
   );
 
-  // Sync selected/default docked player into store and retain canonical store ID
+  // Sync selected/default docked player into store and retain canonical store ID. Every tick
+  // makes new player and context objects; only another player, match, or status selects again,
+  // because the context is shared with the other open views.
+  const latestSelectionRef = useRef({ player: selectedDockPlayer, matchCtx });
   useEffect(() => {
-    if (selectedDockPlayer) {
-      const resolvedId = selectPlayer(selectedDockPlayer, matchCtx);
-      setDockStoreId(resolvedId);
-    }
-  }, [selectedDockPlayer, matchCtx, selectPlayer]);
+    latestSelectionRef.current = { player: selectedDockPlayer, matchCtx };
+  });
+  const selectedDockPlayerId = selectedDockPlayer?.id;
+  useEffect(() => {
+    const { player, matchCtx: latestCtx } = latestSelectionRef.current;
+    if (player) setDockStoreId(selectPlayer(player, latestCtx));
+  }, [selectedDockPlayerId, syncedMatch.id, tradingStatus, selectPlayer]);
 
   // Desktop: update inline right dock + record recent player + close duplicate global dock
   // Mobile (< lg): open TradeBottomSheet immediately so user never misses off-screen dock
@@ -1452,7 +1458,7 @@ export function FormationPitchContent({
                               teamSide: selectedSide,
                             })
                           }
-                          matchStatus={clock.status}
+                          matchStatus={tradingStatus}
                           priceSource={priceSourceById.get(player.id)}
                           isSelected={selectedDockPlayer?.id === player.id}
                           isDenseFiveCol={isDenseFiveCol}
@@ -1623,7 +1629,7 @@ export function FormationPitchContent({
             holdings={holdings}
             teamStatusById={teamStatusById}
             teamColor={activeTeamColor}
-            matchStatus={clock.status}
+            matchStatus={tradingStatus}
             priceSourceById={priceSourceById}
             historicalView={selectedHistoricalView}
             isUpcoming={isUpcoming}

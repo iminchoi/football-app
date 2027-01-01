@@ -85,6 +85,8 @@ export function createTradeStoreCreator(
     // Resets the default wallet only (as `RESET` does on the server) and makes it
     // active again; cached league wallets are kept.
     resetAll: () => {
+      // Answers to requests from before the reset belong to the old wallet.
+      authEpochRef.current += 1;
       const state = get();
       const { user } = state;
       if (typeof window !== "undefined" && window.localStorage) {
@@ -124,6 +126,7 @@ export function createTradeStoreCreator(
         user: user ? { ...user, cash: initialCash } : null,
         matches: initialMatches,
         todayMatches: [],
+        todayFeed: null,
         hasFetchedTodayMatches: false,
         players: normalizedInitialPlayers,
         playerPrices: {},

@@ -38,15 +38,17 @@ interface FieldErrors {
   joinDeadline?: string;
 }
 
+/** Mounts the form only while open, so that every opening starts with an empty form. */
+export default function CreateLeagueModal({ isOpen, onClose }: CreateLeagueModalProps) {
+  return isOpen ? <CreateLeagueDialog onClose={onClose} /> : null;
+}
+
 /**
  * Fullscreen modal for creating a new league wallet. Mounted through
  * `ModalPortal` so it locks scroll, closes on Escape, and escapes local
  * stacking contexts.
  */
-export default function CreateLeagueModal({
-  isOpen,
-  onClose,
-}: CreateLeagueModalProps) {
+function CreateLeagueDialog({ onClose }: Pick<CreateLeagueModalProps, "onClose">) {
   const router = useRouter();
   const titleId = useId();
   const nameId = useId();
@@ -95,7 +97,14 @@ export default function CreateLeagueModal({
     return formatLeagueDateTime(new Date(maxMs).toISOString());
   }, [preset, customStartsAt, customEndsAt]);
 
-  if (!isOpen) return null;
+  /** Every schedule error, because the limits of the three times depend on each other. */
+  const clearScheduleErrors = () =>
+    setFieldErrors((prev) => ({
+      ...prev,
+      startsAt: undefined,
+      endsAt: undefined,
+      joinDeadline: undefined,
+    }));
 
   const toggleCompetition = (competitionId: string) => {
     setSelectedCompetitions((prev) =>
@@ -107,12 +116,7 @@ export default function CreateLeagueModal({
 
   const handleSelectPreset = (nextPreset: SchedulePreset) => {
     setPreset(nextPreset);
-    setFieldErrors((prev) => ({
-      ...prev,
-      startsAt: undefined,
-      endsAt: undefined,
-      joinDeadline: undefined,
-    }));
+    clearScheduleErrors();
     if (nextPreset === "custom") {
       const now = Date.now();
       setCustomStartsAt(toDateTimeLocalValue(now));
@@ -407,7 +411,10 @@ export default function CreateLeagueModal({
                           id={startsAtId}
                           type="datetime-local"
                           value={customStartsAt}
-                          onChange={(e) => setCustomStartsAt(e.target.value)}
+                          onChange={(e) => {
+                            setCustomStartsAt(e.target.value);
+                            clearScheduleErrors();
+                          }}
                           aria-invalid={Boolean(fieldErrors.startsAt)}
                           className="h-10 w-full rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] px-2.5 text-[12px] font-bold text-[#0F172A] tabular-nums focus:border-[#00985F] focus:outline-none"
                         />
@@ -430,7 +437,10 @@ export default function CreateLeagueModal({
                           id={endsAtId}
                           type="datetime-local"
                           value={customEndsAt}
-                          onChange={(e) => setCustomEndsAt(e.target.value)}
+                          onChange={(e) => {
+                            setCustomEndsAt(e.target.value);
+                            clearScheduleErrors();
+                          }}
                           aria-invalid={Boolean(fieldErrors.endsAt)}
                           className="h-10 w-full rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] px-2.5 text-[12px] font-bold text-[#0F172A] tabular-nums focus:border-[#00985F] focus:outline-none"
                         />
@@ -454,7 +464,10 @@ export default function CreateLeagueModal({
                         id={joinDeadlineId}
                         type="datetime-local"
                         value={customJoinDeadline}
-                        onChange={(e) => setCustomJoinDeadline(e.target.value)}
+                        onChange={(e) => {
+                          setCustomJoinDeadline(e.target.value);
+                          clearScheduleErrors();
+                        }}
                         aria-invalid={Boolean(fieldErrors.joinDeadline)}
                         className="h-10 w-full rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] px-2.5 text-[12px] font-bold text-[#0F172A] tabular-nums focus:border-[#00985F] focus:outline-none"
                       />

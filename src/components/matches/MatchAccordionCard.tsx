@@ -358,8 +358,8 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                   const isSoldOut = availableShares === 0;
 
                   const isClosed = tradingStatus === "FT";
-                  const isBuyDisabled =
-                    isClosed || isSoldOut || player.isPriceFinal === true;
+                  const isSellOnly = !isClosed && player.isPriceFinal === true;
+                  const isOrderDisabled = isClosed || (isSoldOut && !isSellOnly);
                   const playerStatus = resolvePlayerMatchStatus({
                     player,
                     match: syncedMatch,
@@ -496,20 +496,22 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
 
                         <button
                           type="button"
-                          disabled={isBuyDisabled}
+                          disabled={isOrderDisabled}
                           onClick={(e) => {
                             e.stopPropagation();
-                            onSelectPlayerTrade(player, "BUY", matchCtx);
+                            onSelectPlayerTrade(player, isSellOnly ? "SELL" : "BUY", matchCtx);
                           }}
                           className={`rounded-xl px-3 py-1.5 text-[13px] font-extrabold shadow-sm transition ${
-                            isBuyDisabled
+                            isOrderDisabled
                               ? "cursor-not-allowed bg-[#EFF4F2] text-[#475569] shadow-none"
+                              : isSellOnly
+                              ? "bg-[#E11D48] text-white hover:bg-[#BE123C] active:scale-95"
                               : "bg-[#00985F] text-white hover:bg-[#007A4D] active:scale-95"
                           }`}
                         >
                           {isClosed
                             ? "마감"
-                            : player.isPriceFinal
+                            : isSellOnly
                             ? "매도만"
                             : isSoldOut
                             ? "품절"

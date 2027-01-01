@@ -7,7 +7,7 @@ import { buildHistoricalSnapshotsForView } from "../src/lib/historicalMatchPrici
 import { createMatchMarket } from "../src/lib/matchMarket.ts";
 import { toClientMatch } from "../src/lib/matchFacts.ts";
 import { MATCH_PRICING_CONFIG } from "../src/lib/matchPricingConfig.ts";
-import { toLocalDateStr } from "../src/lib/matchSync.ts";
+import { toKstDateStr } from "../src/lib/matchSync.ts";
 import { createOrderPriceVerifier } from "../src/lib/orders/orderPriceVerifier.ts";
 import { MemoryFixtureCacheRepository } from "../src/lib/repositories/fixtureCacheRepository.ts";
 import {
@@ -205,7 +205,7 @@ function createClient(catalogPlayer = CATALOG_PLAYER) {
   return {
     receive: (response: Match, nowMs: number) =>
       store.getState().seedTodayMatches({
-        date: toLocalDateStr(new Date(nowMs)),
+        date: toKstDateStr(new Date(nowMs)),
         source: "API_FOOTBALL",
         matches: [response],
       }),

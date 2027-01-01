@@ -102,6 +102,8 @@ export interface TodayMatchesSeed {
 export interface MarketSlice {
   matches: Match[];
   todayMatches: Match[];
+  /** Source and message of the last answer about today's matches; null before the first one. */
+  todayFeed: Pick<TodayMatchesFetchResult, "source" | "message"> | null;
   isLoadingTodayMatches: boolean;
   hasFetchedTodayMatches: boolean;
   players: Player[];
@@ -119,7 +121,7 @@ export interface MarketSlice {
   syncPlayersFromMatches: (matches: Match[]) => void;
   /**
    * Apply a server-loaded today list without a request. Returns false (and changes
-   * nothing) when the device's local date differs from `seed.date`.
+   * nothing) when `seed.date` is not today in Korea.
    */
   seedTodayMatches: (seed: TodayMatchesSeed) => boolean;
   /**

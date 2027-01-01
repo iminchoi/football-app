@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createStore } from "zustand/vanilla";
 import { toClientMatch } from "../src/lib/matchFacts.ts";
 import { createMatchMarket } from "../src/lib/matchMarket.ts";
-import { toLocalDateStr } from "../src/lib/matchSync.ts";
+import { toKstDateStr } from "../src/lib/matchSync.ts";
 import {
   createTradeStoreCreator,
   mergePersistedTradeStoreState,
@@ -296,6 +296,27 @@ describe("client sync of real matches", () => {
     for (const player of device.state.players) assert.equal(player.lastMajorEventAt, undefined);
   });
 
+  it("keeps the halt and the score check when a response brings no facts", () => {
+    const device = createDevice([catalogStriker()]);
+    const scored = at(60, { goals: [goal(60, "af-p-9")] }, { haltedAtMs: FACTS_AT_MS });
+    device.sync([{ ...toClientMatch(scored, FACTS_AT_MS), isScoreSettling: true }], FACTS_AT_MS);
+    const row = withoutFacts(scored);
+    delete row.haltedAtMs;
+    const receiveRow = (afterMs: number) => {
+      const nowMs = FACTS_AT_MS + afterMs;
+      device.receive({ ...row, detailFetchedAtMs: nowMs }, nowMs);
+    };
+    receiveRow(10_000);
+    assert.equal(device.match().haltedAtMs, FACTS_AT_MS);
+    assert.equal(device.match().isScoreSettling, true);
+    assert.equal(device.player("p-star").lastMajorEventAt, FACTS_AT_MS);
+
+    const laterMs = FACTS_AT_MS + 20_000;
+    device.receive(at(60, { goals: [goal(60, "af-p-9")] }, { detailFetchedAtMs: laterMs }), laterMs);
+    assert.equal(device.match().haltedAtMs, undefined, "facts without a halt end it");
+    assert.ok(!device.match().isScoreSettling);
+  });
+
   it("reports nothing when nothing changed", () => {
     const device = createDevice([catalogStriker()]);
     const match = at(60, { goals: [goal(20, "af-p-9")], events: [event("YELLOW_CARD", "af-p-2", 40)] });
@@ -563,7 +584,7 @@ describe("pricing of one player", () => {
 });
 
 describe("store with real matches", () => {
-  const TODAY = toLocalDateStr(new Date(FACTS_AT_MS));
+  const TODAY = toKstDateStr(new Date(FACTS_AT_MS));
   const demoMatch: Match = {
     ...referenceMatch({ id: "m-demo", status: "LIVE", minute: 50 }),
     homeTeam: { id: "home", name: "Home FC", shortName: "HOM", color: "#111111" },

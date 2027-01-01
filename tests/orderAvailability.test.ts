@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveOrderBlock } from "../src/lib/orderAvailability.ts";
+import { resolveTradingStatus } from "../src/lib/matchMarket.ts";
+import { resolveMatchClock } from "../src/lib/matchSync.ts";
+import { resolveOrderBlock, resolveOrderBlocks } from "../src/lib/orderAvailability.ts";
+import { validateTradeOrder } from "../src/lib/orderGate.ts";
 import type { Match, TradeType } from "../src/types/index.ts";
 import { liveMatch } from "./support/matchPricingFixture.ts";
 
@@ -124,4 +127,40 @@ test("the closed state comes before every other reason", () => {
     { currentPrice: 13_000, isPriceFinal: true }
   );
   assert.equal(block?.reason, "CLOSED");
+});
+
+/** What the chart's buttons, the order forms, and the order itself say about one match and player. */
+function compareSides(match: Match, isPriceFinal = false) {
+  const status = resolveTradingStatus(match);
+  const input = { match, status, basePrice: 10_000, currentPrice: 10_500, isPriceFinal };
+  const blocks = resolveOrderBlocks(input);
+  return SIDES.map((side) => {
+    assert.deepEqual(blocks[side], resolveOrderBlock({ ...input, side }), side);
+    const gate = validateTradeOrder({
+      side,
+      matchStatus: status,
+      basePrice: input.basePrice,
+      currentPrice: input.currentPrice,
+      quantity: 1,
+      cash: 1_000_000,
+      holdingQuantity: 1,
+      isPriceFinal,
+    });
+    assert.equal(gate.allowed, blocks[side] === null, side);
+    return blocks[side]?.reason ?? "OPEN";
+  });
+}
+
+test("extra time closes both sides everywhere although the match still runs", () => {
+  for (const rawStatus of ["ET", "BT", "P"]) {
+    const match = live({ rawStatus });
+    assert.equal(resolveMatchClock(match).status, "LIVE", "the clock alone would leave trading open");
+    assert.deepEqual(compareSides(match), ["CLOSED", "CLOSED"], rawStatus);
+    assert.deepEqual(compareSides(match, true), ["CLOSED", "CLOSED"], rawStatus);
+  }
+});
+
+test("a player who left a running match can be sold but not bought everywhere", () => {
+  assert.deepEqual(compareSides(live(), true), ["FINAL", "OPEN"]);
+  assert.deepEqual(compareSides(live()), ["OPEN", "OPEN"]);
 });
