@@ -101,6 +101,22 @@ export function resolvePricingClock(match: Match, nowMs: number): PricingClock |
   return { phase, minute: Math.min(phase === "1H" ? 45 : 90, minute + elapsed) };
 }
 
+/**
+ * `clock`, moved to the start of the second half once `match` has settled events of it: the
+ * provider can list them while its clock still stands in the first half or at half-time.
+ */
+function toReachedHalf(
+  clock: PricingClock | null,
+  { pricingFacts }: Match,
+  asOfMs = Infinity
+): PricingClock | null {
+  if (!pricingFacts || (clock?.phase !== "1H" && clock?.phase !== "HT")) return clock;
+  const isReached = [...pricingFacts.scoringTimeline, ...pricingFacts.events].some(
+    ({ minute, detectedAt = 0 }) => minute > 45 && detectedAt <= asOfMs
+  );
+  return isReached ? { phase: "2H", minute: 45 } : clock;
+}
+
 /** Finds the side of a player's club or national team, unless neither or both play. */
 function createSideFinder({ homeTeam, awayTeam }: Match) {
   const toTeam = ({ name }: TeamInfo, key: string) => ({ name, key });
@@ -220,7 +236,10 @@ export function createMatchMarket(
   const facts = match.pricingFacts;
   // Without lineups the price is the base price at any minute, also without settled facts.
   const clock = (!isUpcoming && options.clock) ||
-    resolvePricingClock(match, options.nowMs) || { phase, minute };
+    toReachedHalf(resolvePricingClock(match, options.nowMs), match, options.asOfMs) || {
+      phase,
+      minute,
+    };
   const priced = facts
     ? { ...match, scoringTimeline: facts.scoringTimeline, events: facts.events }
     : match;

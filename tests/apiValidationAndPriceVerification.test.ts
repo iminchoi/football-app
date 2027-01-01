@@ -2862,6 +2862,69 @@ describe("orders during a real match", () => {
     }
   });
 
+  it("follows a stored detail that runs while the list of its day still shows it before the kickoff", async () => {
+    const kickoffMs = Date.UTC(2026, 11, 26, 13, 0);
+    for (const playerId of ALL_PLAYERS) {
+      cleanup();
+      const world = createWorld();
+      world.nowMs = kickoffMs - 30 * MINUTE;
+      world.items = [fixture("NS", 0, [], { kickoffMs })];
+      await world.storeBareList("2026-12-26");
+      // Interrupted for long, so its kickoff alone no longer tells that it runs.
+      world.nowMs = kickoffMs + 250 * MINUTE;
+      await world.repo.updateFixtureDetail({
+        fixtureId: FIXTURE_ID,
+        fetchedAtMs: world.nowMs,
+        ttlMs: MINUTE,
+        update: () => ({
+          ...normalizeApiFootballFixture(fixture("2H", 75, [], { kickoffMs })),
+          detailFetched: true,
+          detailFetchedAtMs: world.nowMs,
+        }),
+      });
+      await world.repo.setMatchesByDate({
+        date: "2026-12-27",
+        matches: [],
+        status: "PRE",
+        fetchedAtMs: world.nowMs,
+        ttlMs: MINUTE,
+      });
+      world.items = [fixture("2H", 76, [], { kickoffMs })];
+      world.nowMs += MINUTE;
+      assertLivePrice(await world.order(playerId, { matchId: "" }), playerId);
+    }
+  });
+
+  it("reads the stored details of a full day at once", async () => {
+    const world = createWorld();
+    world.items = Array.from({ length: 30 }, (_, index) =>
+      withId(fixture("NS", 0, [], { kickoffMs: KICKOFF + 5 * 60 * MINUTE }), FIXTURE_ID + index)
+    );
+    await world.store();
+    const single = mock.method(world.repo, "getStaleFixtureDetail");
+    const batch = mock.method(world.repo, "getStaleFixtureDetails");
+    assertBasePrice(await world.order(HOME_PLAYER, { matchId: "" }), HOME_PLAYER);
+    assert.deepEqual([single.mock.callCount(), batch.mock.callCount()], [0, 1]);
+  });
+
+  it("does not read the details of matches that ended yesterday", async () => {
+    const world = createWorld();
+    const kickoffMs = KICKOFF - 24 * 60 * MINUTE;
+    const ended = withId(fixture("FT", 90, [], { kickoffMs }), FIXTURE_ID + 1);
+    await world.repo.setMatchesByDate({
+      date: kstDateKey(kickoffMs),
+      matches: [normalizeApiFootballFixture(ended)],
+      status: "FT",
+      fetchedAtMs: KICKOFF - 20 * 60 * MINUTE,
+      ttlMs: null,
+    });
+    world.items = [fixture("NS", 0, [], { kickoffMs: KICKOFF + 5 * 60 * MINUTE })];
+    await world.store();
+    const batch = mock.method(world.repo, "getStaleFixtureDetails");
+    await world.order(HOME_PLAYER, { matchId: "" });
+    assert.deepEqual(batch.mock.calls.map((call) => call.arguments[0]), [[FIXTURE_ID]]);
+  });
+
   it("loads fresh data from 60 seconds before a kickoff at midnight", async () => {
     const kickoffMs = Date.UTC(2026, 11, 26, 15, 0);
     for (const playerId of ALL_PLAYERS) {

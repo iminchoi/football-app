@@ -224,6 +224,12 @@ export function createPortfolioSlice(
 
   return (set, get) => {
     let myLeaguesSeq = 0;
+    /** Number of the last wallet request; a later one has a higher number. */
+    let walletRequestSeq = 0;
+    /** Number of the request whose answer a wallet shows, by wallet id. */
+    const shownReadings = new Map<string | null, number>();
+    /** Fills shown since the page was loaded. */
+    let shownFills = 0;
 
     /**
      * Switch active wallet in local store state and cache the outgoing wallet.
@@ -677,6 +683,8 @@ export function createPortfolioSlice(
       const targetUser = userOverride ?? get().user;
       if (!targetUser?.id) return;
       const startEpoch = epochRef.current;
+      const request = (walletRequestSeq += 1);
+      const startFills = shownFills;
       const requestedWalletId =
         options?.walletId ?? get().activeWalletId ?? undefined;
 
@@ -771,6 +779,14 @@ export function createPortfolioSlice(
         const isDefaultResponse =
           responseWalletId === null || responseWalletId === nextDefaultWalletId;
 
+        if ((shownReadings.get(responseWalletId) ?? 0) > request) return;
+        // It may be from before a fill that is shown already.
+        if (shownFills !== startFills) {
+          return await get().hydratePortfolioFromServer(userOverride, {
+            walletId: responseWalletId ?? undefined,
+          });
+        }
+
         const hasServerActivity =
           data.entries.length > 0 ||
           Object.keys(data.holdings ?? {}).length > 0 ||
@@ -784,6 +800,7 @@ export function createPortfolioSlice(
           return;
         }
 
+        shownReadings.set(responseWalletId, request);
         const previous = readWalletFields(stateWithDefault, responseWalletId);
         const nextCash = roundToTen(data.cashBalance);
         set({
@@ -841,6 +858,8 @@ export function createPortfolioSlice(
       const requestUserKey = normalizeAccountKey(user.id);
       const requestWalletId = get().activeWalletId;
       const requestAuthEpoch = epochRef.current;
+      const request = (walletRequestSeq += 1);
+      const startFills = shownFills;
       const isSameUser = (): boolean => {
         const currentUser = get().user;
         return currentUser !== null && normalizeAccountKey(currentUser.id) === requestUserKey;
@@ -1065,6 +1084,11 @@ export function createPortfolioSlice(
             : {}),
         });
 
+        // Nobody knows which is newer when another answer was shown while this one was on its way.
+        const isOvertaken =
+          shownFills !== startFills || (shownReadings.get(responseWalletId) ?? 0) > request;
+        shownFills += 1;
+        if (isOvertaken) reloadOrderWallet();
         void get().hydrateSquadFeedsFromServer();
 
         return {

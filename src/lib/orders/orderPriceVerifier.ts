@@ -234,7 +234,7 @@ const isLiveApiPlayerId = (playerId: string): boolean =>
 function mergeStoredMatch(
   row: Match,
   listedAtMs: number,
-  detail: CachedFixtureDetailRecord | null
+  detail: CachedFixtureDetailRecord | null | undefined
 ): Match {
   if (!detail) return row;
   const rowAtMs = row.detailFetchedAtMs ?? listedAtMs;
@@ -621,6 +621,14 @@ export function createOrderPriceVerifier(
       : ((await deps.fixtureCache?.getStaleFixtureDetail(fixtureId)) ?? null);
   }
 
+  /** Stored details of `matches` by fixture id. */
+  async function readStoredDetails(
+    matches: readonly Match[]
+  ): Promise<ReadonlyMap<number | null, CachedFixtureDetailRecord>> {
+    const fixtureIds = matches.flatMap(({ id }) => extractNumericFixtureId(id) ?? []);
+    return (await deps.fixtureCache?.getStaleFixtureDetails(fixtureIds)) ?? new Map();
+  }
+
   /** The stored match `matchId`, else the first one with the live-API player `playerId`. */
   async function findMatchInFixtureCache(
     { matchId, playerId = "" }: { matchId?: string; playerId?: string },
@@ -667,8 +675,9 @@ export function createOrderPriceVerifier(
   }
 
   /**
-   * The player's matches around now in the stored lists: `running` holds the ones that may be
-   * running, the likeliest first, and `findOthers` reads the rest, the closed ones first.
+   * The player's matches around now in the stored lists, as far as the stored details do not
+   * know better: `running` holds the ones that may be running, the likeliest first, and
+   * `others` the rest, the closed ones first.
    */
   async function findCurrentMatches(
     playerId: string,
@@ -677,7 +686,7 @@ export function createOrderPriceVerifier(
     nowMs: number
   ): Promise<{
     running: Match[];
-    findOthers: () => Promise<Match[]>;
+    others: Match[];
     hasTodayList: boolean;
     hasTodayRealFeed: boolean;
   }> {
@@ -698,42 +707,47 @@ export function createOrderPriceVerifier(
         ...(kstDateKey(guardedMs) === tomorrow ? [tomorrow] : []),
       ].map(readList)
     );
-    const rows = [
-      ...(todayList ? [{ list: todayList, matches: todayList.matches }] : []),
-      ...otherLists.flatMap((list) =>
-        list ? [{ list, matches: list.matches.filter(isAroundNow) }] : []
-      ),
-    ].flatMap(({ list, matches }) =>
-      matches.map((match) => ({ match, listedAtMs: list.fetchedAtMs }))
+    // A stored detail cannot bring back a match of another day that is over in its list.
+    const isOver = (match: Match): boolean =>
+      resolveMatchClock(match).isFinished && !isAroundNow(match);
+    const lists = [todayList, ...otherLists].flatMap((list) =>
+      list
+        ? {
+            fetchedAtMs: list.fetchedAtMs,
+            isToday: list === todayList,
+            matches: list === todayList ? list.matches : list.matches.filter((m) => !isOver(m)),
+          }
+        : []
     );
+    const details = await readStoredDetails(lists.flatMap(({ matches }) => matches));
+    const matches = lists.flatMap((list) => {
+      const merged = list.matches.map((match) =>
+        mergeStoredMatch(match, list.fetchedAtMs, details.get(extractNumericFixtureId(match.id)))
+      );
+      return list.isToday ? merged : merged.filter(isAroundNow);
+    });
     const hasTodayList = todayList !== null;
-    const feed = { hasTodayList, hasTodayRealFeed: hasTodayList || rows.length > 0 };
 
-    /** Matches with the player: those that name them first, then those of their squad. */
-    const findIn = async (candidates: typeof rows): Promise<Match[]> => {
-      const matches = await Promise.all(
-        candidates.map(async ({ match, listedAtMs }) =>
-          mergeStoredMatch(match, listedAtMs, await readStoredDetail(match.id))
-        )
-      );
-      const found = matches.flatMap((match) => {
-        const player = findPlayerIn(match, playerId, staticPlayer);
-        return player ? [{ match, isNamed: player.roster !== null }] : [];
-      });
-      return [true, false].flatMap((isNamed) =>
-        found.filter((entry) => entry.isNamed === isNamed).map(({ match }) => match)
-      );
-    };
+    // Those that name the player come before those of their squad.
+    const found = matches.flatMap((match) => {
+      const player = findPlayerIn(match, playerId, staticPlayer);
+      return player ? [{ match, isNamed: player.roster !== null }] : [];
+    });
+    const ownMatches = [true, false].flatMap((isNamed) =>
+      found.filter((entry) => entry.isNamed === isNamed).map(({ match }) => match)
+    );
     const mayRun = (match: Match): boolean => getRunningFixtureId(match, nowMs) !== null;
     const isLive = (match: Match): boolean => resolveMatchClock(match).isLive;
-
-    const running = await findIn(rows.filter(({ match }) => mayRun(match)));
-    running.sort((a, b) => Number(isLive(b)) - Number(isLive(a)));
-    const findOthers = async (): Promise<Match[]> => {
-      const others = await findIn(rows.filter(({ match }) => !mayRun(match)));
-      return others.sort((a, b) => Number(isClosed(b)) - Number(isClosed(a)));
+    return {
+      running: ownMatches
+        .filter(mayRun)
+        .sort((a, b) => Number(isLive(b)) - Number(isLive(a))),
+      others: ownMatches
+        .filter((match) => !mayRun(match))
+        .sort((a, b) => Number(isClosed(b)) - Number(isClosed(a))),
+      hasTodayList,
+      hasTodayRealFeed: hasTodayList || matches.length > 0,
     };
-    return { running, findOthers, ...feed };
   }
 
   return {
@@ -795,7 +809,7 @@ export function createOrderPriceVerifier(
         if (participant && isClosed(fresh)) closedMatch ??= fresh;
       }
 
-      const others = serverMatch ? [] : await current.findOthers();
+      const { others } = current;
       const currentMatch = current.running[0] ?? others[0] ?? null;
       // Their match may be running without this server knowing it.
       if (deps.hasRealFeed && !current.hasTodayList && !currentMatch) return QUOTE_STALE;

@@ -237,20 +237,16 @@ export class PostgresPlayerListingRepository implements PlayerListingRepository 
     const out = new Map<string, PlayerListingRecord>();
     const unique = Array.from(new Set(playerIds.filter(Boolean)));
     if (unique.length === 0) return out;
-    try {
-      for (let i = 0; i < unique.length; i += QUERY_CHUNK_SIZE) {
-        const ids = unique.slice(i, i + QUERY_CHUNK_SIZE);
-        const rows = await this.db
-          .select()
-          .from(playerListings)
-          .where(inArray(playerListings.playerId, ids));
-        for (const row of rows) {
-          const rec = mapDbPlayerListingRow(row);
-          out.set(rec.playerId, rec);
-        }
+    for (let i = 0; i < unique.length; i += QUERY_CHUNK_SIZE) {
+      const ids = unique.slice(i, i + QUERY_CHUNK_SIZE);
+      const rows = await this.db
+        .select()
+        .from(playerListings)
+        .where(inArray(playerListings.playerId, ids));
+      for (const row of rows) {
+        const rec = mapDbPlayerListingRow(row);
+        out.set(rec.playerId, rec);
       }
-    } catch {
-      return new Map();
     }
     return out;
   }

@@ -48,6 +48,7 @@ describe("submitOrder", () => {
       wallet: { success: true, source: "postgres", walletId: "w-1", cashBalance: CASH, holdings: {}, entries: [] } as object,
       answerOrder: (_signal: AbortSignal | null | undefined): Promise<Response> =>
         Promise.reject(new Error("no answer set")),
+      answerWallet: (_url: string): Response | Promise<Response> => Response.json(page.wallet),
       answerReset: (): Response | Promise<Response> => Response.json({ success: true }),
       count: (path: string) => page.requests.filter((url) => url.startsWith(path)).length,
       player: () => {
@@ -68,7 +69,7 @@ describe("submitOrder", () => {
       }
       if (url.startsWith("/api/auth/me")) return Response.json(page.session);
       if (url.startsWith("/api/portfolio")) {
-        return init?.method === "POST" ? page.answerReset() : Response.json(page.wallet);
+        return init?.method === "POST" ? page.answerReset() : page.answerWallet(url);
       }
       return Response.json({});
     }) as typeof fetch;
@@ -176,6 +177,71 @@ describe("submitOrder", () => {
     finishReset(Response.json({ success: true }));
     await settle();
     assert.equal(page.store.getState().cash, CASH);
+  });
+
+  /** The next readings of the wallet wait, each for its own `release`. */
+  function holdWallet(page: ReturnType<typeof openPage>) {
+    const releases: ((cashBalance: number) => void)[] = [];
+    page.answerWallet = () =>
+      new Promise((resolve) => {
+        releases.push((cashBalance) => resolve(Response.json({ ...page.wallet, cashBalance })));
+      });
+    return releases;
+  }
+
+  it("does not replace a fill by a reading of the wallet from before it", async (t) => {
+    const page = openPage(t);
+    await settle();
+    const readings = holdWallet(page);
+    void page.store.getState().hydratePortfolioFromServer();
+    page.answerOrder = async () => filled();
+    assert.equal((await page.store.getState().submitOrder("BUY", SCORER, 1)).success, true);
+    readings[0](CASH);
+    await settle();
+    assert.equal(page.store.getState().cash, 123_450);
+    assert.equal(readings.length, 2, "the wallet may have changed elsewhere, so it is read again");
+    readings[1](111_000);
+    await settle();
+    assert.equal(page.store.getState().cash, 111_000);
+  });
+
+  it("keeps the later of two readings of a wallet, in whichever order they arrive", async (t) => {
+    const page = openPage(t);
+    await settle();
+    const readings = holdWallet(page);
+    void page.store.getState().hydratePortfolioFromServer();
+    void page.store.getState().hydratePortfolioFromServer();
+    readings[1](700_000);
+    await settle();
+    readings[0](CASH);
+    await settle();
+    assert.equal(page.store.getState().cash, 700_000);
+    assert.equal(readings.length, 2);
+  });
+
+  it("reads the wallet again when two orders answer in the wrong order", async (t) => {
+    const page = openPage(t);
+    await settle();
+    const releaseFirst = holdOrder(page);
+    const first = page.store.getState().submitOrder("BUY", SCORER, 1);
+    page.answerOrder = async () => filled();
+    await page.store.getState().submitOrder("BUY", SCORER, 1);
+    page.wallet = { ...page.wallet, cashBalance: 99_000 };
+    releaseFirst(filled());
+    await first;
+    await settle();
+    assert.equal(page.store.getState().cash, 99_000);
+  });
+
+  it("reads the default wallet after a reset, whichever wallet is open by then", async (t) => {
+    const page = openPage(t);
+    await settle();
+    page.store.getState().resetAll();
+    page.store.setState({ activeWalletId: "w-league" });
+    page.requests.length = 0;
+    await settle();
+    const reading = page.requests.find((url) => url.startsWith("/api/portfolio?"));
+    assert.match(reading ?? "", /walletId=w-1$/);
   });
 
   it("loads the match again after a refusal that its state or price caused", async (t) => {

@@ -13,6 +13,7 @@ import {
 import type { LeagueWalletSnapshot } from "../leagues.ts";
 import { buildTeamLineupForMatch } from "../lineupBuilder.ts";
 import { createMatchMarket, hasPricingData, resolvePricingClock } from "../matchMarket.ts";
+import { hasTwoFullLineups } from "../matchPricing.ts";
 import { MATCH_PRICING_CONFIG } from "../matchPricingConfig.ts";
 import {
   isApiBackedMatch,
@@ -38,6 +39,7 @@ import {
 } from "../playerListing.ts";
 import { resolvePlayerQuote } from "../playerQuote.ts";
 import { clampMatchEventMinute, roundToTen } from "../priceEngine.ts";
+import { isScheduled } from "../providers/refreshPlan.ts";
 import {
   DEFAULT_VALUATION_CACHE_ROW_LIMIT,
   getDefaultFixtureCacheRepository,
@@ -71,7 +73,8 @@ import {
  *
  * An interrupted fixture keeps the price of its last settled minute. A real fixture without
  * the data for a price counts at the listed base price in the live ranking; finalization
- * waits for that data (`LeagueValuationPendingError`).
+ * waits for that data (`LeagueValuationPendingError`), and also for a fixture of the player's
+ * team that was last read before `endsAt`.
  */
 
 export type HoldingPriceSource =
@@ -220,6 +223,21 @@ function resolveClockAt(match: Match, kickoffMs: number, asOfMs: number): Pricin
     if (clock) return moveClockBack(clock, minutesAhead);
   }
   return estimatePricingClockAt(kickoffMs, asOfMs, match.stoppagePlayed);
+}
+
+/**
+ * Whether the stored state of `match` can stand for `endsAtMs`: it ended, or it was read then
+ * or later, because a goal can fall in any minute before. One that was called off, moved to a
+ * later time, or stopped long before is not expected to go on.
+ */
+function isReadForEndsAt(match: Match, endsAtMs: number): boolean {
+  const { isUpcoming, isFinished } = resolveMatchClock(match);
+  return (
+    (isFinished && match.detailFetched !== false) ||
+    (isUpcoming && (!isScheduled(match) || (kickoffMsOf(match) ?? 0) > endsAtMs)) ||
+    (isInterrupted(match) && !isWithinInPlayWindow(match, endsAtMs)) ||
+    (!isFinished && (match.detailFetchedAtMs ?? -Infinity) >= endsAtMs)
+  );
 }
 
 /** How one fixture prices a player at the valuation time. */
@@ -468,6 +486,46 @@ export function createLeagueValuationService(
     };
   }
 
+  /**
+   * The latest real match up to `endsAtMs` in which the player may have played, unless an
+   * earlier one than `picked`, when its stored data is too old to tell; else null.
+   */
+  async function findUnreadMatch(
+    resolved: ResolvedHoldingPlayer,
+    rosterHits: readonly RosterHit[],
+    pool: readonly Match[],
+    picked: Match | undefined,
+    endsAtMs: number
+  ): Promise<Match | null> {
+    const teamIds = new Set(rosterHits.map(({ roster }) => roster.team.id));
+    const mayListPlayer = (match: Match): boolean =>
+      resolved.matches.includes(match) ||
+      (!hasTwoFullLineups(match) &&
+        (teamIds.has(match.homeTeam.id) || teamIds.has(match.awayTeam.id)));
+    const candidates = pool
+      .filter((match) => {
+        const kickoffMs = kickoffMsOf(match);
+        return (
+          isApiBackedMatch(match) &&
+          kickoffMs !== null &&
+          kickoffMs <= endsAtMs &&
+          (!picked || compareKickoffDesc(match, picked) <= 0) &&
+          mayListPlayer(match)
+        );
+      })
+      .sort(compareKickoffDesc);
+    for (const match of candidates) {
+      // A finished match in a date list shows neither goals nor lineups.
+      const isListed = resolveMatchClock(match).isFinished && match.detailFetched === undefined;
+      if (!isListed && isReadForEndsAt(match, endsAtMs)) continue;
+      // The pool lacks the detail of a match that was moved to a date after the league.
+      const fixtureId = Number(/^af-(\d+)$/.exec(match.id)?.[1]);
+      const detail = fixtureId ? await deps.fixtureCache.getStaleFixtureDetail(fixtureId) : null;
+      if (!detail || !isReadForEndsAt(detail.match, endsAtMs)) return match;
+    }
+    return null;
+  }
+
   /** Null when a real match lacks the data for a price. */
   function priceInFixture(
     resolved: ResolvedHoldingPlayer,
@@ -545,9 +603,14 @@ export function createLeagueValuationService(
     for (const [playerId, hits] of rosterHitsById) {
       if (hits[0]) canonicalIdById.set(playerId, hits[0].roster.canonicalId);
     }
-    const listings = await deps.playerListings.getListingsByIds(
-      Array.from(new Set([...playerIds, ...canonicalIdById.values()])).sort()
-    );
+    const listings = await deps.playerListings
+      .getListingsByIds(Array.from(new Set([...playerIds, ...canonicalIdById.values()])).sort())
+      .catch((err: unknown) => {
+        // A final ranking without them would be wrong for good; a running one is read again.
+        if (mode === "ENDS_AT") throw err;
+        console.error("[leagues] listed prices could not be read", err);
+        return new Map<string, PlayerListingRecord>();
+      });
 
     const classify = (m: Match) =>
       mode === "LIVE" ? classifyForLive(m, asOfMs) : classifyForEndsAt(m, asOfMs);
@@ -561,13 +624,13 @@ export function createLeagueValuationService(
       const listedBase =
         listings.get(playerId)?.basePrice ??
         (canonicalId !== undefined ? listings.get(canonicalId)?.basePrice : undefined);
-      const resolved = resolveHoldingPlayer(
-        playerId,
-        pool,
-        rosterHitsById.get(playerId) ?? [],
-        listings
-      );
+      const rosterHits = rosterHitsById.get(playerId) ?? [];
+      const resolved = resolveHoldingPlayer(playerId, pool, rosterHits, listings);
       const picked = resolved ? pickFixture(resolved.matches, classify) : null;
+      if (mode === "ENDS_AT" && resolved) {
+        const unread = await findUnreadMatch(resolved, rosterHits, pool, picked?.match, asOfMs);
+        if (unread) throw new LeagueValuationPendingError(unread.id);
+      }
       if (
         mode === "ENDS_AT" &&
         picked &&

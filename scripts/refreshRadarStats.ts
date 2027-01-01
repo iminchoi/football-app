@@ -80,7 +80,7 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const sql = postgres(connectionString, { prepare: false, max: 1 });
+  const sql = postgres(connectionString, { prepare: false, max_pipeline: 1, max: 1 });
   const deps = {
     repo: new PostgresPlayerSeasonStatsRepository(drizzle(sql, { schema })),
     // The fixture cache is not used here; an in-memory one avoids a second connection pool.

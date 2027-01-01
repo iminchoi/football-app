@@ -145,6 +145,7 @@ export function createTradeStoreCreator(
         typeof window !== "undefined" &&
         typeof fetch === "function"
       ) {
+        const walletId = get().defaultWalletId;
         void fetch("/api/portfolio", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -155,7 +156,11 @@ export function createTradeStoreCreator(
           }),
         })
           // An order sent before the reset may have loaded the wallet from before it.
-          .then((res) => (res.ok ? get().hydratePortfolioFromServer() : undefined))
+          .then((res) =>
+            res.ok
+              ? get().hydratePortfolioFromServer(undefined, walletId ? { walletId } : undefined)
+              : undefined
+          )
           .catch(() => {});
       }
     },

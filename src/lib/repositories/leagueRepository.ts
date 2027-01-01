@@ -15,6 +15,7 @@ import { normalizeCompetitionId } from "../competitions.ts";
 import {
   getDefaultLeagueValuationService,
   LeagueValuationPendingError,
+  type LeagueValuationResult,
   type LeagueWalletValuator,
 } from "../leagues/leagueValuationService.ts";
 import type { RefreshPendingMatch } from "../leagues/pendingMatchRefresh.ts";
@@ -217,6 +218,26 @@ async function finalizeUnlessPending(finalize: () => Promise<unknown>): Promise<
   }
 }
 
+/** Orders stop at `ends_at`, so wallets hardly ever change while an ended league is valued. */
+const MAX_FINALIZATION_ATTEMPTS = 3;
+
+/** Wallets of `members`, in the order of every multi-wallet lock. */
+function toWalletIds(members: readonly DbLeagueMember[]): string[] {
+  return Array.from(new Set(members.map((m) => m.walletId))).sort(compareIdAsc);
+}
+
+/** What the value of the holdings depends on. */
+function toHoldingsKey(snapshots: readonly LeagueWalletSnapshot[]): string {
+  return JSON.stringify(
+    snapshots.map(({ walletId, holdings: held }) => [
+      walletId,
+      Object.values(held)
+        .map(({ playerId, quantity }) => [playerId, quantity] as const)
+        .sort(([a], [b]) => compareIdAsc(a, b)),
+    ])
+  );
+}
+
 /** How often `vercel.json` runs the finalization. */
 const FINALIZATION_INTERVAL_MS = 5 * 60_000;
 
@@ -241,12 +262,15 @@ async function finalizeEach(
     failed: 0,
   };
   const finalizeOrRefresh = async (id: string): Promise<FinalizeLeagueResult> => {
-    try {
-      return await finalize(id);
-    } catch (err) {
-      if (!(err instanceof LeagueValuationPendingError)) throw err;
-      if (!(await refreshMatch?.(err.matchId))) throw err;
-      return finalize(id);
+    const requestedIds = new Set<string>();
+    for (;;) {
+      try {
+        return await finalize(id);
+      } catch (err) {
+        if (!(err instanceof LeagueValuationPendingError) || requestedIds.has(err.matchId)) throw err;
+        requestedIds.add(err.matchId);
+        if (!(await refreshMatch?.(err.matchId))) throw err;
+      }
     }
   };
   for (const id of leagueIds) {
@@ -1339,12 +1363,8 @@ export class PostgresLeagueRepository implements LeagueRepository {
     nowMs: number = Date.now()
   ): Promise<FinalizeLeagueResult> {
     const cleanId = leagueId.trim();
-    const nowDate = new Date(nowMs);
-    return this.db.transaction(async (tx) => {
-      // 1. Lock the league row: serializes cron and lazy-read finalization.
-      const league = (
-        await tx.select().from(leagues).where(eq(leagues.id, cleanId)).for("update")
-      )[0];
+    for (let attempt = 1; attempt <= MAX_FINALIZATION_ATTEMPTS; attempt += 1) {
+      const league = (await this.db.select().from(leagues).where(eq(leagues.id, cleanId)))[0];
       if (!league) return { status: "not_found", leagueId: cleanId };
       if (league.finalizedAt !== null) {
         return { status: "already_finalized", leagueId: league.id };
@@ -1352,15 +1372,43 @@ export class PostgresLeagueRepository implements LeagueRepository {
       const endsAtMs = league.endsAt.getTime();
       if (nowMs < endsAtMs) return { status: "not_ended", leagueId: league.id };
 
+      // The valuation reads through the same connection pool, so no transaction may wait for it:
+      // as many of them as the pool has connections would block each other for good.
+      const members = await this.selectActiveMembers(this.db, league.id);
+      const snapshots = await this.readWalletSnapshots(this.db, toWalletIds(members));
+      const valuation = await valuator.valueWalletsAt(endsAtMs, {
+        wallets: snapshots,
+        competitionScope: league.competitionScope,
+      });
+      const result = await this.storeFinalResults(league.id, snapshots, valuation, nowMs);
+      if (result) return result;
+    }
+    throw new Error(`The wallets of league ${cleanId} changed during every valuation`);
+  }
+
+  /** Null when the wallets no longer hold what was valued (`valued`). */
+  private async storeFinalResults(
+    leagueId: string,
+    valued: readonly LeagueWalletSnapshot[],
+    valuation: LeagueValuationResult,
+    nowMs: number
+  ): Promise<FinalizeLeagueResult | null> {
+    const nowDate = new Date(nowMs);
+    return this.db.transaction(async (tx) => {
+      // 1. Lock the league row: serializes cron and lazy-read finalization.
+      const league = (
+        await tx.select().from(leagues).where(eq(leagues.id, leagueId)).for("update")
+      )[0];
+      if (!league) return { status: "not_found", leagueId };
+      if (league.finalizedAt !== null) return { status: "already_finalized", leagueId };
+
       // 2. Lock member wallets in `wallets.id` ASC order (same order for every multi-wallet lock).
       const members = await tx
         .select()
         .from(leagueMembers)
         .where(eq(leagueMembers.leagueId, league.id));
       const activeMembers = members.filter((m) => m.kickedAt === null);
-      const walletIds = Array.from(
-        new Set(activeMembers.map((m) => m.walletId))
-      ).sort(compareIdAsc);
+      const walletIds = toWalletIds(activeMembers);
       if (walletIds.length > 0) {
         await tx
           .select({ id: wallets.id })
@@ -1370,13 +1418,10 @@ export class PostgresLeagueRepository implements LeagueRepository {
           .for("update");
       }
 
-      // 3. Value holdings as of `endsAt` from rows read under the locks.
+      // 3. Rank the locked wallets by the prices at `ends_at`.
       const snapshots = await this.readWalletSnapshots(tx, walletIds);
+      if (toHoldingsKey(snapshots) !== toHoldingsKey(valued)) return null;
       const cashByWallet = new Map(snapshots.map((w) => [w.walletId, w.cashBalance]));
-      const valuation = await valuator.valueWalletsAt(endsAtMs, {
-        wallets: snapshots,
-        competitionScope: league.competitionScope,
-      });
       const startingBalance = Number(league.startingBalance);
       const standings = computeLeagueStandings({
         startingBalance,

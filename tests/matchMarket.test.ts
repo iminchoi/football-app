@@ -475,6 +475,28 @@ describe("settled events ahead of the provider's clock", () => {
     }
   });
 
+  it("of the second half count while the clock still shows the first one or half-time", () => {
+    const firstHalf = (clock: PricingClock) => ({ stoppagePlayed: { firstHalf: clock.stoppageMinute ?? 0 } });
+    for (const clock of [
+      { phase: "HT", minute: 45 },
+      { phase: "1H", minute: 45, stoppageMinute: 2 },
+    ] as const satisfies PricingClock[]) {
+      const played = firstHalf(clock);
+      const before = quote(live({ phase: "HT", minute: 45 }, {}, played));
+      const scored = live(clock, { goals: [goal(47, "af-p-9")] }, played);
+      const rise = quote(scored).currentPrice - before.currentPrice;
+      assert.ok(Math.abs(rise - 800) <= 10, `${clock.phase}: goal ${rise}`);
+      assert.equal(quote(scored).priceHistory.at(-1)?.price, quote(scored).currentPrice);
+
+      const sentOff = live(clock, { events: [event("RED_CARD", "af-p-2", 46)] }, played);
+      assert.equal(quote(sentOff, DEFENDER).isPriceFinal, true, clock.phase);
+
+      const unknownYet = live(clock, { goals: [goal(47, "af-p-9", { detectedAt: NOW + 1 })] }, played);
+      const market = createMatchMarket(unknownYet, { nowMs: NOW, asOfMs: NOW });
+      assert.equal(market?.clock.phase, clock.phase);
+    }
+  });
+
   it("stay hidden at a given minute and before their detection", () => {
     const [[clock, minute, extraMinute]] = CASES;
     const scored = live(clock, {

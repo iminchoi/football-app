@@ -547,7 +547,7 @@ export default function PlayerOrderPanel({
                 max={Math.max(1, maxQty || 999)}
                 value={quantity}
                 onChange={(e) =>
-                  setQuantity(Math.max(1, Number(e.target.value) || 1))
+                  setQuantity(Math.max(1, Math.floor(Number(e.target.value)) || 1))
                 }
                 className="w-14 text-center font-mono text-[14px] font-black text-[#0F172A] tabular-nums focus:outline-none disabled:bg-transparent disabled:opacity-50"
               />

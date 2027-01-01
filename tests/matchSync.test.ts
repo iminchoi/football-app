@@ -1166,6 +1166,53 @@ test("a finished match of a list takes the detail that only the store has", () =
   assert.equal(resolveSyncedMatch(listed, [running]), listed, "a finished match never runs again");
 });
 
+test("of two finished versions of a real match the newer one is shown", async () => {
+  const { computeMatchPlayerSync } = await import("../src/store/slices/syncMatchPlayers.ts");
+  const t0 = Date.parse("2026-12-13T15:41:00Z");
+  const lineup = [{ id: 1, name: "Keeper", position: "GK" }];
+  const finished = (score: number, dataAtMs?: number): Match => {
+    const match = makeMatch({ id: "af-1", status: "FT", rawStatus: "FINISHED", dataAtMs });
+    return { ...match, homeTeam: { ...match.homeTeam, score } };
+  };
+  const listed = finished(1, t0);
+  listed.homeTeam.lineup = lineup;
+  const corrected = resolveSyncedMatch(listed, [finished(2, t0 + 1)]);
+  assert.equal(corrected.homeTeam.score, 2);
+  assert.deepEqual(corrected.homeTeam.lineup, lineup, "with the details that only the older one has");
+  for (const stored of [finished(2, t0 - 1), finished(2, t0), finished(2)]) {
+    assert.equal(resolveSyncedMatch(listed, [stored]).homeTeam.score, 1);
+  }
+
+  const patch = computeMatchPlayerSync({
+    incomingMatches: [{ ...finished(2), dataAgeMs: 0 }],
+    players: [],
+    playerPrices: {},
+    matches: [listed],
+    todayMatches: [listed],
+    activeMatchContext: null,
+    todayStr: "2026-12-14",
+    nowMs: t0 + 60_000,
+  });
+  assert.equal(patch?.todayMatches?.[0].homeTeam.score, 2);
+});
+
+test("a running match keeps the lineups that only its own request brought", () => {
+  const lineup = [{ id: 1, name: "Keeper", position: "GK" }];
+  const stored = makeMatch({ id: "af-1", rawStatus: "2H", minute: 80, usesDummyLineup: true });
+  const fetched: Match = {
+    ...stored,
+    minute: 78,
+    usesDummyLineup: false,
+    detailFetched: true,
+    homeTeam: { ...stored.homeTeam, lineup },
+  };
+  const shown = resolveSyncedMatch(fetched, [stored]);
+  assert.deepEqual(shown.homeTeam.lineup, lineup);
+  assert.equal(shown.detailFetched, true, "so that the page does not ask for it again");
+  assert.equal(shown.usesDummyLineup, false);
+  assert.equal(shown.minute, 80, "the clock stays that of the store");
+});
+
 test("a device clock that is set back does not freeze a match", () => {
   const t0 = Date.parse("2026-12-13T15:41:00Z");
   const shown = stampProviderClock(

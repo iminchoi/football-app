@@ -24,7 +24,7 @@ export function isDatabaseConfigured(
   return /^postgres(?:ql)?:\/\/.+/i.test(clean);
 }
 
-const DB_POOL_CONFIG_KEY = "pgbouncer-v2";
+const DB_POOL_CONFIG_KEY = "pgbouncer-v3";
 
 /**
  * Return a singleton Drizzle + postgres.js client safe for Next.js HMR and serverless runtimes.
@@ -55,8 +55,11 @@ export function getDb(
     // Required for Supabase Transaction Pooler (PgBouncer port 6543):
     // `prepare: false` disables named prepared statements, and `fetch_types: false`
     // avoids startup pg_type handshake deadlocks under concurrent pooled queries.
+    // `max_pipeline: 1` lets a query wait for a free connection. Supavisor before 2.10 never
+    // answers a second query sent on a busy one, and with it every later query would hang.
     prepare: false,
     fetch_types: false,
+    max_pipeline: 1,
     max: process.env.NODE_ENV === "production" ? 10 : 5,
     idle_timeout: 20,
     connect_timeout: 10,

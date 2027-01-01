@@ -37,7 +37,7 @@ import type {
 } from "./types.ts";
 import { mapWithLimit } from "../concurrency.ts";
 import { resolveMatchFacts } from "../matchFacts.ts";
-import { isShootoutEvent } from "./apiFootballTimeline.ts";
+import { isShootoutEvent, parseApiFootballTimeline } from "./apiFootballTimeline.ts";
 import { isSupportedLeagueId } from "../matchDisplayFilter.ts";
 import { isInMatchDateRange } from "../matchDateRange.ts";
 import {
@@ -2172,18 +2172,25 @@ export class ApiFootballProvider implements MatchDataProvider {
     const fetched: Match = { ...match, detailFetchedAtMs: fetchedAtMs };
     const remembered = ApiFootballProvider.fixtureDetailCache.get(fixtureId)?.value;
     const isComplete = isCompleteDetail(item);
+    const isScoreKnown = parseApiFootballTimeline(item).isScoreKnown;
+    const isFinal = match.status === "FT" && isComplete && isScoreKnown;
     const getTtlMs = (shown: Match): number =>
       Math.min(this.getFixtureDetailTtlMs(shown), isComplete ? Infinity : IDLE_DETAIL_TTL_MS.NEAR);
     const stored = await this.cacheRepo.updateFixtureDetail({
       fixtureId,
       fetchedAtMs,
       // Permanent retention of finished matches in the DB cache.
-      ttlMs: match.status === "FT" && isComplete ? null : getTtlMs(match),
+      ttlMs: isFinal ? null : getTtlMs(match),
       update: (previous) => {
         const now = this.nowFn();
+        const facts = resolveMatchFacts(previous, item, now);
+        // The facts of a finished match reach its end when they make up for a missing score.
+        const lacksResult =
+          match.status === "FT" && !isScoreKnown && facts.pricingFacts?.clock.phase !== "FT";
         return {
           ...stampDetectedAtOnMatchEvents(fetched, [remembered, previous], now),
-          ...resolveMatchFacts(previous, item, now),
+          ...(lacksResult ? { detailFetched: false } : {}),
+          ...facts,
         };
       },
     });

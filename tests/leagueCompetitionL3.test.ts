@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { eq } from "drizzle-orm";
 import {
   fixturesCache,
   holdings,
@@ -1324,6 +1325,90 @@ test("11. A waiting league is tried once more after its match was requested, and
       });
       assert.deepEqual(done, { checked: 2, finalized: 2, alreadyFinalized: 0, failed: 0 }, h.label);
       assert.deepEqual(requested, ["af-77"], `${h.label}: the second league needs no request`);
+    }
+  } finally {
+    for (const h of harnesses) h.cleanup();
+  }
+});
+
+test("12. Finalization values the wallets outside its transaction, and again after a wallet changed", async () => {
+  const harnesses = buildLeagueHarnesses("valuation-connection");
+  try {
+    const h = harnesses[0];
+    const { mem } = h;
+    assert.ok(mem);
+    const { leagueId, walletByUser } = await seedCompetitionLeague(h);
+    const walletId = walletByUser.get("bob")!;
+    // The valuation reads through the same connection pool: a transaction that waits for it
+    // holds a connection, and enough of them at once leave none for the reads.
+    const openTransactions: number[] = [];
+    const quantities = [4, 5];
+    class ChangingValuator extends SpyValuator {
+      override async valueWalletsAt(endsAtMs: number, request: LeagueValuationRequest) {
+        const { transactions, commits, rollbacks } = mem!.stats;
+        openTransactions.push(transactions - commits - rollbacks);
+        const result = await super.valueWalletsAt(endsAtMs, request);
+        const quantity = quantities.shift();
+        const row = mem!.rows(holdings).find((holding) => holding.walletId === walletId);
+        assert.ok(row);
+        if (quantity !== undefined) {
+          await mem!.asDb().update(holdings).set({ quantity }).where(eq(holdings.walletId, walletId));
+        }
+        return result;
+      }
+    }
+    const valuator = new ChangingValuator(12_000);
+    const result = await h.leagueRepo.finalizeLeague(leagueId, valuator, END_MS + MIN);
+    assert.equal(result.status, "finalized");
+    assert.deepEqual(openTransactions, [0, 0, 0]);
+    const bob = mem.rows(leagueMembers).find((m) => m.leagueId === leagueId && m.userId === "bob");
+    assert.equal(bob?.finalTotalValue, 90_000 + 5 * 12_000, "the holdings of the last reading count");
+
+    // Wallets that never stop changing leave the league for the next run.
+    const other = await seedCompetitionLeague(h, { ownerId: "second-owner" });
+    let quantity = 10;
+    const restless = new SpyValuator(12_000);
+    const value = restless.valueWalletsAt.bind(restless);
+    restless.valueWalletsAt = async (endsAtMs, request) => {
+      const valued = await value(endsAtMs, request);
+      quantity += 1;
+      await mem
+        .asDb()
+        .update(holdings)
+        .set({ quantity })
+        .where(eq(holdings.walletId, other.walletByUser.get("bob")!));
+      return valued;
+    };
+    await assert.rejects(h.leagueRepo.finalizeLeague(other.leagueId, restless, END_MS + MIN));
+    assert.equal(restless.atCalls, 3);
+    const row = mem.rows(leagues).find(({ id }) => id === other.leagueId);
+    assert.equal(row?.finalizedAt ?? null, null);
+  } finally {
+    for (const h of harnesses) h.cleanup();
+  }
+});
+
+test("13. A league that waits for several matches asks for them in one run, each of them once", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const harnesses = buildLeagueHarnesses("pending-several");
+  try {
+    for (const h of harnesses) {
+      await seedCompetitionLeague(h);
+      const waitingFor = ["af-1", "af-2", "af-3"];
+      const valuator = new SpyValuator(12_000);
+      const value = valuator.valueWalletsAt.bind(valuator);
+      valuator.valueWalletsAt = async (endsAtMs, request) => {
+        if (waitingFor[0]) throw new LeagueValuationPendingError(waitingFor[0]);
+        return value(endsAtMs, request);
+      };
+      const requested: string[] = [];
+      const summary = await h.leagueRepo.finalizeDueLeagues(valuator, END_MS + MIN, async (matchId) => {
+        requested.push(matchId);
+        waitingFor.shift();
+        return true;
+      });
+      assert.deepEqual(requested, ["af-1", "af-2", "af-3"], h.label);
+      assert.equal(summary.finalized, 1, h.label);
     }
   } finally {
     for (const h of harnesses) h.cleanup();

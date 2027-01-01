@@ -1375,13 +1375,15 @@ export function resolveSyncedMatch(
     const stored = isApiBackedMatch(match)
       ? storeMatches.find(({ id }) => id === match.id)
       : undefined;
-    return stored && resolveMatchClock(stored).isFinished
-      ? addMissingDetail(match, stored)
-      : match;
+    if (!stored || !resolveMatchClock(stored).isFinished) return match;
+    // A score can still be corrected after the end.
+    return (stored.dataAtMs ?? 0) > (match.dataAtMs ?? Infinity)
+      ? addMissingDetail(stored, match)
+      : addMissingDetail(match, stored);
   }
 
   const exact = storeMatches.find((s) => s.id === match.id);
-  const canonical =
+  const found =
     exact ??
     storeMatches.find(
       (s) =>
@@ -1389,7 +1391,10 @@ export function resolveSyncedMatch(
         (!isApiBackedMatch(match) || isApiBackedMatch(s))
     );
 
-  if (!canonical) return match;
+  if (!found) return match;
+  // The detail of a match in the list of another day is only in that list.
+  const canonical =
+    found === exact && isApiBackedMatch(match) ? addMissingDetail(found, match) : found;
 
   if (
     !isApiBackedMatch(match) &&

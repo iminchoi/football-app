@@ -24,6 +24,8 @@ type SchedulePreset = "matchday24h" | "week7d" | "custom";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+/** The form cannot be closed while it waits, so a request that hangs must end. */
+const CREATE_TIMEOUT_MS = 15_000;
 
 interface CreateLeagueModalProps {
   isOpen: boolean;
@@ -214,8 +216,12 @@ function CreateLeagueDialog({ onClose }: Pick<CreateLeagueModalProps, "onClose">
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(CREATE_TIMEOUT_MS),
       });
-      const data = (await res.json().catch(() => null)) as {
+      const data = (await res.json().catch((err: unknown) => {
+        if (res.ok) throw err;
+        return null;
+      })) as {
         success?: boolean;
         message?: string;
         league?: { id?: string };
@@ -238,11 +244,15 @@ function CreateLeagueDialog({ onClose }: Pick<CreateLeagueModalProps, "onClose">
         return;
       }
 
-      await hydrateMyLeaguesFromServer();
+      void hydrateMyLeaguesFromServer();
       onClose();
       router.push(`/leagues/${data.league.id}`);
     } catch {
-      setSubmitError("네트워크 오류로 리그를 생성하지 못했습니다.");
+      // The server may have created it without its answer arriving.
+      void hydrateMyLeaguesFromServer();
+      setSubmitError(
+        "리그가 만들어졌는지 확인하지 못했습니다. 창을 닫고 내 리그 목록에 없으면 다시 만들어주세요."
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -585,17 +595,18 @@ function CreateLeagueDialog({ onClose }: Pick<CreateLeagueModalProps, "onClose">
                   </div>
                 </div>
               </div>
-
-              {submitError && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-[#FDA4AF] bg-[#FFF1F2] px-3.5 py-2.5 text-[13px] font-bold text-[#BE123C]"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{submitError}</span>
-                </div>
-              )}
             </div>
+
+            {/* Outside the scrolling form, so that it is in view on a phone. */}
+            {submitError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 border-t border-[#FDA4AF] bg-[#FFF1F2] px-4 py-2.5 text-[13px] font-bold text-[#BE123C] sm:px-5"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{submitError}</span>
+              </div>
+            )}
 
             {/* Footer */}
             <div className="flex items-center justify-end gap-2 border-t border-[#D5DDE5] bg-[#F6F8F7] px-4 py-3 sm:px-5">

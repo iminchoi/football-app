@@ -22,6 +22,7 @@ import {
   resolveMatchClock,
   resolveMatchForPlayerView,
   resolveSyncedMatch,
+  stampProviderClock,
   syncActiveMatchContext,
   toKstDateStr,
 } from "../../lib/matchSync.ts";
@@ -195,8 +196,13 @@ export function createMarketSlice(
         }
       }
       get().syncPlayersFromMatches(resolved);
+      const receivedAtMs = Date.now();
       const syncedToday = resolved.map((m) =>
-        resolveSyncedMatch(m, get().matches, todayStr)
+        resolveSyncedMatch(
+          isApiBackedMatch(m) ? stampProviderClock(m, undefined, receivedAtMs) : m,
+          get().matches,
+          todayStr
+        )
       );
       let normalizedPlayersPatch:
         | {

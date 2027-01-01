@@ -307,6 +307,35 @@ test("2. DB cache hit serves permanently retained FT fixture (lineups, events, s
   ApiFootballProvider.clearCachesForTesting();
 });
 
+test("2b. A finished detail without a known score is requested again", async () => {
+  ApiFootballProvider.clearCachesForTesting();
+  const cacheRepo = new MemoryFixtureCacheRepository();
+  const complete = createFullFtFixturePayload(1558002);
+  let nowMs = 1_750_000_000_000;
+  let response: object = { ...complete, goals: { home: null, away: null }, score: undefined };
+  const provider = new ApiFootballProvider({
+    apiKey: "valid-api_key-1234567890",
+    fetchImpl: async () => new Response(JSON.stringify({ errors: [], response: [response] })),
+    nowFn: () => nowMs,
+    cacheRepo,
+  });
+  await provider.fetchFixtureDetail(1558002);
+  const first = await cacheRepo.getStaleFixtureDetail(1558002);
+  assert.equal(first?.match.status, "FT");
+  assert.notEqual(first?.expiresAtMs, null);
+  // Date lists and final rankings wait for a detail with this mark.
+  assert.equal(first?.match.detailFetched, false);
+
+  response = complete;
+  nowMs += 30 * 60_000;
+  const { match, fromCache } = await provider.fetchFixtureDetail(1558002);
+  assert.equal(fromCache, false);
+  assert.equal(match?.homeTeam.score, 2);
+  const last = await cacheRepo.getStaleFixtureDetail(1558002);
+  assert.deepEqual([last?.expiresAtMs, last?.match.detailFetched], [null, true]);
+  ApiFootballProvider.clearCachesForTesting();
+});
+
 test("3. LIVE/PRE caches expire by TTL, trigger re-fetch, reuse already-FT DB details, and upgrade to permanent retention upon FT", async () => {
   ApiFootballProvider.clearCachesForTesting();
   const dbRepo = new MemoryFixtureCacheRepository();
@@ -993,6 +1022,21 @@ describe("atomic writes", () => {
       repo.patchFixturesInCachedDates([match(8, { minute: 71, detailFetchedAtMs: at + 1 })]),
     ]);
     assert.deepEqual(minutes((await repo.getStaleMatchesByDate(DATE))?.matches), [71, 71]);
+  });
+
+  onBoth("reads several details of any age at once", async (repo) => {
+    for (const fixtureId of [7, 8]) {
+      await repo.updateFixtureDetail({
+        fixtureId,
+        fetchedAtMs: T0,
+        ttlMs: SECOND,
+        update: () => match(fixtureId),
+      });
+    }
+    const details = await repo.getStaleFixtureDetails([7, 8, 9, 7]);
+    assert.deepEqual([...details.keys()].sort(), [7, 8]);
+    assert.deepEqual(details.get(7), await repo.getStaleFixtureDetail(7));
+    assert.equal((await repo.getStaleFixtureDetails([])).size, 0);
   });
 
   onBoth("lets a detail expire by the time to its kickoff when it is read", async (repo) => {

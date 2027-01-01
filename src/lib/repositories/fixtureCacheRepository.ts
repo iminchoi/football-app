@@ -135,6 +135,10 @@ export interface FixtureCacheRepository {
   getStaleFixtureDetail(
     fixtureId: number
   ): Promise<CachedFixtureDetailRecord | null>;
+  /** The stored ones of `fixtureIds`, of any age, in one read. */
+  getStaleFixtureDetails(
+    fixtureIds: readonly number[]
+  ): Promise<Map<number, CachedFixtureDetailRecord>>;
   /**
    * Replaces the stored detail by `update(stored)` with no other write in between, and
    * returns the detail now stored, or null when storage failed. A detail fetched before
@@ -320,6 +324,15 @@ export function patchDateList(
   return isChanged ? withMatches(list, matches) : null;
 }
 
+function keepFreshDetails(
+  details: ReadonlyMap<number, CachedFixtureDetailRecord>,
+  nowMs: number
+): Map<number, CachedFixtureDetailRecord> {
+  return new Map(
+    [...details].filter(([, rec]) => isRecordFresh(getDetailExpiryMs(rec, nowMs), nowMs))
+  );
+}
+
 /**
  * In-memory implementation used automatically when `DATABASE_URL` is unset
  * and in offline unit tests.
@@ -365,12 +378,16 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
     fixtureIds: readonly number[],
     nowMs = Date.now()
   ): Promise<Map<number, CachedFixtureDetailRecord>> {
+    return keepFreshDetails(await this.getStaleFixtureDetails(fixtureIds), nowMs);
+  }
+
+  async getStaleFixtureDetails(
+    fixtureIds: readonly number[]
+  ): Promise<Map<number, CachedFixtureDetailRecord>> {
     const out = new Map<number, CachedFixtureDetailRecord>();
     for (const fixtureId of fixtureIds) {
       const rec = this.byFixture.get(fixtureId);
-      if (rec && isRecordFresh(getDetailExpiryMs(rec, nowMs), nowMs)) {
-        out.set(fixtureId, rec);
-      }
+      if (rec) out.set(fixtureId, rec);
     }
     return out;
   }
@@ -485,6 +502,19 @@ function toDateRecord(row: FixtureCacheRow | undefined): CachedMatchesByDateReco
   return {
     date: row.matchDate ?? row.cacheKey.replace(/^date:/, ""),
     matches: row.payload,
+    status: row.status,
+    fetchedAtMs: row.fetchedAt.getTime(),
+    expiresAtMs: row.expiresAt ? row.expiresAt.getTime() : null,
+  };
+}
+
+function toDetailRecord(row: FixtureCacheRow | undefined): CachedFixtureDetailRecord | null {
+  if (!row || Array.isArray(row.payload)) return null;
+  const fixtureId = row.fixtureId ?? Number(row.cacheKey.replace(/^fixture:/, ""));
+  if (!Number.isFinite(fixtureId)) return null;
+  return {
+    fixtureId,
+    match: row.payload,
     status: row.status,
     fetchedAtMs: row.fetchedAt.getTime(),
     expiresAtMs: row.expiresAt ? row.expiresAt.getTime() : null,
@@ -608,29 +638,23 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
     fixtureIds: readonly number[],
     nowMs = Date.now()
   ): Promise<Map<number, CachedFixtureDetailRecord>> {
+    return keepFreshDetails(await this.getStaleFixtureDetails(fixtureIds), nowMs);
+  }
+
+  async getStaleFixtureDetails(
+    fixtureIds: readonly number[]
+  ): Promise<Map<number, CachedFixtureDetailRecord>> {
     const out = new Map<number, CachedFixtureDetailRecord>();
     if (fixtureIds.length === 0) return out;
     try {
-      const uniqueIds = Array.from(new Set(fixtureIds));
-      const keys = uniqueIds.map((id) => fixtureDetailCacheKey(id));
+      const keys = Array.from(new Set(fixtureIds), fixtureDetailCacheKey);
       const rows = await this.db
         .select()
         .from(fixturesCache)
         .where(inArray(fixturesCache.cacheKey, keys));
       for (const row of rows) {
-        if (!row || Array.isArray(row.payload)) continue;
-        const fId =
-          row.fixtureId ??
-          Number(row.cacheKey.replace(/^fixture:/, ""));
-        if (!Number.isFinite(fId)) continue;
-        const rec: CachedFixtureDetailRecord = {
-          fixtureId: fId,
-          match: row.payload as Match,
-          status: row.status,
-          fetchedAtMs: row.fetchedAt.getTime(),
-          expiresAtMs: row.expiresAt ? row.expiresAt.getTime() : null,
-        };
-        if (isRecordFresh(getDetailExpiryMs(rec, nowMs), nowMs)) out.set(fId, rec);
+        const rec = toDetailRecord(row);
+        if (rec) out.set(rec.fixtureId, rec);
       }
     } catch {
       // Non-fatal: caller falls back to upstream fetch
@@ -642,21 +666,12 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
     fixtureId: number
   ): Promise<CachedFixtureDetailRecord | null> {
     try {
-      const key = fixtureDetailCacheKey(fixtureId);
       const rows = await this.db
         .select()
         .from(fixturesCache)
-        .where(eq(fixturesCache.cacheKey, key))
+        .where(eq(fixturesCache.cacheKey, fixtureDetailCacheKey(fixtureId)))
         .limit(1);
-      const row = rows[0];
-      if (!row || Array.isArray(row.payload)) return null;
-      return {
-        fixtureId: row.fixtureId ?? fixtureId,
-        match: row.payload as Match,
-        status: row.status,
-        fetchedAtMs: row.fetchedAt.getTime(),
-        expiresAtMs: row.expiresAt ? row.expiresAt.getTime() : null,
-      };
+      return toDetailRecord(rows[0]);
     } catch {
       return null;
     }

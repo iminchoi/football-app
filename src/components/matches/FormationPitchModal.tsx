@@ -998,11 +998,15 @@ export function FormationPitchContent({
   const activeTeam =
     selectedSide === "HOME" ? syncedMatch.homeTeam : syncedMatch.awayTeam;
 
-  const handleSelectTeam = useCallback((side: "HOME" | "AWAY") => {
-    setSelectedSide(side);
-    setDockDisplayId(null);
-    setDockStoreId(null);
-  }, []);
+  const handleSelectTeam = useCallback(
+    (side: "HOME" | "AWAY") => {
+      if (side === selectedSide) return;
+      setSelectedSide(side);
+      setDockDisplayId(null);
+      setDockStoreId(null);
+    },
+    [selectedSide]
+  );
 
   useEffect(() => {
     setSelectedSide("HOME");

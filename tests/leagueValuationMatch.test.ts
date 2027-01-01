@@ -14,7 +14,11 @@ import {
   MemoryFixturePricingInputsRepository,
   type FixturePricingInputsRepository,
 } from "../src/lib/repositories/fixturePricingInputsRepository.ts";
-import { MemoryPlayerListingRepository } from "../src/lib/repositories/playerListingRepository.ts";
+import {
+  MemoryPlayerListingRepository,
+  PostgresPlayerListingRepository,
+} from "../src/lib/repositories/playerListingRepository.ts";
+import type { PitchTradeDb } from "../src/db/index.ts";
 import type { FixtureRates, Match, PricingClock } from "../src/types/index.ts";
 import {
   event,
@@ -48,6 +52,12 @@ async function storedRates(): Promise<MemoryFixturePricingInputsRepository> {
     computedAtMs: 0,
   });
   return repo;
+}
+
+/** A database whose queries all fail. */
+function createBrokenDb(): PitchTradeDb {
+  const where = () => Promise.reject(new Error("no database"));
+  return { select: () => ({ from: () => ({ where }) }) } as unknown as PitchTradeDb;
 }
 
 /** The striker's ranking price. */
@@ -95,7 +105,11 @@ function expected(match: Match, clock: PricingClock): number {
 
 /** Return of the ranking price on the base price of the player. */
 async function returnOf(match: Match, at: { nowMs: number; endsAtMs?: number }) {
-  const upcoming = await rank({ ...match, status: "UPCOMING", pricingFacts: undefined }, at);
+  // The base price is the same at any time; only a final ranking waits for a match to start.
+  const upcoming = await rank(
+    { ...match, status: "UPCOMING", pricingFacts: undefined },
+    { nowMs: at.nowMs }
+  );
   const priced = await rank(match, at);
   return { value: priced.price / upcoming.price, base: upcoming.price, priced };
 }
@@ -262,12 +276,14 @@ describe("ranking prices of a real match", () => {
 
     for (const minutesAgo of [70, 100, 5 * 60]) {
       it(`stay at its last minute ${minutesAgo} minutes after the kickoff`, async () => {
-        for (const at of [
-          { nowMs: FACTS_AT_MS },
-          { nowMs: FACTS_AT_MS + 60 * MINUTE, endsAtMs: FACTS_AT_MS },
+        for (const { readAfter, ...at } of [
+          { nowMs: FACTS_AT_MS, readAfter: -30 },
+          // Read long after the end of the league, so its clock is not corrected either.
+          { nowMs: FACTS_AT_MS + 60 * MINUTE, endsAtMs: FACTS_AT_MS, readAfter: 30 },
         ]) {
-          // Read long before the end of the league, so its clock is not corrected either.
-          const match = stopped(minutesAgo, { detailFetchedAtMs: FACTS_AT_MS - 30 * MINUTE });
+          const match = stopped(minutesAgo, {
+            detailFetchedAtMs: FACTS_AT_MS + readAfter * MINUTE,
+          });
           const { value, base } = await returnOf(match, at);
           close(value, expected(match, clock), base, JSON.stringify(at));
         }
@@ -328,6 +344,166 @@ describe("ranking prices of a real match", () => {
       "LIVE_QUOTE",
       "the running ranking shows the settled price meanwhile"
     );
+  });
+
+  describe("at the end of a league, with a later match of the team", () => {
+    const earlier = referenceMatch({
+      utcDate: kickoffBefore(3 * 24 * 60),
+      scoringTimeline: goals,
+      detailFetched: true,
+      detailFetchedAtMs: FACTS_AT_MS - 2 * 24 * 60 * MINUTE,
+    });
+    const withoutLineups = (match: Match): Match => ({
+      ...match,
+      homeTeam: { ...match.homeTeam, lineup: undefined, bench: undefined },
+      awayTeam: { ...match.awayTeam, lineup: undefined, bench: undefined },
+    });
+    const later = (overrides: Partial<Match> = {}): Match =>
+      referenceMatch({ id: "af-2", utcDate: kickoffBefore(150), detailFetched: true, ...overrides });
+    const scheduled = later({ status: "UPCOMING", rawStatus: "SCHEDULED", providerStatus: "NS" });
+    const readAt = (match: Match, minutes: number): Match => ({
+      ...match,
+      detailFetchedAtMs: FACTS_AT_MS + minutes * MINUTE,
+    });
+
+    /** Price source of the striker with `listed` in a date list and `details` stored by id. */
+    async function rankWith(listed: readonly Match[] = [], details: readonly Match[] = []) {
+      const fixtureCache = new MemoryFixtureCacheRepository();
+      for (const match of [earlier, ...details]) {
+        await fixtureCache.updateFixtureDetail({
+          fixtureId: Number(match.id.slice(3)),
+          update: () => match,
+          fetchedAtMs: match.detailFetchedAtMs ?? FACTS_AT_MS,
+          ttlMs: null,
+        });
+      }
+      await fixtureCache.setMatchesByDate({
+        date: "2026-12-31",
+        matches: [...listed],
+        status: "PRE",
+        fetchedAtMs: FACTS_AT_MS - 600 * MINUTE,
+        ttlMs: MINUTE,
+      });
+      const pricingInputs = await storedRates();
+      await pricingInputs.insertIfAbsent({
+        fixtureId: 2,
+        apiLeagueId: 39,
+        season: 2026,
+        homeMatches: 10,
+        awayMatches: 10,
+        rates: RATES,
+        computedAtMs: 0,
+      });
+      const service = createLeagueValuationService({
+        fixtureCache,
+        playerListings: new MemoryPlayerListingRepository(),
+        pricingInputs,
+        staticPlayers: [],
+        staticMatches: [],
+      });
+      const { priceByPlayerId } = await service.valueWalletsAt(FACTS_AT_MS, { wallets: [wallet] });
+      return priceByPlayerId.get(STRIKER)?.matchId;
+    }
+    const isPending = (err: unknown) =>
+      err instanceof LeagueValuationPendingError && err.matchId === "af-2";
+
+    it("wait for a match whose last reading is older than that end", async () => {
+      const running = liveMatch({ phase: "1H", minute: 10 }, {}, {
+        id: "af-2",
+        utcDate: kickoffBefore(150),
+      });
+      const cases: [string, (readonly Match[])?, (readonly Match[])?][] = [
+        ["listed before the kickoff", [withoutLineups(scheduled)]],
+        ["read before the kickoff", [], [readAt(scheduled, -160)]],
+        ["read before the lineups", [], [readAt(withoutLineups(scheduled), -300)]],
+        ["read while it ran", [], [readAt(running, -140)]],
+        ["read a minute before that end", [], [readAt(running, -1)]],
+        [
+          "read a minute before that end, with a kickoff in between",
+          [],
+          [readAt({ ...scheduled, utcDate: kickoffBefore(0.5) }, -1)],
+        ],
+        ["finished without its detail", [withoutLineups({ ...later(), detailFetched: undefined })]],
+        ["finished with an incomplete detail", [], [readAt({ ...later(), detailFetched: false }, 5)]],
+      ];
+      for (const [name, listed, details] of cases) {
+        await assert.rejects(rankWith(listed, details), isPending, name);
+      }
+    });
+
+    it("do not wait for a match that says nothing about the player", async () => {
+      const others = later({ status: "FT" });
+      const cases: [string, (readonly Match[])?, (readonly Match[])?][] = [
+        ["called off", [withoutLineups({ ...scheduled, providerStatus: "PST" })]],
+        ["still not started after the end", [], [readAt(scheduled, 5)]],
+        ["kicks off after the end", [{ ...scheduled, utcDate: kickoffBefore(-10) }]],
+        [
+          "moved to a later date, still listed on the old one",
+          [withoutLineups(scheduled)],
+          [readAt({ ...scheduled, utcDate: kickoffBefore(-5 * 24 * 60) }, -120)],
+        ],
+        ["finished without lineups in the feed", [], [readAt(withoutLineups(later()), 5)]],
+        [
+          "other teams",
+          [
+            withoutLineups({
+              ...scheduled,
+              homeTeam: { ...others.homeTeam, id: "x", name: "X FC", shortName: "XXX" },
+              awayTeam: { ...others.awayTeam, id: "y", name: "Y FC", shortName: "YYY" },
+            }),
+          ],
+        ],
+        [
+          "a lineup without the player",
+          [],
+          [
+            readAt(
+              {
+                ...scheduled,
+                homeTeam: {
+                  ...scheduled.homeTeam,
+                  lineup: scheduled.homeTeam.lineup?.map((entry) =>
+                    entry.id === STRIKER ? { ...entry, id: "af-p-77", name: "Somebody Else" } : entry
+                  ),
+                },
+              },
+              -60
+            ),
+          ],
+        ],
+      ];
+      for (const [name, listed, details] of cases) {
+        assert.equal(await rankWith(listed, details), "af-1", name);
+      }
+    });
+
+    it("price the later match once it was read after that end", async () => {
+      assert.equal(await rankWith([withoutLineups(scheduled)], [readAt(later(), 5)]), "af-2");
+      const running = liveMatch({ phase: "1H", minute: 30 }, {}, {
+        id: "af-2",
+        utcDate: kickoffBefore(30),
+      });
+      for (const minutes of [0, 5]) {
+        assert.equal(await rankWith([], [readAt(running, minutes)]), "af-2", String(minutes));
+      }
+    });
+  });
+
+  it("fail at the end of a league while the listed prices cannot be read", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const fixtureCache = new MemoryFixtureCacheRepository();
+    const playerListings = new PostgresPlayerListingRepository(createBrokenDb());
+    const service = createLeagueValuationService({
+      fixtureCache,
+      playerListings,
+      pricingInputs: await storedRates(),
+      staticPlayers: [],
+      staticMatches: [],
+    });
+    const request = { wallets: [wallet] };
+    await assert.rejects(service.valueWalletsAt(FACTS_AT_MS, request), /no database/);
+    const live = await service.valueWalletsLive(FACTS_AT_MS, request);
+    assert.deepEqual(live.unpricedPlayerIds, [STRIKER], "a running ranking still opens");
   });
 
   it("use the base price only in a running league when the match cannot be priced", async () => {
