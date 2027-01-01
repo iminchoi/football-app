@@ -248,8 +248,13 @@ function CreateLeagueDialog({ onClose }: Pick<CreateLeagueModalProps, "onClose">
     }
   };
 
+  // Closing would hide a request that still creates the league, and a new form could send another.
+  const handleClose = () => {
+    if (!isSubmitting) onClose();
+  };
+
   return (
-    <ModalPortal onClose={onClose}>
+    <ModalPortal onClose={handleClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -259,7 +264,7 @@ function CreateLeagueDialog({ onClose }: Pick<CreateLeagueModalProps, "onClose">
         }}
         onClick={(e) => {
           if (e.target === e.currentTarget && backdropPointerDownRef.current) {
-            onClose();
+            handleClose();
           }
           backdropPointerDownRef.current = false;
         }}
@@ -289,7 +294,7 @@ function CreateLeagueDialog({ onClose }: Pick<CreateLeagueModalProps, "onClose">
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               aria-label="모달 닫기"
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] transition hover:border-[#00985F] hover:text-[#0F172A]"
             >
@@ -596,7 +601,7 @@ function CreateLeagueDialog({ onClose }: Pick<CreateLeagueModalProps, "onClose">
             <div className="flex items-center justify-end gap-2 border-t border-[#D5DDE5] bg-[#F6F8F7] px-4 py-3 sm:px-5">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClose}
                 className="h-11 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-4 text-[13px] font-extrabold text-[#475569] transition hover:border-[#0F172A] hover:text-[#0F172A]"
               >
                 취소

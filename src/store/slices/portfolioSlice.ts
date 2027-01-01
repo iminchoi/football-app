@@ -86,6 +86,7 @@ const STALE_MARKET_CODES: ReadonlySet<string | undefined> = new Set([
   "SCORE_UNSETTLED",
   "LINEUP_UNCONFIRMED",
   "ORDER_GATE_REJECTED",
+  "PLAYER_NOT_FOUND",
 ]);
 
 function readNonEmptyString(value: unknown): string | null {
@@ -947,12 +948,12 @@ export function createPortfolioSlice(
 
         const data = (await res.json()) as ServerOrderResponsePayload;
         if (!isSameSession()) {
-          // The same user after a new sign-in: that wallet may have been read before the fill.
+          // The same user after a new sign-in or a reset: that wallet may have been read before the fill.
           if (isSameUser()) reloadOrderWallet();
           return {
             success: false,
             message:
-              "로그인 상태가 바뀌어 주문 결과를 표시하지 않았습니다. 거래 내역에서 체결 여부를 확인해주세요.",
+              "계정 상태가 바뀌어 주문 결과를 표시하지 않았습니다. 거래 내역에서 체결 여부를 확인해주세요.",
           };
         }
         if (!res.ok || !data.success || !data.portfolio) {

@@ -359,6 +359,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
 
                   const isClosed = tradingStatus === "FT";
                   const isSellOnly = !isClosed && player.isPriceFinal === true;
+                  const tradeSide = isSellOnly ? "SELL" : "BUY";
                   const isOrderDisabled = isClosed || (isSoldOut && !isSellOnly);
                   const playerStatus = resolvePlayerMatchStatus({
                     player,
@@ -370,7 +371,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                     <div
                       key={`${player.id}-${player.position}`}
                       onClick={() =>
-                        onSelectPlayerTrade(player, "BUY", matchCtx, historicalView)
+                        onSelectPlayerTrade(player, tradeSide, matchCtx, historicalView)
                       }
                       className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3.5 py-2.5 transition hover:border-[#00985F] active:scale-[0.99]"
                     >
@@ -499,7 +500,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                           disabled={isOrderDisabled}
                           onClick={(e) => {
                             e.stopPropagation();
-                            onSelectPlayerTrade(player, isSellOnly ? "SELL" : "BUY", matchCtx);
+                            onSelectPlayerTrade(player, tradeSide, matchCtx);
                           }}
                           className={`rounded-xl px-3 py-1.5 text-[13px] font-extrabold shadow-sm transition ${
                             isOrderDisabled

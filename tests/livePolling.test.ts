@@ -257,6 +257,28 @@ describe("polling of today's matches", () => {
     assert.equal(shown().usesDummyLineup, false);
   });
 
+  it("does not show yesterday's list after midnight when its request was still running", async (t) => {
+    const page = openPage(t);
+    t.mock.timers.setTime(Date.parse("2026-12-31T14:59:59Z"));
+    const urls: string[] = [];
+    const answers: ((response: Response) => void)[] = [];
+    globalThis.fetch = (input) => {
+      urls.push(String(input));
+      return new Promise((resolve) => answers.push(resolve));
+    };
+    const list = (message: string) => Response.json({ source: "MOCK_DEMO", message, matches: [] });
+    const before = page.store.getState().fetchTodayMatches();
+    t.mock.timers.setTime(Date.parse("2026-12-31T15:00:01Z"));
+    const after = page.store.getState().fetchTodayMatches();
+    answers[0](list("yesterday"));
+    await before;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(urls, ["/api/matches?date=2026-12-31", "/api/matches?date=2027-01-01"]);
+    answers[1](list("today"));
+    assert.equal((await after).message, "today");
+    assert.equal(page.store.getState().todayFeed?.message, "today");
+  });
+
   it("takes today from the clock of Korea, as the server does", async (t) => {
     const page = openPage(t);
     const urls: string[] = [];

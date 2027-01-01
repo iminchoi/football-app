@@ -781,11 +781,12 @@ export function keepMatchFacts(match: Match, earlier: Match): Match {
 /**
  * `match` with the details that only `other` has: lineups, benches, events, prices, and rates.
  * Clock, status, and score stay those of `match`, and so does everything it knows itself.
+ * Details of a running match never enter a finished one: they end before its last minutes.
  * Returns the same object when nothing is missing.
  */
 function addMissingDetail(match: Match, other: Match): Match {
   const { isFinished, isUpcoming } = resolveMatchClock(match);
-  const isSamePhase = isFinished === resolveMatchClock(other).isFinished;
+  if (isFinished && !resolveMatchClock(other).isFinished) return match;
   const lacksLineup = (["homeTeam", "awayTeam"] as const).some((side) =>
     (["lineup", "bench"] as const).some(
       (key) => !match[side][key]?.length && other[side][key]?.length
@@ -799,10 +800,10 @@ function addMissingDetail(match: Match, other: Match): Match {
     !match.events?.length &&
     Boolean(other.events?.length);
   const lacksFacts = isFinished
-    ? isSamePhase && !match.pricingFacts && other.pricingFacts !== undefined
+    ? !match.pricingFacts && other.pricingFacts !== undefined
     : keepMatchFacts(match, other) !== match;
   const lacksRates = !match.pricingRates && other.pricingRates !== undefined;
-  const lacksTimeline = isFinished && isSamePhase && !match.scoringTimeline && other.scoringTimeline;
+  const lacksTimeline = isFinished && !match.scoringTimeline && other.scoringTimeline;
   // An empty lineup is final only for the status it was fetched in.
   const lacksFetched =
     !match.detailFetched && other.detailFetched === true && match.rawStatus === other.rawStatus;
@@ -814,7 +815,11 @@ function addMissingDetail(match: Match, other: Match): Match {
     ...merged,
     events: lacksEvents ? merged.events : match.events,
     ...(lacksFacts
-      ? { pricingFacts: other.pricingFacts, stoppagePlayed: other.stoppagePlayed }
+      ? {
+          pricingFacts: other.pricingFacts,
+          stoppagePlayed: other.stoppagePlayed,
+          ...(other.isScoreSettling ? { isScoreSettling: true } : {}),
+        }
       : {}),
     ...(lacksRates ? { pricingRates: other.pricingRates, areRatesUnknown: undefined } : {}),
     ...(lacksTimeline ? { scoringTimeline: other.scoringTimeline } : {}),

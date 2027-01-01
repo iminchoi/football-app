@@ -153,7 +153,10 @@ export function createTradeStoreCreator(
             userId: user.id,
             nickname: user.name,
           }),
-        }).catch(() => {});
+        })
+          // An order sent before the reset may have loaded the wallet from before it.
+          .then((res) => (res.ok ? get().hydratePortfolioFromServer() : undefined))
+          .catch(() => {});
       }
     },
   });

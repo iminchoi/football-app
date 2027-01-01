@@ -1073,6 +1073,26 @@ test("a response that looks older by network jitter still brings the details tha
   assert.equal(stampProviderClock(detail, merged, t0), merged, "nothing is missing any more");
 });
 
+test("facts of a score that is being checked keep that mark when they are filled in", () => {
+  const t0 = Date.parse("2026-12-13T15:41:00Z");
+  const shown = stampProviderClock(
+    makeMatch({ id: "af-1", rawStatus: "1H", minute: 30, dataAgeMs: 0 }),
+    undefined,
+    t0
+  );
+  const checking = makeMatch({
+    id: "af-1",
+    rawStatus: "1H",
+    minute: 30,
+    pricingFacts: FACTS,
+    isScoreSettling: true,
+    dataAgeMs: 20,
+  });
+  const merged = stampProviderClock(checking, shown, t0);
+  assert.equal(merged.pricingFacts, FACTS);
+  assert.equal(merged.isScoreSettling, true);
+});
+
 test("an older response fills in nothing that the newer one contradicts", () => {
   const t0 = Date.parse("2026-12-13T15:41:00Z");
   const respond = (dataAgeMs: number, overrides: Partial<Match>) =>
@@ -1099,6 +1119,18 @@ test("an older response fills in nothing that the newer one contradicts", () => 
     stampProviderClock(respond(5_000, { rawStatus: "2H", minute: 88, pricingFacts: FACTS }), finished, t0),
     finished
   );
+  // Nor may its lineups and events, which would close the match without the last minutes
+  // and keep the page from loading the finished detail.
+  const lineup = [{ id: 1, name: "Keeper", position: "GK" }];
+  const late = respond(5_000, {
+    rawStatus: "2H",
+    minute: 88,
+    usesDummyLineup: false,
+    events: goal,
+    pricingRates: referenceRates(),
+  });
+  late.homeTeam = { ...late.homeTeam, lineup };
+  assert.equal(stampProviderClock(late, finished, t0), finished);
   // Before kickoff an empty lineup was final only for that status.
   const started = stampProviderClock(respond(0, { rawStatus: "1H", minute: 1 }), undefined, t0);
   const beforeKickoff = respond(60_000, {

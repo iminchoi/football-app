@@ -15,7 +15,7 @@ import {
 
 const CASH = 1_000_000;
 const SCORER = "af-p-9";
-const SESSION_MESSAGE = /로그인 상태가 바뀌어/;
+const SESSION_MESSAGE = /계정 상태가 바뀌어/;
 
 const at = (minute: number, facts: FactsInput = {}, overrides: Partial<Match> = {}) =>
   liveMatch({ phase: "2H", minute }, facts, {
@@ -44,9 +44,11 @@ describe("submitOrder", () => {
       store,
       requests: [] as string[],
       served: match,
+      session: { success: true, authEnabled: false } as object,
       wallet: { success: true, source: "postgres", walletId: "w-1", cashBalance: CASH, holdings: {}, entries: [] } as object,
       answerOrder: (_signal: AbortSignal | null | undefined): Promise<Response> =>
         Promise.reject(new Error("no answer set")),
+      answerReset: (): Response | Promise<Response> => Response.json({ success: true }),
       count: (path: string) => page.requests.filter((url) => url.startsWith(path)).length,
       player: () => {
         const found = store.getState().players.find(({ id }) => id === SCORER);
@@ -64,7 +66,10 @@ describe("submitOrder", () => {
           matches: [toClientMatch(page.served, Date.now())],
         });
       }
-      if (url.startsWith("/api/portfolio")) return Response.json(page.wallet);
+      if (url.startsWith("/api/auth/me")) return Response.json(page.session);
+      if (url.startsWith("/api/portfolio")) {
+        return init?.method === "POST" ? page.answerReset() : Response.json(page.wallet);
+      }
       return Response.json({});
     }) as typeof fetch;
     store.getState().seedTodayMatches({
@@ -110,6 +115,15 @@ describe("submitOrder", () => {
         },
       ],
       ["reset", async (page) => page.store.getState().resetAll()],
+      [
+        "session ended and began again on the server",
+        async (page) => {
+          for (const user of [null, { id: "UserA", name: "유저A", role: "user", cash: CASH }]) {
+            page.session = { success: true, authEnabled: true, user };
+            await page.store.getState().syncAuthSessionFromServer({ force: true });
+          }
+        },
+      ],
     ];
     for (const [name, change] of changes) {
       t.mock.timers.reset();
@@ -143,12 +157,34 @@ describe("submitOrder", () => {
     assert.equal(page.store.getState().cash, 900_000);
   });
 
+  it("ends with the wallet after the reset when an order answers before the server has reset it", async (t) => {
+    const page = openPage(t);
+    await settle();
+    const release = holdOrder(page);
+    const order = page.store.getState().submitOrder("BUY", SCORER, 1);
+    let finishReset: (response: Response) => void = () => {};
+    page.answerReset = () =>
+      new Promise((resolve) => {
+        finishReset = resolve;
+      });
+    page.wallet = { ...page.wallet, cashBalance: 123_450 };
+    page.store.getState().resetAll();
+    release(filled());
+    await order;
+    await settle();
+    page.wallet = { ...page.wallet, cashBalance: CASH };
+    finishReset(Response.json({ success: true }));
+    await settle();
+    assert.equal(page.store.getState().cash, CASH);
+  });
+
   it("loads the match again after a refusal that its state or price caused", async (t) => {
     const refusals: [number, string][] = [
       [409, "PRICE_MISMATCH"],
       [422, "SCORE_UNSETTLED"],
       [422, "LINEUP_UNCONFIRMED"],
       [422, "ORDER_GATE_REJECTED"],
+      [422, "PLAYER_NOT_FOUND"],
       [503, "QUOTE_STALE"],
     ];
     const page = openPage(t);

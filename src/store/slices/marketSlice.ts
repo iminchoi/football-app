@@ -101,8 +101,10 @@ export function createMarketSlice(
   const { initialMatches, initialPlayers, initialExpandedMatchIds } = deps;
 
   return (set, get) => {
-    let inFlightTodayMatchesPromise: Promise<TodayMatchesFetchResult> | null =
-      null;
+    let inFlightToday: {
+      dateStr: string;
+      promise: Promise<TodayMatchesFetchResult>;
+    } | null = null;
     /** When today's list was last requested or taken from the server's page. */
     let lastTodayRequestAtMs = 0;
     let lastTodayMatches: {
@@ -567,8 +569,11 @@ export function createMarketSlice(
         const reusable = get().peekTodayMatches(options?.reuseWithinMs ?? 0);
         if (reusable) return reusable;
         const todayStr = toKstDateStr(new Date());
-        if (inFlightTodayMatchesPromise) {
-          return inFlightTodayMatchesPromise;
+        if (inFlightToday) {
+          // A request from before midnight brings yesterday's list; it must also land first.
+          return inFlightToday.dateStr === todayStr
+            ? inFlightToday.promise
+            : inFlightToday.promise.then(() => get().fetchTodayMatches(options));
         }
         lastTodayRequestAtMs = Date.now();
         set({ isLoadingTodayMatches: true });
@@ -589,12 +594,10 @@ export function createMarketSlice(
             })
           )
           .finally(() => {
-            if (inFlightTodayMatchesPromise === task) {
-              inFlightTodayMatchesPromise = null;
-            }
+            if (inFlightToday?.promise === task) inFlightToday = null;
           });
 
-        inFlightTodayMatchesPromise = task;
+        inFlightToday = { dateStr: todayStr, promise: task };
         return task;
       },
 

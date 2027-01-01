@@ -27,7 +27,8 @@ let pageOverflow = "";
 // One listener for all modals: with one each, closing the top modal could make the next
 // one the top while the same key press is still being delivered.
 function closeTopModal(e: KeyboardEvent) {
-  if (e.key === "Escape") openModals.at(-1)?.close();
+  // While Korean text is being composed, Escape belongs to the input method.
+  if (e.key === "Escape" && !e.isComposing) openModals.at(-1)?.close();
 }
 
 /** Registers a modal, and returns how to remove it in any order. */
