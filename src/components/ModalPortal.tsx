@@ -40,7 +40,8 @@ function openModal(modal: OpenModal): () => void {
   }
   openModals.push(modal);
   return () => {
-    openModals.splice(openModals.indexOf(modal), 1);
+    const index = openModals.indexOf(modal);
+    if (index >= 0) openModals.splice(index, 1);
     if (openModals.length > 0) return;
     window.removeEventListener("keydown", closeTopModal);
     document.body.style.overflow = pageOverflow;

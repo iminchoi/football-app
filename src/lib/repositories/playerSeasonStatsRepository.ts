@@ -269,8 +269,11 @@ export class PostgresPlayerSeasonStatsRepository implements PlayerSeasonStatsRep
     const refreshedAt = new Date(run.lastRefreshedAt);
     await this.db.transaction(async (tx) => {
       // Two refreshes that replace the same rows at once would mix their results or deadlock.
+      // The timeout frees the connection when the one before hangs; the next cron run tries again.
       const lockKey = `radar:${apiLeagueId}:${season}`;
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
+      await tx.execute(
+        sql`select set_config('lock_timeout', '10s', true), pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`
+      );
 
       for (const lineups of chunk(newLineups, INSERT_CHUNK_SIZE)) {
         await tx

@@ -1267,3 +1267,65 @@ test("10. An ended league whose match is not settled waits, and its page still o
     for (const h of harnesses) h.cleanup();
   }
 });
+
+test("11. A waiting league is tried once more after its match was requested, and another one starts each run", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const settled = new Set<string>();
+  class WaitingValuator extends SpyValuator {
+    override async valueWalletsAt(endsAtMs: number, request: LeagueValuationRequest) {
+      if (!settled.has("af-77")) throw new LeagueValuationPendingError("af-77");
+      return super.valueWalletsAt(endsAtMs, request);
+    }
+  }
+  const harnesses = buildLeagueHarnesses("pending-refresh");
+  try {
+    for (const h of harnesses) {
+      settled.clear();
+      await seedCompetitionLeague(h);
+      await seedCompetitionLeague(h, { ownerId: "second-owner" });
+      const valuator = new WaitingValuator(12_000);
+      const nowMs = END_MS + MIN;
+      const requested: string[] = [];
+
+      // Requested, but still without a result: both leagues wait for the next run.
+      const waiting = await h.leagueRepo.finalizeDueLeagues(valuator, nowMs, async (matchId) => {
+        requested.push(matchId);
+        return true;
+      });
+      assert.deepEqual(waiting, { checked: 2, finalized: 0, alreadyFinalized: 0, failed: 2 }, h.label);
+      assert.deepEqual(requested, ["af-77", "af-77"], h.label);
+
+      // A failing request stops neither the run nor the other league.
+      const broken = await h.leagueRepo.finalizeDueLeagues(valuator, nowMs, async () => {
+        throw new Error("no network");
+      });
+      assert.equal(broken.failed, 2, h.label);
+
+      // With few requests per run, the same league must not always be the first to ask.
+      const firstLeagueOf = async (atMs: number) => {
+        let first: string | undefined;
+        const original = h.leagueRepo.finalizeLeague.bind(h.leagueRepo);
+        const spy = t.mock.method(h.leagueRepo, "finalizeLeague", async (...args: Parameters<typeof original>) => {
+          first ??= args[0];
+          return original(...args);
+        });
+        await h.leagueRepo.finalizeDueLeagues(valuator, atMs);
+        spy.mock.restore();
+        return first;
+      };
+      const firsts = [await firstLeagueOf(nowMs), await firstLeagueOf(nowMs + 5 * MIN)];
+      assert.equal(new Set(firsts).size, 2, h.label);
+
+      requested.length = 0;
+      const done = await h.leagueRepo.finalizeDueLeagues(valuator, nowMs, async (matchId) => {
+        requested.push(matchId);
+        settled.add(matchId);
+        return true;
+      });
+      assert.deepEqual(done, { checked: 2, finalized: 2, alreadyFinalized: 0, failed: 0 }, h.label);
+      assert.deepEqual(requested, ["af-77"], `${h.label}: the second league needs no request`);
+    }
+  } finally {
+    for (const h of harnesses) h.cleanup();
+  }
+});

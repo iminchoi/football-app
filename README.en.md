@@ -37,7 +37,7 @@ All numbers are in [`matchPricingConfig.ts`](src/lib/matchPricingConfig.ts), and
 
 - **Price limits**: ±30% from the base price. Buying stops at the upper limit and selling at the lower one.
 - **Players who left the pitch**: after a substitution or red card the price is final, and the player can only be sold.
-- **Circuit breaker**: orders pause for 30 seconds after a goal, red card, or penalty is detected.
+- **Circuit breaker**: orders pause for 30 seconds after a goal or a sending-off (second yellow included) is detected.
 - **Match state**: players trade at the base price before kickoff, at the live price during the match, and not at all after regular time. No orders are taken while a goal is being confirmed.
 
 ## Problems solved

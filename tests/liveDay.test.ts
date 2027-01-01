@@ -44,7 +44,15 @@ test("an order is as shown when the server did what the screen promised", () => 
     [{ executedPrice: 10_100 }, false, "filled at another price"],
     [{ httpStatus: 503, code: "QUOTE_STALE", executedPrice: undefined }, false, "503 QUOTE_STALE"],
     [{ expected: "halted", httpStatus: 422, code: "ORDER_GATE_REJECTED" }, true, "422 ORDER_GATE_REJECTED"],
+    [{ expected: "halted", httpStatus: 422, code: "SCORE_UNSETTLED" }, true, "422 SCORE_UNSETTLED"],
+    [{ expected: "refused", httpStatus: 422, code: "ORDER_GATE_REJECTED" }, true, "422 ORDER_GATE_REJECTED"],
+    [{ expected: "refused", httpStatus: 422, code: "LINEUP_UNCONFIRMED" }, true, "422 LINEUP_UNCONFIRMED"],
     [{ expected: "refused" }, false, "filled at the shown price"],
+    // An outage, or a refusal for another reason, is not what the screen said.
+    [{ expected: "refused", httpStatus: 500 }, false, "500 ?"],
+    [{ expected: "halted", httpStatus: 503, code: "QUOTE_STALE" }, false, "503 QUOTE_STALE"],
+    [{ expected: "refused", httpStatus: 409, code: "PRICE_MISMATCH" }, false, "409 PRICE_MISMATCH"],
+    [{ expected: "refused", httpStatus: 422, code: "PLAYER_NOT_FOUND" }, false, "422 PLAYER_NOT_FOUND"],
   ] as const) {
     const made = order(overrides);
     assert.equal(isAsShown(made), expected, JSON.stringify(overrides));
@@ -82,7 +90,7 @@ test("the summary counts orders, delays, and sizes", () => {
   const summary = summarizeLiveDay([
     poll(0, state(0), [order(), order({ httpStatus: 503, code: "QUOTE_STALE" })]),
     { ...poll(60_000, state(1)), isStale: true, bytes: 3_000 },
-    poll(120_000, state(1), [order({ expected: "halted", httpStatus: 422, code: "X" }), order()]),
+    poll(120_000, state(1), [order({ expected: "halted", httpStatus: 422, code: "ORDER_GATE_REJECTED" }), order()]),
   ]);
   assert.deepEqual(
     [summary.polls, summary.minutes, summary.liveMatches, summary.stalePolls, summary.orders],
@@ -91,7 +99,7 @@ test("the summary counts orders, delays, and sizes", () => {
   assert.deepEqual(summary.outcomes, {
     "filled -> filled at the shown price": 2,
     "filled -> 503 QUOTE_STALE": 1,
-    "halted -> 422 X": 1,
+    "halted -> 422 ORDER_GATE_REJECTED": 1,
   });
   assert.equal(summary.staleQuoteShare, 0.25);
   assert.equal(summary.notAsShown.length, 1);

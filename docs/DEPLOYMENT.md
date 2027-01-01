@@ -43,6 +43,12 @@ Set these in the Vercel project. `.env.example` shows the expected formats. `NEX
 
 Run the files in `scripts/migrations/` in date order against `DIRECT_URL`, as `postgres`, before deploying code that depends on them. `npx drizzle-kit push` must then report `No changes detected`. In `league_radar_runs`, `last_refreshed_at` is null for a league without a completed refresh, and `last_attempted_at` stays although the app does not use it. Never confirm a push that drops a column.
 
+In a new database, and after `2026-12-29-fixture-pricing.sql`, load all eight leagues once. This fills `season_fixture_lineups.record_json`, from which the pricing rates are computed. The hourly cron refreshes only one due league per run, so without this the last league has neutral rates for the first 8 hours or longer:
+
+```bash
+node --experimental-strip-types scripts/refreshRadarStats.ts --all
+```
+
 Check RLS and privileges in the SQL editor:
 
 ```sql
@@ -71,7 +77,7 @@ SELECT id, name, starts_at, ends_at FROM leagues
 WHERE starts_at <= now() AND ends_at > now();
 ```
 
-A league that has ended without `finalized_at` is ranked by the first cron run after the deployment, with the new rules. It stays open, with a `[leagues] … is not finalized yet` warning in the log, while a match that prices a held player has no settled result. The cron does not request that match; opening its page does.
+A league that has ended without `finalized_at` is ranked by the first cron run after the deployment, with the new rules. It stays open, with a `[leagues] … is not finalized yet` warning in the log, while a match that prices a held player has no settled result. With `API_FOOTBALL_KEY`, each cron run asks for such a match once (5 matches at most, and none while fewer than 1,000 daily calls are known to remain) and ranks the league again when the answer has a settled result; otherwise the next run tries again.
 
 ## 3. Cron and Vercel plans
 

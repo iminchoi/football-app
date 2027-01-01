@@ -556,9 +556,14 @@ describe("/api/cron/kickoff-notifications route", () => {
     assert.deepEqual(logged, [entry, entry]);
   });
 
-  it("stores kickoff rates only with an API-Football key", async (t) => {
+  it("stores kickoff rates and requests pending matches only with an API-Football key", async (t) => {
     const leagues = { checked: 0, finalized: 0, alreadyFinalized: 0, failed: 0 };
-    t.mock.method(FileLeagueRepository.prototype, "finalizeDueLeagues", async () => leagues);
+    const finalize = t.mock.method(
+      FileLeagueRepository.prototype,
+      "finalizeDueLeagues",
+      async (..._args: Parameters<FileLeagueRepository["finalizeDueLeagues"]>) => leagues
+    );
+    const canRequestMatches = () => finalize.mock.calls.at(-1)?.arguments[2] !== undefined;
     process.env.CRON_SECRET = "cron-secret-value";
     const { GET } = await import("../src/app/api/cron/kickoff-notifications/route.ts");
     const request = {
@@ -568,12 +573,14 @@ describe("/api/cron/kickoff-notifications route", () => {
     const demo = await GET(request);
     assert.equal(demo.status, 200);
     assert.equal("kickoffRates" in (await demo.json()), false);
+    assert.equal(canRequestMatches(), false);
 
     process.env.API_FOOTBALL_KEY = "test-key-0123456789";
     const live = await GET(request);
     assert.equal(live.status, 200);
     // The empty memory storage has no refresh run, so nothing is requested.
     assert.deepEqual((await live.json()).kickoffRates, { checked: 0, stored: 0, apiCalls: 0 });
+    assert.equal(canRequestMatches(), true);
   });
 });
 

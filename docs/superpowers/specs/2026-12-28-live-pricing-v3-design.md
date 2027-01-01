@@ -1,6 +1,6 @@
 # Live Pricing v3 Design
 
-Status: approved; all phases are in the code, and [one match evening](../../LIVE_DAY_REPORT.md) was measured. Plans: [phases 1 and 2](../plans/2026-12-28-live-pricing-v3-phase-1-2.md), [extra check and phases 3 and 4](../plans/2026-12-29-live-pricing-v3-phase-3-4.md), [phase 5](../plans/2026-12-31-live-pricing-v3-phase-5.md), [phases 6 and 7](../plans/2026-12-31-live-pricing-v3-phase-6-7.md).
+Status: approved; all phases are in the code, and [one match evening](../../LIVE_DAY_REPORT.md) was measured.
 
 ## Intent
 

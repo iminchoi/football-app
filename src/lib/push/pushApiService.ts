@@ -154,7 +154,7 @@ export function isAuthorizedCronRequest(
 /**
  * Cron entry point: kickoff reminders, then league finalization and kickoff rates when
  * `finalizeLeagues` and `storeKickoffRates` are given. The rates come last, because they
- * wait for the football API. With either, each job runs in its own try/catch so a failure
+ * wait longest for the football API. With either, each job runs in its own try/catch so a failure
  * in one never skips the others; the response is 500 when a job failed, and still reports
  * the jobs that succeeded. Without both, the response is exactly the reminder summary.
  */

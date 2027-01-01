@@ -55,9 +55,18 @@ export function describeOutcome(order: LiveOrder): string {
     : "filled at another price";
 }
 
+/** Codes of the 422 answers for an order that the screen blocks or halts. */
+const EXPECTED_REFUSALS: ReadonlySet<string | undefined> = new Set([
+  "ORDER_GATE_REJECTED",
+  "SCORE_UNSETTLED",
+  "LINEUP_UNCONFIRMED",
+]);
+
 /** Whether the server did what the screen said, a newer price included. */
 export function isAsShown(order: LiveOrder): boolean {
-  if (order.expected !== "filled") return order.httpStatus !== 200;
+  if (order.expected !== "filled") {
+    return order.httpStatus === 422 && EXPECTED_REFUSALS.has(order.code);
+  }
   return (
     order.httpStatus === 200 &&
     (order.executedPrice === order.shownPrice || order.executedPrice === order.priceAfterReload)

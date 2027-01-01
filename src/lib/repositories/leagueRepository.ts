@@ -17,6 +17,7 @@ import {
   LeagueValuationPendingError,
   type LeagueWalletValuator,
 } from "../leagues/leagueValuationService.ts";
+import type { RefreshPendingMatch } from "../leagues/pendingMatchRefresh.ts";
 import {
   LEAGUE_STARTING_BALANCE,
   MAX_JOINED_ACTIVE_LEAGUES,
@@ -175,10 +176,14 @@ export interface LeagueRepository {
     valuator: LeagueWalletValuator,
     nowMs?: number
   ): Promise<FinalizeLeagueResult>;
-  /** Finalize every ended, unfinalized league; one failure never blocks the rest. */
+  /**
+   * Finalize every ended, unfinalized league; one failure never blocks the rest. A league that
+   * waits for a match is tried once more when `refreshMatch` loads new data of that match.
+   */
   finalizeDueLeagues(
     valuator: LeagueWalletValuator,
-    nowMs?: number
+    nowMs?: number,
+    refreshMatch?: RefreshPendingMatch
   ): Promise<LeagueFinalizationSummary>;
   /** Badges of `userId`, newest first. */
   listUserBadges(userId: string): Promise<UserBadgeItem[]>;
@@ -212,8 +217,49 @@ async function finalizeUnlessPending(finalize: () => Promise<unknown>): Promise<
   }
 }
 
-function emptyFinalizationSummary(): LeagueFinalizationSummary {
-  return { checked: 0, finalized: 0, alreadyFinalized: 0, failed: 0 };
+/** How often `vercel.json` runs the finalization. */
+const FINALIZATION_INTERVAL_MS = 5 * 60_000;
+
+/**
+ * `refreshMatch` runs between two attempts, when no lock or transaction is held. It serves only
+ * a few matches per run, so each run starts with another league: one whose match stays without
+ * a result must not keep the others waiting for good.
+ */
+async function finalizeEach(
+  dueIds: readonly string[],
+  nowMs: number,
+  finalize: (leagueId: string) => Promise<FinalizeLeagueResult>,
+  refreshMatch: RefreshPendingMatch | undefined
+): Promise<LeagueFinalizationSummary> {
+  const sortedIds = [...dueIds].sort(compareIdAsc);
+  const start = Math.floor(nowMs / FINALIZATION_INTERVAL_MS) % Math.max(1, sortedIds.length);
+  const leagueIds = [...sortedIds.slice(start), ...sortedIds.slice(0, start)];
+  const summary: LeagueFinalizationSummary = {
+    checked: leagueIds.length,
+    finalized: 0,
+    alreadyFinalized: 0,
+    failed: 0,
+  };
+  const finalizeOrRefresh = async (id: string): Promise<FinalizeLeagueResult> => {
+    try {
+      return await finalize(id);
+    } catch (err) {
+      if (!(err instanceof LeagueValuationPendingError)) throw err;
+      if (!(await refreshMatch?.(err.matchId))) throw err;
+      return finalize(id);
+    }
+  };
+  for (const id of leagueIds) {
+    try {
+      const { status } = await finalizeOrRefresh(id);
+      if (status === "finalized") summary.finalized += 1;
+      else if (status === "already_finalized") summary.alreadyFinalized += 1;
+    } catch (err) {
+      summary.failed += 1;
+      if (err instanceof LeagueValuationPendingError) warnPending(id, err);
+    }
+  }
+  return summary;
 }
 
 function compareIdAsc(a: string, b: string): number {
@@ -1398,25 +1444,19 @@ export class PostgresLeagueRepository implements LeagueRepository {
 
   async finalizeDueLeagues(
     valuator: LeagueWalletValuator,
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    refreshMatch?: RefreshPendingMatch
   ): Promise<LeagueFinalizationSummary> {
     const dueRows = await this.db
       .select({ id: leagues.id })
       .from(leagues)
       .where(and(isNull(leagues.finalizedAt), lte(leagues.endsAt, new Date(nowMs))));
-    const summary = emptyFinalizationSummary();
-    summary.checked = dueRows.length;
-    for (const id of dueRows.map((r) => r.id).sort(compareIdAsc)) {
-      try {
-        const result = await this.finalizeLeague(id, valuator, nowMs);
-        if (result.status === "finalized") summary.finalized += 1;
-        else if (result.status === "already_finalized") summary.alreadyFinalized += 1;
-      } catch (err) {
-        summary.failed += 1;
-        if (err instanceof LeagueValuationPendingError) warnPending(id, err);
-      }
-    }
-    return summary;
+    return finalizeEach(
+      dueRows.map((r) => r.id),
+      nowMs,
+      (id) => this.finalizeLeague(id, valuator, nowMs),
+      refreshMatch
+    );
   }
 
   async listUserBadges(userId: string): Promise<UserBadgeItem[]> {
@@ -2382,26 +2422,19 @@ export class FileLeagueRepository implements LeagueRepository {
 
   async finalizeDueLeagues(
     valuator: LeagueWalletValuator,
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    refreshMatch?: RefreshPendingMatch
   ): Promise<LeagueFinalizationSummary> {
     const store = readFileLeagueStore(this.leagueFilePath);
     const dueIds = Object.values(store.leagues)
       .filter((l) => l.finalizedAt === null && toEpochMs(l.endsAt) <= nowMs)
-      .map((l) => l.id)
-      .sort(compareIdAsc);
-    const summary = emptyFinalizationSummary();
-    summary.checked = dueIds.length;
-    for (const id of dueIds) {
-      try {
-        const result = await this.finalizeLeague(id, valuator, nowMs);
-        if (result.status === "finalized") summary.finalized += 1;
-        else if (result.status === "already_finalized") summary.alreadyFinalized += 1;
-      } catch (err) {
-        summary.failed += 1;
-        if (err instanceof LeagueValuationPendingError) warnPending(id, err);
-      }
-    }
-    return summary;
+      .map((l) => l.id);
+    return finalizeEach(
+      dueIds,
+      nowMs,
+      (id) => this.finalizeLeague(id, valuator, nowMs),
+      refreshMatch
+    );
   }
 
   async listUserBadges(userId: string): Promise<UserBadgeItem[]> {
