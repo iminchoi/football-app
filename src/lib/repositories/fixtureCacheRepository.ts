@@ -6,6 +6,7 @@ import {
   type FixtureCacheKind,
   type FixtureCacheStatus,
 } from "../../db/schema.ts";
+import { keepMatchFacts } from "../matchSync.ts";
 import { getMatchDateRange, isInMatchDateRange } from "../matchDateRange.ts";
 import { getDateListTtlMs, getIdleDetailTtlMs } from "../providers/refreshPlan.ts";
 
@@ -276,7 +277,8 @@ export function toDateListRecord(input: DateListInput): CachedMatchesByDateRecor
 
 /**
  * The newer list with the newer details of the older one; `stored` itself when nothing changes.
- * A match without a detail is as old as its list.
+ * A match without a detail is as old as its list. A running match that has no facts in the
+ * newer one keeps the earlier ones.
  */
 export function mergeDateList(
   stored: CachedMatchesByDateRecord | null,
@@ -289,13 +291,19 @@ export function mergeDateList(
   const matches = base.matches.map((match) => {
     const candidate = others.get(match.id);
     const shownAtMs = match.detailFetchedAtMs ?? base.fetchedAtMs;
-    return candidate && holdsNewerDetail(candidate, shownAtMs) ? candidate : match;
+    if (!candidate) return match;
+    return holdsNewerDetail(candidate, shownAtMs)
+      ? keepMatchFacts(candidate, match)
+      : keepMatchFacts(match, candidate);
   });
   const isChanged = matches.some((match, index) => match !== base.matches[index]);
   return isChanged ? withMatches(base, matches) : base;
 }
 
-/** The list with `details` in it, or null when it lacks them all or shows newer data. */
+/**
+ * The list with `details` in it, or null when it lacks them all or shows newer data. A running
+ * match keeps its facts when its detail has none.
+ */
 export function patchDateList(
   list: CachedMatchesByDateRecord,
   details: readonly Match[]
@@ -304,7 +312,9 @@ export function patchDateList(
   const matches = list.matches.map((match) => {
     const detail = byId.get(match.id);
     const shownAtMs = match.detailFetchedAtMs ?? list.fetchedAtMs;
-    return detail && shownAtMs <= (detail.detailFetchedAtMs ?? -Infinity) ? detail : match;
+    return detail && shownAtMs <= (detail.detailFetchedAtMs ?? -Infinity)
+      ? keepMatchFacts(detail, match)
+      : match;
   });
   const isChanged = matches.some((match, index) => match !== list.matches[index]);
   return isChanged ? withMatches(list, matches) : null;
@@ -731,7 +741,7 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
         .select()
         .from(fixturesCache)
         .orderBy(desc(fixturesCache.fetchedAt))
-        .limit(50);
+        .limit(limit);
       const out: Match[] = [];
       const seen = new Set<string>();
       for (const row of rows) {

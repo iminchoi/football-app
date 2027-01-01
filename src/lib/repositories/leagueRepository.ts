@@ -14,6 +14,7 @@ import {
 import { normalizeCompetitionId } from "../competitions.ts";
 import {
   getDefaultLeagueValuationService,
+  LeagueValuationPendingError,
   type LeagueWalletValuator,
 } from "../leagues/leagueValuationService.ts";
 import {
@@ -147,7 +148,8 @@ export interface LeagueRepository {
   /**
    * League detail with its ranking. Private-league access (401/403) is checked
    * before anything else; an ended league that is not finalized yet is
-   * finalized first (fallback for a missed cron). Finalized leagues render
+   * finalized first (fallback for a missed cron), and shows the live ranking
+   * while a match has no settled result for that. Finalized leagues render
    * from stored `final_*` values only. `valuator` defaults to
    * `getDefaultLeagueValuationService()`.
    */
@@ -195,6 +197,19 @@ function unvaluedRankingView(nowMs: number): LeagueRankingView {
 
 function nullableNumber(value: number | null | undefined): number | null {
   return value === null || value === undefined ? null : Number(value);
+}
+
+function warnPending(leagueId: string, err: LeagueValuationPendingError): void {
+  console.warn(`[leagues] ${leagueId} is not finalized yet: ${err.message}`);
+}
+
+/** A reader then gets the live ranking, and the next cron run tries again. */
+async function finalizeUnlessPending(finalize: () => Promise<unknown>): Promise<void> {
+  try {
+    await finalize();
+  } catch (err) {
+    if (!(err instanceof LeagueValuationPendingError)) throw err;
+  }
 }
 
 function emptyFinalizationSummary(): LeagueFinalizationSummary {
@@ -1252,7 +1267,8 @@ export class PostgresLeagueRepository implements LeagueRepository {
 
     const effectiveValuator = valuator ?? getDefaultLeagueValuationService();
     if (league.finalizedAt === null && nowMs >= league.endsAt.getTime()) {
-      await this.finalizeLeague(league.id, effectiveValuator, nowMs);
+      const { id } = league;
+      await finalizeUnlessPending(() => this.finalizeLeague(id, effectiveValuator, nowMs));
       league = await selectLeague();
       if (!league) {
         return { ok: false, code: "NOT_FOUND", message: "리그를 찾을 수 없습니다." };
@@ -1395,8 +1411,9 @@ export class PostgresLeagueRepository implements LeagueRepository {
         const result = await this.finalizeLeague(id, valuator, nowMs);
         if (result.status === "finalized") summary.finalized += 1;
         else if (result.status === "already_finalized") summary.alreadyFinalized += 1;
-      } catch {
+      } catch (err) {
         summary.failed += 1;
+        if (err instanceof LeagueValuationPendingError) warnPending(id, err);
       }
     }
     return summary;
@@ -2241,7 +2258,8 @@ export class FileLeagueRepository implements LeagueRepository {
 
     const effectiveValuator = valuator ?? getDefaultLeagueValuationService();
     if (league.finalizedAt === null && nowMs >= toEpochMs(league.endsAt)) {
-      await this.finalizeLeague(league.id, effectiveValuator, nowMs);
+      const { id } = league;
+      await finalizeUnlessPending(() => this.finalizeLeague(id, effectiveValuator, nowMs));
       store = readFileLeagueStore(this.leagueFilePath);
       league = store.leagues[cleanId];
       if (!league) {
@@ -2378,8 +2396,9 @@ export class FileLeagueRepository implements LeagueRepository {
         const result = await this.finalizeLeague(id, valuator, nowMs);
         if (result.status === "finalized") summary.finalized += 1;
         else if (result.status === "already_finalized") summary.alreadyFinalized += 1;
-      } catch {
+      } catch (err) {
         summary.failed += 1;
+        if (err instanceof LeagueValuationPendingError) warnPending(id, err);
       }
     }
     return summary;

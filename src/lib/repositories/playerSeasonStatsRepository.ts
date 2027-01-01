@@ -1,4 +1,4 @@
-import { and, eq, getTableColumns, sql, type SQL } from "drizzle-orm";
+import { and, eq, getTableColumns, isNotNull, sql, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import {
@@ -14,7 +14,7 @@ import {
   type SeasonFixtureRecord,
 } from "../radarPercentile.ts";
 
-/** Last completed refresh of one league; `lastRefreshedAt` is epoch milliseconds. */
+/** Last refresh of one league. */
 export interface LeagueRadarRun {
   apiLeagueId: number;
   canonicalLeagueId: string;
@@ -25,7 +25,8 @@ export interface LeagueRadarRun {
   qualifiedCount: number;
   pagesFetched: number;
   lineupFixturesCount: number;
-  lastRefreshedAt: number;
+  /** Epoch milliseconds; null while the league has no completed refresh. */
+  lastRefreshedAt: number | null;
 }
 
 /** Stored snapshot; timestamps are epoch milliseconds. */
@@ -35,7 +36,7 @@ export interface PlayerSeasonStatsRecord extends PlayerRadarSnapshot {
 }
 
 export interface LeagueSeasonSnapshotInput {
-  run: LeagueRadarRun;
+  run: LeagueRadarRun & { lastRefreshedAt: number };
   /** Every player of `run.apiLeagueId` and `run.season`; stored rows not listed are deleted. */
   snapshots: readonly PlayerRadarSnapshot[];
   /** Each replaces the stored row of its fixture. */
@@ -71,9 +72,6 @@ export interface PlayerSeasonStatsRepository {
     preferredCanonicalLeagueId?: string
   ): Promise<PlayerSeasonStatsRecord | null>;
 }
-
-const selectRecords = (lineups: readonly FixtureLineupStarts[]): SeasonFixtureRecord[] =>
-  lineups.flatMap(({ record }) => (record ? [record] : []));
 
 function pickLatest(
   records: readonly PlayerSeasonStatsRecord[],
@@ -151,7 +149,8 @@ export class MemoryPlayerSeasonStatsRepository implements PlayerSeasonStatsRepos
     apiLeagueId: number,
     season: number
   ): Promise<SeasonFixtureRecord[]> {
-    return selectRecords(await this.listSeasonFixtureLineups(apiLeagueId, season));
+    const lineups = await this.listSeasonFixtureLineups(apiLeagueId, season);
+    return lineups.flatMap(({ record }) => (record ? [record] : []));
   }
 
   async findLatestForPlayer(
@@ -269,6 +268,10 @@ export class PostgresPlayerSeasonStatsRepository implements PlayerSeasonStatsRep
     const { apiLeagueId, season } = run;
     const refreshedAt = new Date(run.lastRefreshedAt);
     await this.db.transaction(async (tx) => {
+      // Two refreshes that replace the same rows at once would mix their results or deadlock.
+      const lockKey = `radar:${apiLeagueId}:${season}`;
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
+
       for (const lineups of chunk(newLineups, INSERT_CHUNK_SIZE)) {
         await tx
           .insert(seasonFixtureLineups)
@@ -297,7 +300,6 @@ export class PostgresPlayerSeasonStatsRepository implements PlayerSeasonStatsRep
           )
         );
       for (const rows of chunk(snapshots, INSERT_CHUNK_SIZE)) {
-        // The upsert only matters when another run stored the same rows in the meantime.
         await tx
           .insert(playerSeasonStats)
           .values(rows.map((snapshot) => toPlayerRow(snapshot, refreshedAt)))
@@ -331,7 +333,7 @@ export class PostgresPlayerSeasonStatsRepository implements PlayerSeasonStatsRep
       qualifiedCount: row.qualifiedCount,
       pagesFetched: row.pagesFetched,
       lineupFixturesCount: row.lineupFixturesCount,
-      lastRefreshedAt: row.lastRefreshedAt.getTime(),
+      lastRefreshedAt: row.lastRefreshedAt?.getTime() ?? null,
     }));
   }
 
@@ -379,7 +381,17 @@ export class PostgresPlayerSeasonStatsRepository implements PlayerSeasonStatsRep
     apiLeagueId: number,
     season: number
   ): Promise<SeasonFixtureRecord[]> {
-    return selectRecords(await this.listSeasonFixtureLineups(apiLeagueId, season));
+    const rows = await this.db
+      .select({ record: seasonFixtureLineups.recordJson })
+      .from(seasonFixtureLineups)
+      .where(
+        and(
+          eq(seasonFixtureLineups.apiLeagueId, apiLeagueId),
+          eq(seasonFixtureLineups.season, season),
+          isNotNull(seasonFixtureLineups.recordJson)
+        )
+      );
+    return rows.flatMap(({ record }) => (record ? [record] : []));
   }
 
   async findLatestForPlayer(

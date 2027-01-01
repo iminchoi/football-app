@@ -5,6 +5,7 @@ import { storeKickoffRates } from "../src/lib/kickoffRatesService.ts";
 import { MATCH_PRICING_CONFIG as CONFIG } from "../src/lib/matchPricingConfig.ts";
 import {
   ApiFootballProvider,
+  clearApiFootballQuotaStateForTesting,
   normalizeApiFootballFixture,
   recordApiFootballRemainingQuota,
   type ApiFootballRawFixtureItem,
@@ -203,7 +204,7 @@ async function readyWorld(items: ApiFootballRawFixtureItem[]) {
 beforeEach(() => ApiFootballProvider.clearCachesForTesting());
 
 describe("storeKickoffRates: which fixtures are requested", () => {
-  it("takes supported leagues from 60 minutes before to 120 minutes after kickoff", async () => {
+  it("takes supported leagues from 60 minutes before the kickoff to 30 after a late one", async () => {
     const at = (offsetMs: number, options: FixtureOptions = {}) => ({
       kickoffMs: NOW_MS + offsetMs,
       ...options,
@@ -211,12 +212,12 @@ describe("storeKickoffRates: which fixtures are requested", () => {
     const world = await readyWorld([
       rawItem(101, at(60 * MINUTE)),
       rawItem(102, at(60 * MINUTE + 1000)),
-      rawItem(103, at(-120 * MINUTE)),
-      rawItem(104, at(-120 * MINUTE - 1000)),
+      rawItem(103, at(-30 * MINUTE)),
+      rawItem(104, at(-30 * MINUTE - 1000)),
       rawItem(105, at(0, { status: "1H" })),
       rawItem(106, at(0, { league: FA_CUP })),
       rawItem(107, at(0, { league: CHAMPIONS_LEAGUE })),
-      rawItem(108, at(-110 * MINUTE, { status: "FT" })),
+      rawItem(108, at(-20 * MINUTE, { status: "FT" })),
       rawItem(109, at(0, { league: LA_LIGA })), // no refresh run
       rawItem(110),
     ]);
@@ -224,10 +225,30 @@ describe("storeKickoffRates: which fixtures are requested", () => {
     assert.ok(row);
     await world.pricingInputs.insertIfAbsent(row);
 
-    assert.deepEqual(await world.run(), { checked: 3, stored: 3, apiCalls: 1 });
-    assert.deepEqual(world.idsCalls(), [[101, 103, 105]]);
+    assert.deepEqual(await world.run(), { checked: 2, stored: 2, apiCalls: 1 });
+    assert.deepEqual(world.idsCalls(), [[101, 103]]);
     assert.equal(world.calls.length, 1);
-    assert.deepEqual(await world.storedIds(), [101, 103, 105, 110]);
+    assert.deepEqual(await world.storedIds(), [101, 103, 110]);
+  });
+
+  it("asks for no match that is called off or has no kickoff time", async () => {
+    const world = await readyWorld(
+      ["PST", "CANC", "TBD", "ABD"].map((status, index) => rawItem(101 + index, { status }))
+    );
+    assert.deepEqual(await world.run(), { checked: 0, stored: 0, apiCalls: 0 });
+    assert.deepEqual(world.calls, []);
+  });
+
+  it("leaves out a league whose run has no refresh time", async () => {
+    const world = await readyWorld([rawItem(101), rawItem(102, { league: LA_LIGA })]);
+    await world.storeSeason(LA_LIGA, 2026, [record(3, 5)]);
+    const list = world.seasonStats.listLeagueRadarRuns.bind(world.seasonStats);
+    world.seasonStats.listLeagueRadarRuns = async () =>
+      (await list()).map((run) =>
+        run.apiLeagueId === EPL ? { ...run, lastRefreshedAt: null } : run
+      );
+    assert.deepEqual(await world.run(), { checked: 1, stored: 1, apiCalls: 1 });
+    assert.deepEqual(await world.storedIds(), [102]);
   });
 
   it("asks again when only another pricing version has a row", async () => {
@@ -299,9 +320,23 @@ describe("storeKickoffRates: date lists", () => {
     assert.deepEqual(world.dateCalls(), [TOMORROW]);
   });
 
+  it("loads only the list of a new date, not the details of its matches", async () => {
+    const midnight = Date.UTC(2026, 11, 26, 15);
+    const world = await readyWorld([
+      rawItem(101, { kickoffMs: midnight, hasLineups: false }),
+      ...Array.from({ length: 30 }, (_, i) =>
+        rawItem(201 + i, { kickoffMs: midnight + HOUR + i * MINUTE, hasLineups: false })
+      ),
+    ]);
+    world.nowMs = midnight - 55 * MINUTE;
+    await world.run();
+    assert.deepEqual(world.dateCalls(), [TOMORROW]);
+    assert.deepEqual(world.idsCalls(), [[101]]);
+  });
+
   it("still finds a match of yesterday's list after midnight", async () => {
-    const world = await readyWorld([rawItem(101, { kickoffMs: Date.UTC(2026, 11, 26, 14) })]);
-    world.nowMs = Date.UTC(2026, 11, 26, 15, 30);
+    const world = await readyWorld([rawItem(101, { kickoffMs: Date.UTC(2026, 11, 26, 14, 50) })]);
+    world.nowMs = Date.UTC(2026, 11, 26, 15, 10);
     await world.storeList(TOMORROW);
     assert.deepEqual(await world.run(), { checked: 1, stored: 1, apiCalls: 1 });
   });
@@ -327,6 +362,29 @@ describe("storeKickoffRates: date lists", () => {
 });
 
 describe("storeKickoffRates: what is stored", () => {
+  for (const status of ["1H", "HT", "2H"]) {
+    it(`stores nothing once the match is in ${status}, also from an older list`, async () => {
+      const world = await readyWorld([rawItem(101, { kickoffMs: NOW_MS - 20 * MINUTE })]);
+      world.items = [rawItem(101, { kickoffMs: NOW_MS - 20 * MINUTE, status })];
+      assert.deepEqual(await world.run(), { checked: 1, stored: 0, apiCalls: 1 });
+      assert.deepEqual(await world.storedIds(), []);
+    });
+  }
+
+  it("counts only the rates that were not stored yet", async () => {
+    const world = await readyWorld([rawItem(101), rawItem(102)]);
+    const row = buildFixturePricingInputs(rawItem(101), [], NOW_MS);
+    assert.ok(row);
+    const list = world.pricingInputs.listByFixtureIds.bind(world.pricingInputs);
+    world.pricingInputs.listByFixtureIds = async (ids, version) => {
+      const known = await list(ids, version);
+      // Another run stores the same fixture right after this one has looked.
+      await world.pricingInputs.insertIfAbsent(row);
+      return known;
+    };
+    assert.deepEqual(await world.run(), { checked: 2, stored: 1, apiCalls: 1 });
+  });
+
   it("waits for the lineup and then keeps the first rates", async () => {
     const world = await readyWorld([rawItem(101, { hasLineups: false })]);
     assert.deepEqual(await world.run(), { checked: 1, stored: 0, apiCalls: 1 });
@@ -382,6 +440,7 @@ describe("storeKickoffRates: failures", () => {
     recordApiFootballRemainingQuota("999", NOW_MS);
     assert.deepEqual(await world.run(), { checked: 1, stored: 0, apiCalls: 0 });
     assert.deepEqual(world.calls, []);
+    clearApiFootballQuotaStateForTesting();
     recordApiFootballRemainingQuota("1000", NOW_MS);
     assert.deepEqual(await world.run(), { checked: 1, stored: 1, apiCalls: 1 });
   });
@@ -408,6 +467,7 @@ describe("storeKickoffRates: failures", () => {
     assert.deepEqual(await world.run(), { checked: 1, stored: 0, apiCalls: 0 });
     assert.deepEqual(world.calls, []);
 
+    clearApiFootballQuotaStateForTesting();
     recordApiFootballRemainingQuota("1000", world.nowMs);
     assert.equal((await world.run()).stored, 2);
     assert.deepEqual(world.dateCalls(), [TODAY, TOMORROW]);

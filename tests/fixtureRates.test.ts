@@ -161,9 +161,7 @@ describe("buildFixturePricingInputs", () => {
     assert.equal(inputs?.rates.players["af-p-109"].goalRate, goalRate(0, 0));
   });
 
-  for (const status of ["NS", "1H", "HT", "2H"]) {
-    it(`accepts the status ${status}`, () => assert.ok(build([], withStatus(status))));
-  }
+  it("accepts a match that has not started", () => assert.ok(build([], withStatus("NS"))));
 
   const [home, away] = rawItem().lineups ?? [];
   const short = { ...away, startXI: away.startXI?.slice(1) };
@@ -181,6 +179,8 @@ describe("buildFixturePricingInputs", () => {
     "no fixture id": rawItem({ fixture: { ...rawItem().fixture, id: undefined } }),
     "no status": rawItem({ fixture: { ...rawItem().fixture, status: undefined } }),
   };
+  // Rates that come after the kickoff would change the prices of a running match.
+  for (const short of ["1H", "HT", "2H"]) unusable[`the status ${short}`] = withStatus(short);
   for (const short of ["TBD", "PST", "CANC", "ABD", "INT", "SUSP", "ET", "AWD", "WO", "FT"]) {
     unusable[`the status ${short}`] = withStatus(short);
   }
@@ -272,8 +272,11 @@ for (const [kind, createRepo] of [
 
     it("keeps the first inputs of a fixture", async () => {
       const repo = createRepo();
-      await repo.insertIfAbsent(inputs());
-      await repo.insertIfAbsent(inputs({ homeMatches: 18, computedAtMs: NOW_MS + 1 }));
+      assert.equal(await repo.insertIfAbsent(inputs()), true);
+      assert.equal(
+        await repo.insertIfAbsent(inputs({ homeMatches: 18, computedAtMs: NOW_MS + 1 })),
+        false
+      );
       assert.deepEqual((await repo.listByFixtureIds([900], "v3")).get(900), inputs());
     });
   });
@@ -321,5 +324,5 @@ it("finds the season record by a bare externalId, and a player listed under both
 });
 
 it("reads the status of a fixture in any letter case", () => {
-  assert.ok(build(records(3), withStatus(" 2h ")));
+  assert.ok(build(records(3), withStatus(" ns ")));
 });

@@ -6,6 +6,7 @@ import {
   getIdleDetailTtlMs,
   getLiveRefreshMs,
   isListDue,
+  isDetailExpected,
   listDueFixtureIds,
   rememberAttempt,
 } from "../src/lib/providers/refreshPlan.ts";
@@ -79,6 +80,23 @@ test("the detail of a match that does not run is good for 6 hours, near its kick
     ["finished", at(NOW - 3 * HOUR, { status: "FT", rawStatus: "FINISHED" }), null],
   ] as const) {
     assert.equal(getIdleDetailTtlMs(match, NOW), expected, name);
+  }
+});
+
+test("a detail has something to show from 2 hours before the kickoff", () => {
+  for (const [name, match, expected] of [
+    ["more than 2 hours ahead", upcoming(NOW + 2 * HOUR + 1), false],
+    ["2 hours ahead", upcoming(NOW + 2 * HOUR), true],
+    ["late", upcoming(NOW - HOUR), true],
+    ["never started", upcoming(NOW - 4 * HOUR - 1), true],
+    ...["TBD", "PST", "CANC", "ABD"].map(
+      (status) => [status, upcoming(NOW + HOUR, status), false] as const
+    ),
+    ["running", at(NOW - HOUR), true],
+    ["abandoned", at(NOW - 9 * HOUR, { rawStatus: "SUSPENDED", providerStatus: "ABD" }), true],
+    ["finished", at(NOW - 30 * HOUR, { status: "FT", rawStatus: "FINISHED" }), true],
+  ] as const) {
+    assert.equal(isDetailExpected(match, NOW), expected, name);
   }
 });
 

@@ -1,7 +1,8 @@
 /**
- * Fixes the pricing inputs of league fixtures around kickoff. Run by
+ * Fixes the pricing inputs of league fixtures before their kickoff. Run by
  * `/api/cron/kickoff-notifications` every 5 minutes: finds fixtures without stored inputs in
  * the cached date lists, asks for their lineups, and stores the rates once both are published.
+ * A fixture that starts without them keeps neutral rates.
  */
 import { buildFixturePricingInputs } from "./fixtureRates.ts";
 import { MATCH_PRICING_CONFIG } from "./matchPricingConfig.ts";
@@ -12,6 +13,7 @@ import {
   getApiFootballRemainingQuota,
   type ApiFootballRawFixtureItem,
 } from "./providers/ApiFootballProvider.ts";
+import { isScheduled } from "./providers/refreshPlan.ts";
 import {
   RADAR_MIN_REMAINING_QUOTA,
   RADAR_SUPPORTED_LEAGUES,
@@ -34,8 +36,8 @@ import {
 const MINUTE_MS = 60_000;
 /** Lineups are published within the last hour before kickoff. */
 const BEFORE_KICKOFF_MS = 60 * MINUTE_MS;
-/** A late lineup still counts until about full time. */
-const AFTER_KICKOFF_MS = 120 * MINUTE_MS;
+/** A kickoff can be late; the fixture then stays listed as not started. */
+const AFTER_KICKOFF_MS = 30 * MINUTE_MS;
 /** An older date list may miss moved kickoffs. */
 const MAX_LIST_AGE_MS = 24 * 60 * MINUTE_MS;
 
@@ -51,8 +53,9 @@ export interface KickoffRatesDeps {
 export interface KickoffRatesSummary {
   /** Fixtures around kickoff that had no stored inputs. */
   checked: number;
+  /** Fixtures whose inputs this run stored. */
   stored: number;
-  /** Answered requests for date lists and fixtures; details that a date list loads are not counted. */
+  /** Answered requests for date lists and fixtures. */
   apiCalls: number;
 }
 
@@ -74,8 +77,11 @@ export async function storeKickoffRates(
   const provider = deps.provider ?? new ApiFootballProvider();
   const summary: KickoffRatesSummary = { checked: 0, stored: 0, apiCalls: 0 };
 
+  // Without a completed refresh the season's records are missing, not empty.
   const runs = new Map(
-    (await seasonStats.listLeagueRadarRuns()).map((run) => [run.apiLeagueId, run])
+    (await seasonStats.listLeagueRadarRuns())
+      .filter((run) => run.lastRefreshedAt !== null)
+      .map((run) => [run.apiLeagueId, run])
   );
   const leagueIds = new Set(
     RADAR_SUPPORTED_LEAGUES.filter(({ apiLeagueId }) => runs.has(apiLeagueId)).map(
@@ -102,18 +108,18 @@ export async function storeKickoffRates(
     if (isOutdated) await provider.syncRemainingQuota();
     const remaining = getApiFootballRemainingQuota(nowMs);
     if (isOutdated && (remaining === null || remaining >= RADAR_MIN_REMAINING_QUOTA)) {
-      // Default options, because the list also serves the match pages and order checks.
-      const loaded = await provider.fetchMatchesForDate(date);
+      // Lineups are requested below, and only for the fixtures that are due.
+      const loaded = await provider.fetchMatchesForDate(date, { enrichTopDetailsCount: 0 });
       if (!loaded.fromCache) summary.apiCalls += 1;
       matches = loaded.matches;
     }
-    for (const { id, leagueId, status, utcDate } of matches ?? []) {
-      const fixtureId = /^af-([1-9]\d*)$/.exec(id)?.[1];
-      const untilKickoffMs = Date.parse(utcDate ?? "") - nowMs;
+    for (const match of matches ?? []) {
+      const fixtureId = /^af-([1-9]\d*)$/.exec(match.id)?.[1];
+      const untilKickoffMs = Date.parse(match.utcDate ?? "") - nowMs;
       if (
         fixtureId &&
-        leagueIds.has(leagueId) &&
-        status !== "FT" &&
+        leagueIds.has(match.leagueId) &&
+        isScheduled(match) &&
         untilKickoffMs <= BEFORE_KICKOFF_MS &&
         untilKickoffMs >= -AFTER_KICKOFF_MS
       ) {
@@ -151,8 +157,7 @@ export async function storeKickoffRates(
 
     const inputs = buildFixturePricingInputs(item, records, nowMs);
     if (!inputs) return;
-    await pricingInputs.insertIfAbsent(inputs);
-    summary.stored += 1;
+    if (await pricingInputs.insertIfAbsent(inputs)) summary.stored += 1;
   };
   for (let i = 0; i < missing.length; i += API_FOOTBALL_BATCH_IDS_LIMIT) {
     await attempt(async () => {

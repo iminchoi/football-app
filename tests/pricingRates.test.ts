@@ -68,7 +68,7 @@ describe("pricing rates of matches", () => {
     t.after(() => log.mock.restore());
     const failing: FixturePricingInputsRepository = {
       kind: "postgres",
-      insertIfAbsent: async () => {},
+      insertIfAbsent: async () => false,
       listByFixtureIds: async () => {
         throw new Error("connection lost");
       },

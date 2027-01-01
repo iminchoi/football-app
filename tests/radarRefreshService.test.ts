@@ -29,7 +29,7 @@ import {
   PostgresPlayerSeasonStatsRepository,
   clearDefaultPlayerSeasonStatsRepositoryForTesting,
   getDefaultPlayerSeasonStatsRepository,
-  type LeagueRadarRun,
+  type LeagueSeasonSnapshotInput,
 } from "../src/lib/repositories/playerSeasonStatsRepository.ts";
 import { MemoryDrizzleDb } from "./support/memoryDrizzleDb.ts";
 
@@ -230,7 +230,9 @@ function refresh(
   );
 }
 
-function run(overrides: Partial<LeagueRadarRun> = {}): LeagueRadarRun {
+function run(
+  overrides: Partial<LeagueSeasonSnapshotInput["run"]> = {}
+): LeagueSeasonSnapshotInput["run"] {
   return {
     apiLeagueId: EPL,
     canonicalLeagueId: "pl-2021",
@@ -763,6 +765,33 @@ describe("league selection", () => {
     assert.equal((await firstLeagueRequested(repo)).call, "/leagues?id=140");
   });
 
+  it("starts with a league whose stored run has no refresh time", async () => {
+    const db = new MemoryDrizzleDb([playerSeasonStats, leagueRadarRuns, seasonFixtureLineups]);
+    const attemptedAt = new Date(NOW_MS - HOUR_MS);
+    for (const [index, league] of RADAR_SUPPORTED_LEAGUES.entries()) {
+      const { lastRefreshedAt: _lastRefreshedAt, ...row } = run({ ...league });
+      db.seed(leagueRadarRuns, [
+        {
+          ...row,
+          lastAttemptedAt: attemptedAt,
+          lastRefreshedAt: index === 3 ? null : new Date(NOW_MS - 30 * HOUR_MS),
+        },
+      ]);
+    }
+    const repo = new PostgresPlayerSeasonStatsRepository(db.asDb());
+    const { apiLeagueId } = RADAR_SUPPORTED_LEAGUES[3];
+    const stored = async () =>
+      (await repo.listLeagueRadarRuns()).find((item) => item.apiLeagueId === apiLeagueId);
+    assert.equal((await stored())?.lastRefreshedAt, null);
+
+    const upstream = createUpstream({ pages: [[]], fixtureIds: [] });
+    assert.equal((await refresh(upstream, repo)).status, "REFRESHED");
+    assert.equal(upstream.calls[0], `/leagues?id=${apiLeagueId}`);
+    assert.equal((await stored())?.lastRefreshedAt, NOW_MS);
+    const row = db.rows(leagueRadarRuns).find((item) => item.apiLeagueId === apiLeagueId);
+    assert.deepEqual(row?.lastAttemptedAt, attemptedAt, "a column that only the database uses");
+  });
+
   it("makes no call when every league is fresher than 24 hours", async () => {
     const repo = await repoWithAges([23.9, 1, 1, 1, 1, 1, 1, 1]);
     const { result, call } = await firstLeagueRequested(repo);
@@ -1164,5 +1193,25 @@ describe("GET /api/cron/radar-refresh", () => {
       message: "시즌 기록 갱신 중 오류가 발생했습니다.",
     });
     assert.match(String(logged[0]?.[1]), /API_FOOTBALL_HTTP_500/);
+  });
+});
+
+describe("two refreshes of one league and season", () => {
+  it("store one after the other", async () => {
+    const db = new MemoryDrizzleDb([playerSeasonStats, leagueRadarRuns, seasonFixtureLineups]);
+    const repo = new PostgresPlayerSeasonStatsRepository(db.asDb());
+    const store = (season: number, ids: number[]) =>
+      repo.replaceLeagueSeasonSnapshot({
+        run: run({ season, playerCount: ids.length }),
+        snapshots: ids.map((id) => snapshot(id, { season })),
+        newLineups: [],
+      });
+    await Promise.all([store(2026, [1, 2]), store(2026, [2, 3]), store(2025, [4])]);
+    const [first, second, other] = db.stats.advisoryLocks;
+    assert.equal(db.stats.advisoryLocks.length, 3);
+    assert.equal(first, second);
+    assert.notEqual(first, other);
+    const stored = db.rows(playerSeasonStats).filter((row) => row.season === 2026);
+    assert.deepEqual(stored.map((row) => row.externalPlayerId), [2, 3]);
   });
 });

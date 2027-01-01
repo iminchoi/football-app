@@ -34,6 +34,7 @@ import {
 } from "../src/lib/leagues/leagueApiService.ts";
 import {
   createLeagueValuationService,
+  LeagueValuationPendingError,
   type LeagueValuationRequest,
   type LeagueValuationResult,
   type LeagueWalletValuator,
@@ -1212,5 +1213,57 @@ test("9. Detail API serves a live ranking for a running league through the injec
     assert.equal(h.mem!.rows(leagues).find((l) => l.id === leagueId)!.finalizedAt, null);
   } finally {
     h.cleanup();
+  }
+});
+
+test("10. An ended league whose match is not settled waits, and its page still opens", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  class WaitingValuator extends SpyValuator {
+    isWaiting = true;
+    override async valueWalletsAt(endsAtMs: number, request: LeagueValuationRequest) {
+      if (this.isWaiting) throw new LeagueValuationPendingError("af-77");
+      return super.valueWalletsAt(endsAtMs, request);
+    }
+  }
+  const harnesses = buildLeagueHarnesses("pending");
+  try {
+    for (const h of harnesses) {
+      const { leagueId } = await seedCompetitionLeague(h);
+      const valuator = new WaitingValuator(12_000);
+      const nowMs = END_MS + MIN;
+      warnings.mock.resetCalls();
+      assert.deepEqual(await h.leagueRepo.finalizeDueLeagues(valuator, nowMs), {
+        checked: 1,
+        finalized: 0,
+        alreadyFinalized: 0,
+        failed: 1,
+      });
+      assert.match(String(warnings.mock.calls[0]?.arguments.join(" ")), /af-77/, h.label);
+
+      const waiting = await h.leagueRepo.getLeagueDetail(leagueId, "owner", nowMs, valuator);
+      assert.ok(waiting.ok, h.label);
+      assert.equal(waiting.league.isFinalized, false);
+      assert.equal(waiting.league.rankings[0]?.userId, "carol");
+      assert.equal((await h.leagueRepo.listUserBadges("carol")).length, 0);
+
+      valuator.isWaiting = false;
+      const summary = await h.leagueRepo.finalizeDueLeagues(valuator, nowMs + 5 * MIN);
+      assert.equal(summary.finalized, 1, h.label);
+      const done = await h.leagueRepo.getLeagueDetail(leagueId, "owner", nowMs + 6 * MIN, valuator);
+      assert.ok(done.ok && done.league.isFinalized);
+
+      // Any other failure of the valuation is still an error.
+      const broken = new SpyValuator(1);
+      broken.valueWalletsAt = async () => {
+        throw new Error("no database");
+      };
+      const other = await seedCompetitionLeague(h, { ownerId: "second-owner" });
+      await assert.rejects(
+        h.leagueRepo.getLeagueDetail(other.leagueId, "second-owner", nowMs, broken),
+        /no database/
+      );
+    }
+  } finally {
+    for (const h of harnesses) h.cleanup();
   }
 });

@@ -9,6 +9,7 @@ import {
 import {
   getDefaultApiQuotaRepository,
   PostgresApiQuotaRepository,
+  replacesQuota,
   type ApiQuotaRepository,
   type ApiQuotaSnapshot,
 } from "../src/lib/repositories/apiQuotaRepository.ts";
@@ -46,7 +47,9 @@ function createWorld() {
     cache: new MemoryFixtureCacheRepository(),
     nowMs: T0,
     /** What the provider reports with its next answer. */
-    remaining: 4_000,
+    remaining: 4_000 as number | null,
+    /** The provider refuses every call, because the day's calls are used up. */
+    isDayUsedUp: false,
     requests: [] as string[],
     provider: (): ApiFootballProvider =>
       new ApiFootballProvider({
@@ -62,9 +65,15 @@ function createWorld() {
             teams: { home: { id: 11, name: "Home" }, away: { id: 12, name: "Away" } },
             goals: { home: 0, away: 0 },
           };
-          return new Response(JSON.stringify({ errors: [], response: [item] }), {
+          const body = world.isDayUsedUp
+            ? { errors: { requests: "You have reached the request limit for the day" }, response: [] }
+            : { errors: [], response: [item] };
+          return new Response(JSON.stringify(body), {
             status: 200,
-            headers: { "x-ratelimit-requests-remaining": String(world.remaining) },
+            headers:
+              world.remaining === null
+                ? {}
+                : { "x-ratelimit-requests-remaining": String(world.remaining) },
           });
         },
       }),
@@ -189,6 +198,133 @@ describe("remaining calls shared between instances", () => {
     } finally {
       errorLog.mock.restore();
     }
+  });
+});
+
+describe("no calls left", () => {
+  const PROBE = 20 * MINUTE;
+  const DATE = "2026-12-26";
+  beforeEach(startInstance);
+
+  it("tries one call after 20 minutes and goes on when the provider has calls again", async () => {
+    const world = createWorld();
+    world.storeRow(0);
+    const look = async () => (await world.provider().fetchFixtureDetail(1)).match?.id;
+    world.nowMs = T0 + PROBE - 1;
+    assert.equal(await look(), undefined);
+    assert.deepEqual(world.requests, []);
+    world.nowMs = T0 + PROBE;
+    world.remaining = 7_000;
+    assert.equal(await look(), "af-1");
+    assert.equal(world.requests.length, 1);
+    assert.deepEqual(world.quota.row, { remaining: 7_000, observedAtMs: world.nowMs });
+    await world.provider().fetchFixturesByIds([1]);
+    assert.equal(world.requests.length, 2);
+  });
+
+  it("sends a single call, whoever asks, while the provider still has none", async () => {
+    const world = createWorld();
+    world.storeRow(0);
+    world.remaining = 0;
+    const askAll = () =>
+      Promise.allSettled([
+        world.provider().fetchMatchesForDate(DATE),
+        world.provider().fetchFixtureDetail(1),
+        world.provider().fetchFixtureDetail(2),
+        world.provider().fetchFixturesByIds([3]),
+      ]);
+    for (const [minutes, expected] of [[20, 1], [21, 1], [39, 1], [40, 2]]) {
+      world.nowMs = T0 + minutes * MINUTE;
+      await askAll();
+      assert.equal(world.requests.length, expected, `${minutes} minutes`);
+    }
+  });
+
+  it("waits as long after a try without an answer about the calls", async () => {
+    const world = createWorld();
+    world.storeRow(0);
+    world.remaining = null;
+    world.isDayUsedUp = true;
+    world.nowMs = T0 + PROBE;
+    await world.provider().fetchFixtureDetail(1).catch(() => null);
+    world.nowMs += PROBE - 1;
+    await world.provider().fetchFixtureDetail(1);
+    assert.equal(world.requests.length, 1);
+    world.nowMs += 1;
+    await world.provider().fetchFixtureDetail(1).catch(() => null);
+    assert.equal(world.requests.length, 2);
+  });
+
+  it("is still a normal stop for a scheduled job whose try is refused", async () => {
+    const world = createWorld();
+    world.storeRow(0);
+    world.remaining = null;
+    world.isDayUsedUp = true;
+    world.nowMs = T0 + PROBE;
+    await assert.rejects(world.provider().fetchFixturesByIds([1]), { code: "QUOTA_FLOOR_REACHED" });
+    assert.equal(world.requests.length, 1);
+  });
+
+  it("leaves orders closed until the try has brought a number", async () => {
+    const world = createWorld();
+    world.storeRow(0);
+    world.nowMs = T0 + PROBE;
+    assert.equal(await world.provider().fetchFreshFixtureDetail(1, 20 * SECOND), null);
+    assert.deepEqual(world.requests, []);
+  });
+});
+
+describe("which of two reports is kept", () => {
+  const DAY = 24 * 60 * MINUTE;
+  const cases: [string, ApiQuotaSnapshot, ApiQuotaSnapshot, boolean][] = (
+    [
+      ["fewer calls later", [100, 0], [99, SECOND], true],
+      ["the same number later", [100, 0], [100, SECOND], true],
+      ["more calls a moment later: an answer out of order", [99, 0], [100, SECOND], false],
+      ["more calls at the same time", [99, 0], [100, 0], false],
+      ["slightly more calls after 5 minutes: the number before was wrong", [400, 0], [900, 5 * MINUTE], true],
+      ["slightly more calls just before", [400, 0], [900, 5 * MINUTE - 1], false],
+      ["a reset", [0, 0], [7_400, SECOND], true],
+      ["the end of a reset", [7_400, MINUTE], [90, SECOND], false],
+      ["fewer calls from a clock that is behind", [100, MINUTE], [98, 0], true],
+      ["fewer calls from long ago", [800, 5 * MINUTE + 1], [400, 0], false],
+      ["more calls from before", [100, MINUTE], [300, 0], false],
+      ["a new day", [0, 0], [7, DAY], true],
+      ["fewer calls of the day before", [300, 0], [200, -DAY], false],
+    ] as const
+  ).map(([name, [known, knownAt], [next, nextAt], expected]) => [
+    name,
+    { remaining: known, observedAtMs: T0 + knownAt },
+    { remaining: next, observedAtMs: T0 + nextAt },
+    expected,
+  ]);
+
+  for (const [name, known, next, expected] of cases) {
+    it(`${expected ? "takes" : "ignores"} ${name}, in memory and in storage`, async () => {
+      assert.equal(replacesQuota(known, next), expected);
+
+      const repo = new PostgresApiQuotaRepository(new MemoryDrizzleDb([apiProviderQuotas]).asDb());
+      await repo.record(known);
+      await repo.record(next);
+      assert.deepEqual(await repo.read(), expected ? next : known);
+
+      startInstance();
+      recordApiFootballRemainingQuota(String(known.remaining), known.observedAtMs);
+      recordApiFootballRemainingQuota(String(next.remaining), next.observedAtMs);
+      const kept = expected ? next : known;
+      assert.equal(getApiFootballRemainingQuota(kept.observedAtMs), kept.remaining);
+    });
+  }
+
+  it("knows the day before also right at midnight", async () => {
+    const midnight = Date.UTC(2026, 11, 27);
+    const late = { remaining: 5, observedAtMs: midnight - 1 };
+    const early = { remaining: 7, observedAtMs: midnight };
+    assert.equal(replacesQuota(late, early), true);
+    assert.equal(replacesQuota(early, late), false);
+    const repo = new PostgresApiQuotaRepository(new MemoryDrizzleDb([apiProviderQuotas]).asDb());
+    for (const snapshot of [late, early, late]) await repo.record(snapshot);
+    assert.deepEqual(await repo.read(), early);
   });
 });
 

@@ -232,7 +232,7 @@ async function collectAndStoreLeague(
     players: mergeRepeatedPlayers(collected),
     startsByPlayer: groupStartsByPlayer(merged),
   });
-  const run: LeagueRadarRun = {
+  const run = {
     ...league,
     season,
     seasonLabel,

@@ -789,6 +789,64 @@ describe("atomic writes", () => {
     );
   });
 
+  const settled = (over: Partial<Match> = {}): Match =>
+    match(7, {
+      minute: 40,
+      detailFetchedAtMs: T0,
+      haltedAtMs: T0 - SECOND,
+      stoppagePlayed: { firstHalf: 2 },
+      pricingFacts: {
+        scoringTimeline: [],
+        events: [],
+        score: { home: 0, away: 0 },
+        clock: { phase: "1H", minute: 40 },
+      },
+      ...over,
+    });
+  const readList = async (repo: FixtureCacheRepository) =>
+    (await repo.getStaleMatchesByDate(DATE))?.matches[0];
+
+  for (const [name, incoming] of [
+    ["a list item", { minute: 41 }],
+    ["a detail that could not be stored", { minute: 41, detailFetchedAtMs: T0 + SECOND }],
+  ] as const) {
+    onBoth(`${name} without facts leaves those of a running match, in a list or alone`, async (repo) => {
+      const expected = settled({ minute: 41 });
+      await repo.setMatchesByDate(listInput(T0, [settled()]));
+      await repo.setMatchesByDate(listInput(T0 + SECOND, [match(7, incoming)]));
+      assert.deepEqual(await readList(repo), expected);
+      await repo.patchFixturesInCachedDates([match(7, { ...incoming, detailFetchedAtMs: T0 + SECOND })]);
+      assert.deepEqual(await readList(repo), expected);
+    });
+  }
+
+  onBoth("a waiting score counts as a fact, and a finished match takes none over", async (repo) => {
+    const unsettled = { sinceMs: T0, difference: { home: 1, away: 0 }, seen: [] };
+    const waiting = match(7, { minute: 41, detailFetchedAtMs: T0 + SECOND, unsettled });
+    await repo.setMatchesByDate(listInput(T0, [settled()]));
+    await repo.setMatchesByDate(listInput(T0 + SECOND, [waiting]));
+    assert.deepEqual(await readList(repo), waiting);
+    await repo.setMatchesByDate(listInput(T0 + 2 * SECOND, [settled()]));
+    const finished = match(7, { status: "FT", rawStatus: "FINISHED", minute: 90 });
+    await repo.setMatchesByDate(listInput(T0 + 3 * SECOND, [finished]));
+    assert.deepEqual(await readList(repo), finished);
+  });
+
+  onBoth("lists as many recent matches as asked for", async (repo) => {
+    for (let id = 1; id <= 70; id += 1) {
+      await repo.updateFixtureDetail({
+        fixtureId: id,
+        fetchedAtMs: T0 + id,
+        ttlMs: null,
+        update: () => match(id),
+      });
+    }
+    const ids = async (limit: number) =>
+      (await repo.listRecentCachedMatches?.(limit))?.map(({ id }) => id);
+    assert.equal((await ids(60))?.length, 60);
+    assert.deepEqual(await ids(2), ["af-70", "af-69"]);
+  });
+
   onBoth("patches nothing for an unknown match, date, or kickoff", async (repo) => {
     await repo.setMatchesByDate(listInput(T0, [match(7, { minute: 1 })]));
     const patch = (id: number, over: Partial<Match>) =>

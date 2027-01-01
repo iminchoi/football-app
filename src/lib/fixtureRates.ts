@@ -17,7 +17,7 @@ import { toStatusCode } from "./providers/apiFootballTimeline.ts";
 import { RADAR_SUPPORTED_LEAGUES, type SeasonFixtureRecord } from "./radarPercentile.ts";
 import { isRegularRound, MATCH_LENGTH_MS, SeasonTotals } from "./seasonTotals.ts";
 
-/** What pricing needs to know about a fixture, fixed once before or during the match. */
+/** What pricing needs to know about a fixture, fixed once before the kickoff. */
 export interface FixturePricingInputs {
   fixtureId: number;
   apiLeagueId: number;
@@ -30,8 +30,8 @@ export interface FixturePricingInputs {
   computedAtMs: number;
 }
 
-/** Before full time, with a kickoff that stands. */
-const PRICED_STATUSES: readonly string[] = ["NS", "1H", "HT", "2H"];
+/** Rates that are stored after the kickoff would change the prices of a running match. */
+const PRICED_STATUS = "NS";
 
 export interface FixturePlayer {
   id: string;
@@ -96,8 +96,8 @@ const isKnown = (value: number | null | undefined): value is number =>
   typeof value === "number" && value > 0;
 
 /**
- * Inputs of a supported league's regular fixture with both lineups, or null when it is not
- * one or lacks a part. `records` are those of the fixture's own league and season; only
+ * Inputs of a supported league's regular fixture with both lineups and not started yet, or
+ * null when it is not one or lacks a part. `records` are those of the fixture's own league and season; only
  * matches that had ended before this kickoff count.
  */
 export function buildFixturePricingInputs(
@@ -120,7 +120,7 @@ export function buildFixturePricingInputs(
     home === away ||
     !isRegularRound(round) ||
     !RADAR_SUPPORTED_LEAGUES.some((league) => league.apiLeagueId === apiLeagueId) ||
-    !PRICED_STATUSES.includes(toStatusCode(item.fixture?.status?.short))
+    toStatusCode(item.fixture?.status?.short) !== PRICED_STATUS
   ) {
     return null;
   }

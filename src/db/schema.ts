@@ -562,9 +562,10 @@ export const leagueRadarRuns = pgTable("league_radar_runs", {
   pagesFetched: integer("pages_fetched").notNull(),
   /** Finished fixtures whose lineups fed the detailed positions. */
   lineupFixturesCount: integer("lineup_fixtures_count").notNull(),
-  lastRefreshedAt: timestamp("last_refreshed_at", {
-    withTimezone: true,
-  }).notNull(),
+  /** The app neither reads nor writes it; declared so that a schema push keeps the column. */
+  lastAttemptedAt: timestamp("last_attempted_at", { withTimezone: true }),
+  /** Null for a league that was never refreshed completely. */
+  lastRefreshedAt: timestamp("last_refreshed_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()
     .notNull(),

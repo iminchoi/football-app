@@ -12,7 +12,8 @@ import type { Match } from "../../types/index.ts";
  */
 export interface FixturePricingInputsRepository {
   readonly kind: "memory" | "postgres";
-  insertIfAbsent(inputs: FixturePricingInputs): Promise<void>;
+  /** True when the inputs were stored, false when the fixture already had some. */
+  insertIfAbsent(inputs: FixturePricingInputs): Promise<boolean>;
   /** By fixture id; a fixture without inputs of `version` is left out. */
   listByFixtureIds(
     ids: readonly number[],
@@ -28,9 +29,11 @@ export class MemoryFixturePricingInputsRepository implements FixturePricingInput
   readonly kind = "memory" as const;
   private readonly rows = new Map<string, FixturePricingInputs>();
 
-  async insertIfAbsent(inputs: FixturePricingInputs): Promise<void> {
+  async insertIfAbsent(inputs: FixturePricingInputs): Promise<boolean> {
     const key = `${inputs.fixtureId}:${inputs.rates.version}`;
-    if (!this.rows.has(key)) this.rows.set(key, structuredClone(inputs));
+    if (this.rows.has(key)) return false;
+    this.rows.set(key, structuredClone(inputs));
+    return true;
   }
 
   async listByFixtureIds(
@@ -59,8 +62,8 @@ export class PostgresFixturePricingInputsRepository implements FixturePricingInp
     this.db = db;
   }
 
-  async insertIfAbsent(inputs: FixturePricingInputs): Promise<void> {
-    await this.db
+  async insertIfAbsent(inputs: FixturePricingInputs): Promise<boolean> {
+    const inserted = await this.db
       .insert(fixturePricingInputs)
       .values({
         fixtureId: inputs.fixtureId,
@@ -74,7 +77,9 @@ export class PostgresFixturePricingInputsRepository implements FixturePricingInp
       })
       .onConflictDoNothing({
         target: [fixturePricingInputs.fixtureId, fixturePricingInputs.pricingVersion],
-      });
+      })
+      .returning({ fixtureId: fixturePricingInputs.fixtureId });
+    return inserted.length > 0;
   }
 
   async listByFixtureIds(

@@ -12,13 +12,14 @@ import {
 } from "../historicalMatchPricing.ts";
 import type { LeagueWalletSnapshot } from "../leagues.ts";
 import { buildTeamLineupForMatch } from "../lineupBuilder.ts";
-import { createMatchMarket, resolvePricingClock } from "../matchMarket.ts";
+import { createMatchMarket, hasPricingData, resolvePricingClock } from "../matchMarket.ts";
 import { MATCH_PRICING_CONFIG } from "../matchPricingConfig.ts";
 import {
   isApiBackedMatch,
   isPlayerExcludedByConfirmedLineup,
   isWithinInPlayWindow,
   resolveMatchClock,
+  SUSPENDED_RAW_STATUS,
 } from "../matchSync.ts";
 import {
   doesStaticPlayerBelongToMatch,
@@ -67,6 +68,10 @@ import {
  * - finalization (`valueWalletsAt`): fixtures that kicked off after `endsAt`
  *   are ignored; a fixture running at `endsAt` is priced at that minute; else
  *   the latest finished fixture's close; else the listed base price.
+ *
+ * An interrupted fixture keeps the price of its last settled minute. A real fixture without
+ * the data for a price counts at the listed base price in the live ranking; finalization
+ * waits for that data (`LeagueValuationPendingError`).
  */
 
 export type HoldingPriceSource =
@@ -102,6 +107,20 @@ export interface LeagueValuationResult {
   hasLiveMatch: boolean;
   /** Held players with no fixture, listing, or catalog entry; valued at 0. */
   unpricedPlayerIds: string[];
+}
+
+/**
+ * The fixture that prices a held player has no final state at the end of the league, so a
+ * ranking now would fix a wrong result for good. Finalize the league again later.
+ */
+export class LeagueValuationPendingError extends Error {
+  readonly matchId: string;
+
+  constructor(matchId: string) {
+    super(`Match ${matchId} has no settled result for the final ranking yet`);
+    this.name = "LeagueValuationPendingError";
+    this.matchId = matchId;
+  }
 }
 
 export interface LeagueWalletValuator {
@@ -207,7 +226,20 @@ function resolveClockAt(match: Match, kickoffMs: number, asOfMs: number): Pricin
 type FixturePricing =
   /** `clock` is set for a real match priced at another time than now. */
   | { kind: "minute"; minute: number; clock?: PricingClock }
-  | { kind: "close" };
+  /** `clock` is set for an interrupted match, which closes at its last minute for now. */
+  | { kind: "close"; clock?: PricingClock };
+
+const isInterrupted = (match: Match): boolean =>
+  resolveMatchClock(match).isLive && match.rawStatus === SUSPENDED_RAW_STATUS;
+
+const PHASE_ORDER: readonly PricingClock["phase"][] = ["PRE", "1H", "HT", "2H", "FT"];
+
+/** Whether `a` is not later than `b`; a half starts after all stoppage time of the one before. */
+function isNotLater(a: PricingClock, b: PricingClock): boolean {
+  const phases = PHASE_ORDER.indexOf(a.phase) - PHASE_ORDER.indexOf(b.phase);
+  const minutes = a.minute + (a.stoppageMinute ?? 0) - b.minute - (b.stoppageMinute ?? 0);
+  return phases < 0 || (phases === 0 && minutes <= 0);
+}
 
 function classifyForLive(match: Match, nowMs: number): FixturePricing | null {
   const kickoffMs = kickoffMsOf(match);
@@ -219,7 +251,8 @@ function classifyForLive(match: Match, nowMs: number): FixturePricing | null {
       const minute = resolvePricingClock(match, nowMs)?.minute ?? clock.minute;
       return { kind: "minute", minute: clampMatchEventMinute(minute) };
     }
-    return { kind: "close" };
+    const stoppedAt = isInterrupted(match) ? match.pricingFacts?.clock : undefined;
+    return { kind: "close", ...(stoppedAt ? { clock: stoppedAt } : {}) };
   }
   return clock.status === "FT" ? { kind: "close" } : null;
 }
@@ -234,7 +267,16 @@ function classifyForEndsAt(match: Match, endsAtMs: number): FixturePricing | nul
       ? { kind: "close" }
       : { kind: "minute", minute: clampMatchEventMinute(minute) };
   }
-  const clock = resolveClockAt(match, kickoffMs, endsAtMs);
+  const stoppedAt = isInterrupted(match) ? match.pricingFacts?.clock : undefined;
+  // Nobody knows when it stopped, so its last minute is not moved back from the reading time.
+  const clock = stoppedAt
+    ? estimatePricingClockAt(kickoffMs, endsAtMs, match.stoppagePlayed)
+    : resolveClockAt(match, kickoffMs, endsAtMs);
+  if (stoppedAt && isNotLater(stoppedAt, clock)) {
+    return isWithinInPlayWindow(match, endsAtMs)
+      ? { kind: "minute", minute: stoppedAt.minute, clock: stoppedAt }
+      : { kind: "close", clock: stoppedAt };
+  }
   return clock.phase === "FT" ? { kind: "close" } : { kind: "minute", minute: clock.minute, clock };
 }
 
@@ -426,26 +468,29 @@ export function createLeagueValuationService(
     };
   }
 
-  /** Throws when a real match cannot be priced now, so that no ranking uses a made-up price. */
+  /** Null when a real match lacks the data for a price. */
   function priceInFixture(
     resolved: ResolvedHoldingPlayer,
     match: Match,
     pricing: FixturePricing,
     asOfMs: number
-  ): number {
+  ): number | null {
     const { player } = resolved;
     if (isApiBackedMatch(match)) {
+      // Before settled facts were stored, the detection times of a finished match could be
+      // those of a later import, which says nothing about when its goals were scored.
+      const isLegacy = match.status === "FT" && !match.pricingFacts;
       const market =
-        pricing.kind === "close"
+        pricing.kind === "close" && !pricing.clock
           ? createMatchMarket(
               { ...match, status: "FT", rawStatus: "FINISHED" },
-              { nowMs: asOfMs, asOfMs }
+              { nowMs: asOfMs, ...(isLegacy ? {} : { asOfMs }) }
             )
           : createMatchMarket(match, {
               nowMs: asOfMs,
               ...(pricing.clock ? { clock: pricing.clock, asOfMs } : {}),
             });
-      if (!market) throw new Error(`Match ${match.id} cannot be priced now`);
+      if (!market) return null;
       const basePrice = player.basePrice ?? player.initialPrice ?? player.currentPrice;
       const roster = findPlayerInMatchRoster(match, player.id, staticPlayerById.get(player.id));
       return market.quote(toMarketPlayer(player, roster), basePrice).currentPrice;
@@ -521,12 +566,22 @@ export function createLeagueValuationService(
         listings
       );
       const picked = resolved ? pickFixture(resolved.matches, classify) : null;
-      if (resolved && picked) {
+      if (
+        mode === "ENDS_AT" &&
+        picked &&
+        isApiBackedMatch(picked.match) &&
+        (picked.match.unsettled || !hasPricingData(picked.match))
+      ) {
+        throw new LeagueValuationPendingError(picked.match.id);
+      }
+      const price =
+        resolved && picked ? priceInFixture(resolved, picked.match, picked.pricing, asOfMs) : null;
+      if (picked && price !== null) {
         const isMinute = picked.pricing.kind === "minute";
         if (mode === "LIVE" && isMinute) heldPlayerIsLive = true;
         priceByPlayerId.set(playerId, {
           playerId,
-          price: priceInFixture(resolved, picked.match, picked.pricing, asOfMs),
+          price,
           source: isMinute
             ? mode === "LIVE"
               ? "LIVE_QUOTE"

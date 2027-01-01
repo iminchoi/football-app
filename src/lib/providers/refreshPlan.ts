@@ -23,6 +23,12 @@ export const IDLE_DETAIL_TTL_MS = {
 /** Lineups come out within the last hour or so before kickoff. */
 const LINEUPS_BEFORE_KICKOFF_MS = 2 * HOUR_MS;
 
+/**
+ * With no calls left, one call is made after this time. The provider gives new calls at a
+ * reset or with a larger plan, and only an answer can report them.
+ */
+export const QUOTA_PROBE_MS = 20 * MINUTE_MS;
+
 /** The longest wait before a detail that could not be loaded is requested again. */
 export const DETAIL_RETRY_MS = MINUTE_MS;
 
@@ -33,6 +39,10 @@ const AFTER_KICKOFF_MS = 4 * HOUR_MS;
 const LONGEST_MATCH_MS = 6 * HOUR_MS;
 /** Not started, and the kickoff time says nothing about when it will. */
 const NOT_SCHEDULED: ReadonlySet<string> = new Set(["TBD", "PST", "CANC", "ABD"]);
+
+/** Whether `match` has not started and will do so at its kickoff time. */
+export const isScheduled = (match: Match): boolean =>
+  resolveMatchClock(match).isUpcoming && !NOT_SCHEDULED.has(match.providerStatus ?? "");
 
 /** `date` and `today` are KST dates (`YYYY-MM-DD`). */
 export function getDateListTtlMs(date: string, today: string): number {
@@ -54,15 +64,14 @@ export function getLiveRefreshMs(remainingCalls: number | null): number | null {
 
 /** Whether the match may change from minute to minute: it runs, or its kickoff is around now. */
 export function canChangeNow(match: Match, nowMs: number): boolean {
-  const { isLive, isUpcoming } = resolveMatchClock(match);
+  const { isLive } = resolveMatchClock(match);
   const sinceKickoffMs = nowMs - Date.parse(match.utcDate ?? "");
   if (isLive) {
     // An interrupted match can stay so for hours; the date list shows when it goes on.
     return match.rawStatus !== SUSPENDED_RAW_STATUS && !(sinceKickoffMs > LONGEST_MATCH_MS);
   }
   return (
-    isUpcoming &&
-    !NOT_SCHEDULED.has(match.providerStatus ?? "") &&
+    isScheduled(match) &&
     sinceKickoffMs >= -BEFORE_KICKOFF_MS &&
     sinceKickoffMs <= AFTER_KICKOFF_MS
   );
@@ -84,10 +93,20 @@ export function getIdleDetailTtlMs(match: Match, nowMs: number): number | null {
   if (isLive && isTooLong) return IDLE_DETAIL_TTL_MS.NEAR;
   if (!isUpcoming) return null;
   const isAroundKickoff =
-    !NOT_SCHEDULED.has(match.providerStatus ?? "") &&
+    isScheduled(match) &&
     sinceKickoffMs >= -LINEUPS_BEFORE_KICKOFF_MS &&
     sinceKickoffMs <= AFTER_KICKOFF_MS;
   return isAroundKickoff ? IDLE_DETAIL_TTL_MS.NEAR : IDLE_DETAIL_TTL_MS.FAR;
+}
+
+/**
+ * Whether the detail of a listed match can have more than the list: not while the match is
+ * called off or has no time yet, nor before its lineups can be out.
+ */
+export function isDetailExpected(match: Match, nowMs: number): boolean {
+  if (!resolveMatchClock(match).isUpcoming) return true;
+  const untilKickoffMs = Date.parse(match.utcDate ?? "") - nowMs;
+  return isScheduled(match) && !(untilKickoffMs > LINEUPS_BEFORE_KICKOFF_MS);
 }
 
 /** Note a failed request of `fixtureId`, and forget the ones that no longer delay anything. */

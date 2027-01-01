@@ -2,7 +2,7 @@
  * In-memory stand-in for the Drizzle query builder, for repository unit tests.
  *
  * It evaluates the real Drizzle condition objects (`eq`, `gte`, `inArray`, `and`,
- * `between`, `is null`, and literal comparisons in partial-index predicates) against stored
+ * `or`, `between`, `is null`, and literal comparisons in partial-index predicates) against stored
  * rows instead of pattern-matching parameter order, and derives primary keys,
  * unique indexes (including partial ones), defaults, and `ON DELETE CASCADE`
  * from the schema via `getTableConfig`. Supported surface: `select` (with
@@ -11,7 +11,7 @@
  * `transaction` (snapshot + restore on throw), and inside one `execute` with
  * `pg_advisory_xact_lock`, which waits until the transaction holding the key ends.
  * Transactions without a lock interleave at every `await`.
- * `OR` conditions and other SQL are rejected with an error rather than guessed.
+ * Other SQL is rejected with an error rather than guessed.
  */
 import {
   Column,
@@ -200,59 +200,80 @@ export class MemoryDrizzleDb {
     return operand;
   }
 
-  /** Evaluate a conjunction of `column <op> operand` comparisons. */
+  /** Evaluate `column <op> operand` comparisons that `and`, `or` and parentheses join. */
   evaluate(condition: SQL | undefined, ctx: RowContext): boolean {
     if (!condition) return true;
-    const tokens = flatten(condition.queryChunks);
+    // Empty chunks surround every parameter.
+    const tokens = flatten(condition.queryChunks).filter((token) => chunkText(token)?.trim() !== "");
     let index = 0;
-    let result = true;
-    while (index < tokens.length) {
-      const token = tokens[index];
-      const text = chunkText(token);
-      if (text !== null) {
-        const trimmed = text.trim();
-        if (["", "(", ")", "and"].includes(trimmed)) {
-          index += 1;
-          continue;
-        }
-        // `inArray(column, [])` renders as the literal `false`.
-        if (trimmed === "false" || trimmed === "true") {
-          result = result && trimmed === "true";
-          index += 1;
-          continue;
-        }
+    const word = () => chunkText(tokens[index])?.trim();
+    const readOr = (): boolean => {
+      let result = readAnd();
+      while (word() === "or") {
+        index += 1;
+        const next = readAnd();
+        result = result || next;
+      }
+      return result;
+    };
+    const readAnd = (): boolean => {
+      let result = readTerm();
+      while (word() === "and") {
+        index += 1;
+        const next = readTerm();
+        result = result && next;
+      }
+      return result;
+    };
+    const readTerm = (): boolean => {
+      const text = word();
+      if (text === "(") {
+        index += 1;
+        const result = readOr();
+        if (word() !== ")") throw new Error("Unbalanced parentheses in memory db condition");
+        index += 1;
+        return result;
+      }
+      // `inArray(column, [])` renders as the literal `false`.
+      if (text === "false" || text === "true") {
+        index += 1;
+        return text === "true";
+      }
+      if (text !== undefined) {
         throw new Error(`Unsupported SQL in memory db condition: "${text}"`);
       }
-      if (!is(token, Column)) throw new Error("Unsupported token in memory db condition");
-      const left = this.columnValue(token, ctx);
+      return readComparison();
+    };
+    const readComparison = (): boolean => {
+      const column = tokens[index];
+      if (!is(column, Column)) throw new Error("Unsupported token in memory db condition");
+      const left = this.columnValue(column, ctx);
       const opText = chunkText(tokens[index + 1]) ?? "";
       const literal = /^\s*(=|<>|>=|<=|>|<)\s*'([^']*)'\s*$/.exec(opText);
       if (literal) {
-        result = result && this.compare(left, literal[1], literal[2]);
         index += 2;
-        continue;
+        return this.compare(left, literal[1], literal[2]);
       }
       const op = opText.trim();
       if (op === "is null" || op === "is not null") {
-        const isNull = left === null || left === undefined;
-        result = result && (op === "is null" ? isNull : !isNull);
         index += 2;
-        continue;
+        const isNull = left === null || left === undefined;
+        return op === "is null" ? isNull : !isNull;
       }
       const right = this.operandValue(tokens[index + 2], ctx);
       if (op === "between") {
         const last = this.operandValue(tokens[index + 4], ctx);
-        result = result && this.compare(left, ">=", right) && this.compare(left, "<=", last);
         index += 5;
-        continue;
-      }
-      if (op === "in") {
-        result = result && Array.isArray(right) && right.some((v) => compareValues(left, v) === 0);
-      } else {
-        result = result && this.compare(left, op, right);
+        return this.compare(left, ">=", right) && this.compare(left, "<=", last);
       }
       index += 3;
-    }
+      if (op === "in") {
+        return Array.isArray(right) && right.some((v) => compareValues(left, v) === 0);
+      }
+      return this.compare(left, op, right);
+    };
+    const result = readOr();
+    if (index < tokens.length) throw new Error("Unsupported SQL in memory db condition");
     return result;
   }
 

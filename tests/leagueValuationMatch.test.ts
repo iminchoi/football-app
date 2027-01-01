@@ -4,6 +4,7 @@ import type { LeagueWalletSnapshot } from "../src/lib/leagues.ts";
 import {
   createLeagueValuationService,
   estimatePricingClockAt,
+  LeagueValuationPendingError,
 } from "../src/lib/leagues/leagueValuationService.ts";
 import { INITIAL_MATCHES, INITIAL_PLAYERS } from "../src/data/dummyData.ts";
 import { MATCH_PRICING_CONFIG } from "../src/lib/matchPricingConfig.ts";
@@ -204,9 +205,16 @@ describe("ranking prices of a real match", () => {
     const at = { endsAtMs: FACTS_AT_MS, nowMs: FACTS_AT_MS + 180 * MINUTE };
     const priceWith = async (late?: number) => {
       const extra = late === undefined ? [] : [goal(90, STRIKER, { extraMinute: 4, detectedAt: late })];
+      const scoringTimeline = [...goals, ...extra];
       const match = referenceMatch({
         utcDate: kickoffBefore(130),
-        scoringTimeline: [...goals, ...extra],
+        scoringTimeline,
+        pricingFacts: {
+          scoringTimeline,
+          events: [],
+          score: { home: scoringTimeline.length, away: 0 },
+          clock: { phase: "FT", minute: 90 },
+        },
       });
       const { price, source } = await rank(match, at);
       assert.equal(source, "FT_CLOSE");
@@ -224,12 +232,111 @@ describe("ranking prices of a real match", () => {
     assert.equal((await rank(match(61), at)).price, (await rank(match(85), at)).price);
   });
 
-  it("fail instead of using the base price when the match cannot be priced", async () => {
+  it("keep the goals of a match stored before settled facts, whenever they were stored", async () => {
+    const at = { endsAtMs: FACTS_AT_MS, nowMs: FACTS_AT_MS + 180 * MINUTE };
+    const storedAt = (detectedAt?: number) =>
+      rank(
+        referenceMatch({
+          utcDate: kickoffBefore(130),
+          scoringTimeline: [goal(20, STRIKER, detectedAt ? { detectedAt } : {})],
+          events: [event("YELLOW_CARD", STRIKER, 30, detectedAt ? { detectedAt } : {})],
+        }),
+        at
+      );
+    const late = await storedAt(FACTS_AT_MS + 60 * MINUTE);
+    assert.equal(late.source, "FT_CLOSE");
+    assert.equal(late.price, (await storedAt()).price);
+    const goalless = await rank(referenceMatch({ utcDate: kickoffBefore(130) }), at);
+    assert.ok(late.price > goalless.price);
+  });
+
+  describe("after an interrupted match", () => {
+    const clock: PricingClock = { phase: "1H", minute: 35 };
+    const stopped = (minutesAgo: number, overrides: Partial<Match> = {}) =>
+      liveMatch(clock, { goals }, {
+        utcDate: kickoffBefore(minutesAgo),
+        rawStatus: "SUSPENDED",
+        providerStatus: "ABD",
+        ...overrides,
+      });
+
+    for (const minutesAgo of [70, 100, 5 * 60]) {
+      it(`stay at its last minute ${minutesAgo} minutes after the kickoff`, async () => {
+        for (const at of [
+          { nowMs: FACTS_AT_MS },
+          { nowMs: FACTS_AT_MS + 60 * MINUTE, endsAtMs: FACTS_AT_MS },
+        ]) {
+          // Read long before the end of the league, so its clock is not corrected either.
+          const match = stopped(minutesAgo, { detailFetchedAtMs: FACTS_AT_MS - 30 * MINUTE });
+          const { value, base } = await returnOf(match, at);
+          close(value, expected(match, clock), base, JSON.stringify(at));
+        }
+      });
+    }
+
+    it("take the minute at the end of the league when that came first", async () => {
+      const match = stopped(20, { detailFetchedAtMs: FACTS_AT_MS + 60 * MINUTE });
+      const at = { nowMs: FACTS_AT_MS + 90 * MINUTE, endsAtMs: FACTS_AT_MS };
+      const { value, base, priced } = await returnOf(match, at);
+      assert.equal(priced.minute, 20);
+      close(value, expected(match, { phase: "1H", minute: 20 }), base);
+    });
+
+    it("come from a later match once one has ended", async () => {
+      const fixtureCache = new MemoryFixtureCacheRepository();
+      const later = referenceMatch({ id: "af-2", utcDate: kickoffBefore(130) });
+      for (const [fixtureId, match] of [[1, stopped(26 * 60)], [2, later]] as const) {
+        await fixtureCache.updateFixtureDetail({
+          fixtureId,
+          update: () => match,
+          fetchedAtMs: FACTS_AT_MS,
+          ttlMs: null,
+        });
+      }
+      const service = createLeagueValuationService({
+        fixtureCache,
+        playerListings: new MemoryPlayerListingRepository(),
+        pricingInputs: await storedRates(),
+        staticPlayers: [],
+        staticMatches: [],
+      });
+      const request = { wallets: [wallet] };
+      const live = await service.valueWalletsLive(FACTS_AT_MS, request);
+      assert.equal(live.hasLiveMatch, false, "nobody waits for a match abandoned yesterday");
+      for (const { priceByPlayerId } of [live, await service.valueWalletsAt(FACTS_AT_MS, request)]) {
+        assert.equal(priceByPlayerId.get(STRIKER)?.matchId, "af-2");
+      }
+    });
+  });
+
+  it("wait at the end of a league for a score that is not settled", async () => {
+    const waiting = { sinceMs: FACTS_AT_MS, difference: { home: 1, away: 0 }, seen: [] };
+    const match = liveMatch({ phase: "2H", minute: 60 }, { goals }, { utcDate: kickoffBefore(78) });
+    const at = { nowMs: FACTS_AT_MS + MINUTE, endsAtMs: FACTS_AT_MS };
+    const isPending = (err: unknown) =>
+      err instanceof LeagueValuationPendingError && err.matchId === "af-1";
+    await assert.rejects(rank({ ...match, unsettled: waiting }, at), isPending);
+    await assert.rejects(rank({ ...match, pricingFacts: undefined }, at), isPending);
+    await assert.rejects(
+      rank({ ...match, pricingFacts: undefined, utcDate: kickoffBefore(300) }, at),
+      isPending,
+      "a match left running in storage is no final result"
+    );
+    assert.ok((await rank(match, at)).price > 0);
+    assert.equal(
+      (await rank({ ...match, unsettled: waiting }, { nowMs: FACTS_AT_MS })).source,
+      "LIVE_QUOTE",
+      "the running ranking shows the settled price meanwhile"
+    );
+  });
+
+  it("use the base price only in a running league when the match cannot be priced", async () => {
     const clock: PricingClock = { phase: "2H", minute: 60 };
     const match = liveMatch(clock, { goals }, { utcDate: kickoffBefore(78) });
+    const finished = referenceMatch({ utcDate: kickoffBefore(300), scoringTimeline: goals });
     const broken: FixturePricingInputsRepository = {
       kind: "memory",
-      insertIfAbsent: async () => {},
+      insertIfAbsent: async () => false,
       listByFixtureIds: async () => {
         throw new Error("no database");
       },
@@ -237,18 +344,22 @@ describe("ranking prices of a real match", () => {
     const originalError = console.error;
     console.error = () => {};
     try {
-      await assert.rejects(rank(match, { nowMs: FACTS_AT_MS }, broken), /af-1/);
-      await assert.rejects(
-        rank(referenceMatch({ utcDate: kickoffBefore(300) }), { nowMs: FACTS_AT_MS }, broken),
-        /af-1/
-      );
+      const upcoming = { ...match, status: "UPCOMING", pricingFacts: undefined } as const;
+      const { price: basePrice } = await rank(upcoming, { nowMs: FACTS_AT_MS });
+      for (const priced of [
+        await rank(match, { nowMs: FACTS_AT_MS }, broken),
+        await rank(finished, { nowMs: FACTS_AT_MS }, broken),
+        await rank({ ...match, pricingFacts: undefined }, { nowMs: FACTS_AT_MS }),
+      ]) {
+        assert.equal(priced.price, basePrice);
+        assert.equal(priced.source, "STATIC_BASE");
+      }
+      const atEnd = { nowMs: FACTS_AT_MS + MINUTE, endsAtMs: FACTS_AT_MS };
+      await assert.rejects(rank(match, atEnd, broken), LeagueValuationPendingError);
+      await assert.rejects(rank(finished, atEnd, broken), LeagueValuationPendingError);
     } finally {
       console.error = originalError;
     }
-    await assert.rejects(
-      rank({ ...match, pricingFacts: undefined }, { nowMs: FACTS_AT_MS }),
-      /af-1/
-    );
   });
 
   it("close a match that stayed live in the cache long after its end", async () => {

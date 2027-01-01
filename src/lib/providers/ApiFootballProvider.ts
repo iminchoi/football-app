@@ -35,6 +35,7 @@ import type {
   ScoreDerivedTeamEvent,
   ScoreSnapshot,
 } from "./types.ts";
+import { mapWithLimit } from "../concurrency.ts";
 import { resolveMatchFacts } from "../matchFacts.ts";
 import { isShootoutEvent } from "./apiFootballTimeline.ts";
 import { isSupportedLeagueId } from "../matchDisplayFilter.ts";
@@ -46,6 +47,7 @@ import {
 } from "../matchSync.ts";
 import {
   getDefaultApiQuotaRepository,
+  replacesQuota,
   type ApiQuotaRepository,
   type ApiQuotaSnapshot,
 } from "../repositories/apiQuotaRepository.ts";
@@ -56,8 +58,10 @@ import {
   getIdleDetailTtlMs,
   getLiveRefreshMs,
   IDLE_DETAIL_TTL_MS,
+  isDetailExpected,
   isListDue,
   listDueFixtureIds,
+  QUOTA_PROBE_MS,
   rememberAttempt,
 } from "./refreshPlan.ts";
 import {
@@ -307,6 +311,17 @@ function getMemoryListExpiryMs(
   return Math.min(expiresAt, getDateListExpiryMs(value, nowMs) ?? expiresAt);
 }
 
+interface ApiFootballBody<T> {
+  response: T;
+  paging?: { current?: number; total?: number };
+}
+
+/** A detail just loaded; one that is not stored must not be put into stored lists. */
+interface LoadedDetail {
+  match: Match;
+  isStored: boolean;
+}
+
 type SharedDetailRequests = WeakMap<
   FixtureCacheRepository,
   Map<number, Promise<Match | null>>
@@ -333,16 +348,20 @@ interface ProfileCallCounter {
 const ORDER_MIN_REMAINING_QUOTA = 500;
 const QUOTA_SYNC_MS = 10_000;
 const QUOTA_STORAGE_TIMEOUT_MS = 2_000;
+/** Two lists at once still leave a connection of a pool of 5 (`src/db/index.ts`) for others. */
+const MAX_DETAIL_WRITES = 2;
 
 const REMAINING_QUOTA_SYMBOL = Symbol.for("pitchtrade.apiFootballRemainingQuota");
 const PROFILE_CALL_COUNTER_SYMBOL = Symbol.for(
   "pitchtrade.apiFootballProfileCallCounter"
 );
+/** When a call was last tried although none was left. */
+const LAST_QUOTA_PROBE_SYMBOL = Symbol.for("pitchtrade.apiFootballLastQuotaProbe");
 
 // Shared through `globalThis` so every route bundle sees the same quota state.
 const quotaSlots = globalThis as Record<
   symbol,
-  ApiQuotaSnapshot | ProfileCallCounter | undefined
+  ApiQuotaSnapshot | ProfileCallCounter | number | undefined
 >;
 
 /** Just after midnight the provider may still report the day before by its own clock. */
@@ -353,17 +372,17 @@ function getQuotaSnapshot(): ApiQuotaSnapshot | undefined {
   return quotaSlots[REMAINING_QUOTA_SYMBOL] as ApiQuotaSnapshot | undefined;
 }
 
-/** Keeps the newer of two reports. */
-function rememberQuota(snapshot: ApiQuotaSnapshot): void {
+/** Keeps the better of two reports (`replacesQuota`); false when that is the known one. */
+function rememberQuota(snapshot: ApiQuotaSnapshot): boolean {
   const known = getQuotaSnapshot();
-  if (!known || snapshot.observedAtMs >= known.observedAtMs) {
-    quotaSlots[REMAINING_QUOTA_SYMBOL] = snapshot;
-  }
+  if (known && !replacesQuota(known, snapshot)) return false;
+  quotaSlots[REMAINING_QUOTA_SYMBOL] = snapshot;
+  return true;
 }
 
 /**
  * Record the daily remaining-call header and return what was recorded; ignores missing or
- * non-numeric values, and the first two minutes of a day, because a low number of the day
+ * non-numeric values, answers out of order, and the first two minutes of a day, because a low number of the day
  * before would stop every call of the new one.
  */
 export function recordApiFootballRemainingQuota(
@@ -373,8 +392,7 @@ export function recordApiFootballRemainingQuota(
   if (headerValue === null || !/^\d+$/.test(headerValue.trim())) return null;
   if (nowMs % DAY_MS < QUOTA_RESET_MARGIN_MS) return null;
   const snapshot = { remaining: Number(headerValue.trim()), observedAtMs: nowMs };
-  rememberQuota(snapshot);
-  return snapshot;
+  return rememberQuota(snapshot) ? snapshot : null;
 }
 
 /** Remaining daily calls last reported today (UTC), or `null` when none was seen yet. */
@@ -383,6 +401,16 @@ export function getApiFootballRemainingQuota(nowMs: number): number | null {
   return snapshot && getUtcDayKey(snapshot.observedAtMs) === getUtcDayKey(nowMs)
     ? snapshot.remaining
     : null;
+}
+
+/** Whether no call is left today and it is time to try one (`QUOTA_PROBE_MS`). */
+function isQuotaProbeDue(nowMs: number): boolean {
+  const lastProbeAtMs = (quotaSlots[LAST_QUOTA_PROBE_SYMBOL] as number | undefined) ?? -Infinity;
+  const reportedAtMs = getQuotaSnapshot()?.observedAtMs ?? -Infinity;
+  return (
+    getApiFootballRemainingQuota(nowMs) === 0 &&
+    nowMs - Math.max(lastProbeAtMs, reportedAtMs) >= QUOTA_PROBE_MS
+  );
 }
 
 function getProfileCallsToday(nowMs: number): number {
@@ -402,6 +430,7 @@ function incrementProfileCallsToday(nowMs: number): void {
 export function clearApiFootballQuotaStateForTesting(): void {
   quotaSlots[REMAINING_QUOTA_SYMBOL] = undefined;
   quotaSlots[PROFILE_CALL_COUNTER_SYMBOL] = undefined;
+  quotaSlots[LAST_QUOTA_PROBE_SYMBOL] = undefined;
 }
 
 /** One `/players/profiles` response item; `position` exists upstream but is unreliable and not typed. */
@@ -1697,9 +1726,9 @@ export class ApiFootballProvider implements MatchDataProvider {
     apiLeagueId: number,
     options: SeasonFetchOptions = {}
   ): Promise<LeagueSeasonMeta> {
-    await this.assertSeasonFetchAllowed(options);
-    const items = await this.requestJson<ApiFootballRawLeagueItem[]>(
-      `/leagues?id=${apiLeagueId}`
+    const { response: items } = await this.requestSeasonData<ApiFootballRawLeagueItem[]>(
+      `/leagues?id=${apiLeagueId}`,
+      options
     );
     const season = items[0]?.seasons?.find((s) => s.current === true);
     // A malformed year would fail a storage read, which ends the run for every league.
@@ -1717,9 +1746,9 @@ export class ApiFootballProvider implements MatchDataProvider {
     page: number,
     options: SeasonFetchOptions = {}
   ): Promise<LeaguePlayersPage> {
-    await this.assertSeasonFetchAllowed(options);
-    const { response, paging } = await this.requestBody<ApiFootballRawSeasonPlayerItem[]>(
-      `/players?league=${apiLeagueId}&season=${season}&page=${page}`
+    const { response, paging } = await this.requestSeasonData<ApiFootballRawSeasonPlayerItem[]>(
+      `/players?league=${apiLeagueId}&season=${season}&page=${page}`,
+      options
     );
     // Without a whole page count a partial league would look complete.
     const totalPages = paging?.total;
@@ -1742,9 +1771,9 @@ export class ApiFootballProvider implements MatchDataProvider {
     season: number,
     options: SeasonFetchOptions = {}
   ): Promise<number[]> {
-    await this.assertSeasonFetchAllowed(options);
-    const items = await this.requestJson<ApiFootballRawFixtureItem[]>(
-      `/fixtures?league=${apiLeagueId}&season=${season}&status=FT`
+    const { response: items } = await this.requestSeasonData<ApiFootballRawFixtureItem[]>(
+      `/fixtures?league=${apiLeagueId}&season=${season}&status=FT`,
+      options
     );
     return items
       .map((item) => item.fixture?.id)
@@ -1763,10 +1792,11 @@ export class ApiFootballProvider implements MatchDataProvider {
     if (fixtureIds.length > API_FOOTBALL_BATCH_IDS_LIMIT) {
       throw new RangeError(`At most ${API_FOOTBALL_BATCH_IDS_LIMIT} fixtures per call`);
     }
-    await this.assertSeasonFetchAllowed(options);
-    return this.requestJson<ApiFootballRawFixtureItem[]>(
-      `/fixtures?ids=${fixtureIds.join("-")}`
+    const { response } = await this.requestSeasonData<ApiFootballRawFixtureItem[]>(
+      `/fixtures?ids=${fixtureIds.join("-")}`,
+      options
     );
+    return response;
   }
 
   /**
@@ -1827,29 +1857,60 @@ export class ApiFootballProvider implements MatchDataProvider {
     }
   }
 
-  private async assertSeasonFetchAllowed(options: SeasonFetchOptions): Promise<void> {
+  /**
+   * A call of a scheduled job, which stops with `QUOTA_FLOOR_REACHED` below its floor. With no
+   * call left it may be the one that is tried; when that is refused, the job stops the same way.
+   */
+  private async requestSeasonData<T>(
+    endpointWithQuery: string,
+    options: SeasonFetchOptions
+  ): Promise<ApiFootballBody<T>> {
     if (!ApiFootballProvider.isConfigured(this.apiKey)) {
       throw new Error("API_FOOTBALL_KEY_MISSING_OR_INVALID");
     }
     await this.syncRemainingQuota();
+    const now = this.nowFn();
     const floor = options.minRemainingQuota ?? RADAR_MIN_REMAINING_QUOTA;
-    const remaining = getApiFootballRemainingQuota(this.nowFn());
-    if (remaining !== null && remaining < floor) {
-      throw new ApiFootballError(
+    const remaining = getApiFootballRemainingQuota(now);
+    const isProbe = isQuotaProbeDue(now);
+    const createFloorError = () =>
+      new ApiFootballError(
         "QUOTA_FLOOR_REACHED",
         "오늘 남은 API-Football 호출 수가 적어 시즌 기록 수집을 멈췄습니다.",
         `API_FOOTBALL_QUOTA_FLOOR:${remaining}<${floor}`
       );
+    if (remaining !== null && remaining < floor && !isProbe) throw createFloorError();
+    try {
+      return await this.requestBody<T>(endpointWithQuery);
+    } catch (err) {
+      const isRefused = err instanceof ApiFootballError && err.code === "RATE_LIMIT";
+      throw isProbe && isRefused ? createFloorError() : err;
     }
+  }
+
+  /**
+   * Call before every request. With no call left it throws, except for one try every
+   * `QUOTA_PROBE_MS`, whoever asks first.
+   */
+  private claimCall(): void {
+    const now = this.nowFn();
+    if (getApiFootballRemainingQuota(now) !== 0) return;
+    if (!isQuotaProbeDue(now)) {
+      throw new ApiFootballError(
+        "RATE_LIMIT",
+        "API-Football 일일/분당 호출 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.",
+        "API_FOOTBALL_NO_CALLS_LEFT"
+      );
+    }
+    quotaSlots[LAST_QUOTA_PROBE_SYMBOL] = now;
   }
 
   private async requestJson<T>(endpointWithQuery: string): Promise<T> {
     return (await this.requestBody<T>(endpointWithQuery)).response;
   }
 
-  private async requestBody<T>(
-    endpointWithQuery: string
-  ): Promise<{ response: T; paging?: { current?: number; total?: number } }> {
+  private async requestBody<T>(endpointWithQuery: string): Promise<ApiFootballBody<T>> {
+    this.claimCall();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), API_FOOTBALL_TIMEOUT_MS);
     let quota: ApiQuotaSnapshot | null = null;
@@ -1968,13 +2029,13 @@ export class ApiFootballProvider implements MatchDataProvider {
     ApiFootballProvider.pausedUntilMs = now + (isLong ? 5 : 1) * 60_000;
   }
 
-  /** Whether lists and details may be requested now. Orders try in any case. */
+  /** Whether lists and details may be requested now, or one call may be tried. */
   private canRefresh(): boolean {
     const now = this.nowFn();
     return (
       ApiFootballProvider.isConfigured(this.apiKey) &&
       now >= ApiFootballProvider.pausedUntilMs &&
-      getLiveRefreshMs(getApiFootballRemainingQuota(now)) !== null
+      (getLiveRefreshMs(getApiFootballRemainingQuota(now)) !== null || isQuotaProbeDue(now))
     );
   }
 
@@ -2022,18 +2083,18 @@ export class ApiFootballProvider implements MatchDataProvider {
   private async storeFixtureDetail(
     item: ApiFootballRawFixtureItem,
     fetchedAtMs: number
-  ): Promise<Match | null> {
+  ): Promise<LoadedDetail | null> {
     const fId = item.fixture?.id;
     if (!fId || !hasMatchState(item)) return null;
 
-    const match = await this.persistFixtureDetail(
+    const loaded = await this.persistFixtureDetail(
       fId,
       item,
       { ...normalizeApiFootballFixture(item), detailFetched: isCompleteDetail(item) },
       fetchedAtMs
     );
     // The raw parts below stand in while details cannot be loaded; a late answer must not.
-    if (match.detailFetchedAtMs !== fetchedAtMs) return match;
+    if (loaded.match.detailFetchedAtMs !== fetchedAtMs) return loaded;
 
     const now = this.nowFn();
     const { status } = mapApiFootballStatus(
@@ -2070,7 +2131,7 @@ export class ApiFootballProvider implements MatchDataProvider {
       });
     }
 
-    return match;
+    return loaded;
   }
 
   private getFixtureDetailTtlMs(match: Match): number {
@@ -2083,15 +2144,16 @@ export class ApiFootballProvider implements MatchDataProvider {
 
   /**
    * Continue the stored match with the response `item` (`match` once normalized) and keep the
-   * result in storage and memory. Without storage the match is still shown, but its facts are
-   * dropped, because no other instance could continue them.
+   * result in storage and memory. While storage fails, the last known facts are continued
+   * in memory, so that the match keeps its price and its halt; without any it has none,
+   * because no other instance would know when they were first seen.
    */
   private async persistFixtureDetail(
     fixtureId: number,
     item: ApiFootballRawFixtureItem,
     match: Match,
     fetchedAtMs: number
-  ): Promise<Match> {
+  ): Promise<LoadedDetail> {
     const fetched: Match = { ...match, detailFetchedAtMs: fetchedAtMs };
     const remembered = ApiFootballProvider.fixtureDetailCache.get(fixtureId)?.value;
     const isComplete = isCompleteDetail(item);
@@ -2110,16 +2172,32 @@ export class ApiFootballProvider implements MatchDataProvider {
         };
       },
     });
-    const now = this.nowFn();
-    const result = stored ?? stampDetectedAtOnMatchEvents(fetched, [remembered], now);
+    const continueKnown = async (): Promise<Match> => {
+      const row = (await this.cacheRepo.getStaleFixtureDetail(fixtureId))?.match;
+      const previous =
+        row && (!remembered || holdsNewerDetail(row, remembered.detailFetchedAtMs))
+          ? row
+          : remembered;
+      const now = this.nowFn();
+      return {
+        ...stampDetectedAtOnMatchEvents(fetched, [remembered, row], now),
+        ...(previous?.pricingFacts || previous?.unsettled
+          ? resolveMatchFacts(previous, item, now)
+          : {}),
+      };
+    };
+    const result = stored ?? (await continueKnown());
     const current = ApiFootballProvider.fixtureDetailCache.get(fixtureId)?.value;
-    if (current && holdsNewerDetail(current, result.detailFetchedAtMs)) return current;
+    if (current && holdsNewerDetail(current, result.detailFetchedAtMs)) {
+      // The faster request has already put it where it belongs.
+      return { match: current, isStored: false };
+    }
     ApiFootballProvider.fixtureDetailCache.set(fixtureId, {
       value: result,
       // By the age of the data, like the stored row; the answer may have taken seconds.
       expiresAt: (result.detailFetchedAtMs ?? fetchedAtMs) + getTtlMs(result),
     });
-    return result;
+    return { match: result, isStored: stored !== null };
   }
 
   /**
@@ -2238,12 +2316,11 @@ export class ApiFootballProvider implements MatchDataProvider {
     const [item] = await this.requestJson<ApiFootballRawFixtureItem[]>(
       `/fixtures?id=${encodeURIComponent(String(fixtureId))}`
     );
-    const match = item ? await this.storeFixtureDetail(item, requestedAtMs) : null;
-    if (match) {
-      this.patchCachedDateLists([match]);
-      await this.cacheRepo.patchFixturesInCachedDates([match]);
-    }
-    return match;
+    const loaded = item ? await this.storeFixtureDetail(item, requestedAtMs) : null;
+    if (!loaded) return null;
+    this.patchCachedDateLists([loaded.match]);
+    if (loaded.isStored) await this.cacheRepo.patchFixturesInCachedDates([loaded.match]);
+    return loaded.match;
   }
 
   /**
@@ -2251,7 +2328,8 @@ export class ApiFootballProvider implements MatchDataProvider {
    * `maxAgeMs` old, requested when needed. Null when that cannot be loaded or stored. The
    * order of the checks counts: a finished match needs no call, and with too few known
    * calls left even fresh data is refused; a new instance learns their number from its own
-   * request. Process memory is not read, because another instance may have stored newer data.
+   * request. While the provider refuses calls none is sent, because each would only be refused
+   * too. Process memory is not read, because another instance may have stored newer data.
    * A failed request is repeated at once only for a match that needs data younger than
    * `DETAIL_RETRY_MS`, which is a running one.
    */
@@ -2265,6 +2343,7 @@ export class ApiFootballProvider implements MatchDataProvider {
     if (this.hasTooFewCallsForOrders()) return null;
     if (stored && now - (stored.detailFetchedAtMs ?? -Infinity) <= maxAgeMs) return stored;
     if (!ApiFootballProvider.isConfigured(this.apiKey)) return null;
+    if (now < ApiFootballProvider.pausedUntilMs) return null;
     if (maxAgeMs >= DETAIL_RETRY_MS && !this.canLookUp(fixtureId)) return null;
     const loaded = await this.shareDetailRequest(
       ApiFootballProvider.inFlightFreshDetails,
@@ -2316,18 +2395,16 @@ export class ApiFootballProvider implements MatchDataProvider {
   private async fetchFixtureDetailsBatch(
     fixtureIds: readonly number[],
     singleIdCap: number
-  ): Promise<Map<number, Match>> {
-    const result = new Map<number, Match>();
+  ): Promise<Map<number, LoadedDetail>> {
+    const result = new Map<number, LoadedDetail>();
     if (fixtureIds.length === 0) return result;
     const startedAtMs = this.nowFn();
 
     const storeAll = async (items: readonly ApiFootballRawFixtureItem[], fetchedAtMs: number) => {
-      await Promise.all(
-        items.map(async (item) => {
-          const match = await this.storeFixtureDetail(item, fetchedAtMs);
-          if (match && item.fixture?.id) result.set(item.fixture.id, match);
-        })
-      );
+      await mapWithLimit(items, MAX_DETAIL_WRITES, async (item) => {
+        const loaded = await this.storeFixtureDetail(item, fetchedAtMs);
+        if (loaded && item.fixture?.id) result.set(item.fixture.id, loaded);
+      });
     };
     let needSingleFallback =
       fixtureIds.length === 1 || ApiFootballProvider.batchIdsSupported === false;
@@ -2380,7 +2457,7 @@ export class ApiFootballProvider implements MatchDataProvider {
       if (result.has(fixtureId)) continue;
       rememberAttempt(ApiFootballProvider.failedDetailsAtMs, fixtureId, startedAtMs);
     }
-    this.patchCachedDateLists([...result.values()]);
+    this.patchCachedDateLists([...result.values()].map(({ match }) => match));
 
     return result;
   }
@@ -2394,9 +2471,10 @@ export class ApiFootballProvider implements MatchDataProvider {
     if (dueIds.length === 0) return { matches: list.matches, fromCache: true, staleFallback: false };
     const details = this.canRefresh()
       ? await this.fetchFixtureDetailsBatch(dueIds, API_FOOTBALL_SINGLE_ID_EAGER_LIMIT)
-      : new Map<number, Match>();
-    if (details.size > 0) {
-      await this.cacheRepo.patchFixturesInCachedDates([...details.values()]);
+      : new Map<number, LoadedDetail>();
+    const stored = [...details.values()].filter(({ isStored }) => isStored);
+    if (stored.length > 0) {
+      await this.cacheRepo.patchFixturesInCachedDates(stored.map(({ match }) => match));
     }
     const { matches } = ApiFootballProvider.fixturesByDateCache.get(targetDate)?.value ?? list;
     return {
@@ -2602,6 +2680,8 @@ export class ApiFootballProvider implements MatchDataProvider {
           fixtureId: number;
           status: MatchStatus;
           item: ApiFootballRawFixtureItem;
+          /** Its detail can have more than the list, or a fresh one contradicts the list. */
+          isWanted: boolean;
         }> = [];
         for (const item of selectedRaw) {
           const fId = item.fixture?.id;
@@ -2612,14 +2692,13 @@ export class ApiFootballProvider implements MatchDataProvider {
           ).status;
 
           const remembered = ApiFootballProvider.fixtureDetailCache.get(fId);
-          if (
-            remembered &&
-            now < getMemoryDetailExpiryMs(remembered, now) &&
-            isStateOf(remembered.value, item)
-          ) {
+          const isFresh = remembered && now < getMemoryDetailExpiryMs(remembered, now);
+          if (isFresh && isStateOf(remembered.value, item)) {
             details.set(fId, remembered.value);
           } else {
-            missingMemoryCandidates.push({ fixtureId: fId, status: st, item });
+            const isWanted =
+              isFresh || isDetailExpected(normalizeApiFootballFixture(item), now);
+            missingMemoryCandidates.push({ fixtureId: fId, status: st, item, isWanted });
           }
         }
 
@@ -2643,7 +2722,7 @@ export class ApiFootballProvider implements MatchDataProvider {
           priority: number;
         }> = [];
         for (let i = 0; i < missingMemoryCandidates.length; i += 1) {
-          const { fixtureId: fId, status: st, item } = missingMemoryCandidates[i];
+          const { fixtureId: fId, status: st, item, isWanted } = missingMemoryCandidates[i];
           const dbDetail = dbDetailResults[i];
           if (dbDetail && isStateOf(dbDetail.match, item)) {
             details.set(fId, dbDetail.match);
@@ -2655,6 +2734,7 @@ export class ApiFootballProvider implements MatchDataProvider {
             });
             continue;
           }
+          if (!isWanted && !dbDetail) continue;
           prioritizedCandidates.push({
             fixtureId: fId,
             priority: st === "LIVE" ? 0 : st === "FT" ? 1 : 2,
@@ -2677,7 +2757,7 @@ export class ApiFootballProvider implements MatchDataProvider {
         fixtureIdsNeedingDetails,
         singleIdCap
       );
-      for (const [fixtureId, match] of fetchedDetails) details.set(fixtureId, match);
+      for (const [fixtureId, { match }] of fetchedDetails) details.set(fixtureId, match);
       const missingIds = fixtureIdsNeedingDetails.filter((id) => !fetchedDetails.has(id));
       /** Expired details of the matches that could not be loaded. */
       const oldDetails = new Map<number, Match>();
@@ -2695,7 +2775,7 @@ export class ApiFootballProvider implements MatchDataProvider {
 
         if (carriesDetail(item)) {
           const own = await this.storeFixtureDetail(item, now);
-          if (own) return own;
+          if (own) return own.match;
         }
 
         // No usable detail: the list item, with the last known lineups, events, and statistics.
@@ -2720,7 +2800,7 @@ export class ApiFootballProvider implements MatchDataProvider {
         // Without its lineups a match would disappear from the page.
         return oldDetail ? enrichMatchFromFixture(listed, oldDetail) : listed;
       };
-      const normalized = await Promise.all(selectedRaw.map(toListMatch));
+      const normalized = await mapWithLimit(selectedRaw, MAX_DETAIL_WRITES, toListMatch);
 
       const ttl = getDateListTtlMs(targetDate, kstDateKey(now));
       const dateStatus = deriveDateMatchesStatus(normalized);
@@ -2728,7 +2808,12 @@ export class ApiFootballProvider implements MatchDataProvider {
       const isFinal =
         dateStatus === "FT" && normalized.every(({ detailFetched }) => detailFetched);
       const lacksDetails =
-        missingIds.length > 0 || normalized.some(({ detailFetched }) => detailFetched === false);
+        missingIds.length > 0 ||
+        normalized.some(
+          (match) =>
+            match.detailFetched === false ||
+            (!match.detailFetched && isDetailExpected(match, now))
+        );
 
       ApiFootballProvider.planWindowErrorCache.delete(targetDate);
       const list: DateListInput = {

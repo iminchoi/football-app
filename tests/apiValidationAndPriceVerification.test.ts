@@ -2113,9 +2113,12 @@ describe("orders during a real match", () => {
             });
           },
         }),
-      /** Store the matches of `date` as a page view does. */
+      /** Store the matches of `date` as views of the list and then of each match do. */
       store: async (date = kstDateKey(world.nowMs)) => {
-        await world.provider().fetchMatchesForDate(date);
+        const { matches } = await world.provider().fetchMatchesForDate(date);
+        for (const { id } of matches) {
+          await world.provider().fetchFixtureDetail(Number(id.replace("af-", "")));
+        }
         world.requests = 0;
       },
       /** Store a list of `date` whose matches carry neither lineups nor events. */

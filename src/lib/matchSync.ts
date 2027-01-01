@@ -747,10 +747,42 @@ function stripLineupMatchEvents(
   }));
 }
 
+const hasMatchFacts = ({ pricingFacts, unsettled, isScoreSettling }: Match): boolean =>
+  Boolean(pricingFacts || unsettled || isScoreSettling);
+
+/**
+ * `match` with the settled facts and the halt of `earlier`, when both show the same running
+ * match and `match` has no facts of its own: without them it could not be priced. The age of
+ * the detail belongs to the facts, so it comes along; an order then asks for newer data.
+ */
+export function keepMatchFacts(match: Match, earlier: Match): Match {
+  if (
+    match.id !== earlier.id ||
+    hasMatchFacts(match) ||
+    !hasMatchFacts(earlier) ||
+    !resolveMatchClock(match).isLive ||
+    !resolveMatchClock(earlier).isLive
+  ) {
+    return match;
+  }
+  const { pricingFacts, unsettled, haltedAtMs, stoppagePlayed, detailFetchedAtMs } = earlier;
+  const kept: Match = {
+    ...match,
+    ...(pricingFacts ? { pricingFacts } : {}),
+    ...(unsettled ? { unsettled } : {}),
+    ...(haltedAtMs !== undefined ? { haltedAtMs } : {}),
+    ...(stoppagePlayed ? { stoppagePlayed } : {}),
+  };
+  if (detailFetchedAtMs === undefined) delete kept.detailFetchedAtMs;
+  else kept.detailFetchedAtMs = detailFetchedAtMs;
+  return kept;
+}
+
 /**
  * Enrich an authoritative primary match record (e.g., live API match) with
  * structural metadata from a matching fixture record without overwriting live
- * clock, status, score, or polluting `SCORE_ONLY` data with dummy replay events.
+ * clock, status, score, or polluting `SCORE_ONLY` data with dummy replay events. A running
+ * match without settled facts keeps those of the fixture (`keepMatchFacts`).
  */
 export function enrichMatchFromFixture(primary: Match, fixture: Match): Match {
   const isPrimaryScoreOnly = primary.providerMode === "SCORE_ONLY";
@@ -816,7 +848,7 @@ export function enrichMatchFromFixture(primary: Match, fixture: Match): Match {
     Boolean(awayLineup && awayLineup.length > 0);
 
   return {
-    ...primary,
+    ...keepMatchFacts(primary, fixture),
     ...(primary.utcDate ?? fixture.utcDate
       ? { utcDate: primary.utcDate ?? fixture.utcDate }
       : {}),

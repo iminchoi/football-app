@@ -248,7 +248,7 @@ describe("refresh of running matches", () => {
     world.set(1, { short: "PST", elapsed: null });
     world.set(2, { short: "2H", elapsed: 80 });
     const load = () => world.load({ onlyWhileActive: true });
-    assert.deepEqual(await world.during(load), [`list ${DATE}`, "ids 1 2"], "nothing is known yet");
+    assert.deepEqual(await world.during(load), [`list ${DATE}`, "ids 2"], "nothing is known yet");
     world.nowMs = T0 + 6 * MINUTE;
     assert.equal((await world.during(load))[0], `list ${DATE}`);
     world.nowMs += LIVE_MS;
@@ -470,7 +470,7 @@ describe("orders and the calls left", () => {
     }
   });
 
-  it("still tries once for an order during a pause", async () => {
+  it("sends nothing for an order during a pause, and tries again after it", async () => {
     const world = createWorld();
     await world.load();
     world.nowMs = T0 + MINUTE;
@@ -478,7 +478,9 @@ describe("orders and the calls left", () => {
     world.remaining = 4_000;
     await world.load();
     world.failWith = null;
-    const order = await world.provider().fetchFreshFixtureDetail(1, 20 * SECOND);
-    assert.equal(order?.detailFetchedAtMs, world.nowMs);
+    const order = () => world.provider().fetchFreshFixtureDetail(1, 20 * SECOND);
+    assert.deepEqual(await world.during(async () => assert.equal(await order(), null)), []);
+    world.nowMs += MINUTE;
+    assert.equal((await order())?.detailFetchedAtMs, world.nowMs);
   });
 });
