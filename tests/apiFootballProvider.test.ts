@@ -2214,6 +2214,72 @@ describe("stored facts and their age", () => {
     });
   }
 
+  it("shows a detail that is not stored, but stores the list with what is known", async () => {
+    const repo = new FailingRepository();
+    const world = createWorld(repo);
+    const known = await world.list();
+    repo.isDetailLocked = true;
+    const atMs = (world.nowMs += CACHE_TTL_MS.DATE_LIST);
+    world.item = fixture(45, [2, 0], [goal(35, 1005), goal(44, 1006)]);
+    const shown = await world.list();
+    assert.deepEqual(shown.pricingFacts?.score, { home: 2, away: 0 });
+    assert.equal(shown.haltedAtMs, atMs);
+    const listed = await world.storedList();
+    assert.equal(listed.homeTeam.score, 2);
+    assert.deepEqual(listed.pricingFacts, known.pricingFacts);
+    assert.equal(listed.haltedAtMs, T0);
+    assert.equal(listed.detailFetchedAtMs, T0, "other instances still ask for the detail");
+  });
+
+  it("keeps no finished list for good while a detail in it is not stored", async () => {
+    const repo = new FailingRepository();
+    const world = createWorld(repo);
+    await world.list();
+    repo.isDetailLocked = true;
+    world.nowMs += CACHE_TTL_MS.DATE_LIST;
+    world.item = fixture(90, [1, 0], [goal(35, 1005)], "FT");
+    assert.equal((await world.list()).status, "FT");
+    const record = await repo.getStaleMatchesByDate(DATE);
+    assert.equal(record?.expiresAtMs, world.nowMs + CACHE_TTL_MS.DATE_LIST);
+    repo.isDetailLocked = false;
+    world.nowMs += CACHE_TTL_MS.DATE_LIST;
+    await world.list();
+    assert.equal((await world.stored()).status, "FT");
+    assert.equal((await repo.getStaleMatchesByDate(DATE))?.expiresAtMs, null);
+  });
+
+  it("tries again after 5 minutes to store a finished match", async () => {
+    const repo = new FailingRepository();
+    const world = createWorld(repo);
+    await world.detail();
+    repo.isDetailLocked = true;
+    world.nowMs += 60 * SECOND;
+    world.item = fixture(90, [1, 0], [goal(35, 1005)], "FT");
+    assert.equal((await world.detail()).status, "FT");
+    repo.isDetailLocked = false;
+    world.nowMs += CACHE_TTL_MS.DATE_LIST;
+    await world.detail();
+    assert.equal((await world.stored()).status, "FT");
+  });
+
+  it("takes the newer row of another instance when its own late answer is not stored", async () => {
+    const repo = new FailingRepository();
+    const world = createWorld(repo);
+    await world.detail();
+    world.nowMs += 60 * SECOND;
+    const newer = { ...(await world.stored()), minute: 43, detailFetchedAtMs: world.nowMs + 5 * SECOND };
+    world.item = fixture(41, [0, 0], []);
+    repo.isDetailLocked = true;
+    repo.getStaleFixtureDetail = async () => ({
+      fixtureId: FIXTURE_ID,
+      match: newer,
+      status: "LIVE",
+      fetchedAtMs: newer.detailFetchedAtMs,
+      expiresAtMs: null,
+    });
+    assert.deepEqual(await world.detail(), newer);
+  });
+
   it("gives a match without any known facts none while storage fails", async () => {
     const repo = new FailingRepository();
     repo.isFailing = true;

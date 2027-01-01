@@ -255,6 +255,20 @@ describe("no calls left", () => {
     assert.equal(world.requests.length, 2);
   });
 
+  it("tells the other instances about a try without an answer about the calls", async () => {
+    const world = createWorld();
+    world.storeRow(0);
+    world.remaining = null;
+    world.isDayUsedUp = true;
+    world.nowMs = T0 + PROBE;
+    await world.provider().fetchFixtureDetail(1).catch(() => null);
+    assert.deepEqual(world.quota.row, { remaining: 0, observedAtMs: world.nowMs });
+    startInstance();
+    world.nowMs += MINUTE;
+    await world.provider().fetchFixtureDetail(1);
+    assert.equal(world.requests.length, 1);
+  });
+
   it("is still a normal stop for a scheduled job whose try is refused", async () => {
     const world = createWorld();
     world.storeRow(0);

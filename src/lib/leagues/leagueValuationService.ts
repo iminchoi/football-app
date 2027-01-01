@@ -477,6 +477,8 @@ export function createLeagueValuationService(
   ): number | null {
     const { player } = resolved;
     if (isApiBackedMatch(match)) {
+      // Asked before the match is read as finished below: a finished one needs no facts.
+      if (!hasPricingData(match)) return null;
       // Before settled facts were stored, the detection times of a finished match could be
       // those of a later import, which says nothing about when its goals were scored.
       const isLegacy = match.status === "FT" && !match.pricingFacts;

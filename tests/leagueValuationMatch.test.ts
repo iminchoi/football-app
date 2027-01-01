@@ -350,6 +350,15 @@ describe("ranking prices of a real match", () => {
         await rank(match, { nowMs: FACTS_AT_MS }, broken),
         await rank(finished, { nowMs: FACTS_AT_MS }, broken),
         await rank({ ...match, pricingFacts: undefined }, { nowMs: FACTS_AT_MS }),
+        // Left running or interrupted in storage, which is not finished either.
+        ...(await Promise.all(
+          ["2H", "SUSPENDED"].map((rawStatus) =>
+            rank(
+              { ...match, rawStatus, pricingFacts: undefined, utcDate: kickoffBefore(300) },
+              { nowMs: FACTS_AT_MS }
+            )
+          )
+        )),
       ]) {
         assert.equal(priced.price, basePrice);
         assert.equal(priced.source, "STATIC_BASE");

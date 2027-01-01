@@ -747,25 +747,24 @@ function stripLineupMatchEvents(
   }));
 }
 
-const hasMatchFacts = ({ pricingFacts, unsettled, isScoreSettling }: Match): boolean =>
-  Boolean(pricingFacts || unsettled || isScoreSettling);
-
 /**
  * `match` with the settled facts and the halt of `earlier`, when both show the same running
  * match and `match` has no facts of its own: without them it could not be priced. The age of
  * the detail belongs to the facts, so it comes along; an order then asks for newer data.
  */
 export function keepMatchFacts(match: Match, earlier: Match): Match {
+  const { pricingFacts, unsettled, haltedAtMs, stoppagePlayed, detailFetchedAtMs } = earlier;
   if (
     match.id !== earlier.id ||
-    hasMatchFacts(match) ||
-    !hasMatchFacts(earlier) ||
+    match.pricingFacts ||
+    match.unsettled ||
+    match.isScoreSettling ||
+    !(pricingFacts || unsettled) ||
     !resolveMatchClock(match).isLive ||
     !resolveMatchClock(earlier).isLive
   ) {
     return match;
   }
-  const { pricingFacts, unsettled, haltedAtMs, stoppagePlayed, detailFetchedAtMs } = earlier;
   const kept: Match = {
     ...match,
     ...(pricingFacts ? { pricingFacts } : {}),
