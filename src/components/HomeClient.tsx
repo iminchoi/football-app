@@ -59,9 +59,6 @@ export default function HomeClient({
   const hydrateMyLeaguesFromServer = useTradeStore(
     (state) => state.hydrateMyLeaguesFromServer
   );
-  const hydrateSquadFeedsFromServer = useTradeStore(
-    (state) => state.hydrateSquadFeedsFromServer
-  );
   const syncAuthSessionFromServer = useTradeStore(
     (state) => state.syncAuthSessionFromServer
   );
@@ -137,7 +134,6 @@ export default function HomeClient({
     ) {
       void fetchTodayMatches();
     }
-    void hydrateSquadFeedsFromServer();
     void syncAuthSessionFromServer();
 
     const supabase = getSupabaseBrowserClient();
@@ -167,17 +163,23 @@ export default function HomeClient({
     };
   }, [
     fetchTodayMatches,
-    hydrateSquadFeedsFromServer,
     seedTodayMatches,
     syncAuthSessionFromServer,
     todayMatchesSeed,
   ]);
 
   useEffect(() => {
-    if (!mounted || !user?.id) return;
+    // Supabase sessions hydrate inside `syncAuthSessionFromServer` right after `/api/auth/me`.
+    if (!mounted || !user?.id || user.authProvider === "supabase") return;
     void hydratePortfolioFromServer();
     void hydrateMyLeaguesFromServer();
-  }, [mounted, user?.id, hydratePortfolioFromServer, hydrateMyLeaguesFromServer]);
+  }, [
+    mounted,
+    user?.id,
+    user?.authProvider,
+    hydratePortfolioFromServer,
+    hydrateMyLeaguesFromServer,
+  ]);
 
   const handleTrackRecentPlayer = useCallback((resolvedPlayerId: string) => {
     if (!resolvedPlayerId) return;

@@ -94,10 +94,17 @@ export default function LeaguePageShell({
   }, [syncAuthSessionFromServer]);
 
   useEffect(() => {
-    if (!mounted || !user?.id) return;
+    // Supabase sessions hydrate inside `syncAuthSessionFromServer` right after `/api/auth/me`.
+    if (!mounted || !user?.id || user.authProvider === "supabase") return;
     void hydratePortfolioFromServer();
     void hydrateMyLeaguesFromServer();
-  }, [mounted, user?.id, hydratePortfolioFromServer, hydrateMyLeaguesFromServer]);
+  }, [
+    mounted,
+    user?.id,
+    user?.authProvider,
+    hydratePortfolioFromServer,
+    hydrateMyLeaguesFromServer,
+  ]);
 
   const contextValue = useMemo(
     () => ({ openAuthModal }),

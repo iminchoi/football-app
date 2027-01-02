@@ -648,6 +648,34 @@ export interface LoadMatchesForDateOptions {
 }
 
 /**
+ * Attach listed player base prices and stored kickoff pricing rates in parallel.
+ * The two enrichers touch disjoint fields (lineup `basePrice` vs match `pricingRates`
+ * / `areRatesUnknown`), so running them concurrently saves one DB round-trip per call.
+ */
+export async function attachListingsAndPricingRates(
+  matches: readonly Match[]
+): Promise<Match[]> {
+  if (matches.length === 0) return [];
+  const [withListings, withRates] = await Promise.all([
+    applyPlayerListings(matches),
+    attachPricingRates(matches),
+  ]);
+  return withListings.map((match, idx) => {
+    const rated = withRates[idx];
+    if (!rated) return match;
+    const merged = { ...match };
+    if (rated.pricingRates !== undefined) merged.pricingRates = rated.pricingRates;
+    else delete merged.pricingRates;
+    if (rated.areRatesUnknown !== undefined) {
+      merged.areRatesUnknown = rated.areRatesUnknown;
+    } else {
+      delete merged.areRatesUnknown;
+    }
+    return merged;
+  });
+}
+
+/**
  * Load the match list for `targetDate` (`YYYY-MM-DD`, KST). Never throws: falls back to demo fixtures.
  * With a provider key, a date outside `getMatchDateRange` gets an empty list and a message.
  * Live-API lineup players are listed (`player_listings`) and carry their stored `basePrice`;
@@ -661,7 +689,7 @@ export async function loadMatchesForDate(
   const payload = await loadUnlistedMatchesForDate(targetDate, options);
   // Also drops minor-league rows already stored in `fixtures_cache` by older code.
   const displayable = filterDisplayableMatches(payload.matches);
-  const listed = await attachPricingRates(await applyPlayerListings(displayable));
+  const listed = await attachListingsAndPricingRates(displayable);
   const nowMs = Date.now();
   return {
     ...payload,
@@ -705,27 +733,24 @@ async function loadUnlistedMatchesForDate(
         staleWhileRevalidateMs: options?.staleWhileRevalidateMs,
         waitUntil: options?.waitUntil,
       };
-      const afResult = await afProvider.fetchMatchesForDate(
-        targetDate,
-        afOptions
-      );
-      // Late kickoffs from the previous KST day are still running after midnight.
-      let carryover: Match[] = [];
-      if (includePreviousDayCarryover) {
-        try {
-          const previousDay = await afProvider.fetchMatchesForDate(
-            shiftDateString(targetDate, -1),
-            { ...afOptions, onlyWhileActive: true }
-          );
-          const todayIds = new Set(afResult.matches.map((m) => m.id));
-          carryover = selectOvernightCarryoverMatches(
-            previousDay.matches,
-            nowMs
-          ).filter((m) => !todayIds.has(m.id));
-        } catch {
-          // The previous day is optional; today's list must still load.
-        }
-      }
+      // Late kickoffs from the previous KST day are still running after midnight; load in parallel.
+      const [afResult, previousDay] = await Promise.all([
+        afProvider.fetchMatchesForDate(targetDate, afOptions),
+        includePreviousDayCarryover
+          ? afProvider
+              .fetchMatchesForDate(shiftDateString(targetDate, -1), {
+                ...afOptions,
+                onlyWhileActive: true,
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      const todayIds = new Set(afResult.matches.map((m) => m.id));
+      const carryover = previousDay
+        ? selectOvernightCarryoverMatches(previousDay.matches, nowMs).filter(
+            (m) => !todayIds.has(m.id)
+          )
+        : [];
       const combined = [...carryover, ...afResult.matches];
       return {
         source: "API_FOOTBALL",

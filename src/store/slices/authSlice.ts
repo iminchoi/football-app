@@ -388,14 +388,17 @@ export function createAuthSlice(
               : {}),
           });
 
-          await get().hydratePortfolioFromServer({
+          const portfolioTask = get().hydratePortfolioFromServer({
             id: nextUser.id,
             name: nextUser.name,
           });
-          if (isStale()) return get().user;
           void get().hydrateMyLeaguesFromServer();
-          void get().hydrateSquadFeedsFromServer();
+          if (get().activeTab === "SQUAD") {
+            void get().hydrateSquadFeedsFromServer();
+          }
           void get().syncFollowsWithServer();
+          await portfolioTask;
+          if (isStale()) return get().user;
           return nextUser;
         } catch {
           return get().user;

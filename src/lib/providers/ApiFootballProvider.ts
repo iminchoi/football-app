@@ -2580,6 +2580,13 @@ export class ApiFootballProvider implements MatchDataProvider {
       expiresAtMs !== null && now >= expiresAtMs
         ? now - expiresAtMs <= staleWindowMs
         : this.listDueDetails(list.matches, options).length > 0;
+    // Reuse a fresh DB snapshot in `fetchMatchesForDateInternal` instead of reading the same row twice.
+    if (!isRevalidatable && !cached && (expiresAtMs === null || now < expiresAtMs)) {
+      this.rememberDateList(
+        list,
+        list.expiresAtMs ?? now + CACHE_TTL_MS.LOCKED_LINEUPS_OR_FT_EVENTS
+      );
+    }
     return isRevalidatable ? list.matches : null;
   }
 
@@ -2628,8 +2635,10 @@ export class ApiFootballProvider implements MatchDataProvider {
     }
 
     // Another instance may have stored a newer list or newer details meanwhile.
-    await this.syncRemainingQuota();
-    const dbCached = await this.cacheRepo.getMatchesByDate(targetDate, now);
+    const [, dbCached] = await Promise.all([
+      this.syncRemainingQuota(),
+      this.cacheRepo.getMatchesByDate(targetDate, now),
+    ]);
     if (dbCached) {
       this.rememberDateList(
         dbCached,

@@ -79,12 +79,14 @@ WHERE starts_at <= now() AND ends_at > now();
 
 A league that has ended without `finalized_at` is ranked by the first cron run after the deployment, with the new rules. It stays open, with a `[leagues] … is not finalized yet` warning in the log, while a match that prices a held player has no settled result. With `API_FOOTBALL_KEY`, each cron run asks for such a match once (5 matches at most, and none while fewer than 1,000 daily calls are known to remain) and ranks the league again when the answer has a settled result; otherwise the next run tries again.
 
-## 3. Cron and Vercel plans
+## 3. Vercel region and cron plans
 
-`vercel.json` calls `/api/cron/kickoff-notifications` every 5 minutes (`*/5 * * * *`) to send kickoff reminders, finalize ended leagues, and store the pricing rates of league fixtures around kickoff (only with `API_FOOTBALL_KEY`, up to 120 seconds), and `/api/cron/radar-refresh` every hour (`0 * * * *`) to refresh the season statistics of one due league, most overdue first ([rules](RADAR_PERCENTILE_RULES.md), up to 300 seconds). Vercel runs cron jobs on production deployments only and sends `Authorization: Bearer <CRON_SECRET>` ([docs](https://vercel.com/docs/cron-jobs/manage-cron-jobs)).
+`vercel.json` pins Vercel Functions to Seoul (`"regions": ["icn1"]`) so server routes run in the same AWS region (`ap-northeast-2`) as Supabase PostgreSQL and Auth. The Hobby plan supports a single region; do not list multiple regions or add frequent `crons` entries to `vercel.json`.
 
-- **Pro**: works as configured.
-- **Hobby**: cron jobs are limited to once per day, and a more frequent expression [fails the deployment](https://vercel.com/docs/cron-jobs/usage-and-pricing). Remove `vercel.json` and have an external scheduler call the routes at the same intervals with the same header:
+Cron routes `/api/cron/kickoff-notifications` (every 5 minutes: kickoff reminders, league finalization, and kickoff pricing rates with `API_FOOTBALL_KEY`, up to 120 seconds) and `/api/cron/radar-refresh` (hourly: season statistics of one due league, most overdue first; [rules](RADAR_PERCENTILE_RULES.md), up to 300 seconds) require `Authorization: Bearer <CRON_SECRET>`:
+
+- **Pro**: can be scheduled via Vercel Cron (`crons` in `vercel.json`) or an external scheduler.
+- **Hobby**: Vercel Cron is limited to once per day, and a more frequent expression [fails the deployment](https://vercel.com/docs/cron-jobs/usage-and-pricing). Keep `crons` out of `vercel.json` and have an external scheduler (e.g. Supabase Cron) call the routes at the same intervals with the same header:
 
 ```bash
 curl -H "Authorization: Bearer $CRON_SECRET" https://<DOMAIN>/api/cron/kickoff-notifications
