@@ -13,7 +13,7 @@
 - `RightQuickRail.tsx`: below `xl` the drawer covers the content instead of narrowing it.
 
 ## Known Issues & Next Steps
-- The jobs of `scripts/supabaseCron.sql` are not confirmed in production: check `net._http_response` for 200 (block 3) and that the ended public league `test` is finalized (block 4) before deleting it.
+- The jobs of `scripts/supabaseCron.sql` are not confirmed in production: check `net._http_response` for 200 (block 3). One call of `/api/cron/kickoff-notifications` did work: the ended public league `test` was finalized at 2027-01-02 06:51 UTC, so it can be deleted.
 - API answers take 0.9 to 2.0s in production: functions run in `iad1`. Move them to the region of the database after checking it.
 - `시세/차트`: the league filter has no Championship, and `평점 1위` / `거래량 1위` can name the runner-up, because players shown in an earlier slot are skipped.
 - Not verified: a pending league with the real API, stored kickoff rates in live play, several instances on Vercel Pro, a real phone.
