@@ -59,6 +59,7 @@ import {
   buildTeamLineupForMatch,
   resolvePitchFormationLabel,
 } from "@/lib/lineupBuilder";
+import { resolveOrderEntry, type OrderEntry } from "@/lib/orderAvailability";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import { getTierConfig } from "@/utils/tier";
 import {
@@ -169,11 +170,16 @@ function SubTimeBadge({
 interface OtherFixturePriceSource {
   player: Player;
   status: MatchStatus;
+  /** The fixture that sets the price. */
+  match: Match;
   /** The price of the fixture cannot be read now; nothing of `player` is shown as its price. */
   isUnavailable?: boolean;
 }
 
 const NO_PRICE_LABEL = "시세 없음";
+
+const DISABLED_ORDER_BUTTON_CLASS =
+  "cursor-not-allowed border-[#D5DDE5] bg-[#EFF4F2] text-[#475569]";
 
 interface PitchPlayerNodeProps {
   player: Player;
@@ -437,7 +443,8 @@ interface BenchPlayerRowProps {
   isUpcoming?: boolean;
   priceSource?: OtherFixturePriceSource;
   isSelected?: boolean;
-  onSelect: (player: Player, type: TradeType) => void;
+  orderEntry: OrderEntry;
+  onSelect: (player: Player) => void;
 }
 
 const BenchPlayerRow = React.memo(function BenchPlayerRow({
@@ -448,6 +455,7 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
   isUpcoming: isViewedMatchUpcoming = false,
   priceSource,
   isSelected = false,
+  orderEntry,
   onSelect,
 }: BenchPlayerRowProps) {
   const otherQuote = priceSource
@@ -491,14 +499,14 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
   return (
     <div
       data-testid={`bench-row-${sub.id}`}
-      onClick={() => onSelect(sub, "BUY")}
+      onClick={() => onSelect(sub)}
       className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2.5 transition ${
         isSelected
           ? "bg-[#ECFDF5] ring-1 ring-[#6EE7B7]"
           : "hover:bg-[#F6F8F7]"
       }`}
     >
-      {/* Left: Avatar + Name + Korean Position + Rating + Card Badges + Holdings */}
+      {/* Left: the name has line 1 to itself, so that no number of badges can squeeze it out */}
       <div className="flex items-center gap-2.5 min-w-0 flex-1">
         <PlayerAvatar
           player={sub}
@@ -506,10 +514,10 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
           size={34}
         />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[13px] font-extrabold text-[#0F172A] truncate">
-              {displayName}
-            </span>
+          <p className="truncate text-[13px] font-extrabold text-[#0F172A]">
+            {displayName}
+          </p>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1">
             <span
               className={`rounded-md border px-1.5 py-0.5 font-mono text-[12px] font-black leading-none ${getPositionLineBadgeClass(sub.position)}`}
             >
@@ -535,6 +543,20 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
                 🅰️{status.assists > 1 ? status.assists : ""}
               </span>
             )}
+            {(status.subInMinute !== undefined ||
+              status.subOutMinute !== undefined) && (
+              <span
+                data-testid="bench-sub-badges"
+                className="inline-flex shrink-0 items-center gap-1"
+              >
+                {status.subInMinute !== undefined && (
+                  <SubTimeBadge direction="IN" minute={status.subInMinute} />
+                )}
+                {status.subOutMinute !== undefined && (
+                  <SubTimeBadge direction="OUT" minute={status.subOutMinute} />
+                )}
+              </span>
+            )}
             {holdingQty > 0 && (
               <span className="inline-flex items-center gap-0.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-2 py-0.5 text-[12px] font-extrabold text-[#007A4D] leading-none">
                 <ShoppingBag className="h-3 w-3" />
@@ -545,34 +567,19 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
         </div>
       </div>
 
-      {/* Right: Substitution Badges + Price + Buy */}
+      {/* Right: Price over change % + order button */}
       <div className="flex items-center gap-2 shrink-0">
-        {(status.subInMinute !== undefined ||
-          status.subOutMinute !== undefined) && (
-          <div
-            data-testid="bench-sub-badges"
-            className="flex items-center gap-1"
-          >
-            {status.subInMinute !== undefined && (
-              <SubTimeBadge direction="IN" minute={status.subInMinute} />
-            )}
-            {status.subOutMinute !== undefined && (
-              <SubTimeBadge direction="OUT" minute={status.subOutMinute} />
-            )}
-          </div>
-        )}
-
-        <div className="text-right font-mono tabular-nums">
+        <div className="flex flex-col items-end gap-0.5 whitespace-nowrap font-mono tabular-nums">
           <span className="text-[14px] font-black text-[#0F172A]">
             {priceSource?.isUnavailable ? "-" : `${displayPrice.toLocaleString()}P`}
           </span>
           {isUpcoming ? (
-            <span className="ml-1.5 rounded-md border border-[#D5DDE5] bg-[#FFFFFF] px-1.5 py-0.5 font-sans text-[12px] font-extrabold text-[#475569]">
+            <span className="rounded-md border border-[#D5DDE5] bg-[#FFFFFF] px-1.5 py-0.5 font-sans text-[12px] font-extrabold text-[#475569]">
               {priceSource?.isUnavailable ? NO_PRICE_LABEL : "기준가"}
             </span>
           ) : (
             <span
-              className={`ml-1.5 rounded-md px-1.5 py-0.5 text-[12px] font-black ${heat.pillClass}`}
+              className={`rounded-md px-1.5 py-0.5 text-[12px] font-black ${heat.pillClass}`}
             >
               {isUp ? "+" : ""}
               {pctNum.toFixed(2)}%
@@ -581,17 +588,20 @@ const BenchPlayerRow = React.memo(function BenchPlayerRow({
         </div>
         <button
           type="button"
+          disabled={orderEntry.isDisabled}
           onClick={(e) => {
             e.stopPropagation();
-            onSelect(sub, "BUY");
+            onSelect(sub);
           }}
           className={`shrink-0 rounded-lg border px-3 py-1.5 text-[12px] font-extrabold transition ${
-            isSelected
+            orderEntry.isDisabled
+              ? DISABLED_ORDER_BUTTON_CLASS
+              : isSelected
               ? "border-[#00985F] bg-[#00985F] text-white hover:bg-[#007A4D]"
               : "border-[#6EE7B7] bg-[#FFFFFF] text-[#007A4D] hover:border-[#00985F] hover:bg-[#ECFDF5]"
           }`}
         >
-          주문
+          {orderEntry.label}
         </button>
       </div>
     </div>
@@ -610,6 +620,9 @@ interface FormationDockPanelProps {
   teamColor: string;
   matchStatus: MatchStatus;
   priceSourceById: Map<string, OtherFixturePriceSource>;
+  orderEntryById: Map<string, OrderEntry>;
+  tradeType: TradeType;
+  onChangeTradeType: (type: TradeType) => void;
   /** Display snapshot of the selected player when this is a finished past fixture. */
   historicalView: HistoricalMatchView | null;
   isUpcoming: boolean;
@@ -634,6 +647,9 @@ function FormationDockPanel({
   teamColor,
   matchStatus,
   priceSourceById,
+  orderEntryById,
+  tradeType,
+  onChangeTradeType,
   historicalView,
   isUpcoming,
   activeTab,
@@ -644,8 +660,6 @@ function FormationDockPanel({
   const user = useTradeStore((s) => s.user);
   const storePlayers = useTradeStore((s) => s.players);
   const selectPlayer = useTradeStore((s) => s.selectPlayer);
-
-  const [tradeType, setTradeType] = useState<TradeType>("BUY");
 
   // Resolve against canonical store ID first (handles API-Football af-p-... merged into p-...)
   const liveSelectedPlayer = useMemo(() => {
@@ -769,7 +783,7 @@ function FormationDockPanel({
             teamColorOverride={teamColor}
             lineupStatus={selectedStatus}
             tradeType={tradeType}
-            onChangeTradeType={setTradeType}
+            onChangeTradeType={onChangeTradeType}
             onRequireAuth={handleRequireAuth}
             onBeforeSubmitOrder={handleBeforeSubmitOrder}
             historicalView={historicalView}
@@ -798,6 +812,7 @@ function FormationDockPanel({
                   liveSelectedPlayer?.id === player.id;
                 const heat = getPriceHeatmapStyles(quote.changePct);
                 const isUp = quote.changePct > 0;
+                const orderEntry = orderEntryById.get(player.id);
                 const positionCode = getPositionCode(player.position);
                 const qty = user ? holdings[player.id]?.quantity ?? 0 : 0;
 
@@ -884,17 +899,20 @@ function FormationDockPanel({
                       </div>
                       <button
                         type="button"
+                        disabled={orderEntry?.isDisabled}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectFromList(player, true);
                         }}
-                        className={`rounded-lg border px-2.5 py-1.5 text-[12px] font-extrabold transition active:scale-95 ${
-                          isRowSelected
-                            ? "border-[#00985F] bg-[#00985F] text-white hover:bg-[#007A4D]"
-                            : "border-[#6EE7B7] bg-[#FFFFFF] text-[#007A4D] hover:border-[#00985F] hover:bg-[#ECFDF5]"
+                        className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-[12px] font-extrabold transition ${
+                          orderEntry?.isDisabled
+                            ? DISABLED_ORDER_BUTTON_CLASS
+                            : isRowSelected
+                            ? "border-[#00985F] bg-[#00985F] text-white hover:bg-[#007A4D] active:scale-95"
+                            : "border-[#6EE7B7] bg-[#FFFFFF] text-[#007A4D] hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-95"
                         }`}
                       >
-                        주문
+                        {orderEntry?.label}
                       </button>
                     </div>
                   </div>
@@ -960,6 +978,7 @@ export function FormationPitchContent({
   const [selectedSide, setSelectedSide] = useState<"HOME" | "AWAY">("HOME");
   const [isBenchOpen, setIsBenchOpen] = useState<boolean>(true);
   const [dockTab, setDockTab] = useState<FormationDockTab>("ORDER");
+  const [tradeType, setTradeType] = useState<TradeType>("BUY");
   // Keep original lineup player ID separate from canonical store ID returned by selectPlayer()
   const [dockDisplayId, setDockDisplayId] = useState<string | null>(null);
   const [dockStoreId, setDockStoreId] = useState<string | null>(null);
@@ -1074,8 +1093,8 @@ export function FormationPitchContent({
         result.set(
           p.id,
           view.isPriceUnavailable
-            ? { player: p, status: "UPCOMING", isUnavailable: true }
-            : { player: view.player, status: "FT" }
+            ? { player: p, status: "UPCOMING", match: syncedMatch, isUnavailable: true }
+            : { player: view.player, status: "FT", match: syncedMatch }
         );
         continue;
       }
@@ -1096,6 +1115,7 @@ export function FormationPitchContent({
       result.set(p.id, {
         player: stored,
         status: resolveTradingStatus(priceMatch),
+        match: priceMatch,
       });
     }
     return result;
@@ -1110,6 +1130,30 @@ export function FormationPitchContent({
     () => [...startingPlayers, ...benchPlayers],
     [startingPlayers, benchPlayers]
   );
+
+  // The order form applies the same rule to the same match and stored price.
+  const orderEntryById = useMemo(() => {
+    const result = new Map<string, OrderEntry>();
+    for (const p of allTeamPlayers) {
+      const source = priceSourceById.get(p.id);
+      const stored = storePlayersForPrice[findStorePlayerIndex(storePlayersForPrice, p)];
+      const priced = source?.player ?? stored ?? p;
+      // Only a finished past fixture has no readable price.
+      const status = source?.isUnavailable ? "FT" : source?.status ?? tradingStatus;
+      const quote = resolvePlayerQuote(priced, status);
+      result.set(
+        p.id,
+        resolveOrderEntry({
+          match: source?.match ?? syncedMatch,
+          status,
+          basePrice: quote.basePrice,
+          currentPrice: quote.currentPrice,
+          isPriceFinal: priced.isPriceFinal,
+        })
+      );
+    }
+    return result;
+  }, [allTeamPlayers, priceSourceById, storePlayersForPrice, syncedMatch, tradingStatus]);
 
   // Pick a sensible default docked player (top mover in current team) when switching team/match
   const defaultDockPlayer = useMemo(() => {
@@ -1157,11 +1201,13 @@ export function FormationPitchContent({
 
   // Desktop: update inline right dock + record recent player + close duplicate global dock
   // Mobile (< lg): open TradeBottomSheet immediately so user never misses off-screen dock
-  const handleSelectPitchPlayer = useCallback(
+  const handleSelectPlayer = useCallback(
     (player: Player) => {
+      const side = orderEntryById.get(player.id)?.side ?? "BUY";
       setDockDisplayId(player.id);
+      setTradeType(side);
       if (isMobileViewport()) {
-        onSelectPlayerTrade(player, "BUY", matchCtx, historicalViewFor(player));
+        onSelectPlayerTrade(player, side, matchCtx, historicalViewFor(player));
         return;
       }
       onCloseGlobalTradeDock?.();
@@ -1170,14 +1216,16 @@ export function FormationPitchContent({
       onTrackRecentPlayer?.(resolvedId);
       setDockTab("ORDER");
     },
-    [selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer, historicalViewFor]
+    [orderEntryById, selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer, historicalViewFor]
   );
 
   const handleSelectFromLineupList = useCallback(
     (player: Player, openOrderTab: boolean) => {
+      const side = orderEntryById.get(player.id)?.side ?? "BUY";
       setDockDisplayId(player.id);
+      setTradeType(side);
       if (isMobileViewport() && openOrderTab) {
-        onSelectPlayerTrade(player, "BUY", matchCtx, historicalViewFor(player));
+        onSelectPlayerTrade(player, side, matchCtx, historicalViewFor(player));
         return;
       }
       onCloseGlobalTradeDock?.();
@@ -1188,23 +1236,7 @@ export function FormationPitchContent({
         setDockTab("ORDER");
       }
     },
-    [selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer, historicalViewFor]
-  );
-
-  const handleSelectBenchPlayer = useCallback(
-    (player: Player, type: TradeType) => {
-      setDockDisplayId(player.id);
-      if (isMobileViewport()) {
-        onSelectPlayerTrade(player, type, matchCtx, historicalViewFor(player));
-        return;
-      }
-      onCloseGlobalTradeDock?.();
-      const resolvedId = selectPlayer(player, matchCtx);
-      setDockStoreId(resolvedId);
-      onTrackRecentPlayer?.(resolvedId);
-      setDockTab("ORDER");
-    },
-    [selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer, historicalViewFor]
+    [orderEntryById, selectPlayer, matchCtx, onSelectPlayerTrade, onCloseGlobalTradeDock, onTrackRecentPlayer, historicalViewFor]
   );
 
   const teamStatusById = useMemo(() => {
@@ -1466,7 +1498,7 @@ export function FormationPitchContent({
                           priceSource={priceSourceById.get(player.id)}
                           isSelected={selectedDockPlayer?.id === player.id}
                           isDenseFiveCol={isDenseFiveCol}
-                          onSelect={handleSelectPitchPlayer}
+                          onSelect={handleSelectPlayer}
                         />
                       ))}
                     </div>
@@ -1511,7 +1543,8 @@ export function FormationPitchContent({
                       : "제공된 교체 명단이 없습니다."}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-1 p-2.5">
+                  // Two columns only where each has 290px: the docks change this width at the same viewport.
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,max(290px,calc(50%-2px))),1fr))] gap-1 p-2.5">
                     {benchPlayers.map((sub) => (
                       <BenchPlayerRow
                         key={`${sub.id}-${sub.position}`}
@@ -1530,7 +1563,8 @@ export function FormationPitchContent({
                         isUpcoming={isUpcoming}
                         priceSource={priceSourceById.get(sub.id)}
                         isSelected={selectedDockPlayer?.id === sub.id}
-                        onSelect={handleSelectBenchPlayer}
+                        orderEntry={orderEntryById.get(sub.id)!}
+                        onSelect={handleSelectPlayer}
                       />
                     ))}
                   </div>
@@ -1635,6 +1669,9 @@ export function FormationPitchContent({
             teamColor={activeTeamColor}
             matchStatus={tradingStatus}
             priceSourceById={priceSourceById}
+            orderEntryById={orderEntryById}
+            tradeType={tradeType}
+            onChangeTradeType={setTradeType}
             historicalView={selectedHistoricalView}
             isUpcoming={isUpcoming}
             activeTab={dockTab}
