@@ -85,6 +85,8 @@ export function createTradeStoreCreator(
     // Resets the default wallet only (as `RESET` does on the server) and makes it
     // active again; cached league wallets are kept.
     resetAll: () => {
+      // Answers to requests from before the reset belong to the old wallet.
+      authEpochRef.current += 1;
       const state = get();
       const { user } = state;
       if (typeof window !== "undefined" && window.localStorage) {
@@ -124,6 +126,7 @@ export function createTradeStoreCreator(
         user: user ? { ...user, cash: initialCash } : null,
         matches: initialMatches,
         todayMatches: [],
+        todayFeed: null,
         hasFetchedTodayMatches: false,
         players: normalizedInitialPlayers,
         playerPrices: {},
@@ -142,6 +145,7 @@ export function createTradeStoreCreator(
         typeof window !== "undefined" &&
         typeof fetch === "function"
       ) {
+        const walletId = get().defaultWalletId;
         void fetch("/api/portfolio", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -150,7 +154,14 @@ export function createTradeStoreCreator(
             userId: user.id,
             nickname: user.name,
           }),
-        }).catch(() => {});
+        })
+          // An order sent before the reset may have loaded the wallet from before it.
+          .then((res) =>
+            res.ok
+              ? get().hydratePortfolioFromServer(undefined, walletId ? { walletId } : undefined)
+              : undefined
+          )
+          .catch(() => {});
       }
     },
   });

@@ -6,12 +6,14 @@ import {
   type PointTransaction,
 } from "../../types/index.ts";
 import {
+  isApiBackedMatch,
   resolveActiveTodayMatches,
   resolveMatchClock,
   resolveMatchForPlayerView,
 } from "../../lib/matchSync.ts";
 import { validateTradeOrder } from "../../lib/orderGate.ts";
 import { formatPlayerDisplayName } from "../../lib/playerDisplayName.ts";
+import { resolveTradingStatus } from "../../lib/matchMarket.ts";
 import { resolvePlayerQuote } from "../../lib/playerQuote.ts";
 import { roundToTen } from "../../lib/priceEngine.ts";
 import type { LeagueSummary } from "../../lib/leagues.ts";
@@ -73,6 +75,19 @@ interface ServerOrderResponsePayload {
     entries: ServerLedgerEntryPayload[];
   };
 }
+
+/** How long an order waits for its whole answer. */
+const ORDER_TIMEOUT_MS = 15_000;
+
+/** Refusals caused by a price or match state that this device does not show yet. */
+const STALE_MARKET_CODES: ReadonlySet<string | undefined> = new Set([
+  "PRICE_MISMATCH",
+  "QUOTE_STALE",
+  "SCORE_UNSETTLED",
+  "LINEUP_UNCONFIRMED",
+  "ORDER_GATE_REJECTED",
+  "PLAYER_NOT_FOUND",
+]);
 
 function readNonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value ? value : null;
@@ -209,6 +224,12 @@ export function createPortfolioSlice(
 
   return (set, get) => {
     let myLeaguesSeq = 0;
+    /** Number of the last wallet request; a later one has a higher number. */
+    let walletRequestSeq = 0;
+    /** Number of the request whose answer a wallet shows, by wallet id. */
+    const shownReadings = new Map<string | null, number>();
+    /** Fills shown since the page was loaded. */
+    let shownFills = 0;
 
     /**
      * Switch active wallet in local store state and cache the outgoing wallet.
@@ -449,10 +470,9 @@ export function createPortfolioSlice(
         activeMatchContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });
-      const effectiveStatus = resolveMatchClock(
-        playerMatch,
-        playerMatch ? null : activeMatchContext
-      ).status;
+      const effectiveStatus = playerMatch
+        ? resolveTradingStatus(playerMatch)
+        : resolveMatchClock(undefined, activeMatchContext).status;
       const basePrice = roundToTen(
         player.basePrice ?? player.initialPrice ?? player.currentPrice
       );
@@ -468,6 +488,7 @@ export function createPortfolioSlice(
         quantity,
         cash,
         lastMajorEventAt: player.lastMajorEventAt,
+        isPriceFinal: player.isPriceFinal,
       });
       if (!gate.allowed) {
         return {
@@ -577,10 +598,9 @@ export function createPortfolioSlice(
         activeMatchContext: effectiveContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });
-      const effectiveStatus = resolveMatchClock(
-        playerMatch,
-        playerMatch ? null : effectiveContext
-      ).status;
+      const effectiveStatus = playerMatch
+        ? resolveTradingStatus(playerMatch)
+        : resolveMatchClock(undefined, effectiveContext).status;
       const basePrice = roundToTen(
         player.basePrice ?? player.initialPrice ?? player.currentPrice
       );
@@ -596,6 +616,7 @@ export function createPortfolioSlice(
         quantity,
         holdingQuantity: prev?.quantity ?? 0,
         lastMajorEventAt: player.lastMajorEventAt,
+        isPriceFinal: player.isPriceFinal,
       });
       if (!gate.allowed || !prev) {
         return {
@@ -662,6 +683,8 @@ export function createPortfolioSlice(
       const targetUser = userOverride ?? get().user;
       if (!targetUser?.id) return;
       const startEpoch = epochRef.current;
+      const request = (walletRequestSeq += 1);
+      const startFills = shownFills;
       const requestedWalletId =
         options?.walletId ?? get().activeWalletId ?? undefined;
 
@@ -756,6 +779,14 @@ export function createPortfolioSlice(
         const isDefaultResponse =
           responseWalletId === null || responseWalletId === nextDefaultWalletId;
 
+        if ((shownReadings.get(responseWalletId) ?? 0) > request) return;
+        // It may be from before a fill that is shown already.
+        if (shownFills !== startFills) {
+          return await get().hydratePortfolioFromServer(userOverride, {
+            walletId: responseWalletId ?? undefined,
+          });
+        }
+
         const hasServerActivity =
           data.entries.length > 0 ||
           Object.keys(data.holdings ?? {}).length > 0 ||
@@ -769,6 +800,7 @@ export function createPortfolioSlice(
           return;
         }
 
+        shownReadings.set(responseWalletId, request);
         const previous = readWalletFields(stateWithDefault, responseWalletId);
         const nextCash = roundToTen(data.cashBalance);
         set({
@@ -825,11 +857,21 @@ export function createPortfolioSlice(
       }
       const requestUserKey = normalizeAccountKey(user.id);
       const requestWalletId = get().activeWalletId;
-      const isCurrentUserMatchingRequest = (): boolean => {
+      const requestAuthEpoch = epochRef.current;
+      const request = (walletRequestSeq += 1);
+      const startFills = shownFills;
+      const isSameUser = (): boolean => {
         const currentUser = get().user;
-        return (
-          Boolean(currentUser) &&
-          normalizeAccountKey(currentUser!.id) === requestUserKey
+        return currentUser !== null && normalizeAccountKey(currentUser.id) === requestUserKey;
+      };
+      const isSameSession = (): boolean =>
+        epochRef.current === requestAuthEpoch && isSameUser();
+
+      const reloadOrderWallet = (): void => {
+        const walletId = requestWalletId ?? get().defaultWalletId;
+        void get().hydratePortfolioFromServer(
+          undefined,
+          walletId ? { walletId } : undefined
         );
       };
 
@@ -852,10 +894,9 @@ export function createPortfolioSlice(
         activeMatchContext: effectiveContext,
         belongsToMatch: doesPlayerBelongToMatch,
       });
-      const effectiveStatus = resolveMatchClock(
-        playerMatch,
-        playerMatch ? null : effectiveContext
-      ).status;
+      const effectiveStatus = playerMatch
+        ? resolveTradingStatus(playerMatch)
+        : resolveMatchClock(undefined, effectiveContext).status;
       const basePrice = roundToTen(
         player.basePrice ?? player.initialPrice ?? player.currentPrice
       );
@@ -874,6 +915,7 @@ export function createPortfolioSlice(
         cash,
         holdingQuantity: prevHolding?.quantity ?? 0,
         lastMajorEventAt: player.lastMajorEventAt,
+        isPriceFinal: player.isPriceFinal,
       });
       if (!preGate.allowed) {
         return {
@@ -898,10 +940,13 @@ export function createPortfolioSlice(
           ? crypto.randomUUID()
           : `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), ORDER_TIMEOUT_MS);
       try {
         const res = await fetch("/api/orders", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             userId: user.id,
             ...(requestWalletId ? { walletId: requestWalletId } : {}),
@@ -921,19 +966,28 @@ export function createPortfolioSlice(
         });
 
         const data = (await res.json()) as ServerOrderResponsePayload;
+        if (!isSameSession()) {
+          // The same user after a new sign-in or a reset: that wallet may have been read before the fill.
+          if (isSameUser()) reloadOrderWallet();
+          return {
+            success: false,
+            message:
+              "계정 상태가 바뀌어 주문 결과를 표시하지 않았습니다. 거래 내역에서 체결 여부를 확인해주세요.",
+          };
+        }
         if (!res.ok || !data.success || !data.portfolio) {
+          if (STALE_MARKET_CODES.has(data.code)) {
+            void get().fetchTodayMatches({ reuseWithinMs: 0 });
+          }
           if (
-            (data.code === "INSUFFICIENT_FUNDS" ||
-              data.code === "INSUFFICIENT_HOLDINGS") &&
-            isCurrentUserMatchingRequest()
+            data.code === "INSUFFICIENT_FUNDS" ||
+            data.code === "INSUFFICIENT_HOLDINGS"
           ) {
-            const staleWalletId = requestWalletId ?? get().defaultWalletId;
-            void get().hydratePortfolioFromServer(
-              undefined,
-              staleWalletId ? { walletId: staleWalletId } : undefined
-            );
+            reloadOrderWallet();
           } else if (
             data.code === "PRICE_MISMATCH" &&
+            // The price of a real match follows from the match, together with its chart.
+            !(playerMatch && isApiBackedMatch(playerMatch)) &&
             typeof data.executedPrice === "number" &&
             Number.isFinite(data.executedPrice) &&
             data.executedPrice > 0
@@ -975,17 +1029,6 @@ export function createPortfolioSlice(
         }
 
         const latestState = get();
-        if (
-          !latestState.user ||
-          normalizeAccountKey(latestState.user.id) !== requestUserKey
-        ) {
-          return {
-            success: true,
-            executedPrice: data.executedPrice,
-            message: data.message,
-          };
-        }
-
         const responseWalletId =
           readNonEmptyString(data.portfolio.walletId) ??
           requestWalletId ??
@@ -1041,6 +1084,11 @@ export function createPortfolioSlice(
             : {}),
         });
 
+        // Nobody knows which is newer when another answer was shown while this one was on its way.
+        const isOvertaken =
+          shownFills !== startFills || (shownReadings.get(responseWalletId) ?? 0) > request;
+        shownFills += 1;
+        if (isOvertaken) reloadOrderWallet();
         void get().hydrateSquadFeedsFromServer();
 
         return {
@@ -1049,26 +1097,23 @@ export function createPortfolioSlice(
           message: data.message,
         };
       } catch {
-        if (!isCurrentUserMatchingRequest()) {
+        if (!isSameSession()) {
+          if (isSameUser()) reloadOrderWallet();
           return {
             success: false,
             message: "사용자 세션이 변경되어 주문을 취소했습니다.",
           };
         }
-        // Never execute a local fallback fill for league wallets or after switching wallets.
-        if (
-          requestWalletId !== null ||
-          get().activeWalletId !== requestWalletId
-        ) {
-          return {
-            success: false,
-            message:
-              "네트워크 오류로 주문을 처리하지 못했습니다. 다시 시도해주세요.",
-          };
-        }
-        return side === "BUY"
-          ? get().buyPlayer(playerId, quantity)
-          : get().sellPlayer(playerId, quantity);
+        // Only the server fills orders, and it may have filled this one before its answer was lost.
+        reloadOrderWallet();
+        return {
+          success: false,
+          message: controller.signal.aborted
+            ? "서버 응답이 늦어 주문 결과를 확인하지 못했습니다. 보유 내역을 확인한 뒤 다시 주문해주세요."
+            : "네트워크 오류로 주문을 처리하지 못했습니다. 다시 시도해주세요.",
+        };
+      } finally {
+        clearTimeout(timeout);
       }
     },
 

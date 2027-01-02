@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { eq } from "drizzle-orm";
 import {
   fixturesCache,
   holdings,
@@ -34,7 +35,7 @@ import {
 } from "../src/lib/leagues/leagueApiService.ts";
 import {
   createLeagueValuationService,
-  estimateMatchMinuteAt,
+  LeagueValuationPendingError,
   type LeagueValuationRequest,
   type LeagueValuationResult,
   type LeagueWalletValuator,
@@ -63,7 +64,9 @@ import {
   PostgresLedgerRepository,
   type LedgerRepository,
 } from "../src/lib/repositories/ledgerRepository.ts";
+import { MemoryFixturePricingInputsRepository } from "../src/lib/repositories/fixturePricingInputsRepository.ts";
 import type { PlayerListingRepository } from "../src/lib/repositories/playerListingRepository.ts";
+import { asProviderMatch } from "./support/matchPricingFixture.ts";
 import { MemoryDrizzleDb } from "./support/memoryDrizzleDb.ts";
 
 // Ranking and finalization must never reach a football API.
@@ -144,7 +147,7 @@ function apiMatch(params: {
   away: TeamInfo;
   events?: ApiMatchEvent[];
 }): Match {
-  return {
+  return asProviderMatch({
     id: params.id,
     utcDate: new Date(params.kickoffMs).toISOString(),
     leagueId: params.leagueId ?? "pl-2021",
@@ -157,7 +160,7 @@ function apiMatch(params: {
     awayTeam: params.away,
     events: params.events ?? [],
     detailFetched: true,
-  };
+  });
 }
 
 function fixtureIdOf(match: Match): number {
@@ -170,10 +173,9 @@ async function cacheDetails(
   fetchedAtMs: number
 ): Promise<void> {
   for (const match of matches) {
-    await cache.setFixtureDetail({
+    await cache.updateFixtureDetail({
       fixtureId: fixtureIdOf(match),
-      match,
-      status: match.status === "UPCOMING" ? "PRE" : match.status,
+      update: () => ({ ...match, detailFetchedAtMs: fetchedAtMs }),
       fetchedAtMs,
       ttlMs: null,
     });
@@ -227,6 +229,7 @@ function buildValuator(cache: FixtureCacheRepository): LeagueWalletValuator {
   return createLeagueValuationService({
     fixtureCache: cache,
     playerListings: LISTINGS,
+    pricingInputs: new MemoryFixturePricingInputsRepository(),
     staticPlayers: [],
     staticMatches: [],
   });
@@ -350,7 +353,7 @@ class SpyValuator implements LeagueWalletValuator {
 
   async valueWalletsAt(
     endsAtMs: number,
-    request: LeagueValuationRequest & { nowMs?: number }
+    request: LeagueValuationRequest
   ): Promise<LeagueValuationResult> {
     this.atCalls += 1;
     this.atEndsAt.push(endsAtMs);
@@ -472,7 +475,7 @@ test("1. Valuation cache listing keeps FIXTURE_DETAIL ahead of a newer DATE_LIST
   ];
   for (const [label, repo] of repos) {
     const t0 = Date.parse("2026-12-20T00:00:00Z");
-    await repo.setFixtureDetail({ fixtureId: 9001, match: detail, status: "FT", fetchedAtMs: t0, ttlMs: null });
+    await repo.updateFixtureDetail({ fixtureId: 9001, update: () => detail, fetchedAtMs: t0, ttlMs: null });
     // Newer date list without lineups or events must not hide the detail.
     await repo.setMatchesByDate({ date: "2026-12-20", matches: [listVersion], status: "FT", fetchedAtMs: t0 + HOUR, ttlMs: null });
     await repo.setMatchesByDate({ date: "2026-12-22", matches: [later], status: "PRE", fetchedAtMs: t0 + 2 * HOUR, ttlMs: HOUR });
@@ -480,7 +483,7 @@ test("1. Valuation cache listing keeps FIXTURE_DETAIL ahead of a newer DATE_LIST
     const bounded = await repo.listCachedMatchesForValuation!({ maxDateStr: "2026-12-20" });
     assert.deepEqual(bounded.map((m) => m.id), ["af-9001"], label);
     assert.equal(bounded[0].events?.length, 1, label);
-    assert.equal(bounded[0].homeTeam.lineup?.length, 2, label);
+    assert.equal(bounded[0].homeTeam.lineup?.length, 11, label);
 
     const unbounded = await repo.listCachedMatchesForValuation!();
     assert.deepEqual(unbounded.map((m) => m.id).sort(), ["af-9001", "af-9002"], label);
@@ -536,7 +539,7 @@ test("2. Live valuation: live quote, then latest FT close, then listing base; ne
     away: GAMMA,
     events: [goal("g-e10", 10, 601, "Epsilon Striker", "Epsilon FC")],
   });
-  await cacheDetails(cache, [ftMatch, liveMatch, staleLive], NOW - MIN);
+  await cacheDetails(cache, [ftMatch, liveMatch, staleLive], NOW);
 
   const valuator = buildValuator(cache);
   const wallet = walletOf("w-a", [
@@ -581,6 +584,7 @@ test("2. Live valuation: live quote, then latest FT close, then listing base; ne
 
   // Same price as the order path for the live fixture (single pricing source).
   const verifier = createOrderPriceVerifier({
+    pricingInputs: new MemoryFixturePricingInputsRepository(),
     fixtureCache: cache,
     playerListings: LISTINGS,
     staticPlayers: [],
@@ -651,27 +655,16 @@ test("2. Live valuation: live quote, then latest FT close, then listing base; ne
 // ---------------------------------------------------------------------------
 
 test("3. ends_at valuation ignores later kickoffs and prices a running fixture at its ends_at minute", async () => {
-  assert.equal(estimateMatchMinuteAt(0, 0), 1);
-  assert.equal(estimateMatchMinuteAt(0, 30 * MIN), 30);
-  assert.equal(estimateMatchMinuteAt(0, 45 * MIN), 45);
-  assert.equal(estimateMatchMinuteAt(0, 50 * MIN), 45);
-  assert.equal(estimateMatchMinuteAt(0, 60 * MIN), 45);
-  assert.equal(estimateMatchMinuteAt(0, 61 * MIN), 46);
-  assert.equal(estimateMatchMinuteAt(0, 100 * MIN), 85);
-  assert.equal(estimateMatchMinuteAt(0, 115 * MIN), 95);
-
   const E = END_MS;
-  const running = apiMatch({
-    id: "af-9201",
-    kickoffMs: E - 30 * MIN,
-    status: "FT", // finished by the time the lazy fallback runs
-    home: ALPHA,
-    away: BETA,
-    events: [
-      goal("g-20", 20, 101, "Alpha Striker", "Alpha FC", E - 10 * MIN),
-      goal("g-40", 40, 101, "Alpha Striker", "Alpha FC", E + 10 * MIN),
-    ],
-  });
+  const first = goal("g-20", 20, 101, "Alpha Striker", "Alpha FC", E - 10 * MIN);
+  const second = goal("g-40", 40, 101, "Alpha Striker", "Alpha FC", E + 10 * MIN);
+  const runningWith = (
+    events: ApiMatchEvent[],
+    state: { status: "LIVE" | "FT"; minute?: number }
+  ) =>
+    apiMatch({ id: "af-9201", kickoffMs: E - 30 * MIN, home: ALPHA, away: BETA, events, ...state });
+  // Finished by the time the lazy fallback runs.
+  const running = runningWith([first, second], { status: "FT" });
   const earlier = apiMatch({
     id: "af-9200",
     kickoffMs: E - 24 * HOUR,
@@ -696,7 +689,7 @@ test("3. ends_at valuation ignores later kickoffs and prices a running fixture a
   const valuator = buildValuator(cache);
   const wallet = walletOf("w-e", [["api-p-101", 1], ["api-p-301", 1], ["api-p-401", 1]]);
 
-  const atEnd = await valuator.valueWalletsAt(E, { wallets: [wallet], nowMs: E + 2 * HOUR });
+  const atEnd = await valuator.valueWalletsAt(E, { wallets: [wallet] });
   const p101 = atEnd.priceByPlayerId.get("api-p-101")!;
   assert.equal(p101.source, "MATCH_AT_ENDS_AT");
   assert.equal(p101.matchId, "af-9201");
@@ -713,7 +706,7 @@ test("3. ends_at valuation ignores later kickoffs and prices a running fixture a
   const liveCache = new MemoryFixtureCacheRepository();
   await cacheDetails(
     liveCache,
-    [{ ...running, status: "LIVE", minute: 30, events: [running.events![0]] }],
+    [runningWith([first], { status: "LIVE", minute: 30 })],
     E
   );
   const liveAtEnd = await buildValuator(liveCache).valueWalletsLive(E, { wallets: [wallet] });
@@ -728,11 +721,10 @@ test("3. ends_at valuation ignores later kickoffs and prices a running fixture a
   // The 40' goal has no effect at ends_at; a 25' goal counts only if detected by ends_at.
   const priceAtEndsAtWith = async (events: ApiMatchEvent[]): Promise<number> => {
     const variant = new MemoryFixtureCacheRepository();
-    await cacheDetails(variant, [{ ...running, events }], E + HOUR);
-    const res = await buildValuator(variant).valueWalletsAt(E, { wallets: [wallet], nowMs: E + 2 * HOUR });
+    await cacheDetails(variant, [runningWith(events, { status: "FT" })], E + HOUR);
+    const res = await buildValuator(variant).valueWalletsAt(E, { wallets: [wallet] });
     return res.priceByPlayerId.get("api-p-101")!.price;
   };
-  const first = running.events![0];
   assert.equal(await priceAtEndsAtWith([first]), p101.price);
   assert.equal(
     await priceAtEndsAtWith([first, goal("g-25-late", 25, 101, "Alpha Striker", "Alpha FC", E + 5 * MIN)]),
@@ -745,31 +737,17 @@ test("3. ends_at valuation ignores later kickoffs and prices a running fixture a
 
   // Fixture still LIVE right after ends_at: provider minute moved back by the lag.
   const stillLive = new MemoryFixtureCacheRepository();
-  await cacheDetails(stillLive, [{ ...running, status: "LIVE", minute: 33 }], E + 2 * MIN);
+  await cacheDetails(stillLive, [runningWith([first, second], { status: "LIVE", minute: 33 })], E + 2 * MIN);
   const corrected = await buildValuator(stillLive).valueWalletsAt(E, {
     wallets: [wallet],
-    nowMs: E + 2 * MIN,
   });
   assert.equal(corrected.priceByPlayerId.get("api-p-101")!.minute, 31);
 
-  // Snapshot helper drops events after the minute and events detected after asOfMs.
+  // The snapshot of a running demo fixture drops events after the minute.
+  const demo = { ...running, id: "m-demo", utcDate: undefined };
   const scorer = makePlayer("api-p-101", "Alpha Striker", ALPHA);
-  const withLateDetection = buildMatchPlayerSnapshotAtMinute(running, scorer, {
-    currentMinute: 90,
-    matchStatus: "LIVE",
-    asOfMs: E,
-  });
-  const firstGoalOnly = buildMatchPlayerSnapshotAtMinute(
-    { ...running, events: [running.events![0]] },
-    scorer,
-    { currentMinute: 90, matchStatus: "LIVE" }
-  );
-  assert.equal(withLateDetection.currentPrice, firstGoalOnly.currentPrice);
-  assert.equal(withLateDetection.events?.length, 1);
-  const cutByMinute = buildMatchPlayerSnapshotAtMinute(running, scorer, {
-    currentMinute: 30,
-    matchStatus: "LIVE",
-  });
+  assert.equal(buildMatchPlayerSnapshotAtMinute(demo, scorer, 90).events?.length, 2);
+  const cutByMinute = buildMatchPlayerSnapshotAtMinute(demo, scorer, 30);
   assert.equal(cutByMinute.events?.length, 1);
   assert.ok((cutByMinute.priceHistory.at(-1)?.minute ?? 0) <= 30);
 });
@@ -1019,7 +997,7 @@ test("6. Private ended league: logged-out (401) and non-member (403) reads never
 // 7. Cron handler
 // ---------------------------------------------------------------------------
 
-test("7. Cron handler runs league finalization isolated from kickoff reminders", async () => {
+test("7. Cron handler runs league finalization isolated from kickoff reminders", async (t) => {
   const kickoff: KickoffDispatchSummary = {
     fixturesChecked: 2,
     notificationsCreated: 1,
@@ -1044,6 +1022,8 @@ test("7. Cron handler runs league finalization isolated from kickoff reminders",
   });
   assert.equal(both.status, 200);
   assert.deepEqual(both.body, { success: true, ...kickoff, leagueFinalization: leagueSummary });
+
+  const errorLog = t.mock.method(console, "error", () => {});
 
   let finalizeCalls = 0;
   const kickoffFails = await handleKickoffCronRequest({
@@ -1073,6 +1053,11 @@ test("7. Cron handler runs league finalization isolated from kickoff reminders",
   assert.equal(leaguesFail.body.notificationsCreated, 1);
   assert.deepEqual(leaguesFail.body.failedJobs, ["leagueFinalization"]);
   assert.equal(leaguesFail.body.leagueFinalization, null);
+  assert.deepEqual(
+    errorLog.mock.calls.map((call) => (call.arguments[1] as Error).message),
+    ["push provider down", "db down"]
+  );
+  errorLog.mock.restore();
 
   let unauthorizedCalls = 0;
   const unauthorized = await handleKickoffCronRequest({
@@ -1229,5 +1214,203 @@ test("9. Detail API serves a live ranking for a running league through the injec
     assert.equal(h.mem!.rows(leagues).find((l) => l.id === leagueId)!.finalizedAt, null);
   } finally {
     h.cleanup();
+  }
+});
+
+test("10. An ended league whose match is not settled waits, and its page still opens", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  class WaitingValuator extends SpyValuator {
+    isWaiting = true;
+    override async valueWalletsAt(endsAtMs: number, request: LeagueValuationRequest) {
+      if (this.isWaiting) throw new LeagueValuationPendingError("af-77");
+      return super.valueWalletsAt(endsAtMs, request);
+    }
+  }
+  const harnesses = buildLeagueHarnesses("pending");
+  try {
+    for (const h of harnesses) {
+      const { leagueId } = await seedCompetitionLeague(h);
+      const valuator = new WaitingValuator(12_000);
+      const nowMs = END_MS + MIN;
+      warnings.mock.resetCalls();
+      assert.deepEqual(await h.leagueRepo.finalizeDueLeagues(valuator, nowMs), {
+        checked: 1,
+        finalized: 0,
+        alreadyFinalized: 0,
+        failed: 1,
+      });
+      assert.match(String(warnings.mock.calls[0]?.arguments.join(" ")), /af-77/, h.label);
+
+      const waiting = await h.leagueRepo.getLeagueDetail(leagueId, "owner", nowMs, valuator);
+      assert.ok(waiting.ok, h.label);
+      assert.equal(waiting.league.isFinalized, false);
+      assert.equal(waiting.league.rankings[0]?.userId, "carol");
+      assert.equal((await h.leagueRepo.listUserBadges("carol")).length, 0);
+
+      valuator.isWaiting = false;
+      const summary = await h.leagueRepo.finalizeDueLeagues(valuator, nowMs + 5 * MIN);
+      assert.equal(summary.finalized, 1, h.label);
+      const done = await h.leagueRepo.getLeagueDetail(leagueId, "owner", nowMs + 6 * MIN, valuator);
+      assert.ok(done.ok && done.league.isFinalized);
+
+      // Any other failure of the valuation is still an error.
+      const broken = new SpyValuator(1);
+      broken.valueWalletsAt = async () => {
+        throw new Error("no database");
+      };
+      const other = await seedCompetitionLeague(h, { ownerId: "second-owner" });
+      await assert.rejects(
+        h.leagueRepo.getLeagueDetail(other.leagueId, "second-owner", nowMs, broken),
+        /no database/
+      );
+    }
+  } finally {
+    for (const h of harnesses) h.cleanup();
+  }
+});
+
+test("11. A waiting league is tried once more after its match was requested, and another one starts each run", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const settled = new Set<string>();
+  class WaitingValuator extends SpyValuator {
+    override async valueWalletsAt(endsAtMs: number, request: LeagueValuationRequest) {
+      if (!settled.has("af-77")) throw new LeagueValuationPendingError("af-77");
+      return super.valueWalletsAt(endsAtMs, request);
+    }
+  }
+  const harnesses = buildLeagueHarnesses("pending-refresh");
+  try {
+    for (const h of harnesses) {
+      settled.clear();
+      await seedCompetitionLeague(h);
+      await seedCompetitionLeague(h, { ownerId: "second-owner" });
+      const valuator = new WaitingValuator(12_000);
+      const nowMs = END_MS + MIN;
+      const requested: string[] = [];
+
+      // Requested, but still without a result: both leagues wait for the next run.
+      const waiting = await h.leagueRepo.finalizeDueLeagues(valuator, nowMs, async (matchId) => {
+        requested.push(matchId);
+        return true;
+      });
+      assert.deepEqual(waiting, { checked: 2, finalized: 0, alreadyFinalized: 0, failed: 2 }, h.label);
+      assert.deepEqual(requested, ["af-77", "af-77"], h.label);
+
+      // A failing request stops neither the run nor the other league.
+      const broken = await h.leagueRepo.finalizeDueLeagues(valuator, nowMs, async () => {
+        throw new Error("no network");
+      });
+      assert.equal(broken.failed, 2, h.label);
+
+      // With few requests per run, the same league must not always be the first to ask.
+      const firstLeagueOf = async (atMs: number) => {
+        let first: string | undefined;
+        const original = h.leagueRepo.finalizeLeague.bind(h.leagueRepo);
+        const spy = t.mock.method(h.leagueRepo, "finalizeLeague", async (...args: Parameters<typeof original>) => {
+          first ??= args[0];
+          return original(...args);
+        });
+        await h.leagueRepo.finalizeDueLeagues(valuator, atMs);
+        spy.mock.restore();
+        return first;
+      };
+      const firsts = [await firstLeagueOf(nowMs), await firstLeagueOf(nowMs + 5 * MIN)];
+      assert.equal(new Set(firsts).size, 2, h.label);
+
+      requested.length = 0;
+      const done = await h.leagueRepo.finalizeDueLeagues(valuator, nowMs, async (matchId) => {
+        requested.push(matchId);
+        settled.add(matchId);
+        return true;
+      });
+      assert.deepEqual(done, { checked: 2, finalized: 2, alreadyFinalized: 0, failed: 0 }, h.label);
+      assert.deepEqual(requested, ["af-77"], `${h.label}: the second league needs no request`);
+    }
+  } finally {
+    for (const h of harnesses) h.cleanup();
+  }
+});
+
+test("12. Finalization values the wallets outside its transaction, and again after a wallet changed", async () => {
+  const harnesses = buildLeagueHarnesses("valuation-connection");
+  try {
+    const h = harnesses[0];
+    const { mem } = h;
+    assert.ok(mem);
+    const { leagueId, walletByUser } = await seedCompetitionLeague(h);
+    const walletId = walletByUser.get("bob")!;
+    // The valuation reads through the same connection pool: a transaction that waits for it
+    // holds a connection, and enough of them at once leave none for the reads.
+    const openTransactions: number[] = [];
+    const quantities = [4, 5];
+    class ChangingValuator extends SpyValuator {
+      override async valueWalletsAt(endsAtMs: number, request: LeagueValuationRequest) {
+        const { transactions, commits, rollbacks } = mem!.stats;
+        openTransactions.push(transactions - commits - rollbacks);
+        const result = await super.valueWalletsAt(endsAtMs, request);
+        const quantity = quantities.shift();
+        const row = mem!.rows(holdings).find((holding) => holding.walletId === walletId);
+        assert.ok(row);
+        if (quantity !== undefined) {
+          await mem!.asDb().update(holdings).set({ quantity }).where(eq(holdings.walletId, walletId));
+        }
+        return result;
+      }
+    }
+    const valuator = new ChangingValuator(12_000);
+    const result = await h.leagueRepo.finalizeLeague(leagueId, valuator, END_MS + MIN);
+    assert.equal(result.status, "finalized");
+    assert.deepEqual(openTransactions, [0, 0, 0]);
+    const bob = mem.rows(leagueMembers).find((m) => m.leagueId === leagueId && m.userId === "bob");
+    assert.equal(bob?.finalTotalValue, 90_000 + 5 * 12_000, "the holdings of the last reading count");
+
+    // Wallets that never stop changing leave the league for the next run.
+    const other = await seedCompetitionLeague(h, { ownerId: "second-owner" });
+    let quantity = 10;
+    const restless = new SpyValuator(12_000);
+    const value = restless.valueWalletsAt.bind(restless);
+    restless.valueWalletsAt = async (endsAtMs, request) => {
+      const valued = await value(endsAtMs, request);
+      quantity += 1;
+      await mem
+        .asDb()
+        .update(holdings)
+        .set({ quantity })
+        .where(eq(holdings.walletId, other.walletByUser.get("bob")!));
+      return valued;
+    };
+    await assert.rejects(h.leagueRepo.finalizeLeague(other.leagueId, restless, END_MS + MIN));
+    assert.equal(restless.atCalls, 3);
+    const row = mem.rows(leagues).find(({ id }) => id === other.leagueId);
+    assert.equal(row?.finalizedAt ?? null, null);
+  } finally {
+    for (const h of harnesses) h.cleanup();
+  }
+});
+
+test("13. A league that waits for several matches asks for them in one run, each of them once", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const harnesses = buildLeagueHarnesses("pending-several");
+  try {
+    for (const h of harnesses) {
+      await seedCompetitionLeague(h);
+      const waitingFor = ["af-1", "af-2", "af-3"];
+      const valuator = new SpyValuator(12_000);
+      const value = valuator.valueWalletsAt.bind(valuator);
+      valuator.valueWalletsAt = async (endsAtMs, request) => {
+        if (waitingFor[0]) throw new LeagueValuationPendingError(waitingFor[0]);
+        return value(endsAtMs, request);
+      };
+      const requested: string[] = [];
+      const summary = await h.leagueRepo.finalizeDueLeagues(valuator, END_MS + MIN, async (matchId) => {
+        requested.push(matchId);
+        waitingFor.shift();
+        return true;
+      });
+      assert.deepEqual(requested, ["af-1", "af-2", "af-3"], h.label);
+      assert.equal(summary.finalized, 1, h.label);
+    }
+  } finally {
+    for (const h of harnesses) h.cleanup();
   }
 });

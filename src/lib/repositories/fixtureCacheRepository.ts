@@ -1,4 +1,4 @@
-import { desc, eq, inArray, lte } from "drizzle-orm";
+import { and, between, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import type { Match } from "../../types/index.ts";
 import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import {
@@ -6,6 +6,9 @@ import {
   type FixtureCacheKind,
   type FixtureCacheStatus,
 } from "../../db/schema.ts";
+import { keepMatchFacts } from "../matchSync.ts";
+import { getMatchDateRange, isInMatchDateRange } from "../matchDateRange.ts";
+import { getDateListTtlMs, getIdleDetailTtlMs } from "../providers/refreshPlan.ts";
 
 /**
  * Default cap on cache rows read for league valuation. Production held about
@@ -69,7 +72,10 @@ export interface CachedMatchesByDateRecord {
   matches: Match[];
   status: FixtureCacheStatus;
   fetchedAtMs: number;
-  /** `null` indicates permanent retention (e.g., all fixtures on date are FT). */
+  /**
+   * `null` indicates permanent retention (e.g., all fixtures on date are FT). Any other value is
+   * only the latest possible expiry: read `getDateListExpiryMs`.
+   */
   expiresAtMs: number | null;
 }
 
@@ -78,8 +84,32 @@ export interface CachedFixtureDetailRecord {
   match: Match;
   status: FixtureCacheStatus;
   fetchedAtMs: number;
-  /** `null` indicates permanent retention (finished FT match with full detail). */
+  /**
+   * `null` indicates permanent retention (finished FT match with full detail). Any other value is
+   * only the latest possible expiry: read `getDetailExpiryMs`.
+   */
   expiresAtMs: number | null;
+}
+
+export interface DateListInput {
+  date: string;
+  matches: Match[];
+  status: FixtureCacheStatus;
+  /** When the request for the list was sent. */
+  fetchedAtMs: number;
+  ttlMs: number | null;
+}
+
+/** How long the matches of all stored lists are remembered by id. */
+export const LISTED_DATES_TTL_MS = 60_000;
+
+export interface FixtureDetailUpdate {
+  fixtureId: number;
+  /** When the request for the detail was sent. */
+  fetchedAtMs: number;
+  ttlMs: number | null;
+  /** Must be synchronous and free of side effects outside its result. */
+  update: (stored: Match | null) => Match;
 }
 
 export interface FixtureCacheRepository {
@@ -89,13 +119,11 @@ export interface FixtureCacheRepository {
     nowMs?: number
   ): Promise<CachedMatchesByDateRecord | null>;
   getStaleMatchesByDate(date: string): Promise<CachedMatchesByDateRecord | null>;
-  setMatchesByDate(input: {
-    date: string;
-    matches: Match[];
-    status: FixtureCacheStatus;
-    fetchedAtMs: number;
-    ttlMs: number | null;
-  }): Promise<void>;
+  /**
+   * Stores a date list and returns the one now stored, or null when storage failed. Newer
+   * details in the stored list stay; a list older than the stored one only adds its newer details.
+   */
+  setMatchesByDate(input: DateListInput): Promise<CachedMatchesByDateRecord | null>;
   getFixtureDetail(
     fixtureId: number,
     nowMs?: number
@@ -107,14 +135,23 @@ export interface FixtureCacheRepository {
   getStaleFixtureDetail(
     fixtureId: number
   ): Promise<CachedFixtureDetailRecord | null>;
-  setFixtureDetail(input: {
-    fixtureId: number;
-    match: Match;
-    status: FixtureCacheStatus;
-    fetchedAtMs: number;
-    ttlMs: number | null;
-  }): Promise<void>;
-  patchFixtureInCachedDates(match: Match): Promise<void>;
+  /** The stored ones of `fixtureIds`, of any age, in one read. */
+  getStaleFixtureDetails(
+    fixtureIds: readonly number[]
+  ): Promise<Map<number, CachedFixtureDetailRecord>>;
+  /**
+   * Replaces the stored detail by `update(stored)` with no other write in between, and
+   * returns the detail now stored, or null when storage failed. A detail fetched before
+   * the stored one changes nothing; the stored one is returned.
+   */
+  updateFixtureDetail(input: FixtureDetailUpdate): Promise<Match | null>;
+  /** Puts details into the stored lists of their dates, unless a list shows newer data. */
+  patchFixturesInCachedDates(matches: readonly Match[]): Promise<void>;
+  /**
+   * The match `matchId` in a stored list of any age, within `getMatchDateRange` of `nowMs`, or
+   * null. A list stored by another server instance can be missed for `LISTED_DATES_TTL_MS`.
+   */
+  findListedMatch(matchId: string, nowMs: number): Promise<Match | null>;
   listRecentCachedMatches?(limit?: number): Promise<Match[]>;
   /**
    * Cached matches for league valuation, merged per match id with fixture
@@ -125,6 +162,33 @@ export interface FixtureCacheRepository {
     options?: ListCachedMatchesForValuationOptions
   ): Promise<Match[]>;
   clear?(): void;
+}
+
+const KST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Seoul",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** Date lists are keyed by KST date (API-Football is queried with `timezone=Asia/Seoul`). */
+export function kstDateKey(ms: number): string {
+  return KST_DATE_FORMATTER.format(new Date(ms));
+}
+
+/** Date of the list that holds the match, or null without a valid kickoff. */
+function listDateOf(match: Match): string | null {
+  const kickoffMs = Date.parse(match.utcDate ?? "");
+  return Number.isNaN(kickoffMs) ? null : kstDateKey(kickoffMs);
+}
+
+function groupByListDate(matches: readonly Match[]): Map<string, Match[]> {
+  const byDate = new Map<string, Match[]>();
+  for (const match of matches) {
+    const date = listDateOf(match);
+    if (date) byDate.set(date, [...(byDate.get(date) ?? []), match]);
+  }
+  return byDate;
 }
 
 export function dateCacheKey(date: string): string {
@@ -159,6 +223,117 @@ function isRecordFresh(
 }
 
 /**
+ * When the list expires, seen at `nowMs`; null for one kept for good. The lifetime follows the
+ * distance of its date at that time, so it changes at midnight for lists already stored.
+ */
+export function getDateListExpiryMs(
+  list: CachedMatchesByDateRecord,
+  nowMs: number
+): number | null {
+  if (list.expiresAtMs === null) return null;
+  const ttlMs = getDateListTtlMs(list.date, kstDateKey(nowMs));
+  return Math.min(list.expiresAtMs, list.fetchedAtMs + ttlMs);
+}
+
+/**
+ * When the detail expires, seen at `nowMs`; null for one kept for good. Before the kickoff the
+ * lifetime follows the time left, so it gets shorter for details already stored.
+ */
+export function getDetailExpiryMs(
+  detail: Pick<CachedFixtureDetailRecord, "match" | "fetchedAtMs" | "expiresAtMs">,
+  nowMs: number
+): number | null {
+  if (detail.expiresAtMs === null) return null;
+  const ttlMs = getIdleDetailTtlMs(detail.match, nowMs);
+  return ttlMs === null
+    ? detail.expiresAtMs
+    : Math.min(detail.expiresAtMs, detail.fetchedAtMs + ttlMs);
+}
+
+/** Whether `match` holds a detail fetched after `fetchedAtMs`. */
+export function holdsNewerDetail(match: Match, fetchedAtMs: number | undefined): boolean {
+  return (match.detailFetchedAtMs ?? -Infinity) > (fetchedAtMs ?? -Infinity);
+}
+
+/** The list with other matches. Its expiry stays, but only a finished list is kept for good. */
+function withMatches(
+  list: CachedMatchesByDateRecord,
+  matches: Match[]
+): CachedMatchesByDateRecord {
+  const status = deriveDateMatchesStatus(matches);
+  return {
+    ...list,
+    matches,
+    status,
+    expiresAtMs: status === "FT" ? list.expiresAtMs : (list.expiresAtMs ?? list.fetchedAtMs),
+  };
+}
+
+export function toDateListRecord(input: DateListInput): CachedMatchesByDateRecord {
+  return {
+    date: input.date.trim(),
+    matches: input.matches,
+    status: input.status,
+    fetchedAtMs: input.fetchedAtMs,
+    expiresAtMs: input.ttlMs === null ? null : input.fetchedAtMs + input.ttlMs,
+  };
+}
+
+/**
+ * The newer list with the newer details of the older one; `stored` itself when nothing changes.
+ * A match without a detail is as old as its list. A running match that has no facts in the
+ * newer one keeps the earlier ones.
+ */
+export function mergeDateList(
+  stored: CachedMatchesByDateRecord | null,
+  incoming: CachedMatchesByDateRecord
+): CachedMatchesByDateRecord {
+  if (!stored) return incoming;
+  const [base, other] =
+    stored.fetchedAtMs > incoming.fetchedAtMs ? [stored, incoming] : [incoming, stored];
+  const others = new Map(other.matches.map((match) => [match.id, match]));
+  const matches = base.matches.map((match) => {
+    const candidate = others.get(match.id);
+    const shownAtMs = match.detailFetchedAtMs ?? base.fetchedAtMs;
+    if (!candidate) return match;
+    return holdsNewerDetail(candidate, shownAtMs)
+      ? keepMatchFacts(candidate, match)
+      : keepMatchFacts(match, candidate);
+  });
+  const isChanged = matches.some((match, index) => match !== base.matches[index]);
+  return isChanged ? withMatches(base, matches) : base;
+}
+
+/**
+ * The list with `details` in it, or null when it lacks them all or shows newer data. A running
+ * match keeps its facts when its detail has none.
+ */
+export function patchDateList(
+  list: CachedMatchesByDateRecord,
+  details: readonly Match[]
+): CachedMatchesByDateRecord | null {
+  const byId = new Map(details.map((match) => [match.id, match]));
+  const matches = list.matches.map((match) => {
+    const detail = byId.get(match.id);
+    const shownAtMs = match.detailFetchedAtMs ?? list.fetchedAtMs;
+    return detail && shownAtMs <= (detail.detailFetchedAtMs ?? -Infinity)
+      ? keepMatchFacts(detail, match)
+      : match;
+  });
+  const isChanged = matches.some((match, index) => match !== list.matches[index]);
+  return isChanged ? withMatches(list, matches) : null;
+}
+
+function keepFreshDetails(
+  details: ReadonlyMap<number, CachedFixtureDetailRecord>,
+  nowMs: number
+): Map<number, CachedFixtureDetailRecord> {
+  return new Map(
+    [...details].filter(([, rec]) => isRecordFresh(getDetailExpiryMs(rec, nowMs), nowMs))
+  );
+}
+
+/**
  * In-memory implementation used automatically when `DATABASE_URL` is unset
  * and in offline unit tests.
  */
@@ -174,7 +349,7 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
   ): Promise<CachedMatchesByDateRecord | null> {
     const rec = this.byDate.get(date.trim());
     if (!rec) return null;
-    return isRecordFresh(rec.expiresAtMs, nowMs) ? rec : null;
+    return isRecordFresh(getDateListExpiryMs(rec, nowMs), nowMs) ? rec : null;
   }
 
   async getStaleMatchesByDate(
@@ -183,22 +358,11 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
     return this.byDate.get(date.trim()) ?? null;
   }
 
-  async setMatchesByDate(input: {
-    date: string;
-    matches: Match[];
-    status: FixtureCacheStatus;
-    fetchedAtMs: number;
-    ttlMs: number | null;
-  }): Promise<void> {
-    const expiresAtMs =
-      input.ttlMs === null ? null : input.fetchedAtMs + input.ttlMs;
-    this.byDate.set(input.date.trim(), {
-      date: input.date.trim(),
-      matches: input.matches,
-      status: input.status,
-      fetchedAtMs: input.fetchedAtMs,
-      expiresAtMs,
-    });
+  async setMatchesByDate(input: DateListInput): Promise<CachedMatchesByDateRecord | null> {
+    const incoming = toDateListRecord(input);
+    const list = mergeDateList(this.byDate.get(incoming.date) ?? null, incoming);
+    this.byDate.set(incoming.date, list);
+    return list;
   }
 
   async getFixtureDetail(
@@ -207,19 +371,23 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
   ): Promise<CachedFixtureDetailRecord | null> {
     const rec = this.byFixture.get(fixtureId);
     if (!rec) return null;
-    return isRecordFresh(rec.expiresAtMs, nowMs) ? rec : null;
+    return isRecordFresh(getDetailExpiryMs(rec, nowMs), nowMs) ? rec : null;
   }
 
   async getFixtureDetails(
     fixtureIds: readonly number[],
     nowMs = Date.now()
   ): Promise<Map<number, CachedFixtureDetailRecord>> {
+    return keepFreshDetails(await this.getStaleFixtureDetails(fixtureIds), nowMs);
+  }
+
+  async getStaleFixtureDetails(
+    fixtureIds: readonly number[]
+  ): Promise<Map<number, CachedFixtureDetailRecord>> {
     const out = new Map<number, CachedFixtureDetailRecord>();
     for (const fixtureId of fixtureIds) {
       const rec = this.byFixture.get(fixtureId);
-      if (rec && isRecordFresh(rec.expiresAtMs, nowMs)) {
-        out.set(fixtureId, rec);
-      }
+      if (rec) out.set(fixtureId, rec);
     }
     return out;
   }
@@ -230,38 +398,39 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
     return this.byFixture.get(fixtureId) ?? null;
   }
 
-  async setFixtureDetail(input: {
-    fixtureId: number;
-    match: Match;
-    status: FixtureCacheStatus;
-    fetchedAtMs: number;
-    ttlMs: number | null;
-  }): Promise<void> {
-    const expiresAtMs =
-      input.ttlMs === null ? null : input.fetchedAtMs + input.ttlMs;
-    this.byFixture.set(input.fixtureId, {
-      fixtureId: input.fixtureId,
-      match: input.match,
-      status: input.status,
-      fetchedAtMs: input.fetchedAtMs,
-      expiresAtMs,
+  async updateFixtureDetail({
+    fixtureId,
+    fetchedAtMs,
+    ttlMs,
+    update,
+  }: FixtureDetailUpdate): Promise<Match | null> {
+    const stored = this.byFixture.get(fixtureId);
+    if (stored && stored.fetchedAtMs > fetchedAtMs) return stored.match;
+    const match = update(stored?.match ?? null);
+    this.byFixture.set(fixtureId, {
+      fixtureId,
+      match,
+      status: deriveSingleFixtureStatus(match),
+      fetchedAtMs,
+      expiresAtMs: ttlMs === null ? null : fetchedAtMs + ttlMs,
     });
+    return match;
   }
 
-  async patchFixtureInCachedDates(match: Match): Promise<void> {
-    for (const [dateKey, rec] of this.byDate.entries()) {
-      const idx = rec.matches.findIndex((m) => m.id === match.id);
-      if (idx === -1) continue;
-      const nextMatches = [...rec.matches];
-      nextMatches[idx] = match;
-      const nextStatus = deriveDateMatchesStatus(nextMatches);
-      this.byDate.set(dateKey, {
-        ...rec,
-        matches: nextMatches,
-        status: nextStatus,
-        expiresAtMs: nextStatus === "FT" ? null : rec.expiresAtMs,
-      });
+  async patchFixturesInCachedDates(matches: readonly Match[]): Promise<void> {
+    for (const [date, details] of groupByListDate(matches)) {
+      const list = this.byDate.get(date);
+      if (list) this.byDate.set(date, patchDateList(list, details) ?? list);
     }
+  }
+
+  async findListedMatch(matchId: string, nowMs: number): Promise<Match | null> {
+    const today = kstDateKey(nowMs);
+    for (const { date, matches } of this.byDate.values()) {
+      const match = isInMatchDateRange(date, today) && matches.find(({ id }) => id === matchId);
+      if (match) return match;
+    }
+    return null;
   }
 
   async listRecentCachedMatches(limit = 100): Promise<Match[]> {
@@ -326,6 +495,43 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
   }
 }
 
+type FixtureCacheRow = typeof fixturesCache.$inferSelect;
+
+function toDateRecord(row: FixtureCacheRow | undefined): CachedMatchesByDateRecord | null {
+  if (!row || !Array.isArray(row.payload)) return null;
+  return {
+    date: row.matchDate ?? row.cacheKey.replace(/^date:/, ""),
+    matches: row.payload,
+    status: row.status,
+    fetchedAtMs: row.fetchedAt.getTime(),
+    expiresAtMs: row.expiresAt ? row.expiresAt.getTime() : null,
+  };
+}
+
+function toDetailRecord(row: FixtureCacheRow | undefined): CachedFixtureDetailRecord | null {
+  if (!row || Array.isArray(row.payload)) return null;
+  const fixtureId = row.fixtureId ?? Number(row.cacheKey.replace(/^fixture:/, ""));
+  if (!Number.isFinite(fixtureId)) return null;
+  return {
+    fixtureId,
+    match: row.payload,
+    status: row.status,
+    fetchedAtMs: row.fetchedAt.getTime(),
+    expiresAtMs: row.expiresAt ? row.expiresAt.getTime() : null,
+  };
+}
+
+const toDateRow = (list: CachedMatchesByDateRecord): FixtureCacheRow => ({
+  cacheKey: dateCacheKey(list.date),
+  kind: "DATE_LIST",
+  matchDate: list.date,
+  fixtureId: null,
+  status: list.status,
+  payload: list.matches,
+  fetchedAt: new Date(list.fetchedAtMs),
+  expiresAt: list.expiresAtMs === null ? null : new Date(list.expiresAtMs),
+});
+
 /**
  * Supabase PostgreSQL + Drizzle ORM implementation backed by `fixtures_cache`.
  * Every read/write is guarded so transient DB errors never crash API routes
@@ -334,9 +540,54 @@ export class MemoryFixtureCacheRepository implements FixtureCacheRepository {
 export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
   readonly kind = "postgres" as const;
   private readonly db: PitchTradeDb;
+  /**
+   * Date of the list of each match, by match id. Anybody can ask for any id, and looking for one
+   * in the stored lists reads them all, so the ids are read once for all.
+   */
+  private listedDates: {
+    today: string;
+    readAtMs: number;
+    work: Promise<ReadonlyMap<string, string>>;
+  } | null = null;
 
   constructor(db: PitchTradeDb) {
     this.db = db;
+  }
+
+  /**
+   * Replaces the row of `cacheKey` by `change(row)`, unless that is null, and returns the row
+   * now stored, or null when storage failed. The advisory lock comes first because
+   * `SELECT ... FOR UPDATE` locks nothing while the row does not exist. A stuck writer makes
+   * the others fail after 3 seconds instead of blocking every page that shows the fixture.
+   */
+  private async changeRow(
+    cacheKey: string,
+    change: (stored: FixtureCacheRow | undefined) => FixtureCacheRow | null
+  ): Promise<FixtureCacheRow | null> {
+    try {
+      return await this.db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select set_config('lock_timeout', '3s', true), pg_advisory_xact_lock(hashtextextended(${cacheKey}, 0))`
+        );
+        const [stored] = await tx
+          .select()
+          .from(fixturesCache)
+          .where(eq(fixturesCache.cacheKey, cacheKey))
+          .limit(1);
+        const next = change(stored);
+        if (!next) return stored ?? null;
+        await tx
+          .insert(fixturesCache)
+          .values(next)
+          .onConflictDoUpdate({ target: fixturesCache.cacheKey, set: next });
+        return next;
+      });
+    } catch (err) {
+      // The message of a failed query holds the whole payload; its cause does not.
+      const cause = err instanceof Error ? (err.cause ?? err) : err;
+      console.error(`[fixtures_cache] ${cacheKey} was not stored`, cause);
+      return null;
+    }
   }
 
   async getMatchesByDate(
@@ -345,7 +596,7 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
   ): Promise<CachedMatchesByDateRecord | null> {
     const rec = await this.getStaleMatchesByDate(date);
     if (!rec) return null;
-    return isRecordFresh(rec.expiresAtMs, nowMs) ? rec : null;
+    return isRecordFresh(getDateListExpiryMs(rec, nowMs), nowMs) ? rec : null;
   }
 
   async getStaleMatchesByDate(
@@ -358,58 +609,20 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
         .from(fixturesCache)
         .where(eq(fixturesCache.cacheKey, key))
         .limit(1);
-      const row = rows[0];
-      if (!row || !Array.isArray(row.payload)) return null;
-      return {
-        date: row.matchDate ?? date.trim(),
-        matches: row.payload as Match[],
-        status: row.status,
-        fetchedAtMs: row.fetchedAt.getTime(),
-        expiresAtMs: row.expiresAt ? row.expiresAt.getTime() : null,
-      };
+      return toDateRecord(rows[0]);
     } catch {
       return null;
     }
   }
 
-  async setMatchesByDate(input: {
-    date: string;
-    matches: Match[];
-    status: FixtureCacheStatus;
-    fetchedAtMs: number;
-    ttlMs: number | null;
-  }): Promise<void> {
-    try {
-      const cleanDate = input.date.trim();
-      const key = dateCacheKey(cleanDate);
-      const fetchedAt = new Date(input.fetchedAtMs);
-      const expiresAt =
-        input.ttlMs === null ? null : new Date(input.fetchedAtMs + input.ttlMs);
-
-      await this.db
-        .insert(fixturesCache)
-        .values({
-          cacheKey: key,
-          kind: "DATE_LIST",
-          matchDate: cleanDate,
-          fixtureId: null,
-          status: input.status,
-          payload: input.matches,
-          fetchedAt,
-          expiresAt,
-        })
-        .onConflictDoUpdate({
-          target: fixturesCache.cacheKey,
-          set: {
-            status: input.status,
-            payload: input.matches,
-            fetchedAt,
-            expiresAt,
-          },
-        });
-    } catch {
-      // Non-fatal: caller retains in-memory cache snapshot
-    }
+  async setMatchesByDate(input: DateListInput): Promise<CachedMatchesByDateRecord | null> {
+    const row = await this.changeRow(dateCacheKey(input.date), (stored) => {
+      const current = toDateRecord(stored);
+      const list = mergeDateList(current, toDateListRecord(input));
+      return list === current ? null : toDateRow(list);
+    });
+    this.listedDates = null;
+    return toDateRecord(row ?? undefined);
   }
 
   async getFixtureDetail(
@@ -418,37 +631,30 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
   ): Promise<CachedFixtureDetailRecord | null> {
     const rec = await this.getStaleFixtureDetail(fixtureId);
     if (!rec) return null;
-    return isRecordFresh(rec.expiresAtMs, nowMs) ? rec : null;
+    return isRecordFresh(getDetailExpiryMs(rec, nowMs), nowMs) ? rec : null;
   }
 
   async getFixtureDetails(
     fixtureIds: readonly number[],
     nowMs = Date.now()
   ): Promise<Map<number, CachedFixtureDetailRecord>> {
+    return keepFreshDetails(await this.getStaleFixtureDetails(fixtureIds), nowMs);
+  }
+
+  async getStaleFixtureDetails(
+    fixtureIds: readonly number[]
+  ): Promise<Map<number, CachedFixtureDetailRecord>> {
     const out = new Map<number, CachedFixtureDetailRecord>();
     if (fixtureIds.length === 0) return out;
     try {
-      const uniqueIds = Array.from(new Set(fixtureIds));
-      const keys = uniqueIds.map((id) => fixtureDetailCacheKey(id));
+      const keys = Array.from(new Set(fixtureIds), fixtureDetailCacheKey);
       const rows = await this.db
         .select()
         .from(fixturesCache)
         .where(inArray(fixturesCache.cacheKey, keys));
       for (const row of rows) {
-        if (!row || Array.isArray(row.payload)) continue;
-        const fId =
-          row.fixtureId ??
-          Number(row.cacheKey.replace(/^fixture:/, ""));
-        if (!Number.isFinite(fId)) continue;
-        const expiresAtMs = row.expiresAt ? row.expiresAt.getTime() : null;
-        if (!isRecordFresh(expiresAtMs, nowMs)) continue;
-        out.set(fId, {
-          fixtureId: fId,
-          match: row.payload as Match,
-          status: row.status,
-          fetchedAtMs: row.fetchedAt.getTime(),
-          expiresAtMs,
-        });
+        const rec = toDetailRecord(row);
+        if (rec) out.set(rec.fixtureId, rec);
       }
     } catch {
       // Non-fatal: caller falls back to upstream fetch
@@ -460,100 +666,97 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
     fixtureId: number
   ): Promise<CachedFixtureDetailRecord | null> {
     try {
-      const key = fixtureDetailCacheKey(fixtureId);
       const rows = await this.db
         .select()
         .from(fixturesCache)
-        .where(eq(fixturesCache.cacheKey, key))
+        .where(eq(fixturesCache.cacheKey, fixtureDetailCacheKey(fixtureId)))
         .limit(1);
-      const row = rows[0];
-      if (!row || Array.isArray(row.payload)) return null;
-      return {
-        fixtureId: row.fixtureId ?? fixtureId,
-        match: row.payload as Match,
-        status: row.status,
-        fetchedAtMs: row.fetchedAt.getTime(),
-        expiresAtMs: row.expiresAt ? row.expiresAt.getTime() : null,
-      };
+      return toDetailRecord(rows[0]);
     } catch {
       return null;
     }
   }
 
-  async setFixtureDetail(input: {
-    fixtureId: number;
-    match: Match;
-    status: FixtureCacheStatus;
-    fetchedAtMs: number;
-    ttlMs: number | null;
-  }): Promise<void> {
-    try {
-      const key = fixtureDetailCacheKey(input.fixtureId);
-      const fetchedAt = new Date(input.fetchedAtMs);
-      const expiresAt =
-        input.ttlMs === null ? null : new Date(input.fetchedAtMs + input.ttlMs);
-      const matchDate = input.match.utcDate?.slice(0, 10) ?? null;
-
-      await this.db
-        .insert(fixturesCache)
-        .values({
-          cacheKey: key,
-          kind: "FIXTURE_DETAIL",
-          matchDate,
-          fixtureId: input.fixtureId,
-          status: input.status,
-          payload: input.match,
-          fetchedAt,
-          expiresAt,
-        })
-        .onConflictDoUpdate({
-          target: fixturesCache.cacheKey,
-          set: {
-            matchDate,
-            status: input.status,
-            payload: input.match,
-            fetchedAt,
-            expiresAt,
-          },
-        });
-    } catch {
-      // Non-fatal: caller retains in-memory cache snapshot
-    }
+  async updateFixtureDetail({
+    fixtureId,
+    fetchedAtMs,
+    ttlMs,
+    update,
+  }: FixtureDetailUpdate): Promise<Match | null> {
+    const cacheKey = fixtureDetailCacheKey(fixtureId);
+    const row = await this.changeRow(cacheKey, (stored) => {
+      if (stored && stored.fetchedAt.getTime() > fetchedAtMs) return null;
+      const match = update((stored?.payload as Match | undefined) ?? null);
+      return {
+        cacheKey,
+        kind: "FIXTURE_DETAIL",
+        matchDate: match.utcDate?.slice(0, 10) ?? null,
+        fixtureId,
+        status: deriveSingleFixtureStatus(match),
+        payload: match,
+        fetchedAt: new Date(fetchedAtMs),
+        expiresAt: ttlMs === null ? null : new Date(fetchedAtMs + ttlMs),
+      };
+    });
+    return (row?.payload as Match | undefined) ?? null;
   }
 
-  async patchFixtureInCachedDates(match: Match): Promise<void> {
-    try {
-      const dateStr = match.utcDate?.slice(0, 10);
-      if (!dateStr) return;
-      const existing = await this.getStaleMatchesByDate(dateStr);
-      if (!existing) return;
-      const idx = existing.matches.findIndex((m) => m.id === match.id);
-      if (idx === -1) return;
-      const nextMatches = [...existing.matches];
-      nextMatches[idx] = match;
-      const nextStatus = deriveDateMatchesStatus(nextMatches);
-      const ttlMs =
-        nextStatus === "FT" || existing.expiresAtMs === null
-          ? null
-          : Math.max(0, existing.expiresAtMs - existing.fetchedAtMs);
-      await this.setMatchesByDate({
-        date: dateStr,
-        matches: nextMatches,
-        status: nextStatus,
-        fetchedAtMs: existing.fetchedAtMs,
-        ttlMs,
+  async patchFixturesInCachedDates(matches: readonly Match[]): Promise<void> {
+    for (const [date, details] of groupByListDate(matches)) {
+      await this.changeRow(dateCacheKey(date), (stored) => {
+        const list = toDateRecord(stored);
+        const patched = list && patchDateList(list, details);
+        return patched && toDateRow(patched);
       });
-    } catch {
-      // Non-fatal
     }
   }
+
+  private async readListedDates(today: string): Promise<ReadonlyMap<string, string>> {
+    const { first, last } = getMatchDateRange(today);
+    const rows = await this.db
+      .select({
+        date: fixturesCache.matchDate,
+        ids: sql<string[]>`jsonb_path_query_array(${fixturesCache.payload}, '$[*].id')`,
+      })
+      .from(fixturesCache)
+      .where(
+        and(eq(fixturesCache.kind, "DATE_LIST"), between(fixturesCache.matchDate, first, last))
+      )
+      // The newest list wins for a match that was moved to another date.
+      .orderBy(fixturesCache.fetchedAt);
+    return new Map(rows.flatMap(({ date, ids }) => (date ? ids.map((id) => [id, date]) : [])));
+  }
+
+  /** Concurrent callers share one read; a failed one is not kept. */
+  private getListedDates(nowMs: number): Promise<ReadonlyMap<string, string>> {
+    const today = kstDateKey(nowMs);
+    const known = this.listedDates;
+    if (known?.today === today && nowMs - known.readAtMs < LISTED_DATES_TTL_MS) return known.work;
+    const entry = { today, readAtMs: nowMs, work: this.readListedDates(today) };
+    this.listedDates = entry;
+    entry.work.catch(() => {
+      if (this.listedDates === entry) this.listedDates = null;
+    });
+    return entry.work;
+  }
+
+  async findListedMatch(matchId: string, nowMs: number): Promise<Match | null> {
+    try {
+      const date = (await this.getListedDates(nowMs)).get(matchId);
+      const list = date ? await this.getStaleMatchesByDate(date) : null;
+      return list?.matches.find(({ id }) => id === matchId) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async listRecentCachedMatches(limit = 100): Promise<Match[]> {
     try {
       const rows = await this.db
         .select()
         .from(fixturesCache)
         .orderBy(desc(fixturesCache.fetchedAt))
-        .limit(50);
+        .limit(limit);
       const out: Match[] = [];
       const seen = new Set<string>();
       for (const row of rows) {
@@ -584,34 +787,30 @@ export class PostgresFixtureCacheRepository implements FixtureCacheRepository {
   ): Promise<Match[]> {
     const limitRows = clampValuationRowLimit(options.limitRows);
     const maxDateStr = options.maxDateStr?.trim();
-    try {
-      // `match_date <= max` also drops NULL dates, so DESC ordering never sees them.
-      const rows = maxDateStr
-        ? await this.db
-            .select()
-            .from(fixturesCache)
-            .where(lte(fixturesCache.matchDate, maxDateStr))
-            .orderBy(desc(fixturesCache.matchDate))
-            .limit(limitRows)
-        : await this.db
-            .select()
-            .from(fixturesCache)
-            .orderBy(desc(fixturesCache.fetchedAt))
-            .limit(limitRows);
-      return mergeCachedMatchesForValuation(
-        rows
-          .filter((row) => row && row.payload)
-          .map((row) => ({
-            kind: row.kind,
-            fetchedAtMs: row.fetchedAt.getTime(),
-            matches: Array.isArray(row.payload)
-              ? (row.payload as Match[])
-              : [row.payload as Match],
-          }))
-      );
-    } catch {
-      return [];
-    }
+    // `match_date <= max` also drops NULL dates, so DESC ordering never sees them.
+    const rows = maxDateStr
+      ? await this.db
+          .select()
+          .from(fixturesCache)
+          .where(lte(fixturesCache.matchDate, maxDateStr))
+          .orderBy(desc(fixturesCache.matchDate))
+          .limit(limitRows)
+      : await this.db
+          .select()
+          .from(fixturesCache)
+          .orderBy(desc(fixturesCache.fetchedAt))
+          .limit(limitRows);
+    return mergeCachedMatchesForValuation(
+      rows
+        .filter((row) => row && row.payload)
+        .map((row) => ({
+          kind: row.kind,
+          fetchedAtMs: row.fetchedAt.getTime(),
+          matches: Array.isArray(row.payload)
+            ? (row.payload as Match[])
+            : [row.payload as Match],
+        }))
+    );
   }
 }
 

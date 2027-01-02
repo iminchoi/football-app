@@ -7,7 +7,7 @@ import { EVENT_TYPE_META, formatMinuteLabel } from "@/lib/priceEngine";
 
 export interface MatchEventTimelineProps {
   events: MatchEvent[];
-  selectedMinute?: number | null;
+  selectedEventId?: string | null;
   onSelectEvent?: (event: MatchEvent) => void;
   variant?: "FEED" | "CHIPS" | "BOTH";
   theme?: "light" | "dark";
@@ -18,7 +18,7 @@ export interface MatchEventTimelineProps {
 
 const MatchEventTimeline = React.memo(function MatchEventTimeline({
   events,
-  selectedMinute = null,
+  selectedEventId = null,
   onSelectEvent,
   variant = "FEED",
   theme = "light",
@@ -28,7 +28,10 @@ const MatchEventTimeline = React.memo(function MatchEventTimeline({
 }: MatchEventTimelineProps) {
   const isDark = theme === "dark";
   const sortedAsc = useMemo(
-    () => [...(events ?? [])].sort((a, b) => a.minute - b.minute),
+    () =>
+      [...(events ?? [])].sort(
+        (a, b) => a.minute - b.minute || (a.extraMinute ?? 0) - (b.extraMinute ?? 0)
+      ),
     [events]
   );
   const sortedDesc = useMemo(
@@ -89,7 +92,7 @@ const MatchEventTimeline = React.memo(function MatchEventTimeline({
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               {sortedAsc.map((ev) => {
                 const cfg = EVENT_TYPE_META[ev.type] ?? EVENT_TYPE_META.GOAL;
-                const isSelected = selectedMinute === ev.minute;
+                const isSelected = selectedEventId === ev.id;
                 const impact = ev.priceImpactPercent;
 
                 return (
@@ -108,7 +111,7 @@ const MatchEventTimeline = React.memo(function MatchEventTimeline({
                     }`}
                   >
                     <span className="font-sans tabular-nums text-[12px] opacity-90">
-                      {formatMinuteLabel(ev.minute)}
+                      {formatMinuteLabel(ev.minute, ev.extraMinute)}
                     </span>
                     <span>{cfg.icon}</span>
                     <span>{cfg.shortTitle}</span>
@@ -138,7 +141,7 @@ const MatchEventTimeline = React.memo(function MatchEventTimeline({
             <div className="space-y-1">
               {sortedDesc.map((ev) => {
                 const cfg = EVENT_TYPE_META[ev.type] ?? EVENT_TYPE_META.GOAL;
-                const isSelected = selectedMinute === ev.minute;
+                const isSelected = selectedEventId === ev.id;
                 const impact = ev.priceImpactPercent;
 
                 return (
@@ -165,8 +168,8 @@ const MatchEventTimeline = React.memo(function MatchEventTimeline({
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-8 shrink-0 font-mono text-[12px] font-bold text-[#007A4D] tabular-nums">
-                        {formatMinuteLabel(ev.minute)}
+                      <span className="min-w-8 shrink-0 font-mono text-[12px] font-bold text-[#007A4D] tabular-nums">
+                        {formatMinuteLabel(ev.minute, ev.extraMinute)}
                       </span>
                       <span className="shrink-0 text-xs">{cfg.icon}</span>
                       <span className="truncate text-[12px] font-semibold text-[#0F172A]">

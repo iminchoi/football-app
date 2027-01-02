@@ -21,9 +21,10 @@ import {
   MATCH_EVENT_PRICING_SPEC,
 } from "../src/lib/marketPricingSpec.ts";
 import { computeAutoBasePrice as verifierComputeAutoBasePrice } from "../src/lib/orders/orderPriceVerifier.ts";
-import { toLocalDateStr } from "../src/lib/matchSync.ts";
+import { toKstDateStr } from "../src/lib/matchSync.ts";
 import { INITIAL_MATCHES, INITIAL_PLAYERS } from "../src/data/dummyData.ts";
 import { resolveHoldingMarketQuote } from "../src/lib/playerQuote.ts";
+import { asProviderMatch } from "./support/matchPricingFixture.ts";
 
 const INITIAL_CASH = 100_000;
 
@@ -324,7 +325,7 @@ describe("P2 TradeStore domain slices", () => {
       "FT player price stays fixed across ticks"
     );
 
-    const incomingApiMatch = makeMatch({
+    const incomingApiMatch = asProviderMatch(makeMatch({
       id: "af-1001",
       status: "LIVE",
       minute: 35,
@@ -354,7 +355,7 @@ describe("P2 TradeStore domain slices", () => {
           source: "REAL",
         },
       ],
-    });
+    }));
 
     store.getState().syncPlayersFromMatches([incomingApiMatch]);
     const yamalFirst = store.getState().players.find((p) => p.id === "api-p-9001");
@@ -473,6 +474,180 @@ describe("P2 TradeStore domain slices", () => {
         value: prevWindow,
         configurable: true,
       });
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it("portfolioSlice: a rejected or unanswered order never changes points or holdings on the device", async () => {
+    const store = createTestStore({
+      matches: [makeMatch({ id: "m-live-1", status: "LIVE", minute: 55 })],
+      players: [makePlayer({ id: "p-son", matchId: "m-live-1", basePrice: 10_000 })],
+    });
+    store.getState().signup("OrderUser", "pass1234", "주문유저");
+    assert.equal(store.getState().buyPlayer("p-son", 2).success, true);
+    const { cash, holdings, transactions } = store.getState();
+
+    const rejection = (status: number, code: string, message: string) => async () =>
+      new Response(JSON.stringify({ success: false, code, message }), { status });
+    const networkMessage =
+      "네트워크 오류로 주문을 처리하지 못했습니다. 다시 시도해주세요.";
+    const answers: Array<{ answer: () => Promise<Response>; message: string }> = [
+      {
+        answer: rejection(503, "QUOTE_STALE", "최신 시세를 확인하지 못했습니다."),
+        message: "최신 시세를 확인하지 못했습니다.",
+      },
+      {
+        answer: rejection(422, "SCORE_UNSETTLED", "득점을 확인하고 있습니다."),
+        message: "득점을 확인하고 있습니다.",
+      },
+      {
+        answer: async () =>
+          new Response("<!DOCTYPE html><title>503</title>", { status: 503 }),
+        message: networkMessage,
+      },
+      {
+        answer: async () => {
+          throw new TypeError("Failed to fetch");
+        },
+        message: networkMessage,
+      },
+    ];
+
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: { removeItem: () => {} } },
+      configurable: true,
+    });
+    try {
+      for (const { answer, message } of answers) {
+        globalThis.fetch = answer;
+        for (const side of ["BUY", "SELL"] as const) {
+          const result = await store.getState().submitOrder(side, "p-son", 1);
+          assert.equal(result.success, false);
+          assert.equal(result.message, message);
+          assert.equal(store.getState().cash, cash);
+          assert.deepEqual(store.getState().holdings, holdings);
+          assert.deepEqual(store.getState().transactions, transactions);
+        }
+      }
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it("portfolioSlice: an order without a readable answer reloads the points and holdings of the server", async () => {
+    const answers: Array<() => Promise<Response>> = [
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+      async () => new Response("<!DOCTYPE html><title>503</title>", { status: 503 }),
+    ];
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: { removeItem: () => {} } },
+      configurable: true,
+    });
+    try {
+      for (const answer of answers) {
+        const store = createTestStore({
+          matches: [makeMatch({ id: "m-live-1", status: "LIVE", minute: 55 })],
+          players: [makePlayer({ id: "p-son", matchId: "m-live-1", basePrice: 10_000 })],
+        });
+        store.getState().signup("OrderUser", "pass1234", "주문유저");
+        globalThis.fetch = (async (input: RequestInfo | URL) =>
+          String(input).startsWith("/api/orders")
+            ? answer()
+            : new Response(
+                JSON.stringify({
+                  success: true,
+                  walletId: "w-default",
+                  cashBalance: 90_000,
+                  holdings: { "p-son": { playerId: "p-son", quantity: 1, avgBuyPrice: 10_000 } },
+                  entries: [],
+                })
+              )) as typeof fetch;
+        const result = await store.getState().submitOrder("BUY", "p-son", 1);
+        assert.equal(result.success, false);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.equal(store.getState().cash, 90_000);
+        assert.equal(store.getState().holdings["p-son"]?.quantity, 1);
+      }
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it("portfolioSlice: signing out during an order cancels it without reloading any wallet", async () => {
+    const store = createTestStore({
+      matches: [makeMatch({ id: "m-live-1", status: "LIVE", minute: 55 })],
+      players: [makePlayer({ id: "p-son", matchId: "m-live-1", basePrice: 10_000 })],
+    });
+    store.getState().signup("OrderUser", "pass1234", "주문유저");
+
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: { removeItem: () => {} } },
+      configurable: true,
+    });
+    const requests: string[] = [];
+    let failOrder: (error: Error) => void = () => {};
+    globalThis.fetch = ((input: RequestInfo | URL) => {
+      requests.push(String(input));
+      return String(input).startsWith("/api/orders")
+        ? new Promise<Response>((_, reject) => {
+            failOrder = reject;
+          })
+        : Promise.resolve(new Response("{}"));
+    }) as typeof fetch;
+    try {
+      const order = store.getState().submitOrder("BUY", "p-son", 1);
+      await store.getState().signOutAll();
+      requests.length = 0;
+      failOrder(new TypeError("Failed to fetch"));
+      const result = await order;
+      assert.equal(result.success, false);
+      assert.equal(result.message, "사용자 세션이 변경되어 주문을 취소했습니다.");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.deepEqual(requests, []);
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it("portfolioSlice: without a browser an order fills on the local store and sends nothing", async () => {
+    const store = createTestStore({
+      matches: [makeMatch({ id: "m-live-1", status: "LIVE", minute: 55 })],
+      players: [makePlayer({ id: "p-son", matchId: "m-live-1", basePrice: 10_000 })],
+    });
+    store.getState().signup("OrderUser", "pass1234", "주문유저");
+    const prevFetch = globalThis.fetch;
+    let requestCount = 0;
+    globalThis.fetch = (async () => {
+      requestCount += 1;
+      throw new TypeError("Failed to fetch");
+    }) as typeof fetch;
+    try {
+      assert.equal(typeof window, "undefined");
+      assert.equal((await store.getState().submitOrder("BUY", "p-son", 2)).success, true);
+      assert.equal((await store.getState().submitOrder("SELL", "p-son", 1)).success, true);
+      assert.equal(store.getState().holdings["p-son"]?.quantity, 1);
+      assert.equal(requestCount, 0);
+    } finally {
       globalThis.fetch = prevFetch;
     }
   });
@@ -1093,9 +1268,7 @@ describe("P2 TradeStore domain slices", () => {
     const store1 = createStore(sharedCreator);
     const store2 = createStore(sharedCreator);
 
-    store1.getState().setTodayMatches([makeMatch()]);
-    assert.equal(store1.getState().todayMatches.length, 1);
-    assert.equal(store1.getState().hasFetchedTodayMatches, true);
+    store1.setState({ todayMatches: [makeMatch()], hasFetchedTodayMatches: true });
     store1.getState().resetAll();
     assert.deepEqual(store1.getState().todayMatches, []);
     assert.equal(store1.getState().hasFetchedTodayMatches, false);
@@ -1167,7 +1340,7 @@ describe("P2 TradeStore domain slices", () => {
         initialPlayers: [makePlayer()],
       })
     );
-    const todayStr = toLocalDateStr(new Date());
+    const todayStr = toKstDateStr(new Date());
 
     const prevWindow = globalThis.window;
     const prevFetch = globalThis.fetch;
@@ -1339,7 +1512,7 @@ describe("P2 TradeStore domain slices", () => {
   });
 
   it("seedTodayMatches prunes unpinned demo & past-date matches in real API mode, clears stale activeMatchContext, and resets unmatched players to basePrice immediately", () => {
-    const todayStr = toLocalDateStr(new Date());
+    const todayStr = toKstDateStr(new Date());
     const pinnedDemo = makeMatch({
       id: "m-new-ars",
       status: "LIVE",
@@ -1438,7 +1611,7 @@ describe("P2 TradeStore domain slices", () => {
   });
 
   it("real API-Football matches strip stale dummy seed events (e.g. Nico Williams m-eng-esp goal) and never fabricate simulated tick events", () => {
-    const todayStr = toLocalDateStr(new Date());
+    const todayStr = toKstDateStr(new Date());
     const demoEngEsp = makeMatch({
       id: "m-eng-esp",
       status: "LIVE",

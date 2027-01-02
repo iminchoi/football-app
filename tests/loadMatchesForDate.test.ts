@@ -8,7 +8,8 @@ import { loadMatchesForDate } from "../src/lib/matches/loadMatchesForDate.ts";
 
 const SECRET = "SECRET_INTERNAL_STACK_DETAIL";
 const FAKE_KEY = "testkey0123456789abcdef";
-const DATE = "2026-12-20";
+/** Five days ago: dates far from today are refused. */
+const DATE = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 const ENV_KEYS = ["API_FOOTBALL_KEY", "FOOTBALL_DATA_API_KEY", "DATABASE_URL"] as const;
 
 describe("loadMatchesForDate fallback messages", () => {
@@ -67,6 +68,53 @@ describe("loadMatchesForDate fallback messages", () => {
     assert.doesNotMatch(JSON.stringify(payload), new RegExp(SECRET));
   });
 
+  it("loads the previous day after midnight only while something in it can change", async (t) => {
+    process.env.API_FOOTBALL_KEY = FAKE_KEY;
+    // 01:00 in Korea.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 26, 16) });
+    const calls: [string, boolean][] = [];
+    ApiFootballProvider.prototype.fetchMatchesForDate = async (date, options) => {
+      calls.push([date, options?.onlyWhileActive === true]);
+      return { matches: [], fromCache: true, staleFallback: false };
+    };
+    await loadMatchesForDate("2026-12-27");
+    assert.deepEqual(calls, [
+      ["2026-12-27", false],
+      ["2026-12-26", true],
+    ]);
+  });
+
+  it("asks a provider only for the 60 days before and 30 days after today", async (t) => {
+    // 01:00 on 2026-12-27 in Korea.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 26, 16) });
+    const sources = { API_FOOTBALL_KEY: "API_FOOTBALL", FOOTBALL_DATA_API_KEY: "FOOTBALL_DATA_API" };
+    for (const [key, source] of Object.entries(sources)) {
+      for (const name of ENV_KEYS) delete process.env[name];
+      process.env[key] = FAKE_KEY;
+      let calls = 0;
+      ApiFootballProvider.prototype.fetchMatchesForDate = async () => {
+        calls += 1;
+        return { matches: [], fromCache: true, staleFallback: false };
+      };
+      globalThis.fetch = async () => {
+        calls += 1;
+        return Response.json({ matches: [] });
+      };
+      for (const date of ["0001-01-01", "2026-10-27", "2027-01-27", "9999-12-31"]) {
+        const payload = await loadMatchesForDate(date);
+        assert.equal(payload.source, source, date);
+        assert.deepEqual(payload.matches, []);
+        assert.equal(payload.message, "경기 일정은 60일 전부터 30일 뒤까지만 볼 수 있습니다.");
+      }
+      assert.equal(calls, 0, key);
+      for (const date of ["2026-10-28", "2027-01-26"]) {
+        calls = 0;
+        assert.doesNotMatch((await loadMatchesForDate(date)).message ?? "", /뒤까지만/, date);
+        assert.ok(calls > 0, date);
+      }
+    }
+  });
+
   it("hides a football-data.org network exception and logs it on the server", async () => {
     process.env.FOOTBALL_DATA_API_KEY = FAKE_KEY;
 
@@ -80,5 +128,83 @@ describe("loadMatchesForDate fallback messages", () => {
     assert.doesNotMatch(JSON.stringify(payload), new RegExp(SECRET));
     assert.equal(logged.length, 1);
     assert.equal(logged[0][0], "[loadMatchesForDate] football-data error");
+  });
+});
+
+describe("loadMatchesForDate payload", () => {
+  const originalFetch = globalThis.fetch;
+  const originalEnv = new Map(ENV_KEYS.map((key) => [key, process.env[key]]));
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    ApiFootballProvider.clearCachesForTesting();
+    for (const [key, value] of originalEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const SERVER_ONLY = [
+    "unsettled",
+    "haltedAtMs",
+    "detailFetchedAtMs",
+    "providerStatus",
+    "ignoredGoalIds",
+  ];
+
+  /** The list of a day with one match at 90+2' whose events hold one goal of the home team. */
+  async function loadMatch(homeGoals: number) {
+    for (const key of ENV_KEYS) delete process.env[key];
+    process.env.API_FOOTBALL_KEY = FAKE_KEY;
+    ApiFootballProvider.clearCachesForTesting();
+    const HOME = { id: 42, name: "Arsenal" };
+    const player = { id: 1001, name: "Player 1001", number: 9, pos: "F", grid: "4:1" };
+    const item = {
+      fixture: {
+        id: 7001,
+        date: `${DATE}T12:00:00+00:00`,
+        status: { short: "2H", elapsed: 90, extra: 2 },
+      },
+      league: { id: 39, name: "Premier League", country: "England" },
+      teams: { home: HOME, away: { id: 40, name: "Liverpool" } },
+      goals: { home: homeGoals, away: 0 },
+      score: { fulltime: { home: null, away: null } },
+      lineups: [{ team: HOME, formation: "4-3-3", startXI: [{ player }], substitutes: [] }],
+      events: [
+        {
+          time: { elapsed: 20, extra: null },
+          team: HOME,
+          player: { id: player.id, name: player.name },
+          assist: { id: null, name: null },
+          type: "Goal",
+          detail: "Normal Goal",
+        },
+      ],
+    };
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ errors: [], response: [item] }), { status: 200 });
+
+    const startedAt = Date.now();
+    const { matches } = await loadMatchesForDate(DATE);
+    assert.equal(matches.length, 1);
+    const [match] = matches;
+    assert.equal(match.homeTeam.score, homeGoals);
+    assert.ok(match.dataAgeMs !== undefined && match.dataAgeMs >= 0);
+    assert.ok(match.dataAgeMs <= Date.now() - startedAt);
+    const body = JSON.stringify(matches);
+    for (const key of SERVER_ONLY) assert.equal(body.includes(`"${key}"`), false, key);
+    return match;
+  }
+
+  it("sends the facts and the stoppage time, but no server-only field", async () => {
+    const match = await loadMatch(1);
+    assert.equal(match.isScoreSettling, undefined);
+    assert.equal(match.pricingFacts?.scoringTimeline.length, 1);
+    assert.deepEqual(match.pricingFacts?.clock, { phase: "2H", minute: 90, stoppageMinute: 2 });
+    assert.deepEqual(match.stoppagePlayed, { secondHalf: 2 });
+  });
+
+  it("sends the waiting state while no event explains a goal of the score", async () => {
+    assert.equal((await loadMatch(2)).isScoreSettling, true);
   });
 });

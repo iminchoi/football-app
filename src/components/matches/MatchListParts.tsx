@@ -67,7 +67,7 @@ export function formatKoreanDateLabel(
 }
 
 const DATE_NAV_SQUARE_BUTTON_CLASS =
-  "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-95";
+  "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#ECFDF5] active:scale-95 disabled:pointer-events-none disabled:opacity-40";
 
 interface MatchDateNavBarProps {
   badge?: string;
@@ -77,6 +77,8 @@ interface MatchDateNavBarProps {
   onPrev?: () => void;
   onToggleCalendar?: () => void;
   onNext?: () => void;
+  isPrevDisabled?: boolean;
+  isNextDisabled?: boolean;
   onRefresh?: () => void;
   containerRef?: Ref<HTMLDivElement>;
   /** Calendar popover, positioned against the bar. */
@@ -91,6 +93,8 @@ export function MatchDateNavBar({
   onPrev,
   onToggleCalendar,
   onNext,
+  isPrevDisabled = false,
+  isNextDisabled = false,
   onRefresh,
   containerRef,
   children,
@@ -104,6 +108,7 @@ export function MatchDateNavBar({
         <button
           type="button"
           onClick={onPrev}
+          disabled={isPrevDisabled}
           title="이전 날짜 (어제)"
           className={DATE_NAV_SQUARE_BUTTON_CLASS}
         >
@@ -130,6 +135,7 @@ export function MatchDateNavBar({
           <button
             type="button"
             onClick={onNext}
+            disabled={isNextDisabled}
             title="다음 날짜 (내일)"
             className={DATE_NAV_SQUARE_BUTTON_CLASS}
           >
@@ -382,11 +388,14 @@ interface NoMatchesForDateStateProps {
   onPrevDay?: () => void;
   onNextDay?: () => void;
   onNearestWeekend?: () => void;
+  isPrevDisabled?: boolean;
+  isNextDisabled?: boolean;
+  isWeekendDisabled?: boolean;
   onOpenCalendar?: () => void;
 }
 
 const EMPTY_STATE_SECONDARY_BUTTON_CLASS =
-  "rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-4 py-2.5 text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF]";
+  "rounded-xl border border-[#D5DDE5] bg-[#EFF4F2] px-4 py-2.5 text-[13px] font-extrabold text-[#0F172A] transition hover:border-[#00985F] hover:bg-[#FFFFFF] disabled:pointer-events-none disabled:opacity-40";
 
 /**
  * Shown when a date has no supported-league match. Handlers are optional so the
@@ -397,6 +406,9 @@ export function NoMatchesForDateState({
   onPrevDay,
   onNextDay,
   onNearestWeekend,
+  isPrevDisabled = false,
+  isNextDisabled = false,
+  isWeekendDisabled = false,
   onOpenCalendar,
 }: NoMatchesForDateStateProps) {
   return (
@@ -419,6 +431,7 @@ export function NoMatchesForDateState({
         <button
           type="button"
           onClick={onPrevDay}
+          disabled={isPrevDisabled}
           className={EMPTY_STATE_SECONDARY_BUTTON_CLASS}
         >
           ← 이전 날 보기
@@ -426,6 +439,7 @@ export function NoMatchesForDateState({
         <button
           type="button"
           onClick={onNextDay}
+          disabled={isNextDisabled}
           className={EMPTY_STATE_SECONDARY_BUTTON_CLASS}
         >
           다음 날 보기 →
@@ -433,7 +447,8 @@ export function NoMatchesForDateState({
         <button
           type="button"
           onClick={onNearestWeekend}
-          className="rounded-xl bg-[#00985F] px-4 py-2.5 text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#007A4D]"
+          disabled={isWeekendDisabled}
+          className="rounded-xl bg-[#00985F] px-4 py-2.5 text-[13px] font-extrabold text-white shadow-sm transition hover:bg-[#007A4D] disabled:pointer-events-none disabled:opacity-40"
         >
           다가오는 주말 경기 보기
         </button>
@@ -486,7 +501,7 @@ export function MatchesGuideBanner({
           ? "경기 종료 · 거래 마감"
           : allUpcoming
           ? "장전 프리마켓 (PRE)"
-          : dataSource === "FOOTBALL_DATA_API" || dataSource === "API_FOOTBALL"
+          : ["FOOTBALL_DATA_API", "API_FOOTBALL", "LAST_KNOWN"].includes(dataSource)
           ? "LIVE API"
           : dataSource === "AMATCH_FALLBACK"
           ? "A-MATCH MODE"
@@ -610,6 +625,11 @@ export function MatchCardHeader({
               <span className="text-[#475569]">:</span>
               <span>{score.awayScore}</span>
             </div>
+          )}
+          {!clock.isUpcoming && match.isScoreSettling && (
+            <p className="mt-1 whitespace-nowrap text-[12px] font-extrabold text-amber-800">
+              득점 확인 중
+            </p>
           )}
         </div>
 

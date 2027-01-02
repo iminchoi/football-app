@@ -12,6 +12,7 @@ import {
   resolveBodyActor,
   resolveQueryActor,
 } from "../follow/followApiService.ts";
+import type { KickoffRatesSummary } from "../kickoffRatesService.ts";
 import type { LeagueFinalizationSummary } from "../leagues.ts";
 import type { PushSubscriptionRepository } from "../repositories/pushSubscriptionRepository.ts";
 import {
@@ -151,17 +152,18 @@ export function isAuthorizedCronRequest(
 }
 
 /**
- * Cron entry point: kickoff reminders, plus league finalization when
- * `finalizeLeagues` is given. With it, each job runs in its own try/catch so a
- * failure in one never skips the other; the response is 500 when either job
- * failed, and still reports the job that succeeded. Without it, the response
- * is exactly the reminder summary.
+ * Cron entry point: kickoff reminders, then league finalization and kickoff rates when
+ * `finalizeLeagues` and `storeKickoffRates` are given. The rates come last, because they
+ * wait longest for the football API. With either, each job runs in its own try/catch so a failure
+ * in one never skips the others; the response is 500 when a job failed, and still reports
+ * the jobs that succeeded. Without both, the response is exactly the reminder summary.
  */
 export async function handleKickoffCronRequest(params: {
   authorizationHeader: string | null | undefined;
   cronSecret: string | undefined;
   run: () => Promise<KickoffDispatchSummary>;
   finalizeLeagues?: () => Promise<LeagueFinalizationSummary>;
+  storeKickoffRates?: () => Promise<KickoffRatesSummary>;
 }): Promise<ApiServiceResponse> {
   const secret = (params.cronSecret ?? "").trim();
   if (!secret) {
@@ -184,24 +186,26 @@ export async function handleKickoffCronRequest(params: {
       },
     };
   }
-  if (!params.finalizeLeagues) {
-    const summary = await params.run();
+  const { run, finalizeLeagues, storeKickoffRates } = params;
+  if (!finalizeLeagues && !storeKickoffRates) {
+    const summary = await run();
     return { status: 200, body: { success: true, ...summary } };
   }
 
   const failedJobs: string[] = [];
-  let kickoffSummary: KickoffDispatchSummary | null = null;
-  try {
-    kickoffSummary = await params.run();
-  } catch {
-    failedJobs.push("kickoffNotifications");
-  }
-  let leagueFinalization: LeagueFinalizationSummary | null = null;
-  try {
-    leagueFinalization = await params.finalizeLeagues();
-  } catch {
-    failedJobs.push("leagueFinalization");
-  }
+  const runJob = async <T>(name: string, job: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await job();
+    } catch (err) {
+      console.error(`[/api/cron/kickoff-notifications] ${name} failed`, err);
+      failedJobs.push(name);
+      return null;
+    }
+  };
+  const kickoffSummary = await runJob("kickoffNotifications", run);
+  const leagueFinalization =
+    finalizeLeagues && (await runJob("leagueFinalization", finalizeLeagues));
+  const kickoffRates = storeKickoffRates && (await runJob("kickoffRates", storeKickoffRates));
 
   const success = failedJobs.length === 0;
   return {
@@ -209,7 +213,8 @@ export async function handleKickoffCronRequest(params: {
     body: {
       success,
       ...(kickoffSummary ?? {}),
-      leagueFinalization,
+      ...(finalizeLeagues ? { leagueFinalization } : {}),
+      ...(storeKickoffRates ? { kickoffRates } : {}),
       ...(success
         ? {}
         : {

@@ -7,6 +7,7 @@ import {
   type Player,
   type TeamInfo,
 } from "../types/index.ts";
+import { isCircuitBreakerActive } from "./orderGate.ts";
 import { doesPlayerNameMatch } from "./playerDisplayName.ts";
 import { resolveMatchTeamColors } from "./teamColors.ts";
 
@@ -648,6 +649,11 @@ const KST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
+/** Date in Korea, which names the match lists of the server, on a device in any time zone. */
+export function toKstDateStr(date: Date): string {
+  return KST_DATE_FORMATTER.format(date);
+}
+
 function toUtcDateStr(utcDateStr?: string): string | null {
   if (!utcDateStr) return null;
   const slice = utcDateStr.slice(0, 10);
@@ -661,7 +667,7 @@ function getMatchDateCandidates(match: Match): string[] {
   if (utc) dates.push(utc);
   const dt = new Date(match.utcDate);
   if (!Number.isNaN(dt.getTime())) {
-    const kst = KST_DATE_FORMATTER.format(dt);
+    const kst = toKstDateStr(dt);
     if (!dates.includes(kst)) dates.push(kst);
     const local = toLocalDateStr(dt);
     if (!dates.includes(local)) dates.push(local);
@@ -669,12 +675,12 @@ function getMatchDateCandidates(match: Match): string[] {
   return dates;
 }
 
+export function isApiBackedMatchId(matchId: string): boolean {
+  return matchId.startsWith("fd-") || matchId.startsWith("af-");
+}
+
 export function isApiBackedMatch(match: Match): boolean {
-  return (
-    match.id.startsWith("fd-") ||
-    match.id.startsWith("af-") ||
-    Boolean(match.utcDate)
-  );
+  return isApiBackedMatchId(match.id) || Boolean(match.utcDate);
 }
 
 /**
@@ -743,9 +749,89 @@ function stripLineupMatchEvents(
 }
 
 /**
+ * `match` with the settled facts and the halt of `earlier`, when both show the same running
+ * match and `match` has no facts of its own: without them it could not be priced. The age of
+ * the detail belongs to the facts, so it comes along; an order then asks for newer data.
+ */
+export function keepMatchFacts(match: Match, earlier: Match): Match {
+  const { pricingFacts, unsettled, haltedAtMs, stoppagePlayed, detailFetchedAtMs } = earlier;
+  if (
+    match.id !== earlier.id ||
+    match.pricingFacts ||
+    match.unsettled ||
+    match.isScoreSettling ||
+    !(pricingFacts || unsettled) ||
+    !resolveMatchClock(match).isLive ||
+    !resolveMatchClock(earlier).isLive
+  ) {
+    return match;
+  }
+  const kept: Match = {
+    ...match,
+    ...(pricingFacts ? { pricingFacts } : {}),
+    ...(unsettled ? { unsettled } : {}),
+    ...(haltedAtMs !== undefined ? { haltedAtMs } : {}),
+    ...(stoppagePlayed ? { stoppagePlayed } : {}),
+  };
+  if (detailFetchedAtMs === undefined) delete kept.detailFetchedAtMs;
+  else kept.detailFetchedAtMs = detailFetchedAtMs;
+  return kept;
+}
+
+/**
+ * `match` with the details that only `other` has: lineups, benches, events, prices, and rates.
+ * Clock, status, and score stay those of `match`, and so does everything it knows itself.
+ * Details of a running match never enter a finished one: they end before its last minutes.
+ * Returns the same object when nothing is missing.
+ */
+function addMissingDetail(match: Match, other: Match): Match {
+  const { isFinished, isUpcoming } = resolveMatchClock(match);
+  if (isFinished && !resolveMatchClock(other).isFinished) return match;
+  const lacksLineup = (["homeTeam", "awayTeam"] as const).some((side) =>
+    (["lineup", "bench"] as const).some(
+      (key) => !match[side][key]?.length && other[side][key]?.length
+    )
+  );
+  // After a fetched detail an empty list means that there are no events.
+  const lacksEvents =
+    !isUpcoming &&
+    match.providerMode !== "SCORE_ONLY" &&
+    !match.detailFetched &&
+    !match.events?.length &&
+    Boolean(other.events?.length);
+  const lacksFacts = isFinished
+    ? !match.pricingFacts && other.pricingFacts !== undefined
+    : keepMatchFacts(match, other) !== match;
+  const lacksRates = !match.pricingRates && other.pricingRates !== undefined;
+  const lacksTimeline = isFinished && !match.scoringTimeline && other.scoringTimeline;
+  // An empty lineup is final only for the status it was fetched in.
+  const lacksFetched =
+    !match.detailFetched && other.detailFetched === true && match.rawStatus === other.rawStatus;
+  if (!(lacksLineup || lacksEvents || lacksFacts || lacksRates || lacksTimeline || lacksFetched)) {
+    return match;
+  }
+  const merged = enrichMatchFromFixture(match, other);
+  return {
+    ...merged,
+    events: lacksEvents ? merged.events : match.events,
+    ...(lacksFacts
+      ? {
+          pricingFacts: other.pricingFacts,
+          stoppagePlayed: other.stoppagePlayed,
+          ...(other.isScoreSettling ? { isScoreSettling: true } : {}),
+        }
+      : {}),
+    ...(lacksRates ? { pricingRates: other.pricingRates, areRatesUnknown: undefined } : {}),
+    ...(lacksTimeline ? { scoringTimeline: other.scoringTimeline } : {}),
+    ...(lacksFetched ? { detailFetched: true } : {}),
+  };
+}
+
+/**
  * Enrich an authoritative primary match record (e.g., live API match) with
  * structural metadata from a matching fixture record without overwriting live
- * clock, status, score, or polluting `SCORE_ONLY` data with dummy replay events.
+ * clock, status, score, or polluting `SCORE_ONLY` data with dummy replay events. A running
+ * match without settled facts keeps those of the fixture (`keepMatchFacts`).
  */
 export function enrichMatchFromFixture(primary: Match, fixture: Match): Match {
   const isPrimaryScoreOnly = primary.providerMode === "SCORE_ONLY";
@@ -811,7 +897,7 @@ export function enrichMatchFromFixture(primary: Match, fixture: Match): Match {
     Boolean(awayLineup && awayLineup.length > 0);
 
   return {
-    ...primary,
+    ...keepMatchFacts(primary, fixture),
     ...(primary.utcDate ?? fixture.utcDate
       ? { utcDate: primary.utcDate ?? fixture.utcDate }
       : {}),
@@ -1022,17 +1108,44 @@ export function selectOvernightCarryoverMatches(
   );
 }
 
+/** Time between two requests of the page for today's matches while one of them can change. */
+export const LIVE_MATCH_POLL_MS = 20_000;
+/** The server requests a match from this long before its kickoff on (`refreshPlan.ts`). */
+const POLL_BEFORE_KICKOFF_MS = 60_000;
+
 /**
- * Whether any real (API-backed) match may be changing right now: LIVE, or listed
- * as UPCOMING although its kickoff has passed within the in-play window. Drives the
- * live-score refresh so idle days and demo fixtures cause no extra requests.
+ * Whether any real (API-backed) match may be changing right now: LIVE, or listed as UPCOMING
+ * from a minute before its kickoff to the end of the in-play window. Drives the live-score
+ * refresh so idle days and demo fixtures cause no extra requests.
  */
-export function hasLiveApiMatch(matches: Match[], nowMs: number): boolean {
+export function hasLiveApiMatch(matches: readonly Match[], nowMs: number): boolean {
   return matches.some((m) => {
     if (!isApiBackedMatch(m)) return false;
     if (m.status === "LIVE") return true;
-    return m.status === "UPCOMING" && isWithinInPlayWindow(m, nowMs);
+    return m.status === "UPCOMING" && isWithinInPlayWindow(m, nowMs + POLL_BEFORE_KICKOFF_MS);
   });
+}
+
+/**
+ * Text of the market badge: the age of the newest data of a running real match, the countdown
+ * to the next price change of demo matches, or null when no price can change. Short, because
+ * the header is full.
+ */
+export function describeMarketUpdate(
+  matches: readonly Match[],
+  secondsToNextTick: number,
+  nowMs: number
+): string | null {
+  const dataTimes = matches.flatMap((match) =>
+    isApiBackedMatch(match) && resolveMatchClock(match).isLive && match.dataAtMs !== undefined
+      ? [match.dataAtMs]
+      : []
+  );
+  if (dataTimes.length > 0) {
+    const ageSec = Math.max(0, Math.floor((nowMs - Math.max(...dataTimes)) / 1000));
+    return ageSec < 100 ? `${ageSec}초 전` : `${Math.floor(ageSec / 60)}분 전`;
+  }
+  return matches.some((match) => !isApiBackedMatch(match)) ? `${secondsToNextTick}s` : null;
 }
 
 /**
@@ -1254,15 +1367,23 @@ export function resolveFetchedMatchesForDate(params: {
 export function resolveSyncedMatch(
   match: Match,
   storeMatches: Match[],
-  todayDateStr: string = toLocalDateStr(new Date())
+  todayDateStr: string = toKstDateStr(new Date())
 ): Match {
   const matchClock = resolveMatchClock(match);
   if (matchClock.isFinished) {
-    return match;
+    // The detail of a finished real match is requested on demand and is then only in the store.
+    const stored = isApiBackedMatch(match)
+      ? storeMatches.find(({ id }) => id === match.id)
+      : undefined;
+    if (!stored || !resolveMatchClock(stored).isFinished) return match;
+    // A score can still be corrected after the end.
+    return (stored.dataAtMs ?? 0) > (match.dataAtMs ?? Infinity)
+      ? addMissingDetail(stored, match)
+      : addMissingDetail(match, stored);
   }
 
   const exact = storeMatches.find((s) => s.id === match.id);
-  const canonical =
+  const found =
     exact ??
     storeMatches.find(
       (s) =>
@@ -1270,7 +1391,10 @@ export function resolveSyncedMatch(
         (!isApiBackedMatch(match) || isApiBackedMatch(s))
     );
 
-  if (!canonical) return match;
+  if (!found) return match;
+  // The detail of a match in the list of another day is only in that list.
+  const canonical =
+    found === exact && isApiBackedMatch(match) ? addMissingDetail(found, match) : found;
 
   if (
     !isApiBackedMatch(match) &&
@@ -1507,6 +1631,20 @@ export function resolveMatchForPlayerView(params: {
 
   const direct = storeMatches.find((m) => m.id === player.matchId);
 
+  // A running real match that lists the player sets the price, as it does for orders. The
+  // player's own fixture can be another one: national-team matches never rebind `matchId`.
+  if (!direct || !resolveMatchClock(direct).isLive) {
+    const running = storeMatches.find(
+      (m) =>
+        isApiBackedMatch(m) &&
+        resolveMatchClock(m).isLive &&
+        [m.homeTeam, m.awayTeam].some(({ lineup }) => lineup?.length) &&
+        matcher(player, m) &&
+        !isPlayerExcludedByConfirmedLineup(player, m)
+    );
+    if (running) return running;
+  }
+
   if (activeMatchContext) {
     const byCtx = resolveSyncedMatchFromContext(
       activeMatchContext,
@@ -1545,6 +1683,17 @@ function formatClockMinute(minute: number): string {
   if (safe > 90) return `90+${safe - 90}'`;
   return `${safe}'`;
 }
+
+/** `rawStatus` of an interrupted or abandoned match. */
+export const SUSPENDED_RAW_STATUS = "SUSPENDED";
+
+/** Labels of the live states in which no minute is shown. */
+const LIVE_STATE_LABELS: Readonly<Record<string, string>> = {
+  [SUSPENDED_RAW_STATUS]: "경기 중단",
+  ET: "연장전",
+  BT: "연장 휴식",
+  P: "승부차기",
+};
 
 /**
  * Single source of truth for match clock (PRE / 1H / HT / 2H / FT) across
@@ -1659,6 +1808,7 @@ export function resolveMatchClock(
   const minute = Math.max(1, Math.min(95, Math.round(rawMin)));
   const phase: MatchClockPhase = minute <= 45 ? "1H" : "2H";
   const minText = formatClockMinute(minute);
+  const stateLabel = LIVE_STATE_LABELS[rawStatus];
 
   return {
     status: "LIVE",
@@ -1669,9 +1819,9 @@ export function resolveMatchClock(
     isHalfTime: false,
     isFinished: false,
     isUpcoming: false,
-    shortLabel: `${phase} ${minText}`,
-    cardLabel: phase === "1H" ? `전반 ${minText}` : `후반 ${minText}`,
-    chartLabel: `LIVE ${phase} ${minText}`,
+    shortLabel: stateLabel ?? `${phase} ${minText}`,
+    cardLabel: stateLabel ?? (phase === "1H" ? `전반 ${minText}` : `후반 ${minText}`),
+    chartLabel: stateLabel ?? `LIVE ${phase} ${minText}`,
   };
 }
 
@@ -1686,10 +1836,11 @@ function getProviderHalfEnd(match: Match, minute: number): number {
 
 /**
  * Display minute of a live API-backed match: the provider's last reported minute
- * plus whole minutes of wall-clock time since it was received, held at the end of
+ * plus whole minutes of wall-clock time since it was true, held at the end of
  * the current half (or at the reported minute once it is already past that, as in
- * stoppage or extra time) until the next provider refresh. Every view reads the
- * same stored match, so the today list and the date tab always agree.
+ * stoppage time) until the next provider refresh. It stands still while the provider
+ * gives no running clock. Every view reads the same stored match, so the today list
+ * and the date tab always agree.
  */
 export function extrapolateProviderMinute(
   match: Match,
@@ -1700,7 +1851,10 @@ export function extrapolateProviderMinute(
     return match.minute;
   }
   const clock = resolveMatchClock({ ...match, minute: base });
-  if (!clock.isLive || clock.isHalfTime) return base;
+  const rawStatus = (match.rawStatus ?? "").toUpperCase();
+  if (!clock.isLive || clock.isHalfTime || rawStatus in LIVE_STATE_LABELS || rawStatus === "LIVE") {
+    return base;
+  }
   const elapsed = Math.max(
     0,
     Math.floor((nowMs - match.clockSyncedAtMs) / MINUTE_MS)
@@ -1710,37 +1864,69 @@ export function extrapolateProviderMinute(
 }
 
 /**
- * Record an incoming provider snapshot's live minute. Cached snapshots can be older
- * than the clock already shown, so the stored clock wins while the incoming status
- * is unchanged and its minute is not ahead of the stored display minute.
+ * Record an incoming provider snapshot's live minute, which was true `dataAgeMs` ago;
+ * without an age it counts as current. A snapshot known to be older, if only by network
+ * jitter, changes nothing but adds the details that the stored match lacks. Otherwise the
+ * stored clock wins while the status is unchanged and the incoming minute is not ahead of
+ * the stored display minute. A halt is kept as client time.
  */
 export function stampProviderClock(
   incoming: Match,
   previous: Match | undefined,
   nowMs: number
 ): Match {
-  if (incoming.minute === undefined || !resolveMatchClock(incoming).isLive) {
-    return incoming;
-  }
+  const dataAtMs =
+    incoming.dataAgeMs === undefined ? previous?.dataAtMs : nowMs - incoming.dataAgeMs;
+  // A stored time in the future means that the device clock was set back since.
   if (
-    previous?.clockSyncedAtMs !== undefined &&
-    previous.rawStatus === incoming.rawStatus
+    previous?.dataAtMs !== undefined &&
+    dataAtMs !== undefined &&
+    dataAtMs < previous.dataAtMs &&
+    previous.dataAtMs <= nowMs
   ) {
+    return addMissingDetail(
+      previous,
+      incoming.haltAgeMs === undefined
+        ? incoming
+        : { ...incoming, haltedAtMs: nowMs - incoming.haltAgeMs }
+    );
+  }
+  // Only settled facts can tell that a running halt is over.
+  const isHaltKept =
+    incoming.dataAgeMs === undefined ||
+    (!incoming.pricingFacts && isCircuitBreakerActive(previous?.haltedAtMs, nowMs));
+  const haltedAtMs =
+    incoming.haltAgeMs !== undefined
+      ? nowMs - incoming.haltAgeMs
+      : isHaltKept
+        ? previous?.haltedAtMs
+        : undefined;
+  const received: Match = {
+    ...incoming,
+    ...(dataAtMs !== undefined ? { dataAtMs } : {}),
+    ...(haltedAtMs !== undefined ? { haltedAtMs } : {}),
+  };
+  if (incoming.minute === undefined || !resolveMatchClock(incoming).isLive) {
+    return received;
+  }
+  const stamped: Match = {
+    ...received,
+    providerMinute: incoming.minute,
+    clockSyncedAtMs: nowMs - (incoming.dataAgeMs ?? 0),
+  };
+  const minute = extrapolateProviderMinute(stamped, nowMs) ?? incoming.minute;
+  if (previous?.clockSyncedAtMs !== undefined && previous.rawStatus === incoming.rawStatus) {
     const shown = extrapolateProviderMinute(previous, nowMs) ?? 0;
-    if (incoming.minute <= shown) {
+    if (minute <= shown) {
       return {
-        ...incoming,
+        ...received,
         minute: shown,
         providerMinute: previous.providerMinute,
         clockSyncedAtMs: previous.clockSyncedAtMs,
       };
     }
   }
-  return {
-    ...incoming,
-    providerMinute: incoming.minute,
-    clockSyncedAtMs: nowMs,
-  };
+  return { ...stamped, minute };
 }
 
 /**

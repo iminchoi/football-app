@@ -27,21 +27,18 @@ import {
   createChart,
   createSeriesMarkers,
 } from "lightweight-charts";
-import {
-  useTradeStore,
-  roundToTen,
-  doesPlayerBelongToMatch,
-} from "@/store/useTradeStore";
+import { useTradeStore, doesPlayerBelongToMatch } from "@/store/useTradeStore";
 import { requestLogin } from "@/lib/auth/loginRequest";
+import { isRegularTimeOver, resolveTradingStatus } from "@/lib/matchMarket";
+import { resolveOrderBlocks } from "@/lib/orderAvailability";
 import {
-  calculateChangePercentFromOpen,
-  calculateDiffFromOpen,
-  deriveCandlesFromEvents,
-  derivePlayerMarketData,
-  extractInitialMatchEvents,
-  formatMinuteLabel,
-  type LastMatchReviewData,
-} from "@/lib/priceEngine";
+  buildPlayerCandles,
+  findCandleIndex,
+  resolvePlayerChart,
+  toLineCandles,
+  type PlayerChartInput,
+} from "@/lib/playerChart";
+import { EVENT_TYPE_META, formatMinuteLabel } from "@/lib/priceEngine";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import {
   resolveActiveTodayMatches,
@@ -54,14 +51,13 @@ import { getTeamCode } from "@/lib/teamCode";
 import { getPositionFullLabel } from "@/lib/positionLabel";
 import {
   CandleData,
-  CandleTimeframe,
-  ChartEventType,
+  CandleMinutes,
+  ListedEventType,
   Match,
   MatchEvent,
   Player,
   TradeType,
 } from "@/types";
-import { EVENT_PIN_CONFIG } from "./MatchTimelineChart";
 
 type ChartDisplayMode = "CANDLE" | "LINE";
 
@@ -84,33 +80,19 @@ const COLOR_TEXT = "#0F172A";
 const COLOR_MUTED = "#475569";
 const BASE_TIMESTAMP_SEC = 1700000000;
 
-const TIMEFRAME_TABS: { key: CandleTimeframe; label: string }[] = [
-  { key: "1M", label: "1분" },
-  { key: "3M", label: "3분" },
-  { key: "15M", label: "15분" },
-  { key: "1D", label: "전체" },
+const ORDER_BUTTONS: readonly { side: TradeType; name: string; className: string }[] = [
+  { side: "BUY", name: "매수", className: "bg-[#00985F] hover:bg-[#007A4D]" },
+  { side: "SELL", name: "매도", className: "bg-[#E11D48] hover:bg-[#BE123C]" },
 ];
 
-function getEventMarkerText(type: ChartEventType, minute: number): string {
-  const labelMap: Record<ChartEventType, string> = {
-    GOAL: `⚽ ${minute}'`,
-    ASSIST: `🅰️ ${minute}'`,
-    YELLOW_CARD: `🟨 ${minute}'`,
-    RED_CARD: `🟥 ${minute}'`,
-    SAVE: `🧤 ${minute}'`,
-    CONCEDED: `🥅 ${minute}'`,
-    DEFENSIVE_ACTION: `🛡️ ${minute}'`,
-    KEY_PLAY: `🎯 ${minute}'`,
-    BIG_CHANCE_MISS: `😣 ${minute}'`,
-    SUB_OUT: `🔄 ${minute}'`,
-    SUB_IN: `🔄 ${minute}'`,
-    SUB: `🔄 ${minute}'`,
-  };
-  return labelMap[type] ?? `• ${minute}'`;
+const CANDLE_LENGTHS: readonly CandleMinutes[] = [1, 3, 15];
+
+function getEventMarkerText({ type, minute, extraMinute }: MatchEvent): string {
+  return `${EVENT_TYPE_META[type]?.icon ?? "•"} ${formatMinuteLabel(minute, extraMinute)}`;
 }
 
-function getEventChipLabel(type: ChartEventType): string {
-  const map: Record<ChartEventType, string> = {
+function getEventChipLabel(type: ListedEventType): string {
+  const map: Partial<Record<ListedEventType, string>> = {
     GOAL: "GOAL",
     ASSIST: "ASSIST",
     YELLOW_CARD: "CARD",
@@ -124,26 +106,17 @@ function getEventChipLabel(type: ChartEventType): string {
     SUB_IN: "SUB",
     SUB: "SUB",
   };
-  return map[type] ?? EVENT_PIN_CONFIG[type]?.shortTitle ?? type;
+  return map[type] ?? EVENT_TYPE_META[type]?.shortTitle ?? type;
 }
 
-function formatAxisMatchMinute(candle: CandleData, timeframe: CandleTimeframe): string {
-  if (timeframe === "1D") return candle.label;
-  if (candle.minute === 45) return "HT 45'";
-  if (candle.minute !== undefined) return `${candle.minute}'`;
-  return candle.label;
+/** The chart caches its labels by time, so a time always stands for the same minute. */
+function toChartTime({ slot, minute, index }: CandleData): UTCTimestamp {
+  return (BASE_TIMESTAMP_SEC + (slot ?? minute ?? index) * 60) as UTCTimestamp;
 }
-
-function toChartTime(index: number): UTCTimestamp {
-  return (BASE_TIMESTAMP_SEC + index * 60) as UTCTimestamp;
-}
-
-const EMPTY_MATCH_EVENTS: MatchEvent[] = [];
 
 interface CrosshairHudProps {
   subscribe: (listener: () => void) => () => void;
   getSnapshot: () => CandleData | null;
-  timeframe: CandleTimeframe;
   chartMode: ChartDisplayMode;
 }
 
@@ -154,7 +127,6 @@ function getServerHoveredCandleSnapshot(): CandleData | null {
 const CrosshairHud = React.memo(function CrosshairHud({
   subscribe,
   getSnapshot,
-  timeframe,
   chartMode,
 }: CrosshairHudProps) {
   const hoveredCandle = useSyncExternalStore(
@@ -166,10 +138,10 @@ const CrosshairHud = React.memo(function CrosshairHud({
   if (!hoveredCandle) return null;
 
   return (
-    <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-10 flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF]/95 px-2.5 py-1 font-sans tabular-nums text-[12px] text-[#64748B] shadow-sm backdrop-blur-sm">
+    <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-10 flex items-center justify-between gap-2 rounded-lg border border-[#D5DDE5] bg-[#FFFFFF]/95 px-2.5 py-1 font-sans tabular-nums text-[12px] text-[#475569] shadow-sm backdrop-blur-sm">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 whitespace-nowrap">
         <span className="font-bold text-[#0F172A]">
-          {formatAxisMatchMinute(hoveredCandle, timeframe)}
+          {hoveredCandle.label}
         </span>
         {chartMode === "CANDLE" ? (
           <>
@@ -205,12 +177,14 @@ const CrosshairHud = React.memo(function CrosshairHud({
                 {hoveredCandle.close.toLocaleString()}
               </strong>
             </span>
-            <span>
-              량{" "}
-              <strong className="text-[#0F172A]">
-                {hoveredCandle.volume.toLocaleString()}
-              </strong>
-            </span>
+            {hoveredCandle.volume > 0 && (
+              <span>
+                량{" "}
+                <strong className="text-[#0F172A]">
+                  {hoveredCandle.volume.toLocaleString()}
+                </strong>
+              </span>
+            )}
           </>
         ) : (
           <span>
@@ -223,8 +197,7 @@ const CrosshairHud = React.memo(function CrosshairHud({
       </div>
       {hoveredCandle.matchEvent && (
         <span className="shrink-0 font-semibold text-[#007A4D]">
-          {EVENT_PIN_CONFIG[hoveredCandle.matchEvent.type]?.icon ?? "⚽"}{" "}
-          {hoveredCandle.matchEvent.minute}&apos;
+          {getEventMarkerText(hoveredCandle.matchEvent)}
         </span>
       )}
     </div>
@@ -265,16 +238,13 @@ export default function FullScreenCandleChartModal({
     [players, initialPlayer, fixedMatch]
   );
 
-  const [timeframe, setTimeframe] = useState<CandleTimeframe>("3M");
-  const [chartMode, setChartMode] = useState<ChartDisplayMode>("CANDLE");
-  const [preMatchMode, setPreMatchMode] = useState<"PRE" | "LAST_FT">("PRE");
-  const [selectedEventMinute, setSelectedEventMinute] = useState<number | null>(
-    null
-  );
+  const [candleMinutes, setCandleMinutes] = useState<CandleMinutes>(3);
+  const [chartMode, setChartMode] = useState<ChartDisplayMode>("LINE");
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
 
   const hoveredCandleRef = useRef<CandleData | null>(null);
   const crosshairListenersRef = useRef<Set<() => void>>(new Set());
-  const selectedEventMinuteRef = useRef<number | null>(null);
+  const selectedCandleIndexRef = useRef<number | null>(null);
 
   const notifyHoveredCandle = useCallback((next: CandleData | null) => {
     if (hoveredCandleRef.current === next) return;
@@ -295,9 +265,8 @@ export default function FullScreenCandleChartModal({
   );
 
   useEffect(() => {
-    setPreMatchMode("PRE");
-    selectedEventMinuteRef.current = null;
-    setSelectedEventMinute(null);
+    selectedCandleIndexRef.current = null;
+    setSelectedEventId(null);
     notifyHoveredCandle(null);
   }, [isOpen, player?.id, notifyHoveredCandle]);
 
@@ -313,10 +282,7 @@ export default function FullScreenCandleChartModal({
   const balancedRangeRef = useRef<{ minValue: number; maxValue: number } | null>(
     null
   );
-  const timeframeRef = useRef<CandleTimeframe>(timeframe);
   const prevViewKeyRef = useRef<string>("");
-
-  timeframeRef.current = timeframe;
 
   const playerMatch: Match | undefined = useMemo(() => {
     if (!isOpen || !player) return undefined;
@@ -339,111 +305,37 @@ export default function FullScreenCandleChartModal({
     [playerMatch, activeMatchContext]
   );
 
-  const matchStatus: "LIVE" | "FT" | "UPCOMING" = matchClock.status;
+  const tradingStatus = playerMatch
+    ? resolveTradingStatus(playerMatch)
+    : matchClock.status;
   const currentMinute = matchClock.minute;
 
-  const ssotMetrics = useMemo(() => {
-    if (!isOpen || !player) return null;
-    const base = roundToTen(
-      player.basePrice ?? player.initialPrice ?? player.currentPrice
-    );
-    const open =
-      matchStatus === "UPCOMING"
-        ? base
-        : roundToTen(player.openPrice ?? player.priceHistory[0]?.price ?? base);
-    const events = extractInitialMatchEvents(
-      {
-        ...player,
-        openPrice: open,
-        basePrice: base,
-      },
-      matchStatus
-    );
-
-    return derivePlayerMarketData({
-      playerId: player.id,
-      openPrice: open,
-      basePrice: base,
-      events,
-      currentMinute,
-      matchStatus,
-    });
-  }, [isOpen, player, matchStatus, currentMinute]);
-
-  // Do not synthesize fabricated past-match events on the candle chart.
-  const lastMatchReview = useMemo<LastMatchReviewData | null>(() => null, []);
-
-  const isViewingLastMatch =
-    matchStatus === "UPCOMING" &&
-    preMatchMode === "LAST_FT" &&
-    Boolean(lastMatchReview);
-
+  const chartInput = useMemo<PlayerChartInput | null>(
+    () =>
+      isOpen && player
+        ? {
+            player,
+            match: playerMatch,
+            status: tradingStatus,
+            minute: currentMinute,
+          }
+        : null,
+    [isOpen, player, playerMatch, tradingStatus, currentMinute]
+  );
+  const chart = useMemo(
+    () => (chartInput ? resolvePlayerChart(chartInput) : null),
+    [chartInput]
+  );
   const candles = useMemo(() => {
-    if (!isOpen || !player || !ssotMetrics) return [];
-    if (isViewingLastMatch && lastMatchReview) {
-      return deriveCandlesFromEvents({
-        playerId: `${player.id}-last-ft`,
-        openPrice: lastMatchReview.openPrice,
-        basePrice: lastMatchReview.basePrice,
-        events: lastMatchReview.events,
-        timeframe,
-        matchStatus: "FT",
-        currentMinute: 90,
-      });
-    }
-    const base = roundToTen(
-      player.basePrice ?? player.initialPrice ?? player.currentPrice
-    );
-    return deriveCandlesFromEvents({
-      playerId: player.id,
-      openPrice: ssotMetrics.openPrice,
-      basePrice: base,
-      events: ssotMetrics.events,
-      timeframe,
-      matchStatus,
-      currentMinute,
-    });
-  }, [
-    isOpen,
-    player,
-    ssotMetrics,
-    isViewingLastMatch,
-    lastMatchReview,
-    timeframe,
-    matchStatus,
-    currentMinute,
-  ]);
+    if (!chartInput || !chart) return [];
+    return chartMode === "LINE"
+      ? toLineCandles(chart)
+      : buildPlayerCandles(chartInput, candleMinutes);
+  }, [chartInput, chart, chartMode, candleMinutes]);
 
-  const canonicalEvents = useMemo<MatchEvent[]>(() => {
-    if (!isOpen || !player || !ssotMetrics) return EMPTY_MATCH_EVENTS;
-    if (isViewingLastMatch && lastMatchReview) {
-      return lastMatchReview.events;
-    }
-    if (matchStatus === "UPCOMING") {
-      return EMPTY_MATCH_EVENTS;
-    }
-    return player.events ?? ssotMetrics.events;
-  }, [
-    isOpen,
-    player,
-    ssotMetrics,
-    isViewingLastMatch,
-    lastMatchReview,
-    matchStatus,
-  ]);
-
-  const sortedEventsAsc = useMemo<MatchEvent[]>(() => {
-    if (canonicalEvents.length <= 1) return canonicalEvents;
-    return [...canonicalEvents].sort((a, b) => a.minute - b.minute);
-  }, [canonicalEvents]);
-
-  const quote = player ? resolvePlayerQuote(player, matchStatus) : null;
-  const openPrice = quote?.openPrice ?? 0;
-  const closePrice = quote?.currentPrice ?? 0;
-  const diffFromOpen = calculateDiffFromOpen(closePrice, openPrice);
-  const pctFromOpen = calculateChangePercentFromOpen(closePrice, openPrice);
-  const isUpOverall = diffFromOpen > 0;
-  const isDownOverall = diffFromOpen < 0;
+  const quote = player ? resolvePlayerQuote(player, tradingStatus) : null;
+  const isUpOverall = (quote?.diff ?? 0) > 0;
+  const isDownOverall = (quote?.diff ?? 0) < 0;
 
   // Initialize lightweight-charts instance on Soft Ivory Green white canvas
   useEffect(() => {
@@ -459,7 +351,7 @@ export default function FullScreenCandleChartModal({
         textColor: COLOR_MUTED,
         fontFamily:
           "var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif",
-        fontSize: 10,
+        fontSize: 12,
         attributionLogo: false,
       },
       grid: {
@@ -492,11 +384,12 @@ export default function FullScreenCandleChartModal({
         secondsVisible: false,
         rightOffset: 2,
         barSpacing: 12,
-        minBarSpacing: 4,
+        // A whole match with stoppage time fits on a phone.
+        minBarSpacing: 1,
         tickMarkFormatter: (time: Time) => {
           if (typeof time === "number") {
             const c = timeToCandleRef.current.get(time);
-            if (c) return formatAxisMatchMinute(c, timeframeRef.current);
+            if (c) return c.label;
           }
           return "";
         },
@@ -506,7 +399,7 @@ export default function FullScreenCandleChartModal({
         timeFormatter: (time: Time) => {
           if (typeof time === "number") {
             const c = timeToCandleRef.current.get(time);
-            if (c) return formatAxisMatchMinute(c, timeframeRef.current);
+            if (c) return c.label;
           }
           return "";
         },
@@ -524,7 +417,7 @@ export default function FullScreenCandleChartModal({
       },
     });
 
-    // Subtle #E8F5EF vertical highlight column behind GOAL candles
+    // Subtle vertical highlight column behind GOAL candles
     const goalHighlightSeries = chart.addSeries(HistogramSeries, {
       priceScaleId: "goal-bg",
       base: 0,
@@ -565,10 +458,10 @@ export default function FullScreenCandleChartModal({
 
     const areaSeries = chart.addSeries(AreaSeries, {
       lineColor: COLOR_UP,
-      topColor: "rgba(0, 168, 120, 0.22)",
-      bottomColor: "rgba(0, 168, 120, 0.01)",
+      topColor: "rgba(0, 152, 95, 0.22)",
+      bottomColor: "rgba(0, 152, 95, 0.01)",
       lineWidth: 2,
-      lineType: LineType.Curved,
+      lineType: LineType.Simple,
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 4,
       visible: false,
@@ -610,12 +503,12 @@ export default function FullScreenCandleChartModal({
       }
       const matched = timeToCandleRef.current.get(param.time) ?? null;
       notifyHoveredCandle(matched);
-      if (selectedEventMinuteRef.current !== null) {
-        const hoveredMinute = matched?.matchEvent?.minute ?? matched?.minute ?? null;
-        if (hoveredMinute !== selectedEventMinuteRef.current) {
-          selectedEventMinuteRef.current = null;
-          setSelectedEventMinute(null);
-        }
+      if (
+        selectedCandleIndexRef.current !== null &&
+        matched?.index !== selectedCandleIndexRef.current
+      ) {
+        selectedCandleIndexRef.current = null;
+        setSelectedEventId(null);
       }
     });
 
@@ -646,6 +539,8 @@ export default function FullScreenCandleChartModal({
       areaMarkers.detach();
       chart.remove();
       chartRef.current = null;
+      // The next chart starts without a view, also for the same player.
+      prevViewKeyRef.current = "";
       goalHighlightSeriesRef.current = null;
       candleSeriesRef.current = null;
       areaSeriesRef.current = null;
@@ -706,7 +601,7 @@ export default function FullScreenCandleChartModal({
 
     for (let idx = 0; idx < candles.length; idx++) {
       const c = candles[idx];
-      const t = toChartTime(idx);
+      const t = toChartTime(c);
       nextMap.set(t, c);
 
       candleData.push({
@@ -729,18 +624,17 @@ export default function FullScreenCandleChartModal({
       volumeData.push({
         time: t,
         value: c.volume,
-        color: isUp ? "rgba(0, 168, 120, 0.25)" : "rgba(240, 120, 104, 0.25)",
+        color: isUp ? "rgba(0, 152, 95, 0.25)" : "rgba(225, 29, 72, 0.25)",
       });
 
-      if (c.event) {
-        const isNegative = (c.matchEvent?.priceImpactPercent ?? 0) < 0;
-        const minute = c.matchEvent?.minute ?? c.minute ?? 0;
+      if (c.matchEvent) {
+        const isNegative = c.matchEvent.priceImpactPercent < 0;
         markers.push({
           time: t,
           position: isNegative ? "belowBar" : "aboveBar",
           color: isNegative ? COLOR_DOWN : COLOR_UP,
           shape: isNegative ? "arrowUp" : "arrowDown",
-          text: getEventMarkerText(c.event.type, minute),
+          text: getEventMarkerText(c.matchEvent),
         });
       }
 
@@ -752,11 +646,11 @@ export default function FullScreenCandleChartModal({
 
     const lineAccent = isDownOverall ? COLOR_DOWN : COLOR_UP;
     const areaTop = isDownOverall
-      ? "rgba(240, 120, 104, 0.22)"
-      : "rgba(0, 168, 120, 0.22)";
+      ? "rgba(225, 29, 72, 0.22)"
+      : "rgba(0, 152, 95, 0.22)";
     const areaBottom = isDownOverall
-      ? "rgba(240, 120, 104, 0.01)"
-      : "rgba(0, 168, 120, 0.01)";
+      ? "rgba(225, 29, 72, 0.01)"
+      : "rgba(0, 152, 95, 0.01)";
 
     // Balance Y-axis scale with generous breathing room so single-event spikes look well-proportioned
     if (candles.length > 0) {
@@ -787,7 +681,9 @@ export default function FullScreenCandleChartModal({
 
     const isCandleMode = chartMode === "CANDLE";
     candleSeries.applyOptions({ visible: isCandleMode });
-    volumeSeries.applyOptions({ visible: isCandleMode });
+    volumeSeries.applyOptions({
+      visible: isCandleMode && candles.some(({ volume }) => volume > 0),
+    });
     areaSeries.applyOptions({
       visible: !isCandleMode,
       lineColor: lineAccent,
@@ -798,11 +694,11 @@ export default function FullScreenCandleChartModal({
     candleMarkers.setMarkers(isCandleMode ? markers : []);
     areaMarkers.setMarkers(!isCandleMode ? markers : []);
 
-    const viewKey = `${player?.id ?? ""}:${timeframe}:${preMatchMode}`;
+    const viewKey = `${player?.id ?? ""}:${chartMode}:${candleMinutes}`;
     if (prevViewKeyRef.current !== viewKey) {
       prevViewKeyRef.current = viewKey;
-      selectedEventMinuteRef.current = null;
-      setSelectedEventMinute(null);
+      selectedCandleIndexRef.current = null;
+      setSelectedEventId(null);
       notifyHoveredCandle(null);
       chart.timeScale().fitContent();
     }
@@ -810,86 +706,48 @@ export default function FullScreenCandleChartModal({
     isOpen,
     candles,
     player?.id,
-    timeframe,
-    preMatchMode,
+    candleMinutes,
     chartMode,
     isDownOverall,
     notifyHoveredCandle,
   ]);
 
-  const { candleHigh, candleLow } = useMemo(() => {
-    if (candles.length === 0) {
-      return { candleHigh: openPrice, candleLow: openPrice };
-    }
-    let hi = candles[0].high;
-    let lo = candles[0].low;
-    for (let i = 1; i < candles.length; i++) {
-      if (candles[i].high > hi) hi = candles[i].high;
-      if (candles[i].low < lo) lo = candles[i].low;
-    }
-    return { candleHigh: hi, candleLow: lo };
-  }, [candles, openPrice]);
-
-  if (!isOpen || !player || !ssotMetrics) return null;
+  if (!isOpen || !player || !quote || !chart) return null;
 
   const isWatched = isSignedIn && watchlist.includes(player.id);
-  const allHigh =
-    isViewingLastMatch && lastMatchReview
-      ? timeframe !== "1D"
-        ? Math.max(lastMatchReview.openPrice, candleHigh)
-        : lastMatchReview.marketData.highPrice
-      : matchStatus === "UPCOMING"
-      ? openPrice
-      : timeframe !== "1D"
-      ? Math.max(openPrice, closePrice, candleHigh)
-      : Math.max(player.highPrice ?? ssotMetrics.highPrice, closePrice);
-  const allLow =
-    isViewingLastMatch && lastMatchReview
-      ? timeframe !== "1D"
-        ? Math.min(lastMatchReview.openPrice, candleLow)
-        : lastMatchReview.marketData.lowPrice
-      : matchStatus === "UPCOMING"
-      ? openPrice
-      : timeframe !== "1D"
-      ? Math.min(openPrice, closePrice, candleLow)
-      : Math.min(player.lowPrice ?? ssotMetrics.lowPrice, closePrice);
-  const isHalfTime = !isViewingLastMatch && matchClock.isHalfTime;
+  const isPreWaiting = tradingStatus === "UPCOMING";
+  // Trading closes at the end of regular time, while the match itself may go on.
+  const isExtraTime = playerMatch !== undefined && isRegularTimeOver(playerMatch);
+  const isHalfTime = matchClock.isHalfTime && !isExtraTime;
+  const orderBlocks = resolveOrderBlocks({
+    match: playerMatch,
+    status: tradingStatus,
+    basePrice: quote.basePrice,
+    currentPrice: quote.currentPrice,
+    isPriceFinal: player.isPriceFinal,
+  });
+  const orderNotices = [
+    ...new Set([orderBlocks.BUY, orderBlocks.SELL].flatMap((block) => block?.notice ?? [])),
+  ];
 
   const progressPct =
-    isViewingLastMatch || matchStatus === "FT"
+    tradingStatus === "FT"
       ? 100
-      : matchStatus === "UPCOMING"
+      : isPreWaiting
       ? 0
       : Math.min(100, Math.max(0, Math.round((currentMinute / 90) * 100)));
 
-  const summaryClosePrice =
-    isViewingLastMatch && lastMatchReview
-      ? lastMatchReview.marketData.currentPrice
-      : closePrice;
-  const summaryPctFromOpen =
-    isViewingLastMatch && lastMatchReview
-      ? calculateChangePercentFromOpen(
-          lastMatchReview.marketData.currentPrice,
-          lastMatchReview.openPrice
-        )
-      : pctFromOpen;
-
-  const focusEventCandle = (minute: number) => {
-    const idx = candles.findIndex(
-      (c) => c.matchEvent?.minute === minute || c.minute === minute
-    );
+  const focusEventCandle = (event: MatchEvent) => {
+    const idx = findCandleIndex(candles, chart.points, event);
     if (idx < 0) return;
-    selectedEventMinuteRef.current = minute;
-    setSelectedEventMinute(minute);
+    selectedCandleIndexRef.current = idx;
+    setSelectedEventId(event.id);
     notifyHoveredCandle(candles[idx]);
-    const chart = chartRef.current;
-    if (chart) {
-      const halfSpan = Math.max(4, Math.floor(candles.length * 0.25));
-      chart.timeScale().setVisibleLogicalRange({
-        from: Math.max(-1, idx - halfSpan),
-        to: Math.min(candles.length + 1, idx + halfSpan),
-      });
-    }
+    const halfSpan = Math.max(4, Math.floor(candles.length * 0.25));
+    chartRef.current?.timeScale().setVisibleLogicalRange({
+      from: Math.max(-1, idx - halfSpan),
+      to: Math.min(candles.length + 1, idx + halfSpan),
+    });
   };
 
   return (
@@ -963,7 +821,7 @@ export default function FullScreenCandleChartModal({
                   : "text-[#0F172A]"
               }`}
             >
-              {closePrice.toLocaleString()} P
+              {quote.currentPrice.toLocaleString()} P
             </span>
             <span
               className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold tracking-[-0.02em] ${
@@ -974,36 +832,19 @@ export default function FullScreenCandleChartModal({
                   : "border-[#CBD5E1] bg-[#EFF4F2] text-[#475569]"
               }`}
             >
-              {pctFromOpen > 0 ? "+" : ""}
-              {pctFromOpen.toFixed(2)}% ({diffFromOpen > 0 ? "+" : ""}
-              {diffFromOpen.toLocaleString()}P)
+              {quote.changePct > 0 ? "+" : ""}
+              {quote.changePct.toFixed(2)}% ({quote.diff > 0 ? "+" : ""}
+              {quote.diff.toLocaleString()}P)
             </span>
           </div>
 
-          {/* Tier 3: Timeframe Tabs + [캔들 | 라인] Mode Switcher */}
+          {/* Tier 3: [라인 | 캔들] Mode Switcher + Candle Length */}
           <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2.5">
-            <div className="inline-flex rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] p-0.5 text-xs font-semibold">
-              {TIMEFRAME_TABS.map((tf) => (
-                <button
-                  key={tf.key}
-                  type="button"
-                  onClick={() => setTimeframe(tf.key)}
-                  className={`rounded-md px-2.5 py-1 transition ${
-                    timeframe === tf.key
-                      ? "bg-[#ECFDF5] text-[#007A4D]"
-                      : "text-[#475569] hover:text-[#0F172A]"
-                  }`}
-                >
-                  {tf.label}
-                </button>
-              ))}
-            </div>
-
             <div className="inline-flex rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] p-0.5 text-xs font-semibold">
               {(
                 [
-                  { key: "CANDLE", label: "캔들" },
                   { key: "LINE", label: "라인" },
+                  { key: "CANDLE", label: "캔들" },
                 ] as { key: ChartDisplayMode; label: string }[]
               ).map((mode) => (
                 <button
@@ -1020,31 +861,50 @@ export default function FullScreenCandleChartModal({
                 </button>
               ))}
             </div>
+
+            {chartMode === "CANDLE" && (
+              <div className="inline-flex rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] p-0.5 text-xs font-semibold">
+                {CANDLE_LENGTHS.map((minutes) => (
+                  <button
+                    key={minutes}
+                    type="button"
+                    onClick={() => setCandleMinutes(minutes)}
+                    className={`rounded-md px-2.5 py-1 transition ${
+                      candleMinutes === minutes
+                        ? "bg-[#ECFDF5] text-[#007A4D]"
+                        : "text-[#475569] hover:text-[#0F172A]"
+                    }`}
+                  >
+                    {minutes}분
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* FT / Last Match Review Summary Mode Bar */}
-          {(matchStatus === "FT" || isViewingLastMatch) && (
+          {/* Summary once trading has closed */}
+          {tradingStatus === "FT" && (
             <div className="mx-4 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2 font-sans tabular-nums text-xs">
               <div className="flex items-center gap-1">
                 <span className="text-[#475569]">
-                  {isViewingLastMatch ? "직전 종가" : "최종 종가"}
+                  {isExtraTime ? "정규시간 종가" : "최종 종가"}
                 </span>
                 <strong className="font-bold text-[#0F172A]">
-                  {summaryClosePrice.toLocaleString()}P
+                  {quote.currentPrice.toLocaleString()}P
                 </strong>
               </div>
               <span className="text-[#D5DDE5]">|</span>
               <div className="flex items-center gap-1">
                 <span className="text-[#475569]">최고</span>
                 <strong className="font-semibold text-[#007A4D]">
-                  {allHigh.toLocaleString()}
+                  {quote.highPrice.toLocaleString()}
                 </strong>
               </div>
               <span className="text-[#D5DDE5]">|</span>
               <div className="flex items-center gap-1">
                 <span className="text-[#475569]">최저</span>
                 <strong className="font-semibold text-[#BE123C]">
-                  {allLow.toLocaleString()}
+                  {quote.lowPrice.toLocaleString()}
                 </strong>
               </div>
               <span className="text-[#D5DDE5]">|</span>
@@ -1052,15 +912,15 @@ export default function FullScreenCandleChartModal({
                 <span className="text-[#475569]">변동</span>
                 <strong
                   className={`font-bold ${
-                    summaryPctFromOpen > 0
+                    quote.changePct > 0
                       ? "text-[#007A4D]"
-                      : summaryPctFromOpen < 0
+                      : quote.changePct < 0
                       ? "text-[#BE123C]"
                       : "text-[#0F172A]"
                   }`}
                 >
-                  {summaryPctFromOpen > 0 ? "+" : ""}
-                  {summaryPctFromOpen.toFixed(1)}%
+                  {quote.changePct > 0 ? "+" : ""}
+                  {quote.changePct.toFixed(1)}%
                 </strong>
               </div>
             </div>
@@ -1071,11 +931,10 @@ export default function FullScreenCandleChartModal({
             <CrosshairHud
               subscribe={subscribeHoveredCandle}
               getSnapshot={getHoveredCandleSnapshot}
-              timeframe={timeframe}
               chartMode={chartMode}
             />
 
-            {matchStatus === "UPCOMING" && !isViewingLastMatch && (
+            {isPreWaiting && (
               <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#FFFFFF]/70 px-4 text-center backdrop-blur-[1px]">
                 <div className="pointer-events-none absolute inset-x-6 top-1/2 -translate-y-1/2 border-t border-dashed border-[#CBD5E1]" />
                 <div className="relative z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D5DDE5] bg-[#FFFFFF]/95 px-3.5 py-2 text-xs font-semibold text-[#0F172A] shadow-sm">
@@ -1084,18 +943,19 @@ export default function FullScreenCandleChartModal({
                 <p className="relative z-10 mt-2 font-sans tabular-nums text-xs font-medium text-[#475569]">
                   기준 시가{" "}
                   <strong className="font-bold text-[#0F172A]">
-                    {openPrice.toLocaleString()} P
+                    {quote.openPrice.toLocaleString()} P
                   </strong>{" "}
                   · 장전 매수/매도 주문 가능
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setPreMatchMode("LAST_FT")}
-                  className="pointer-events-auto relative z-10 mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] px-3.5 py-1.5 text-xs font-bold text-[#007A4D] shadow-sm transition hover:bg-[#00985F] hover:text-white active:scale-95"
-                >
-                  <span>📊 지난 경기 시세 차트 바로 보기 →</span>
-                </button>
               </div>
+            )}
+
+            {!isPreWaiting && candles.length === 0 && (
+              <p className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[#FFFFFF] px-4 text-center text-xs font-semibold text-[#475569]">
+                {chart.points.length === 0
+                  ? "시세 확인 중 · 위 가격은 마지막으로 확인된 시세입니다"
+                  : "첫 캔들은 1분 뒤에 표시됩니다"}
+              </p>
             )}
 
             <div ref={chartContainerRef} className="h-full w-full" />
@@ -1104,59 +964,25 @@ export default function FullScreenCandleChartModal({
           {/* PitchTrade Signature: MATCH TIMELINE Progress Bar + Event Chips */}
           <div className="shrink-0 px-4 pt-2.5 pb-1.5">
             <div className="rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3 py-2">
-              {matchStatus === "UPCOMING" && (
-                <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#EFF4F2] pb-2">
-                  <span className="truncate text-xs font-semibold text-[#475569]">
-                    {isViewingLastMatch && lastMatchReview
-                      ? lastMatchReview.matchLabel
-                      : "오늘 경기 킥오프 대기 중"}
-                  </span>
-                  <div className="inline-flex shrink-0 rounded-lg border border-[#D5DDE5] bg-[#EFF4F2] p-0.5 text-xs font-bold">
-                    <button
-                      type="button"
-                      onClick={() => setPreMatchMode("PRE")}
-                      className={`rounded-md px-2 py-0.5 transition ${
-                        preMatchMode === "PRE"
-                          ? "bg-[#FFFFFF] text-[#007A4D] shadow-sm"
-                          : "text-[#475569] hover:text-[#0F172A]"
-                      }`}
-                    >
-                      오늘 경기 (PRE)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPreMatchMode("LAST_FT")}
-                      className={`rounded-md px-2 py-0.5 transition ${
-                        preMatchMode === "LAST_FT"
-                          ? "bg-[#FFFFFF] text-[#0F172A] shadow-sm"
-                          : "text-[#475569] hover:text-[#0F172A]"
-                      }`}
-                    >
-                      지난 경기 (FT)
-                    </button>
-                  </div>
-                </div>
-              )}
-
               <div className="flex items-center justify-between gap-2 mb-2">
                 <div className="flex items-center gap-1.5">
                   <span className="text-xs font-bold uppercase tracking-[0.04em] text-[#475569]">
                     MATCH TIMELINE
                   </span>
-                  {isViewingLastMatch ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
-                      LAST MATCH · FT
-                    </span>
-                  ) : matchStatus === "UPCOMING" ? (
+                  {isPreWaiting ? (
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
                       <span>PRE</span>
                       <span className="text-[#475569] font-semibold">KICK-OFF 예정</span>
+                    </span>
+                  ) : isExtraTime ? (
+                    <span className="inline-flex items-center whitespace-nowrap rounded-full border border-[#CBD5E1] bg-[#EFF4F2] px-2.5 py-0.5 font-sans text-xs font-bold text-[#0F172A]">
+                      {matchClock.chartLabel}
                     </span>
                   ) : isHalfTime ? (
                     <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold text-white">
                       HT 45&apos;
                     </span>
-                  ) : matchStatus === "LIVE" ? (
+                  ) : matchClock.isLive ? (
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-[#00985F] px-2.5 py-0.5 font-sans tabular-nums text-xs font-bold text-white">
                       <span className="relative flex h-1.5 w-1.5">
                         <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" />
@@ -1169,7 +995,7 @@ export default function FullScreenCandleChartModal({
                       FULL TIME
                     </span>
                   )}
-                  {!isViewingLastMatch && (playerMatch || activeMatchContext) && (
+                  {(playerMatch || activeMatchContext) && (
                     <span className="font-mono text-xs font-extrabold text-[#0F172A] tabular-nums">
                       {playerMatch
                         ? getTeamCode(playerMatch.homeTeam)
@@ -1212,7 +1038,7 @@ export default function FullScreenCandleChartModal({
                   }`}
                 />
                 {/* Event marker dots along the 0'-90' timeline track */}
-                {sortedEventsAsc.map((ev) => {
+                {chart.events.map((ev) => {
                   const posPct = Math.min(98, Math.max(2, (ev.minute / 90) * 100));
                   const isNeg = ev.priceImpactPercent < 0;
                   const dotColor =
@@ -1225,8 +1051,8 @@ export default function FullScreenCandleChartModal({
                     <button
                       key={`track-pin-${ev.id}`}
                       type="button"
-                      onClick={() => focusEventCandle(ev.minute)}
-                      title={`${ev.minute}' ${getEventChipLabel(ev.type)}`}
+                      onClick={() => focusEventCandle(ev)}
+                      title={`${formatMinuteLabel(ev.minute, ev.extraMinute)} ${getEventChipLabel(ev.type)}`}
                       className={`absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-sm transition hover:scale-125 ${dotColor}`}
                       style={{ left: `${posPct}%` }}
                     />
@@ -1234,18 +1060,18 @@ export default function FullScreenCandleChartModal({
                 })}
               </div>
 
-              {sortedEventsAsc.length > 0 && (
+              {chart.events.length > 0 && (
                 <div className="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                  {sortedEventsAsc.map((ev) => {
-                    const cfg = EVENT_PIN_CONFIG[ev.type] ?? EVENT_PIN_CONFIG.GOAL;
-                    const isSelected = selectedEventMinute === ev.minute;
+                  {chart.events.map((ev) => {
+                    const cfg = EVENT_TYPE_META[ev.type] ?? EVENT_TYPE_META.GOAL;
+                    const isSelected = selectedEventId === ev.id;
                     const impact = ev.priceImpactPercent;
 
                     return (
                       <button
                         key={ev.id}
                         type="button"
-                        onClick={() => focusEventCandle(ev.minute)}
+                        onClick={() => focusEventCandle(ev)}
                         className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
                           isSelected
                             ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#0F172A]"
@@ -1254,7 +1080,7 @@ export default function FullScreenCandleChartModal({
                       >
                         <span>{cfg.icon}</span>
                         <span className="font-sans tabular-nums text-[#475569]">
-                          {formatMinuteLabel(ev.minute)}
+                          {formatMinuteLabel(ev.minute, ev.extraMinute)}
                         </span>
                         <span>{getEventChipLabel(ev.type)}</span>
                         <span
@@ -1279,27 +1105,36 @@ export default function FullScreenCandleChartModal({
 
           {/* Bottom Safe-Area Action Bar: Direct Buy / Sell Trigger */}
           <div className="shrink-0 bg-[#F6F8F7] px-4 pt-1.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
+            {orderNotices.map((notice) => (
+              <p
+                key={notice}
+                className="pb-1.5 text-center text-[12px] font-semibold text-[#475569]"
+              >
+                {notice}
+              </p>
+            ))}
             <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  if (onSelectTrade) onSelectTrade(player, "BUY");
-                }}
-                className="flex h-12 items-center justify-center rounded-xl bg-[#00985F] text-sm font-semibold text-white transition hover:bg-[#007A4D] active:scale-[0.98]"
-              >
-                매수 주문하기
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  if (onSelectTrade) onSelectTrade(player, "SELL");
-                }}
-                className="flex h-12 items-center justify-center rounded-xl bg-[#E11D48] text-sm font-semibold text-white transition hover:bg-[#BE123C] active:scale-[0.98]"
-              >
-                매도 주문하기
-              </button>
+              {ORDER_BUTTONS.map(({ side, name, className }) => {
+                const isBlocked = orderBlocks[side] !== null;
+                return (
+                  <button
+                    key={side}
+                    type="button"
+                    disabled={isBlocked}
+                    onClick={() => {
+                      onClose();
+                      onSelectTrade?.(player, side);
+                    }}
+                    className={`flex h-12 items-center justify-center rounded-xl text-sm font-semibold transition ${
+                      isBlocked
+                        ? "cursor-not-allowed border border-[#D5DDE5] bg-[#EFF4F2] text-[#475569]"
+                        : `text-white active:scale-[0.98] ${className}`
+                    }`}
+                  >
+                    {isBlocked ? `${name} 불가` : `${name} 주문하기`}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

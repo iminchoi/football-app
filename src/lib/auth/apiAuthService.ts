@@ -649,8 +649,10 @@ async function executeValidatedOrderPost(params: {
   let effectiveBasePrice = parsedOrder.basePrice;
   let effectiveCurrentPrice = parsedOrder.currentPrice;
   let effectiveLastMajorEventAt = parsedOrder.lastMajorEventAt;
+  let isPriceFinal: boolean | undefined;
   let verifiedLeagueId: string | undefined;
   let priceSource: string | undefined;
+  let playerId = parsedOrder.playerId;
 
   if (params.priceVerifier) {
     const verification = await params.priceVerifier.verify({
@@ -685,11 +687,13 @@ async function executeValidatedOrderPost(params: {
     effectiveBasePrice = verification.basePrice;
     effectiveCurrentPrice = verification.currentPrice;
     effectiveLastMajorEventAt = verification.lastMajorEventAt;
+    isPriceFinal = verification.isPriceFinal;
     verifiedLeagueId = verification.verifiedLeagueId;
     priceSource = verification.priceSource;
+    playerId = verification.canonicalPlayerId;
   }
 
-  // 3. Pre-transaction orderGate guard (blocks FT, 30s circuit breaker, ±15% cap/floor BEFORE FOR UPDATE locks)
+  // 3. Pre-transaction orderGate guard (before the FOR UPDATE locks)
   const preTxGate = validateTradeOrder({
     side: parsedOrder.side,
     matchStatus: effectiveMatchStatus,
@@ -699,6 +703,7 @@ async function executeValidatedOrderPost(params: {
     cash: Number.MAX_SAFE_INTEGER,
     holdingQuantity: Number.MAX_SAFE_INTEGER,
     lastMajorEventAt: effectiveLastMajorEventAt,
+    isPriceFinal,
     nowMs: serverNowMs,
   });
   if (!preTxGate.allowed) {
@@ -724,7 +729,7 @@ async function executeValidatedOrderPost(params: {
     email: actor.email,
     idempotencyKey: parsedOrder.idempotencyKey,
     side: parsedOrder.side,
-    playerId: parsedOrder.playerId,
+    playerId,
     playerName: parsedOrder.playerName,
     teamShort: parsedOrder.teamShort,
     quantity: parsedOrder.quantity,
@@ -732,6 +737,7 @@ async function executeValidatedOrderPost(params: {
     basePrice: effectiveBasePrice,
     currentPrice: effectiveCurrentPrice,
     lastMajorEventAt: effectiveLastMajorEventAt,
+    isPriceFinal,
     matchContext: parsedOrder.matchContext,
     verifiedLeagueId,
     nowMs: serverNowMs,

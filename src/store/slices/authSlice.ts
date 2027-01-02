@@ -305,11 +305,16 @@ export function createAuthSlice(
       if (inFlightAuthSyncPromise && !options?.force) {
         return inFlightAuthSyncPromise;
       }
-      const syncEpoch = epochRef.current;
+      let syncEpoch = epochRef.current;
       authSyncSeq += 1;
       const syncSeq = authSyncSeq;
       const isStale = () =>
         syncEpoch !== epochRef.current || syncSeq !== authSyncSeq;
+      // A session that ended or began elsewhere: answers asked for before it are void.
+      const startNewEpoch = () => {
+        epochRef.current += 1;
+        syncEpoch = epochRef.current;
+      };
       const task = (async (): Promise<UserSession | null> => {
         try {
           const res = await fetch("/api/auth/me", {
@@ -331,6 +336,7 @@ export function createAuthSlice(
           if (!data.user) {
             const current = get();
             if (current.user) {
+              startNewEpoch();
               set({
                 user: null,
                 cash: initialCash,
@@ -359,6 +365,7 @@ export function createAuthSlice(
             !prevUser ||
             normalizeAccountKey(prevUser.id) !==
               normalizeAccountKey(nextUser.id);
+          if (isDifferentUser) startNewEpoch();
 
           // `nextUser.cash` is the default wallet's balance, so it only replaces the
           // top-level cash while the default wallet is active.

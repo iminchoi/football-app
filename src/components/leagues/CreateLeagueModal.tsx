@@ -2,7 +2,7 @@
 
 import React, { useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Check, Coins, Loader2, Trophy, X } from "lucide-react";
+import { AlertCircle, Coins, Loader2, Trophy, X } from "lucide-react";
 import ModalPortal from "@/components/ModalPortal";
 import { useTradeStore } from "@/store/useTradeStore";
 import { SUPPORTED_COMPETITIONS } from "@/lib/competitions";
@@ -14,7 +14,6 @@ import {
   MIN_LEAGUE_MAX_MEMBERS,
   computeMaxJoinDeadlineMs,
   validateLeagueSchedule,
-  type LeagueVisibility,
 } from "@/lib/leagues";
 import {
   formatLeagueDateTime,
@@ -25,6 +24,8 @@ type SchedulePreset = "matchday24h" | "week7d" | "custom";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+/** The form cannot be closed while it waits, so a request that hangs must end. */
+const CREATE_TIMEOUT_MS = 15_000;
 
 interface CreateLeagueModalProps {
   isOpen: boolean;
@@ -39,15 +40,17 @@ interface FieldErrors {
   joinDeadline?: string;
 }
 
+/** Mounts the form only while open, so that every opening starts with an empty form. */
+export default function CreateLeagueModal({ isOpen, onClose }: CreateLeagueModalProps) {
+  return isOpen ? <CreateLeagueDialog onClose={onClose} /> : null;
+}
+
 /**
  * Fullscreen modal for creating a new league wallet. Mounted through
  * `ModalPortal` so it locks scroll, closes on Escape, and escapes local
  * stacking contexts.
  */
-export default function CreateLeagueModal({
-  isOpen,
-  onClose,
-}: CreateLeagueModalProps) {
+function CreateLeagueDialog({ onClose }: Pick<CreateLeagueModalProps, "onClose">) {
   const router = useRouter();
   const titleId = useId();
   const nameId = useId();
@@ -62,7 +65,6 @@ export default function CreateLeagueModal({
   );
 
   const [name, setName] = useState("");
-  const [visibility, setVisibility] = useState<LeagueVisibility>("public");
   const [preset, setPreset] = useState<SchedulePreset>("matchday24h");
   const [customStartsAt, setCustomStartsAt] = useState(() =>
     toDateTimeLocalValue(Date.now())
@@ -97,7 +99,14 @@ export default function CreateLeagueModal({
     return formatLeagueDateTime(new Date(maxMs).toISOString());
   }, [preset, customStartsAt, customEndsAt]);
 
-  if (!isOpen) return null;
+  /** Every schedule error, because the limits of the three times depend on each other. */
+  const clearScheduleErrors = () =>
+    setFieldErrors((prev) => ({
+      ...prev,
+      startsAt: undefined,
+      endsAt: undefined,
+      joinDeadline: undefined,
+    }));
 
   const toggleCompetition = (competitionId: string) => {
     setSelectedCompetitions((prev) =>
@@ -109,12 +118,7 @@ export default function CreateLeagueModal({
 
   const handleSelectPreset = (nextPreset: SchedulePreset) => {
     setPreset(nextPreset);
-    setFieldErrors((prev) => ({
-      ...prev,
-      startsAt: undefined,
-      endsAt: undefined,
-      joinDeadline: undefined,
-    }));
+    clearScheduleErrors();
     if (nextPreset === "custom") {
       const now = Date.now();
       setCustomStartsAt(toDateTimeLocalValue(now));
@@ -198,7 +202,7 @@ export default function CreateLeagueModal({
         userId: user.id,
         nickname: user.name,
         name: trimmedName,
-        visibility,
+        visibility: "private",
         competitionScope: selectedCompetitions,
         maxMembers: parsedMaxMembers,
         startsAt: new Date(startsAtMs).toISOString(),
@@ -212,8 +216,12 @@ export default function CreateLeagueModal({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(CREATE_TIMEOUT_MS),
       });
-      const data = (await res.json().catch(() => null)) as {
+      const data = (await res.json().catch((err: unknown) => {
+        if (res.ok) throw err;
+        return null;
+      })) as {
         success?: boolean;
         message?: string;
         league?: { id?: string };
@@ -236,18 +244,27 @@ export default function CreateLeagueModal({
         return;
       }
 
-      await hydrateMyLeaguesFromServer();
+      void hydrateMyLeaguesFromServer();
       onClose();
       router.push(`/leagues/${data.league.id}`);
     } catch {
-      setSubmitError("네트워크 오류로 리그를 생성하지 못했습니다.");
+      // The server may have created it without its answer arriving.
+      void hydrateMyLeaguesFromServer();
+      setSubmitError(
+        "리그가 만들어졌는지 확인하지 못했습니다. 창을 닫고 내 리그 목록에 없으면 다시 만들어주세요."
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  // Closing would hide a request that still creates the league, and a new form could send another.
+  const handleClose = () => {
+    if (!isSubmitting) onClose();
+  };
+
   return (
-    <ModalPortal onClose={onClose}>
+    <ModalPortal onClose={handleClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -257,7 +274,7 @@ export default function CreateLeagueModal({
         }}
         onClick={(e) => {
           if (e.target === e.currentTarget && backdropPointerDownRef.current) {
-            onClose();
+            handleClose();
           }
           backdropPointerDownRef.current = false;
         }}
@@ -287,7 +304,7 @@ export default function CreateLeagueModal({
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               aria-label="모달 닫기"
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] text-[#475569] transition hover:border-[#00985F] hover:text-[#0F172A]"
             >
@@ -342,61 +359,13 @@ export default function CreateLeagueModal({
               </div>
 
               {/* Visibility */}
-              <fieldset className="space-y-1.5">
-                <legend className="text-[13px] font-extrabold text-[#0F172A]">
-                  공개 여부
-                </legend>
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      {
-                        value: "public",
-                        label: "공개 리그",
-                        desc: "공개 목록에 노출됩니다",
-                      },
-                      {
-                        value: "private",
-                        label: "비공개 리그",
-                        desc: "초대 링크·코드로만 참여",
-                      },
-                    ] as const
-                  ).map((option) => {
-                    const active = visibility === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setVisibility(option.value)}
-                        className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                          active
-                            ? "border-[#00985F] bg-[#ECFDF5]"
-                            : "border-[#D5DDE5] bg-[#FFFFFF] hover:bg-[#F6F8F7]"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span
-                            className={`text-[13px] font-extrabold ${
-                              active ? "text-[#007A4D]" : "text-[#0F172A]"
-                            }`}
-                          >
-                            {option.label}
-                          </span>
-                          {active && (
-                            <Check
-                              className="h-4 w-4 shrink-0 text-[#007A4D]"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </div>
-                        <p className="mt-0.5 text-[12px] font-medium text-[#475569]">
-                          {option.desc}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </fieldset>
+              <p className="rounded-xl border border-[#D5DDE5] bg-[#F6F8F7] px-3 py-2.5 text-[12px] font-medium text-[#475569]">
+                <strong className="block text-[13px] font-extrabold text-[#0F172A]">
+                  비공개 리그로 만들어집니다
+                </strong>
+                초대 링크·코드로만 참여할 수 있습니다. 공개 리그는 새 방식으로
+                준비하고 있어 지금은 만들 수 없습니다.
+              </p>
 
               {/* Period preset */}
               <fieldset className="space-y-2">
@@ -457,7 +426,10 @@ export default function CreateLeagueModal({
                           id={startsAtId}
                           type="datetime-local"
                           value={customStartsAt}
-                          onChange={(e) => setCustomStartsAt(e.target.value)}
+                          onChange={(e) => {
+                            setCustomStartsAt(e.target.value);
+                            clearScheduleErrors();
+                          }}
                           aria-invalid={Boolean(fieldErrors.startsAt)}
                           className="h-10 w-full rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] px-2.5 text-[12px] font-bold text-[#0F172A] tabular-nums focus:border-[#00985F] focus:outline-none"
                         />
@@ -480,7 +452,10 @@ export default function CreateLeagueModal({
                           id={endsAtId}
                           type="datetime-local"
                           value={customEndsAt}
-                          onChange={(e) => setCustomEndsAt(e.target.value)}
+                          onChange={(e) => {
+                            setCustomEndsAt(e.target.value);
+                            clearScheduleErrors();
+                          }}
                           aria-invalid={Boolean(fieldErrors.endsAt)}
                           className="h-10 w-full rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] px-2.5 text-[12px] font-bold text-[#0F172A] tabular-nums focus:border-[#00985F] focus:outline-none"
                         />
@@ -504,7 +479,10 @@ export default function CreateLeagueModal({
                         id={joinDeadlineId}
                         type="datetime-local"
                         value={customJoinDeadline}
-                        onChange={(e) => setCustomJoinDeadline(e.target.value)}
+                        onChange={(e) => {
+                          setCustomJoinDeadline(e.target.value);
+                          clearScheduleErrors();
+                        }}
                         aria-invalid={Boolean(fieldErrors.joinDeadline)}
                         className="h-10 w-full rounded-lg border border-[#D5DDE5] bg-[#FFFFFF] px-2.5 text-[12px] font-bold text-[#0F172A] tabular-nums focus:border-[#00985F] focus:outline-none"
                       />
@@ -617,23 +595,24 @@ export default function CreateLeagueModal({
                   </div>
                 </div>
               </div>
-
-              {submitError && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-[#FDA4AF] bg-[#FFF1F2] px-3.5 py-2.5 text-[13px] font-bold text-[#BE123C]"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{submitError}</span>
-                </div>
-              )}
             </div>
+
+            {/* Outside the scrolling form, so that it is in view on a phone. */}
+            {submitError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 border-t border-[#FDA4AF] bg-[#FFF1F2] px-4 py-2.5 text-[13px] font-bold text-[#BE123C] sm:px-5"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{submitError}</span>
+              </div>
+            )}
 
             {/* Footer */}
             <div className="flex items-center justify-end gap-2 border-t border-[#D5DDE5] bg-[#F6F8F7] px-4 py-3 sm:px-5">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClose}
                 className="h-11 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-4 text-[13px] font-extrabold text-[#475569] transition hover:border-[#0F172A] hover:text-[#0F172A]"
               >
                 취소

@@ -4,7 +4,7 @@ import {
   NOTIFY_MINUTES_OPTIONS,
   type NotifyMinutesBefore,
 } from "../follow.ts";
-import type { FixtureCacheRepository } from "../repositories/fixtureCacheRepository.ts";
+import { kstDateKey, type FixtureCacheRepository } from "../repositories/fixtureCacheRepository.ts";
 import type {
   DispatchFollowRecord,
   FollowRepository,
@@ -61,13 +61,6 @@ const DAY_MS = 24 * 60 * 60_000;
 const PLAYER_TEAM_LOOKUP_MATCH_LIMIT = 200;
 const PUSH_CONCURRENCY = 10;
 
-const KST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Asia/Seoul",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
 const KST_TIME_FORMATTER = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul",
   hour: "2-digit",
@@ -75,12 +68,8 @@ const KST_TIME_FORMATTER = new Intl.DateTimeFormat("ko-KR", {
   hour12: false,
 });
 
-/** Date-list cache keys are KST dates (API-Football is queried with `timezone=Asia/Seoul`). */
 export function kstDateKeysForDispatch(nowMs: number): string[] {
-  return [
-    KST_DATE_FORMATTER.format(new Date(nowMs)),
-    KST_DATE_FORMATTER.format(new Date(nowMs + DAY_MS)),
-  ];
+  return [kstDateKey(nowMs), kstDateKey(nowMs + DAY_MS)];
 }
 
 function leadLabel(minutes: NotifyMinutesBefore): string {

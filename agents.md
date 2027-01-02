@@ -1,4 +1,4 @@
-# AGENTS.md
+# agents.md
 
 Think and work in English. Reply in Korean.
 
@@ -27,7 +27,7 @@ Covers code, identifiers, log/error messages, comments, docs, and examples. Comm
 - Write for a reader who has only the repo: what it is, its contract, how to run and maintain it, and the reason behind each value, exclusion, or exception.
 - Say what that reader needs once and briefly; link instead of repeating.
 - Never address the requester or session: no requests, no accounts of changes, nothing that needs the conversation or an earlier version to make sense. History belongs in VCS; change explanations in the reply.
-- Use English, imperative or neutral third person for all repo text, except user-facing text (UI copy and API `message` fields shown to users), which is Korean.
+- Use English, imperative or neutral third person for all repo text, except user-facing text (UI copy and API `message` fields shown to users) and Korean team workflow/QA docs (`docs/WORKFLOW.md`, `docs/MISTAKES.md`), which are Korean.
 
 ---
 
@@ -88,6 +88,7 @@ Covers code, identifiers, log/error messages, comments, docs, and examples. Comm
 - **Define & Verify:** Define expected behavior before implementing. Run relevant checks (`npx tsc --noEmit`, linter, tests) after changes.
 - **Browser UI Verification:** For UI, layout, or interactive changes, use the built-in browser agent to verify rendering, responsiveness, and zero console errors.
 - **Integrity:** Never weaken tests, remove assertions, or fake results to make checks pass. Never claim a command or test passed unless it actually ran and succeeded.
+- **QA Findings:** Record every QA finding confirmed against the code in `docs/MISTAKES.md` (cause and correct pattern), in the same commit as its fix. Extend an existing entry when the cause is the same. Before implementing or planning a change, read the entries that apply and build their patterns into the code and tests; check the change against them again before finishing.
 - **Reporting:** Clearly separate what changed, what was verified, and what remains untested or failing, followed by optional suggestions.
 - **Compatibility:** Preserve public interfaces, API contracts, and existing user data unless the task explicitly requires a breaking change (flag it before implementing).
 
@@ -95,12 +96,12 @@ Covers code, identifiers, log/error messages, comments, docs, and examples. Comm
 
 ## 8. Project Status Tracking (`STATUS.md`)
 
-- **Auto-Update After Every Task:** Whenever a code modification task is completed, create or update `STATUS.md` in the project root (`football-app/STATUS.md`).
+- **Auto-Update After Every Task:** Whenever a code modification task is completed, create or update `STATUS.md` in the project root.
 - **Keep It Current & Concise:** Overwrite outdated entries with the latest snapshot (max ~30 lines) in neutral English documentation style (no conversational filler):
   - `## Current State`: Summary of working features and latest `tsc` / build verification status.
   - `## Recent Changes`: Bullet list of files modified in the last completed task and what changed.
   - `## Known Issues & Next Steps`: Remaining bugs, unverified items, or logical next tasks.
-- **Read First on New Sessions:** At the start of any new session, read `STATUS.md` and `docs/MISTAKES.md` alongside `AGENTS.md` to restore project context.
+- **Read First on New Sessions:** At the start of any new session, read `STATUS.md` and `docs/MISTAKES.md` alongside `agents.md` to restore project context.
 
 ---
 

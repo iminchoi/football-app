@@ -268,7 +268,7 @@ test("PRE market data and candles strip stale events and hold a flat 0' baseline
     openPrice: quote.openPrice,
     basePrice: quote.basePrice,
     events: initialEvents,
-    timeframe: "3M",
+    minutes: 3,
     matchStatus: "UPCOMING",
     currentMinute: 0,
   });

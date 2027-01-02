@@ -20,6 +20,7 @@ import {
   handlePortfolioGet,
 } from "../src/lib/auth/apiAuthService.ts";
 import { createOrderPriceVerifier } from "../src/lib/orders/orderPriceVerifier.ts";
+import { MemoryFixturePricingInputsRepository } from "../src/lib/repositories/fixturePricingInputsRepository.ts";
 import { MemoryFixtureCacheRepository } from "../src/lib/repositories/fixtureCacheRepository.ts";
 import {
   FileLeagueRepository,
@@ -37,6 +38,7 @@ import {
   readFileLeagueStore,
   writeFileLeagueStore,
 } from "../src/lib/repositories/fileLeagueStore.ts";
+import { asProviderMatch } from "./support/matchPricingFixture.ts";
 import { MemoryDrizzleDb } from "./support/memoryDrizzleDb.ts";
 
 const PG_TABLES = [
@@ -331,7 +333,7 @@ test("1. League wallet lifecycle guards: RECRUITING 422, ACTIVE fill + first_fil
 test("2. competition_scope enforces server-verified competition (fail-closed) and ignores spoofed client matchContext.leagueId", async () => {
   const pairs = buildDualPairs("scope");
 
-  const bl1Match: Match = {
+  const bl1Match: Match = asProviderMatch({
     id: "af-90001",
     leagueId: "bl1",
     leagueName: "분데스리가",
@@ -356,9 +358,9 @@ test("2. competition_scope enforces server-verified competition (fail-closed) an
       lineup: [],
     },
     events: [],
-  };
+  });
 
-  const eplMatch: Match = {
+  const eplMatch: Match = asProviderMatch({
     id: "af-90002",
     leagueId: "epl", // alias -> normalized to pl-2021
     leagueName: "프리미어리그",
@@ -383,7 +385,7 @@ test("2. competition_scope enforces server-verified competition (fail-closed) an
       lineup: [],
     },
     events: [],
-  };
+  });
 
   const makeStaticPlayer = (overrides: {
     id: string;
@@ -466,22 +468,21 @@ test("2. competition_scope enforces server-verified competition (fail-closed) an
     fetchedAtMs: START_MS + 10_000,
     ttlMs: 60 * 60_000,
   });
-  await fixtureCache.setFixtureDetail({
+  await fixtureCache.updateFixtureDetail({
     fixtureId: 90001,
-    match: bl1Match,
-    status: "LIVE",
+    update: () => bl1Match,
     fetchedAtMs: START_MS + 10_000,
     ttlMs: 60 * 60_000,
   });
-  await fixtureCache.setFixtureDetail({
+  await fixtureCache.updateFixtureDetail({
     fixtureId: 90002,
-    match: eplMatch,
-    status: "LIVE",
+    update: () => eplMatch,
     fetchedAtMs: START_MS + 10_000,
     ttlMs: 60 * 60_000,
   });
 
   const priceVerifier = createOrderPriceVerifier({
+    pricingInputs: new MemoryFixturePricingInputsRepository(),
     fixtureCache,
     staticPlayers: [kanePlayer, sakaPlayer, unmatchedStaticPlayer],
     staticMatches: [],

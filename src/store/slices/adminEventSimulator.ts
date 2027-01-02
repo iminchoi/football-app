@@ -8,6 +8,7 @@ import type {
   Player,
 } from "../../types/index.ts";
 import {
+  isApiBackedMatch,
   resolveMatchClock,
   resolveSyncedMatch,
   syncActiveMatchContext,
@@ -24,7 +25,6 @@ import {
   sanitizeEventTypeForPosition,
 } from "../../lib/priceEngine.ts";
 import { WEIGHTS } from "../../lib/weights.ts";
-import { getTierConfig } from "../../utils/tier.ts";
 import {
   doesPlayerBelongToMatch,
   doesPlayerBelongToTeam,
@@ -139,7 +139,7 @@ const TRIGGER_SPEC_MAP: Record<
 };
 
 /**
- * Pure computation for admin-only simulated match events (`triggerMatchEvent`).
+ * Pure computation for admin-only simulated match events (`triggerMatchEvent`) in demo matches.
  */
 export function computeTriggeredMatchEvent(
   input: AdminMatchEventInput
@@ -165,8 +165,9 @@ export function computeTriggeredMatchEvent(
     const heldIds = Object.keys(holdings).filter(
       (id) => (holdings[id]?.quantity ?? 0) > 0
     );
-    const heldCandidates = players.filter((p) => heldIds.includes(p.id));
-    const pool = heldCandidates.length > 0 ? heldCandidates : players;
+    const demoPlayers = players.filter((p) => p.pricedMatchId === undefined);
+    const heldCandidates = demoPlayers.filter((p) => heldIds.includes(p.id));
+    const pool = heldCandidates.length > 0 ? heldCandidates : demoPlayers;
     const nonCapped = pool.filter((p) => {
       const base = roundToTen(p.basePrice ?? p.initialPrice ?? 10000);
       return p.currentPrice < roundToTen(base * (1 + WEIGHTS.CAP_LIMIT));
@@ -177,6 +178,14 @@ export function computeTriggeredMatchEvent(
 
   if (!target) return null;
 
+  const match =
+    matches.find(
+      (m) =>
+        (m.status === "LIVE" || m.rawStatus === "IN_PLAY") &&
+        doesPlayerBelongToMatch(target, m)
+    ) ?? matches.find((m) => doesPlayerBelongToMatch(target, m));
+  if (!match || isApiBackedMatch(match)) return null;
+
   const basePrice = roundToTen(
     target.basePrice ?? target.initialPrice ?? 10000
   );
@@ -184,7 +193,6 @@ export function computeTriggeredMatchEvent(
     target.openPrice ?? target.priceHistory[0]?.price ?? basePrice,
     basePrice
   );
-  const tierCfg = getTierConfig(basePrice);
   const capPrice = roundToTen(basePrice * (1 + WEIGHTS.CAP_LIMIT));
   const floorPrice = roundToTen(basePrice * (1 - WEIGHTS.CAP_LIMIT));
   const prevPrice = clampToPriceLimit(target.currentPrice, basePrice);
@@ -205,14 +213,6 @@ export function computeTriggeredMatchEvent(
 
   const meta = TRIGGER_SPEC_MAP[sanitizedTriggerType] ?? TRIGGER_SPEC_MAP.GOAL;
   const baseRate = meta.computeBaseRate();
-  const scaledRate = baseRate * tierCfg.volatilityMultiplier;
-
-  const match =
-    matches.find(
-      (m) =>
-        (m.status === "LIVE" || m.rawStatus === "IN_PLAY") &&
-        doesPlayerBelongToMatch(target!, m)
-    ) ?? matches.find((m) => doesPlayerBelongToMatch(target!, m));
 
   const lastHistoryMin =
     target.priceHistory[target.priceHistory.length - 1]?.minute ?? 60;
@@ -221,7 +221,7 @@ export function computeTriggeredMatchEvent(
     Math.max(1, match?.minute ?? Math.min(90, lastHistoryMin + 2))
   );
 
-  const rawImpactPct = Number((scaledRate * 100).toFixed(1));
+  const rawImpactPct = Number((baseRate * 100).toFixed(1));
   const normalizedType = normalizeMatchEventType(
     sanitizedTriggerType,
     rawImpactPct,

@@ -168,6 +168,13 @@ export type MatchEventType =
 
 export type ChartEventType = MatchEventType | "SUB_OUT" | "SUB_IN" | "SUB";
 
+/** Kinds of events in a player's list and chart; the team events come from `src/lib/matchMarket.ts`. */
+export type ListedEventType =
+  | ChartEventType
+  | "TEAM_GOAL"
+  | "TEAM_RED_CARD"
+  | "OPPONENT_RED_CARD";
+
 export type EventSource = "REAL" | "SIMULATED";
 
 export type ProviderMode =
@@ -180,7 +187,9 @@ export interface MatchEvent {
   id: string;
   playerId: string;
   minute: number;
-  type: MatchEventType;
+  /** Stoppage minute after 45 or 90, as in `ApiMatchEvent`. */
+  extraMinute?: number;
+  type: ListedEventType;
   description: string;
   priceImpactPercent: number;
   triggeredAt?: number; // Epoch ms when major event occurred (for 30s circuit breaker)
@@ -197,7 +206,7 @@ export interface MatchEvent {
 }
 
 export interface ChartEventMarker {
-  type: ChartEventType;
+  type: ListedEventType;
   label: string; // 예: "⚽ 득점 (+8.5%)"
   impactPercent: number;
   source?: EventSource;
@@ -205,6 +214,8 @@ export interface ChartEventMarker {
 
 export interface PricePoint {
   minute: number; // X축 고정 좌표 (0 ~ 90, 후반 추가시간은 90+ 표시)
+  /** Real matches: 0 at kickoff, then one per minute, stoppage time and half-time included. */
+  slot?: number;
   timeLabel?: string; // 예: "0'", "45'", "67'", "90+"
   price: number;
   changePercentFromOpen?: number; // 시가(openPrice) 대비 등락률(%)
@@ -213,10 +224,13 @@ export interface PricePoint {
   event?: ChartEventMarker; // 이벤트가 발생한 분에만 존재
 }
 
-export type CandleTimeframe = "3M" | "1M" | "15M" | "1D";
+/** Length of one candle. */
+export type CandleMinutes = 1 | 3 | 15;
 
 export interface CandleData {
   index: number;
+  /** Real matches: `PricePoint.slot` of the first minute. */
+  slot?: number;
   minute?: number;
   label: string;
   open: number;
@@ -229,6 +243,9 @@ export interface CandleData {
 }
 
 export interface PersistedPlayerPrice {
+  /** The real match that the price belongs to; absent on prices of demo matches. */
+  matchId?: string;
+  isPriceFinal?: boolean;
   openPrice?: number;
   closePrice?: number;
   currentPrice: number;
@@ -256,7 +273,7 @@ export interface Player {
   tier: PlayerTier;
   totalShares: number; // 총 발행 주식 수 (S티어 500, A티어 1000, B티어 2500, C티어 5000)
   marketSupply: number; // 초기 시장 잔여 한도 (정적 기준값)
-  basePrice?: number; // Permanent initial reference price for ±15% cap/floor
+  basePrice?: number; // Permanent initial reference price for the price limits
   openPrice?: number; // 경기 시작(minute: 0) 시점의 시가
   closePrice?: number; // 경기 종료(FT, minute: 90) 시점의 확정 종가
   initialPrice: number;
@@ -268,6 +285,10 @@ export interface Player {
   events?: MatchEvent[]; // 단일 경기 이벤트 배열 (SSOT)
   priceHistory: PricePoint[];
   lastMajorEventAt?: number; // Epoch ms for 30s circuit breaker (GOAL, RED_CARD, PENALTY)
+  /** The player has left the pitch of a real match: the price no longer changes, only sales are allowed. */
+  isPriceFinal?: boolean;
+  /** The real match behind the prices; absent for demo matches and without a match. */
+  pricedMatchId?: string;
   rawReturnPercent?: number; // Unclamped cumulative return (%)
   clampedReturnPercent?: number; // [-30, +30] clamped return (%)
   isCaptain?: boolean;
@@ -348,6 +369,8 @@ export interface ApiLineupPlayer {
 export interface ApiMatchEvent {
   id: string;
   minute: number;
+  /** Stoppage minute after 45 or 90, e.g. `minute: 45, extraMinute: 2` for 45+2. */
+  extraMinute?: number;
   type: ChartEventType;
   playerId?: string;
   playerName: string;
@@ -361,6 +384,61 @@ export interface ApiMatchEvent {
   triggeredAt?: number;
   estimated?: boolean;
   metadata?: { estimated?: boolean };
+}
+
+/** One goal of a match, own goals included. */
+export interface ScoringEntry {
+  /** Built from provider minute, stoppage minute, side, and scorer; not a running number. */
+  id: string;
+  minute: number;
+  extraMinute?: number;
+  /** The side that gained the goal. */
+  side: "HOME" | "AWAY";
+  scorerId?: string;
+  assistId?: string;
+  isOwnGoal?: boolean;
+  /** The score has this goal, but the provider listed none; minute first seen, scorer unknown. */
+  isInferred?: boolean;
+  detectedAt?: number;
+}
+
+export interface PricingClock {
+  phase: "PRE" | "1H" | "HT" | "2H" | "FT";
+  minute: number;
+  stoppageMinute?: number;
+}
+
+/** The last settled state of a match (`src/lib/matchFacts.ts`). */
+export interface PricingFacts {
+  /** Listed goals minus ignored ones, plus inferred ones; adds up to `score`. */
+  scoringTimeline: ScoringEntry[];
+  /** Listed goals that the score does not contain. */
+  ignoredGoalIds?: string[];
+  /** Cards and substitutions of regular time. */
+  events: ApiMatchEvent[];
+  /** Regular-time score. */
+  score: { home: number; away: number };
+  clock: PricingClock;
+}
+
+/** Present only while goals and score disagree; orders are paused exactly as long. */
+export interface UnsettledScore {
+  /** When `difference` last changed. */
+  sinceMs: number;
+  /** Score minus goals: above 0 goals are missing, below 0 too many are listed. */
+  difference: { home: number; away: number };
+  /** Score increases since the stored facts, with the clock at which each was first seen. */
+  seen: { side: "HOME" | "AWAY"; clock: PricingClock }[];
+  /** The latest response had no usable score. */
+  isScoreMissing?: boolean;
+}
+
+/** Expected scoring of one fixture, fixed before kickoff. */
+export interface FixtureRates {
+  version: string;
+  teamGoals: { home: number; away: number };
+  /** Rates per 90 minutes, keyed by lineup player id (`af-p-<id>`). */
+  players: Record<string, { goalRate: number; assistRate: number }>;
 }
 
 export interface TeamInfo {
@@ -387,10 +465,12 @@ export interface Match {
   isInternational?: boolean;
   status: MatchStatus;
   rawStatus?: string; // Original API status e.g. 'TIMED', 'SCHEDULED', 'IN_PLAY', 'FINISHED'
+  /** API-Football's short status; `rawStatus` puts several of them together, such as `INT` and `SUSP`. */
+  providerStatus?: string;
   minute?: number;
   /** Live minute as last reported by the provider (API-backed matches only). */
   providerMinute?: number;
-  /** Client time (ms) when `providerMinute` was received; `minute` advances from it. */
+  /** Client time (ms) at which `providerMinute` was true: receipt minus `dataAgeMs`; `minute` advances from it. */
   clockSyncedAtMs?: number;
   kickoffTime: string;
   homeTeam: TeamInfo;
@@ -407,6 +487,29 @@ export interface Match {
    * than not yet loaded.
    */
   detailFetched?: boolean;
+  /** Every goal in order; absent on matches stored without it. */
+  scoringTimeline?: ScoringEntry[];
+  /** Absent means neutral rates, unless `areRatesUnknown`. */
+  pricingRates?: FixtureRates;
+  /** The stored rates could not be read, so the match cannot be priced now. */
+  areRatesUnknown?: boolean;
+  /** Largest stoppage minute seen in each half; the played length once the half has ended. */
+  stoppagePlayed?: { firstHalf?: number; secondHalf?: number };
+  /** Absent until a first response settles. */
+  pricingFacts?: PricingFacts;
+  unsettled?: UnsettledScore;
+  /** When a goal or red card last changed the settled facts of the live match (ms, own clock). */
+  haltedAtMs?: number;
+  /** Client only: age of the halt when the server answered (ms), while it lasts. */
+  haltAgeMs?: number;
+  /** When the request for the stored detail was sent (ms); absent on a match known only from a list. */
+  detailFetchedAtMs?: number;
+  /** Client only: goals and score disagree, so orders are paused. */
+  isScoreSettling?: boolean;
+  /** Client only: age of the match data when the server answered (ms). */
+  dataAgeMs?: number;
+  /** Client only: client time (ms) at which the newest data of known age was true. */
+  dataAtMs?: number;
 }
 
 export interface Holding {

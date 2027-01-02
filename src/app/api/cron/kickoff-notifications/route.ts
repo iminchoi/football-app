@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { storeKickoffRates } from "../../../../lib/kickoffRatesService.ts";
 import { getDefaultLeagueValuationService } from "../../../../lib/leagues/leagueValuationService.ts";
+import { createPendingMatchRefresher } from "../../../../lib/leagues/pendingMatchRefresh.ts";
+import { ApiFootballProvider } from "../../../../lib/providers/ApiFootballProvider.ts";
 import { getDefaultFixtureCacheRepository } from "../../../../lib/repositories/fixtureCacheRepository.ts";
 import { getDefaultFollowRepository } from "../../../../lib/repositories/followRepository.ts";
 import { getDefaultLeagueRepository } from "../../../../lib/repositories/leagueRepository.ts";
@@ -9,11 +12,17 @@ import { handleKickoffCronRequest } from "../../../../lib/push/pushApiService.ts
 import { runKickoffNotificationDispatch } from "../../../../lib/push/kickoffNotificationService.ts";
 import { getWebPushConfig } from "../../../../lib/push/webPushService.ts";
 
+/** Seconds. League finalization and the kickoff rates can wait for several API-Football calls of up to 8 seconds each. */
+export const maxDuration = 120;
+
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
+
 /**
- * Scheduled job (`vercel.json`): kickoff reminders and league finalization
- * (leagues past `ends_at`), each isolated so one failing never skips the
- * other. Requires `Authorization: Bearer <CRON_SECRET>`; the clock is always
- * the server's.
+ * Scheduled job (`vercel.json`): kickoff reminders, league finalization
+ * (leagues past `ends_at`), and, with an API-Football key, the kickoff rates and
+ * requests for matches that a league waits for. Each job is isolated so one failing never
+ * skips the others. Requires `Authorization: Bearer <CRON_SECRET>`; the clock is always the
+ * server's.
  */
 async function handle(request: NextRequest) {
   try {
@@ -30,17 +39,23 @@ async function handle(request: NextRequest) {
         }),
       finalizeLeagues: () =>
         getDefaultLeagueRepository().finalizeDueLeagues(
-          getDefaultLeagueValuationService()
+          getDefaultLeagueValuationService(),
+          undefined,
+          ApiFootballProvider.isConfigured() ? createPendingMatchRefresher() : undefined
         ),
+      storeKickoffRates: ApiFootballProvider.isConfigured()
+        ? () => storeKickoffRates()
+        : undefined,
     });
     return NextResponse.json(result.body, {
       status: result.status,
-      headers: { "Cache-Control": "no-store" },
+      headers: NO_STORE_HEADERS,
     });
-  } catch {
+  } catch (err) {
+    console.error("[/api/cron/kickoff-notifications]", err);
     return NextResponse.json(
       { success: false, message: "킥오프 알림 작업 중 오류가 발생했습니다." },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

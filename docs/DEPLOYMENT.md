@@ -41,12 +41,18 @@ Set these in the Vercel project. `.env.example` shows the expected formats. `NEX
 
 ### Database
 
-Run the files in `scripts/migrations/` in date order against `DIRECT_URL`, as `postgres`, before deploying code that depends on them. `npx drizzle-kit push` must then report `No changes detected`.
+Run the files in `scripts/migrations/` in date order against `DIRECT_URL`, as `postgres`, before deploying code that depends on them. `npx drizzle-kit push` must then report `No changes detected`. In `league_radar_runs`, `last_refreshed_at` is null for a league without a completed refresh, and `last_attempted_at` stays although the app does not use it. Never confirm a push that drops a column.
+
+In a new database, and after `2026-12-29-fixture-pricing.sql`, load all eight leagues once. This fills `season_fixture_lineups.record_json`, from which the pricing rates are computed. The hourly cron refreshes only one due league per run, so without this the last league has neutral rates for the first 8 hours or longer:
+
+```bash
+node --experimental-strip-types scripts/refreshRadarStats.ts --all
+```
 
 Check RLS and privileges in the SQL editor:
 
 ```sql
--- Expect 19 rows, all with rowsecurity = true.
+-- Expect one row per `pgTable` in src/db/schema.ts, all with rowsecurity = true.
 SELECT tablename, rowsecurity FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;
 
 -- Expect 0 rows from each.
@@ -62,9 +68,20 @@ WHERE object_schema = 'public' AND object_type = 'SEQUENCE'
 
 Create new tables as `postgres` (migrations or `drizzle-kit`). Default privileges are revoked only for that role; tables created by `supabase_admin` still grant access to `anon` and `authenticated`.
 
+### Before deploying new price rules
+
+A league must not start under one set of price rules and end under another. The first deployment of live pricing v3 (`src/lib/matchMarket.ts`) and every later change of the rules needs 0 rows from:
+
+```sql
+SELECT id, name, starts_at, ends_at FROM leagues
+WHERE starts_at <= now() AND ends_at > now();
+```
+
+A league that has ended without `finalized_at` is ranked by the first cron run after the deployment, with the new rules. It stays open, with a `[leagues] … is not finalized yet` warning in the log, while a match that prices a held player has no settled result. With `API_FOOTBALL_KEY`, each cron run asks for such a match once (5 matches at most, and none while fewer than 1,000 daily calls are known to remain) and ranks the league again when the answer has a settled result; otherwise the next run tries again.
+
 ## 3. Cron and Vercel plans
 
-`vercel.json` calls `/api/cron/kickoff-notifications` every 5 minutes (`*/5 * * * *`) to send kickoff reminders and finalize ended leagues, and `/api/cron/radar-refresh` every hour (`0 * * * *`) to refresh the season statistics of the most overdue league ([rules](RADAR_PERCENTILE_RULES.md), up to 300 seconds). Vercel runs cron jobs on production deployments only and sends `Authorization: Bearer <CRON_SECRET>` ([docs](https://vercel.com/docs/cron-jobs/manage-cron-jobs)).
+`vercel.json` calls `/api/cron/kickoff-notifications` every 5 minutes (`*/5 * * * *`) to send kickoff reminders, finalize ended leagues, and store the pricing rates of league fixtures around kickoff (only with `API_FOOTBALL_KEY`, up to 120 seconds), and `/api/cron/radar-refresh` every hour (`0 * * * *`) to refresh the season statistics of one due league, most overdue first ([rules](RADAR_PERCENTILE_RULES.md), up to 300 seconds). Vercel runs cron jobs on production deployments only and sends `Authorization: Bearer <CRON_SECRET>` ([docs](https://vercel.com/docs/cron-jobs/manage-cron-jobs)).
 
 - **Pro**: works as configured.
 - **Hobby**: cron jobs are limited to once per day, and a more frequent expression [fails the deployment](https://vercel.com/docs/cron-jobs/usage-and-pricing). Remove `vercel.json` and have an external scheduler call the routes at the same intervals with the same header:

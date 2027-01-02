@@ -9,6 +9,7 @@ import {
 } from "../src/types/index.ts";
 import { assignDistinctEventMinutes } from "../src/lib/marketPricingSpec.ts";
 import { createOrderPriceVerifier } from "../src/lib/orders/orderPriceVerifier.ts";
+import { MemoryFixturePricingInputsRepository } from "../src/lib/repositories/fixturePricingInputsRepository.ts";
 import { computeMatchPlayerSync } from "../src/store/slices/syncMatchPlayers.ts";
 
 // The price engine keys events by minute, so two events in one minute must be
@@ -192,6 +193,7 @@ describe("live sync and order verification", () => {
     const match = liveMatch(MATCH_EVENTS);
     const client = sync([STORE_PLAYER], match);
     const verifier = createOrderPriceVerifier({
+      pricingInputs: new MemoryFixturePricingInputsRepository(),
       staticPlayers: [STORE_PLAYER],
       staticMatches: [match],
       resolveKstTodayStr: () => "2026-12-17",

@@ -112,9 +112,24 @@ export interface LineupStart {
   position: DetailedPosition;
 }
 
+/** Regular-time result of one finished league fixture and the players who took part. */
+export interface SeasonFixtureRecord {
+  fixtureId: number;
+  kickoffMs: number;
+  /** `Regular Season - <n>`; play-offs carry other names. */
+  round: string;
+  home: { teamId: number; goals: number };
+  away: { teamId: number; goals: number };
+  /** API-Football player ids; one entry per player. */
+  players: { id: number; minutes: number; goals: number; assists: number }[];
+}
+
 export interface FixtureLineupStarts {
   fixtureId: number;
+  /** Empty while the provider has no lineup. */
   starts: LineupStart[];
+  /** Absent while the provider's result or player statistics are incomplete. */
+  record?: SeasonFixtureRecord;
 }
 
 export type RadarAxisKey =
@@ -146,6 +161,8 @@ export interface RadarAxisDefinition {
   lowerIsBetter?: true;
   /** `null` when a ratio has a zero denominator or the provider sent no value. */
   value: (stats: RadarRawStats) => number | null;
+  /** Display text of a value on this axis. */
+  format: (value: number) => string;
 }
 
 export interface RadarProfile {
@@ -197,109 +214,138 @@ function percentOf(part: number, total: number): number | null {
   return total > 0 ? (100 * part) / total : null;
 }
 
+/** Shared by every two-decimal display, so the same value never reads two ways (e.g. 7.005). */
+export function roundToTwoDecimals(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+const formatDecimal = (value: number): string => roundToTwoDecimals(value).toFixed(2);
+const formatPercent = (value: number): string => `${Math.round(value)}%`;
+const formatCount = (value: number): string => String(Math.round(value));
+
 /** Rate axes (`saveRate`, `passCompletion`, `duelWinRate`, `shotAccuracy`) are percentages (0-100). */
 const AXES: Record<RadarAxisKey, RadarAxisDefinition> = {
   savesPer90: {
     key: "savesPer90",
     label: "선방/90분",
     value: (s) => per90(s.saves, s),
+    format: formatDecimal,
   },
   saveRate: {
     key: "saveRate",
     label: "선방률",
     value: (s) => percentOf(s.saves, s.saves + s.conceded),
+    format: formatPercent,
   },
   concededPer90: {
     key: "concededPer90",
     label: "실점/90분",
     lowerIsBetter: true,
     value: (s) => per90(s.conceded, s),
+    format: formatDecimal,
   },
   passCompletion: {
     key: "passCompletion",
     label: "패스 성공률",
     value: (s) => s.passAccuracyPct,
+    format: formatPercent,
   },
   penaltiesSaved: {
     key: "penaltiesSaved",
     label: "PK 선방",
     value: (s) => s.penaltySaved,
+    format: formatCount,
   },
   averageRating: {
     key: "averageRating",
     label: "평균 평점",
     value: (s) => s.rating,
+    format: formatDecimal,
   },
   tacklesPer90: {
     key: "tacklesPer90",
     label: "태클/90분",
     value: (s) => per90(s.tacklesTotal, s),
+    format: formatDecimal,
   },
   interceptionsPer90: {
     key: "interceptionsPer90",
     label: "인터셉트/90분",
     value: (s) => per90(s.tacklesInterceptions, s),
+    format: formatDecimal,
   },
   blocksPer90: {
     key: "blocksPer90",
     label: "블록/90분",
     value: (s) => per90(s.tacklesBlocks, s),
+    format: formatDecimal,
   },
   duelWinRate: {
     key: "duelWinRate",
     label: "경합 승률",
     value: (s) => percentOf(s.duelsWon, s.duelsTotal),
+    format: formatPercent,
   },
   foulsCommittedPer90: {
     key: "foulsCommittedPer90",
     label: "파울/90분",
     lowerIsBetter: true,
     value: (s) => per90(s.foulsCommitted, s),
+    format: formatDecimal,
   },
   tacklesInterceptionsPer90: {
     key: "tacklesInterceptionsPer90",
     label: "태클+인터셉트/90분",
     value: (s) => per90(s.tacklesTotal + s.tacklesInterceptions, s),
+    format: formatDecimal,
   },
   keyPassesPer90: {
     key: "keyPassesPer90",
     label: "키패스/90분",
     value: (s) => per90(s.passesKey, s),
+    format: formatDecimal,
   },
   dribblesPer90: {
     key: "dribblesPer90",
     label: "드리블 성공/90분",
     value: (s) => per90(s.dribblesSuccess, s),
+    format: formatDecimal,
   },
   assistsPer90: {
     key: "assistsPer90",
     label: "도움/90분",
     value: (s) => per90(s.assists, s),
+    format: formatDecimal,
   },
   passesPer90: {
     key: "passesPer90",
     label: "패스/90분",
     value: (s) => per90(s.passesTotal, s),
+    format: formatDecimal,
   },
   shotsPer90: {
     key: "shotsPer90",
     label: "슈팅/90분",
     value: (s) => per90(s.shotsTotal, s),
+    format: formatDecimal,
   },
   goalsPer90: {
     key: "goalsPer90",
     label: "득점/90분",
     value: (s) => per90(s.goals, s),
+    format: formatDecimal,
   },
   foulsDrawnPer90: {
     key: "foulsDrawnPer90",
     label: "피파울/90분",
     value: (s) => per90(s.foulsDrawn, s),
+    format: formatDecimal,
   },
   shotAccuracy: {
     key: "shotAccuracy",
     label: "유효슈팅률",
     value: (s) => percentOf(s.shotsOn, s.shotsTotal),
+    format: formatPercent,
   },
 };
 
@@ -371,6 +417,10 @@ export const RADAR_PROFILES: Readonly<Record<RadarProfileKey, RadarProfile>> = {
     ],
   },
 };
+
+export function getRadarAxisDefinition(key: RadarAxisKey): RadarAxisDefinition {
+  return AXES[key];
+}
 
 const PROFILE_BY_POSITION: Readonly<Record<DetailedPosition, RadarProfileKey>> = {
   GK: "GK",

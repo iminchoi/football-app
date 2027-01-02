@@ -16,6 +16,7 @@ import {
 import type {
   ActiveMatchContext,
   DetailedPosition,
+  FixtureRates,
   Match,
   Position,
   TradeType,
@@ -27,6 +28,7 @@ import type {
   RadarPositionGroup,
   RadarProfileKey,
   RadarRawStats,
+  SeasonFixtureRecord,
   RadarStatus,
 } from "../lib/radarPercentile.ts";
 
@@ -560,17 +562,18 @@ export const leagueRadarRuns = pgTable("league_radar_runs", {
   pagesFetched: integer("pages_fetched").notNull(),
   /** Finished fixtures whose lineups fed the detailed positions. */
   lineupFixturesCount: integer("lineup_fixtures_count").notNull(),
-  lastRefreshedAt: timestamp("last_refreshed_at", {
-    withTimezone: true,
-  }).notNull(),
+  /** The app neither reads nor writes it; declared so that a schema push keeps the column. */
+  lastAttemptedAt: timestamp("last_attempted_at", { withTimezone: true }),
+  /** Null for a league that was never refreshed completely. */
+  lastRefreshedAt: timestamp("last_refreshed_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
 }).enableRLS();
 
 /**
- * Starting positions of finished league fixtures (`season_fixture_lineups`). A stored
- * fixture is never requested again.
+ * Starting positions and records of finished league fixtures (`season_fixture_lineups`). A
+ * fixture is requested again until it has both.
  */
 export const seasonFixtureLineups = pgTable(
   "season_fixture_lineups",
@@ -579,6 +582,7 @@ export const seasonFixtureLineups = pgTable(
     apiLeagueId: integer("api_league_id").notNull(),
     season: integer("season").notNull(),
     startsJson: jsonb("starts_json").$type<LineupStart[]>().notNull(),
+    recordJson: jsonb("record_json").$type<SeasonFixtureRecord>(),
     fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
   },
   (table) => [
@@ -588,6 +592,37 @@ export const seasonFixtureLineups = pgTable(
     ),
   ]
 ).enableRLS();
+
+/**
+ * Pricing inputs per fixture and pricing version (`fixture_pricing_inputs`), inserted once
+ * and never changed.
+ */
+export const fixturePricingInputs = pgTable(
+  "fixture_pricing_inputs",
+  {
+    fixtureId: integer("fixture_id").notNull(),
+    pricingVersion: text("pricing_version").notNull(),
+    apiLeagueId: integer("api_league_id").notNull(),
+    season: integer("season").notNull(),
+    homeMatches: integer("home_matches").notNull(),
+    awayMatches: integer("away_matches").notNull(),
+    ratesJson: jsonb("rates_json").$type<FixtureRates>().notNull(),
+    computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "fixture_pricing_inputs_pkey",
+      columns: [table.fixtureId, table.pricingVersion],
+    }),
+  ]
+).enableRLS();
+
+/** Calls left for the day at a data provider, as reported with its last answer. */
+export const apiProviderQuotas = pgTable("api_provider_quotas", {
+  provider: text("provider").primaryKey(),
+  remaining: integer("remaining").notNull(),
+  observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+}).enableRLS();
 
 export type FixtureCacheRow = typeof fixturesCache.$inferSelect;
 export type NewFixtureCacheRow = typeof fixturesCache.$inferInsert;

@@ -4,7 +4,6 @@ export interface TierConfig {
   tier: PlayerTier;
   totalShares: number;
   marketSupply: number;
-  volatilityMultiplier: number;
 }
 
 export function getTierConfig(basePrice: number): TierConfig {
@@ -13,7 +12,6 @@ export function getTierConfig(basePrice: number): TierConfig {
       tier: "S",
       totalShares: 500,
       marketSupply: 80,
-      volatilityMultiplier: 1.2,
     };
   }
   if (basePrice >= 12000) {
@@ -21,7 +19,6 @@ export function getTierConfig(basePrice: number): TierConfig {
       tier: "A",
       totalShares: 1000,
       marketSupply: 300,
-      volatilityMultiplier: 1.4,
     };
   }
   if (basePrice >= 5000) {
@@ -29,14 +26,12 @@ export function getTierConfig(basePrice: number): TierConfig {
       tier: "B",
       totalShares: 2500,
       marketSupply: 1000,
-      volatilityMultiplier: 1.7,
     };
   }
   return {
     tier: "C",
     totalShares: 5000,
     marketSupply: 3500,
-    volatilityMultiplier: 2.2,
   };
 }
 

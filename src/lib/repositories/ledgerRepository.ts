@@ -21,12 +21,13 @@ import {
   type WalletType,
 } from "../../db/schema.ts";
 import { evaluateLeagueOrderGuard, type LeagueWalletSnapshot } from "../leagues.ts";
-import { validateTradeOrder } from "../orderGate.ts";
+import { validateTradeOrder, type TradeOrderGateResult } from "../orderGate.ts";
 import {
   findFileLeagueOrderContext,
   markFileLeagueFirstFillIfUnset,
   resolveLeagueFilePathForLedger,
 } from "./fileLeagueStore.ts";
+import { isSamePlayerId } from "../playerListing.ts";
 import {
   checkListingForFill,
   getGlobalMemoryPlayerListingRepository,
@@ -154,6 +155,8 @@ export interface ExecuteOrderInput {
   basePrice: number;
   currentPrice: number;
   lastMajorEventAt?: number;
+  /** The player has left the pitch: see `validateTradeOrder`. */
+  isPriceFinal?: boolean;
   matchContext?: ActiveMatchContext | null;
   /** Canonical competition id verified on the server (never copied from client input). */
   verifiedLeagueId?: string | null;
@@ -324,33 +327,9 @@ function validateRawOrderInput(
   return null;
 }
 
-function classifyGateFailure(
-  input: ExecuteOrderInput,
-  cashBalance: number,
-  holdingQuantity: number,
-  executedPrice: number,
-  message?: string
-): OrderErrorCode {
-  if (message?.includes("보유 포인트")) return "INSUFFICIENT_FUNDS";
-  if (message?.includes("보유 수량")) return "INSUFFICIENT_HOLDINGS";
-  if (
-    input.side === "BUY" &&
-    roundTen(executedPrice * input.quantity) > cashBalance &&
-    !message?.includes("상한가") &&
-    !message?.includes("거래 마감") &&
-    !message?.includes("서킷 브레이커")
-  ) {
-    return "INSUFFICIENT_FUNDS";
-  }
-  if (
-    input.side === "SELL" &&
-    holdingQuantity < input.quantity &&
-    !message?.includes("하한가") &&
-    !message?.includes("거래 마감") &&
-    !message?.includes("서킷 브레이커")
-  ) {
-    return "INSUFFICIENT_HOLDINGS";
-  }
+function classifyGateFailure({ shortOf }: TradeOrderGateResult): OrderErrorCode {
+  if (shortOf === "FUNDS") return "INSUFFICIENT_FUNDS";
+  if (shortOf === "HOLDINGS") return "INSUFFICIENT_HOLDINGS";
   return "ORDER_GATE_REJECTED";
 }
 
@@ -423,7 +402,7 @@ function buildIdempotentReplayResult(params: {
 }): ExecuteOrderResult {
   const { existing } = params;
   if (
-    existing.playerId !== params.requestedPlayerId ||
+    !isSamePlayerId(existing.playerId, params.requestedPlayerId) ||
     existing.side !== params.requestedSide ||
     existing.quantity !== params.requestedQuantity
   ) {
@@ -945,17 +924,12 @@ export class PostgresLedgerRepository implements LedgerRepository {
           cash: currentCash,
           holdingQuantity: currentQty,
           lastMajorEventAt: input.lastMajorEventAt,
+          isPriceFinal: input.isPriceFinal,
           nowMs,
         });
 
         if (!gate.allowed) {
-          const code = classifyGateFailure(
-            input,
-            currentCash,
-            currentQty,
-            gate.executedPrice,
-            gate.message
-          );
+          const code = classifyGateFailure(gate);
           throw new OrderRollbackError(
             code,
             gate.message ?? "주문을 실행할 수 없습니다.",
@@ -2019,17 +1993,12 @@ export class FileLedgerRepository implements LedgerRepository {
         cash: currentCash,
         holdingQuantity: currentQty,
         lastMajorEventAt: input.lastMajorEventAt,
+        isPriceFinal: input.isPriceFinal,
         nowMs,
       });
 
       if (!gate.allowed) {
-        const code = classifyGateFailure(
-          input,
-          currentCash,
-          currentQty,
-          gate.executedPrice,
-          gate.message
-        );
+        const code = classifyGateFailure(gate);
         return {
           success: false,
           code,

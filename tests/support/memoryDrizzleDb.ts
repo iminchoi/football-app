@@ -2,14 +2,16 @@
  * In-memory stand-in for the Drizzle query builder, for repository unit tests.
  *
  * It evaluates the real Drizzle condition objects (`eq`, `gte`, `inArray`, `and`,
- * `is null`, and literal comparisons in partial-index predicates) against stored
+ * `or`, `between`, `is null`, and literal comparisons in partial-index predicates) against stored
  * rows instead of pattern-matching parameter order, and derives primary keys,
  * unique indexes (including partial ones), defaults, and `ON DELETE CASCADE`
  * from the schema via `getTableConfig`. Supported surface: `select` (with
  * `innerJoin`, `where`, `orderBy`, `limit`, `for`), `insert` (with
  * `onConflictDoNothing`, `onConflictDoUpdate`, `returning`), `update`, `delete`,
- * and `transaction` (snapshot + restore on throw; transactions run one at a time).
- * `OR` conditions and other SQL are rejected with an error rather than guessed.
+ * `transaction` (snapshot + restore on throw), and inside one `execute` with
+ * `pg_advisory_xact_lock`, which waits until the transaction holding the key ends.
+ * Transactions without a lock interleave at every `await`.
+ * Other SQL is rejected with an error rather than guessed.
  */
 import {
   Column,
@@ -49,6 +51,8 @@ export interface MemoryDbStats {
   forUpdate: string[];
   /** Rows returned by every `SELECT ... FOR UPDATE` (their `id` values, in result order). */
   lockedRows: Array<{ table: string; ids: unknown[] }>;
+  /** Key of every `pg_advisory_xact_lock`, in call order. */
+  advisoryLocks: string[];
 }
 
 class UniqueViolationError extends Error {
@@ -85,11 +89,14 @@ export class MemoryDrizzleDb {
     rollbacks: 0,
     forUpdate: [],
     lockedRows: [],
+    advisoryLocks: [],
   };
 
   private readonly tables: PgTable[];
   private data = new Map<PgTable, MemoryRow[]>();
   private readonly serials = new Map<string, number>();
+  /** Settles when the last transaction that asked for the key has ended. */
+  private readonly advisoryLockQueue = new Map<string, Promise<void>>();
   private readonly keyByColumn = new Map<Column, string>();
   private readonly keyByQualifiedName = new Map<string, string>();
   private readonly uniqueSpecs = new Map<PgTable, UniqueSpec[]>();
@@ -193,53 +200,80 @@ export class MemoryDrizzleDb {
     return operand;
   }
 
-  /** Evaluate a conjunction of `column <op> operand` comparisons. */
+  /** Evaluate `column <op> operand` comparisons that `and`, `or` and parentheses join. */
   evaluate(condition: SQL | undefined, ctx: RowContext): boolean {
     if (!condition) return true;
-    const tokens = flatten(condition.queryChunks);
+    // Empty chunks surround every parameter.
+    const tokens = flatten(condition.queryChunks).filter((token) => chunkText(token)?.trim() !== "");
     let index = 0;
-    let result = true;
-    while (index < tokens.length) {
-      const token = tokens[index];
-      const text = chunkText(token);
-      if (text !== null) {
-        const trimmed = text.trim();
-        if (trimmed === "" || trimmed === "(" || trimmed === ")" || trimmed === "and") {
-          index += 1;
-          continue;
-        }
-        // `inArray(column, [])` renders as the literal `false`.
-        if (trimmed === "false" || trimmed === "true") {
-          result = result && trimmed === "true";
-          index += 1;
-          continue;
-        }
+    const word = () => chunkText(tokens[index])?.trim();
+    const readOr = (): boolean => {
+      let result = readAnd();
+      while (word() === "or") {
+        index += 1;
+        const next = readAnd();
+        result = result || next;
+      }
+      return result;
+    };
+    const readAnd = (): boolean => {
+      let result = readTerm();
+      while (word() === "and") {
+        index += 1;
+        const next = readTerm();
+        result = result && next;
+      }
+      return result;
+    };
+    const readTerm = (): boolean => {
+      const text = word();
+      if (text === "(") {
+        index += 1;
+        const result = readOr();
+        if (word() !== ")") throw new Error("Unbalanced parentheses in memory db condition");
+        index += 1;
+        return result;
+      }
+      // `inArray(column, [])` renders as the literal `false`.
+      if (text === "false" || text === "true") {
+        index += 1;
+        return text === "true";
+      }
+      if (text !== undefined) {
         throw new Error(`Unsupported SQL in memory db condition: "${text}"`);
       }
-      if (!is(token, Column)) throw new Error("Unsupported token in memory db condition");
-      const left = this.columnValue(token, ctx);
+      return readComparison();
+    };
+    const readComparison = (): boolean => {
+      const column = tokens[index];
+      if (!is(column, Column)) throw new Error("Unsupported token in memory db condition");
+      const left = this.columnValue(column, ctx);
       const opText = chunkText(tokens[index + 1]) ?? "";
       const literal = /^\s*(=|<>|>=|<=|>|<)\s*'([^']*)'\s*$/.exec(opText);
       if (literal) {
-        result = result && this.compare(left, literal[1], literal[2]);
         index += 2;
-        continue;
+        return this.compare(left, literal[1], literal[2]);
       }
       const op = opText.trim();
       if (op === "is null" || op === "is not null") {
-        const isNull = left === null || left === undefined;
-        result = result && (op === "is null" ? isNull : !isNull);
         index += 2;
-        continue;
+        const isNull = left === null || left === undefined;
+        return op === "is null" ? isNull : !isNull;
       }
       const right = this.operandValue(tokens[index + 2], ctx);
-      if (op === "in") {
-        result = result && Array.isArray(right) && right.some((v) => compareValues(left, v) === 0);
-      } else {
-        result = result && this.compare(left, op, right);
+      if (op === "between") {
+        const last = this.operandValue(tokens[index + 4], ctx);
+        index += 5;
+        return this.compare(left, ">=", right) && this.compare(left, "<=", last);
       }
       index += 3;
-    }
+      if (op === "in") {
+        return Array.isArray(right) && right.some((v) => compareValues(left, v) === 0);
+      }
+      return this.compare(left, op, right);
+    };
+    const result = readOr();
+    if (index < tokens.length) throw new Error("Unsupported SQL in memory db condition");
     return result;
   }
 
@@ -354,7 +388,7 @@ export class MemoryDrizzleDb {
     conflict:
       | { mode: "plain" }
       | { mode: "nothing"; targetKeys?: string[] }
-      | { mode: "update"; targetKeys: string[]; set: MemoryRow }
+      | { mode: "update"; targetKeys: string[]; set: MemoryRow; setWhere?: SQL }
   ): MemoryRow | null {
     const row = this.applyDefaults(table, input);
     const allSpecs = this.uniqueSpecs.get(table) ?? [];
@@ -369,6 +403,7 @@ export class MemoryDrizzleDb {
       if (!matchesTarget) throw new UniqueViolationError(found.spec.name);
       if (conflict.mode === "nothing") return null;
       if (conflict.mode === "update") {
+        if (!this.evaluate(conflict.setWhere, new Map([[table, found.existing]]))) return null;
         for (const [key, value] of Object.entries(conflict.set)) {
           found.existing[key] = this.resolveSetValue(value, table, found.existing, row);
         }
@@ -396,6 +431,18 @@ export class MemoryDrizzleDb {
       );
     }
     return removed;
+  }
+
+  /** Value of the selected expression `jsonb_path_query_array(column, '$[*].id')`. */
+  private selectItemIds(expression: unknown, ctx: RowContext): unknown[] {
+    const tokens = is(expression, SQL) ? flatten(expression.queryChunks) : [];
+    const column = tokens.find((token): token is Column => is(token, Column));
+    const text = tokens.map((token) => chunkText(token) ?? "").join("");
+    if (!column || text !== "jsonb_path_query_array(, '$[*].id')") {
+      throw new Error("Only columns and the ids of jsonb items can be selected");
+    }
+    const items = this.columnValue(column, ctx);
+    return Array.isArray(items) ? items.map(({ id }: { id: unknown }) => id) : [];
   }
 
   select(fields?: Record<string, unknown>) {
@@ -435,8 +482,9 @@ export class MemoryDrizzleDb {
             if (fields) {
               const out: MemoryRow = {};
               for (const [key, column] of Object.entries(fields)) {
-                if (!is(column, Column)) throw new Error("Only column selections are supported");
-                out[key] = this.columnValue(column, ctx);
+                out[key] = is(column, Column)
+                  ? this.columnValue(column, ctx)
+                  : this.selectItemIds(column, ctx);
               }
               return out;
             }
@@ -511,7 +559,7 @@ export class MemoryDrizzleDb {
           conflict:
             | { mode: "plain" }
             | { mode: "nothing"; targetKeys?: string[] }
-            | { mode: "update"; targetKeys: string[]; set: MemoryRow }
+            | { mode: "update"; targetKeys: string[]; set: MemoryRow; setWhere?: SQL }
         ): MemoryRow[] =>
           list
             .map((value) => this.insertRow(table, value, conflict))
@@ -531,11 +579,16 @@ export class MemoryDrizzleDb {
           ...thenable({ mode: "plain" }),
           onConflictDoNothing: (config?: { target?: Column | Column[] }) =>
             thenable({ mode: "nothing", targetKeys: keysOf(config?.target) }),
-          onConflictDoUpdate: (config: { target: Column | Column[]; set: MemoryRow }) =>
+          onConflictDoUpdate: (config: {
+            target: Column | Column[];
+            set: MemoryRow;
+            setWhere?: SQL;
+          }) =>
             thenable({
               mode: "update",
               targetKeys: keysOf(config.target) ?? [],
               set: config.set,
+              setWhere: config.setWhere,
             }),
         };
       },
@@ -604,8 +657,24 @@ export class MemoryDrizzleDb {
       snapshot.set(table, rows.map((row) => structuredClone(row)));
     }
     const serials = new Map(this.serials);
+    const ended = Promise.withResolvers<void>();
+    const tx = Object.assign(Object.create(this) as MemoryDrizzleDb, {
+      execute: async (query: SQL) => {
+        const tokens = flatten(query.queryChunks);
+        const text = tokens.map((token) => chunkText(token) ?? "").join("");
+        const keys = tokens.filter((token) => typeof token === "string");
+        if (!text.includes("pg_advisory_xact_lock(") || keys.length !== 1) {
+          throw new Error(`Unsupported raw SQL in memory db: "${text}"`);
+        }
+        const [key] = keys;
+        const previous = this.advisoryLockQueue.get(key);
+        this.advisoryLockQueue.set(key, ended.promise);
+        this.stats.advisoryLocks.push(key);
+        await previous;
+      },
+    });
     try {
-      const result = await fn(this);
+      const result = await fn(tx);
       this.stats.commits += 1;
       return result;
     } catch (err) {
@@ -614,6 +683,8 @@ export class MemoryDrizzleDb {
       for (const [k, v] of serials) this.serials.set(k, v);
       this.stats.rollbacks += 1;
       throw err;
+    } finally {
+      ended.resolve();
     }
   }
 }

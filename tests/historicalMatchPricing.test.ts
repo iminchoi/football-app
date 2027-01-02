@@ -14,13 +14,16 @@ import {
   isMatchInActivePool,
   resolveTodayTradableQuote,
   shouldUseHistoricalPricing,
+  toHistoricalMatchView,
 } from "../src/lib/historicalMatchPricing.ts";
 import {
   buildTeamLineupForMatch,
   FALLBACK_POOL_BY_POSITION,
 } from "../src/lib/lineupBuilder.ts";
+import { createMatchMarket } from "../src/lib/matchMarket.ts";
 import { resolvePlayerQuote } from "../src/lib/playerQuote.ts";
 import { derivePlayerMarketData } from "../src/lib/priceEngine.ts";
+import { goal, referenceMatch } from "./support/matchPricingFixture.ts";
 
 function team(
   id: string,
@@ -81,7 +84,7 @@ const PAST_EVENTS: ApiMatchEvent[] = [
 ];
 
 const PAST_FT = fixture({
-  id: "af-700001",
+  id: "m-past-ars",
   status: "FT",
   minute: 90,
   homeTeam: team("t-ars", "Arsenal", HOME_LINEUP, HOME_BENCH),
@@ -313,7 +316,7 @@ describe("store isolation", () => {
       true
     );
     // Today's finished fixture: the snapshot only stands in for players not synced to it.
-    const todayFt = { ...PAST_FT, id: "af-800002" };
+    const todayFt = { ...PAST_FT, id: "m-today-ft" };
     assert.equal(
       shouldUseHistoricalPricing({ match: todayFt, isInActivePool: true, storePlayer: { ...livePlayer, matchId: todayFt.id } }),
       false
@@ -326,6 +329,12 @@ describe("store isolation", () => {
       shouldUseHistoricalPricing({ match: todayLive, isInActivePool: true, storePlayer: livePlayer }),
       false
     );
+    // The match that priced the player counts, not the one the player is bound to.
+    const priced = { ...livePlayer, matchId: "af-club", pricedMatchId: todayFt.id };
+    const isRebuilt = (match: Match) =>
+      shouldUseHistoricalPricing({ match, isInActivePool: true, storePlayer: priced });
+    assert.equal(isRebuilt(todayFt), false);
+    assert.equal(isRebuilt({ ...todayFt, id: "af-club" }), true);
   });
 
   it("builds view snapshots only for players the live market does not price here", () => {
@@ -339,7 +348,7 @@ describe("store isolation", () => {
     assert.equal(past.size, viewPlayers.length);
 
     // Today's finished fixture with one synced player: only the others get snapshots.
-    const todayFt: Match = { ...PAST_FT, id: "af-800002" };
+    const todayFt: Match = { ...PAST_FT, id: "m-today-ft" };
     const synced: Player = { ...livePlayer, id: "9001", matchId: todayFt.id };
     const today = buildHistoricalSnapshotsForView({
       match: todayFt,
@@ -369,6 +378,16 @@ describe("store isolation", () => {
     assert.equal(today.match.id, todayLive.id);
     assert.equal(today.quote.currentPrice, 13600);
 
+    // Trading has ended in extra time, although the match goes on.
+    assert.equal(
+      resolveTodayTradableQuote({
+        storePlayer: livePlayer,
+        historicalMatch: PAST_FT,
+        activeTodayMatches: [{ ...todayLive, rawStatus: "ET" }],
+      }),
+      null
+    );
+
     assert.equal(
       resolveTodayTradableQuote({ storePlayer: idlePlayer, historicalMatch: PAST_FT, activeTodayMatches: [] }),
       null
@@ -377,6 +396,72 @@ describe("store isolation", () => {
       resolveTodayTradableQuote({ historicalMatch: PAST_FT, activeTodayMatches: [todayLive] }),
       null
     );
+  });
+});
+
+describe("past real match", () => {
+  const match = referenceMatch({
+    rawStatus: "FINISHED",
+    scoringTimeline: [goal(23, "af-p-9"), goal(80, "af-p-109")],
+  });
+  const viewPlayers = lineupPlayers(match, []);
+  const snapshotsOf = (past: Match) =>
+    buildHistoricalSnapshotsForView({
+      match: past,
+      viewPlayers,
+      storePlayers: [],
+      activeTodayMatches: [],
+    });
+
+  it("gives every player the final price of the match market", () => {
+    const market = createMatchMarket(match, { nowMs: 0 });
+    assert.ok(market);
+    const snapshots = snapshotsOf(match);
+    assert.equal(snapshots.size, viewPlayers.length);
+    for (const player of viewPlayers) {
+      const snapshot = snapshots.get(player.id);
+      assert.ok(snapshot, player.name);
+      const expected = market.quote(player, snapshot.basePrice ?? 0);
+      assert.equal(snapshot.matchId, match.id);
+      assert.equal(snapshot.closePrice, expected.currentPrice);
+      assert.deepEqual(snapshot.priceHistory, expected.priceHistory);
+      assert.deepEqual(snapshot.events, expected.events);
+      assert.equal(snapshot.volume, 0);
+      assert.equal(resolvePlayerQuote(snapshot, "FT").currentPrice, expected.currentPrice);
+    }
+    const scorer = snapshots.get("af-p-9");
+    assert.ok(scorer && changePct(scorer) > 0);
+    // Not the text of the listed player, which speaks of trading now.
+    assert.equal(scorer.lastEvent.minute, 80);
+    assert.equal(scorer.lastEvent.sentiment, "negative");
+    assert.deepEqual(scorer.events?.map(({ type, minute }) => [type, minute]), [
+      ["GOAL", 23],
+      ["CONCEDED", 80],
+    ]);
+  });
+
+  it("says that the price is not known instead of showing the base price", () => {
+    const unknown = { ...match, areRatesUnknown: true };
+    const snapshots = snapshotsOf(unknown);
+    assert.equal(snapshots.size, viewPlayers.length);
+    assert.ok([...snapshots.values()].every((snapshot) => snapshot === null));
+
+    const [player] = viewPlayers;
+    assert.deepEqual(toHistoricalMatchView(unknown, player, snapshots), {
+      match: unknown,
+      player,
+      isPriceUnavailable: true,
+    });
+  });
+
+  it("opens the rebuilt price, and the stored one when the market prices the match", () => {
+    const snapshots = snapshotsOf(match);
+    const [player] = viewPlayers;
+    assert.deepEqual(toHistoricalMatchView(match, player, snapshots), {
+      match,
+      player: snapshots.get(player.id),
+    });
+    assert.equal(toHistoricalMatchView(match, player, new Map()), null);
   });
 });
 
@@ -393,7 +478,7 @@ describe("same-minute events", () => {
   });
   const snapshotFor = (events: ApiMatchEvent[]): Player => {
     const match = fixture({
-      id: "af-700002",
+      id: "m-same-minute",
       status: "FT",
       minute: 90,
       homeTeam: team("t-ars", "Arsenal", [MCBURNIE]),

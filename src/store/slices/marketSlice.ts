@@ -5,22 +5,26 @@ import {
   type PersistedPlayerPrice,
   type Player,
 } from "../../types/index.ts";
-import { findStorePlayerIndex } from "../../lib/lineupStatus.ts";
+import { findLineupEntryForPlayer, findStorePlayerIndex } from "../../lib/lineupStatus.ts";
+import { resolvePricingClock } from "../../lib/matchMarket.ts";
 import {
   evaluateSimulatedTickEvent,
   mergeSimulatedTickEvents,
 } from "../../lib/marketTick.ts";
 import {
-  deduplicateMatches,
   extrapolateProviderMinute,
+  hasLiveApiMatch,
   isApiBackedMatch,
+  isApiBackedMatchId,
+  LIVE_MATCH_POLL_MS,
   resolveActiveTodayMatches,
   resolveFetchedMatchesForDate,
   resolveMatchClock,
   resolveMatchForPlayerView,
   resolveSyncedMatch,
+  stampProviderClock,
   syncActiveMatchContext,
-  toLocalDateStr,
+  toKstDateStr,
 } from "../../lib/matchSync.ts";
 import { canonicalizeIncomingPlayerNames } from "../../lib/playerDisplayName.ts";
 import { resolveClubPrimaryColor } from "../../lib/teamColors.ts";
@@ -40,6 +44,7 @@ import {
   sanitizePersistedEvents,
   toPersistedPlayerPrice,
 } from "./marketHelpers.ts";
+import { createRealMatchPricing, toPlayerWithoutMatch } from "./realMatchPlayers.ts";
 import { computeMatchPlayerSync } from "./syncMatchPlayers.ts";
 import type {
   MarketSlice,
@@ -61,6 +66,30 @@ export const DEFAULT_EXPANDED_MATCH_IDS: readonly string[] = [
   "m-kor-jpn",
 ];
 
+/** Whether `atMs` is less than `ms` ago; never for a time ahead, after the device clock was set back. */
+function isWithin(atMs: number, ms: number): boolean {
+  const ageMs = Date.now() - atMs;
+  return ageMs >= 0 && ageMs < ms;
+}
+
+/**
+ * `playerPrices` with the prices of every player that differs from `before`. The last price of a
+ * match in `keptMatchIds` stays: it is the only one until that match can be priced.
+ */
+function withStoredPrices(
+  playerPrices: Record<string, PersistedPlayerPrice>,
+  before: readonly Player[],
+  after: readonly Player[],
+  keptMatchIds: ReadonlySet<string>
+): Record<string, PersistedPlayerPrice> {
+  const next = { ...playerPrices };
+  after.forEach((player, i) => {
+    if (player === before[i] || keptMatchIds.has(next[player.id]?.matchId ?? "")) return;
+    next[player.id] = toPersistedPlayerPrice(player);
+  });
+  return next;
+}
+
 export interface MarketSliceDeps {
   initialMatches: Match[];
   initialPlayers: Player[];
@@ -73,13 +102,18 @@ export function createMarketSlice(
   const { initialMatches, initialPlayers, initialExpandedMatchIds } = deps;
 
   return (set, get) => {
-    let inFlightTodayMatchesPromise: Promise<TodayMatchesFetchResult> | null =
-      null;
+    let inFlightToday: {
+      dateStr: string;
+      promise: Promise<TodayMatchesFetchResult>;
+    } | null = null;
+    /** When today's list was last requested or taken from the server's page. */
+    let lastTodayRequestAtMs = 0;
     let lastTodayMatches: {
       dateStr: string;
       atMs: number;
       result: TodayMatchesFetchResult;
     } | null = null;
+    let lastTickAtMs = 0;
 
     /**
      * Resolve one today response (or a failed request) against the demo fixture
@@ -92,6 +126,19 @@ export function createMarketSlice(
       options?: { clientFallback?: boolean }
     ): TodayMatchesFetchResult => {
       const clientFallback = options?.clientFallback === true;
+      const isRealApiSource =
+        !clientFallback &&
+        (body?.source === "API_FOOTBALL" ||
+          body?.source === "FOOTBALL_DATA_API");
+      const shown = get().todayMatches;
+      if (!isRealApiSource && shown.some(({ id }) => isApiBackedMatchId(id))) {
+        const todayFeed = {
+          source: "LAST_KNOWN",
+          message: "새 경기 정보를 받지 못해 마지막으로 받은 정보를 표시합니다.",
+        };
+        set({ isLoadingTodayMatches: false, todayFeed });
+        return { ...todayFeed, matches: shown };
+      }
       const resolved = resolveFetchedMatchesForDate({
         source: clientFallback
           ? "CLIENT_FALLBACK"
@@ -107,10 +154,6 @@ export function createMarketSlice(
         requestedDateStr: todayStr,
         todayStr,
       });
-      const isRealApiSource =
-        !clientFallback &&
-        (body?.source === "API_FOOTBALL" ||
-          body?.source === "FOOTBALL_DATA_API");
       if (isRealApiSource) {
         const resolvedIds = new Set(resolved.map((m) => m.id));
         const curState = get();
@@ -121,66 +164,12 @@ export function createMarketSlice(
         // Wipe stale demo/previous-match events, prices, and stats for any player
         // whose stored matchId is not in today's real API fixtures BEFORE syncing
         // real lineups/events so demo seed events never leak onto real match charts.
-        let preResetChanged = false;
-        const preNextPlayerPrices: Record<string, PersistedPlayerPrice> = {
-          ...curState.playerPrices,
-        };
-        const preNextPlayers = curState.players.map((p) => {
-          if (resolvedIds.has(p.matchId)) return p;
-          const base = roundToTen(
-            p.basePrice ?? p.initialPrice ?? p.currentPrice
-          );
-          const needsReset =
-            p.currentPrice !== base ||
-            p.openPrice !== base ||
-            p.closePrice !== undefined ||
-            (p.volume ?? 0) !== 0 ||
-            (p.events?.length ?? 0) > 0 ||
-            (p.stats?.goals ?? 0) !== 0 ||
-            (p.stats?.assists ?? 0) !== 0 ||
-            (p.stats?.shotsOnTarget ?? 0) !== 0 ||
-            (p.stats?.keyPasses ?? 0) !== 0;
-          if (!needsReset) return p;
-          preResetChanged = true;
-          const resetPlayer: Player = {
-            ...p,
-            openPrice: base,
-            currentPrice: base,
-            previousPrice: base,
-            highPrice: base,
-            lowPrice: base,
-            closePrice: undefined,
-            volume: 0,
-            events: [],
-            priceHistory: [
-              {
-                minute: 0,
-                timeLabel: "0'",
-                price: base,
-                changePercentFromOpen: 0,
-              },
-            ],
-            lastEvent: {
-              text: "경기 일정 없음 · 기준가",
-              sentiment: "neutral",
-              minute: 0,
-            },
-            subInMinute: undefined,
-            subOutMinute: undefined,
-            yellowCards: 0,
-            redCards: 0,
-            stats: {
-              ...p.stats,
-              rating: 7.0,
-              goals: 0,
-              assists: 0,
-              shotsOnTarget: 0,
-              keyPasses: 0,
-            },
-          };
-          preNextPlayerPrices[p.id] = toPersistedPlayerPrice(resetPlayer);
-          return resetPlayer;
-        });
+        const preNextPlayers = curState.players.map((p) =>
+          resolvedIds.has(p.matchId) || resolvedIds.has(p.pricedMatchId ?? "")
+            ? p
+            : toPlayerWithoutMatch(p)
+        );
+        const preResetChanged = preNextPlayers.some((p, i) => p !== curState.players[i]);
 
         if (
           pruned.length !== curState.matches.length ||
@@ -195,15 +184,25 @@ export function createMarketSlice(
             ...(preResetChanged
               ? {
                   players: preNextPlayers,
-                  playerPrices: preNextPlayerPrices,
+                  playerPrices: withStoredPrices(
+                    curState.playerPrices,
+                    curState.players,
+                    preNextPlayers,
+                    resolvedIds
+                  ),
                 }
               : {}),
           });
         }
       }
       get().syncPlayersFromMatches(resolved);
+      const receivedAtMs = Date.now();
       const syncedToday = resolved.map((m) =>
-        resolveSyncedMatch(m, get().matches, todayStr)
+        resolveSyncedMatch(
+          isApiBackedMatch(m) ? stampProviderClock(m, undefined, receivedAtMs) : m,
+          get().matches,
+          todayStr
+        )
       );
       let normalizedPlayersPatch:
         | {
@@ -213,74 +212,28 @@ export function createMarketSlice(
         | undefined;
       if (isRealApiSource) {
         const curState = get();
-        let changed = false;
-        const nextPlayerPrices: Record<string, PersistedPlayerPrice> = {
-          ...curState.playerPrices,
-        };
-        const nextPlayers = curState.players.map((p) => {
-          const matched = resolveMatchForPlayerView({
+        const nextPlayers = curState.players.map((p) =>
+          resolveMatchForPlayerView({
             player: p,
             storeMatches: syncedToday,
             belongsToMatch: doesPlayerBelongToMatch,
-          });
-          if (matched) return p;
-          const base = roundToTen(
-            p.basePrice ?? p.initialPrice ?? p.currentPrice
-          );
-          const needsReset =
-            p.currentPrice !== base ||
-            p.openPrice !== base ||
-            p.closePrice !== undefined ||
-            (p.volume ?? 0) !== 0 ||
-            (p.events?.length ?? 0) > 0 ||
-            (p.stats?.goals ?? 0) !== 0 ||
-            (p.stats?.assists ?? 0) !== 0;
-          if (!needsReset) return p;
-          changed = true;
-          const resetPlayer: Player = {
-            ...p,
-            openPrice: base,
-            currentPrice: base,
-            previousPrice: base,
-            highPrice: base,
-            lowPrice: base,
-            closePrice: undefined,
-            volume: 0,
-            events: [],
-            priceHistory: [
-              {
-                minute: 0,
-                timeLabel: "0'",
-                price: base,
-                changePercentFromOpen: 0,
-              },
-            ],
-            stats: {
-              ...p.stats,
-              rating: 7.0,
-              goals: 0,
-              assists: 0,
-              shotsOnTarget: 0,
-              keyPasses: 0,
-            },
-          };
-          nextPlayerPrices[p.id] = toPersistedPlayerPrice(resetPlayer);
-          return resetPlayer;
-        });
-        if (changed) {
+          })
+            ? p
+            : toPlayerWithoutMatch(p)
+        );
+        if (nextPlayers.some((p, i) => p !== curState.players[i])) {
           normalizedPlayersPatch = {
             players: nextPlayers,
-            playerPrices: nextPlayerPrices,
+            playerPrices: withStoredPrices(
+              curState.playerPrices,
+              curState.players,
+              nextPlayers,
+              new Set()
+            ),
           };
         }
       }
-      set({
-        todayMatches: syncedToday,
-        isLoadingTodayMatches: false,
-        hasFetchedTodayMatches: true,
-        ...(normalizedPlayersPatch ?? {}),
-      });
-      const result: TodayMatchesFetchResult = {
+      const todayFeed = {
         source: clientFallback
           ? "CLIENT_FALLBACK"
           : typeof body?.source === "string" && body.source
@@ -290,8 +243,15 @@ export function createMarketSlice(
           !clientFallback && typeof body?.message === "string"
             ? body.message
             : null,
-        matches: resolved,
       };
+      set({
+        todayMatches: syncedToday,
+        todayFeed,
+        isLoadingTodayMatches: false,
+        hasFetchedTodayMatches: true,
+        ...(normalizedPlayersPatch ?? {}),
+      });
+      const result: TodayMatchesFetchResult = { ...todayFeed, matches: resolved };
       lastTodayMatches = { dateStr: todayStr, atMs: Date.now(), result };
       return result;
     };
@@ -299,6 +259,7 @@ export function createMarketSlice(
     return {
       matches: initialMatches,
       todayMatches: [],
+      todayFeed: null,
       isLoadingTodayMatches: true,
       hasFetchedTodayMatches: false,
       players: initialPlayers,
@@ -455,6 +416,46 @@ export function createMarketSlice(
           base
         );
 
+        const normalizedNames = {
+          name: canonicalNames.name,
+          englishName: canonicalNames.englishName,
+          nationalTeam:
+            resolveNationalTeamName(newPlayer.nationalTeam) ||
+            newPlayer.nationalTeam ||
+            "",
+        };
+        const listing = {
+          tier: tierCfg.tier,
+          totalShares: tierCfg.totalShares,
+          marketSupply: tierCfg.marketSupply,
+          basePrice: base,
+          initialPrice: base,
+        };
+
+        // The copy may come from the view of another day; prices follow from today's match.
+        const todayMatch = resolveMatchForPlayerView({
+          player: newPlayer,
+          storeMatches: get().matches,
+          belongsToMatch: doesPlayerBelongToMatch,
+        });
+        const realMatch = todayMatch && isApiBackedMatch(todayMatch) ? todayMatch : undefined;
+        if (realMatch || isApiBackedMatchId(newPlayer.matchId)) {
+          const listed = toPlayerWithoutMatch({ ...newPlayer, ...normalizedNames, ...listing });
+          const priced = realMatch
+            ? createRealMatchPricing(Date.now())(
+                listed,
+                realMatch,
+                savedPrice,
+                findLineupEntryForPlayer(listed, realMatch)
+              )
+            : { player: listed, saved: toPersistedPlayerPrice(listed) };
+          set({
+            players: [...players, priced.player],
+            playerPrices: { ...playerPrices, [listed.id]: priced.saved },
+          });
+          return listed.id;
+        }
+
         const directMatch = get().matches.find(
           (m) => m.id === newPlayer.matchId
         );
@@ -506,12 +507,8 @@ export function createMarketSlice(
 
         const normalized: Player = {
           ...newPlayer,
-          name: canonicalNames.name,
-          englishName: canonicalNames.englishName,
-          nationalTeam:
-            resolveNationalTeamName(newPlayer.nationalTeam) ||
-            newPlayer.nationalTeam ||
-            "",
+          ...normalizedNames,
+          ...listing,
           ...(!allowNewPlayerCardAndSub
             ? {
                 subInMinute: undefined,
@@ -525,15 +522,10 @@ export function createMarketSlice(
                 },
               }
             : {}),
-          tier: tierCfg.tier,
-          totalShares: tierCfg.totalShares,
-          marketSupply: tierCfg.marketSupply,
-          basePrice: base,
           openPrice: derived.openPrice,
           ...(derived.closePrice !== undefined
             ? { closePrice: derived.closePrice }
             : {}),
-          initialPrice: base,
           currentPrice: derived.currentPrice,
           previousPrice: derived.previousPrice,
           highPrice: derived.highPrice,
@@ -553,18 +545,11 @@ export function createMarketSlice(
         return normalized.id;
       },
 
-      setTodayMatches: (matches) => {
-        set({
-          todayMatches: deduplicateMatches(matches, toLocalDateStr(new Date())),
-          isLoadingTodayMatches: false,
-          hasFetchedTodayMatches: true,
-        });
-      },
-
       seedTodayMatches: (seed) => {
-        const todayStr = toLocalDateStr(new Date());
-        // A device whose local date differs from the server's KST date loads its own list.
+        const todayStr = toKstDateStr(new Date());
+        // A page that the server drew before midnight loads the list of the new day.
         if (seed.date !== todayStr) return false;
+        lastTodayRequestAtMs = Date.now();
         commitTodayMatches(
           { source: seed.source, message: seed.message, matches: seed.matches },
           todayStr,
@@ -578,8 +563,8 @@ export function createMarketSlice(
           lastTodayMatches &&
           // `resetAll` clears todayMatches; a result from before it is not reused.
           get().hasFetchedTodayMatches &&
-          lastTodayMatches.dateStr === toLocalDateStr(new Date()) &&
-          Date.now() - lastTodayMatches.atMs < reuseWithinMs
+          lastTodayMatches.dateStr === toKstDateStr(new Date()) &&
+          isWithin(lastTodayMatches.atMs, reuseWithinMs)
         ) {
           return lastTodayMatches.result;
         }
@@ -589,10 +574,14 @@ export function createMarketSlice(
       fetchTodayMatches: async (options) => {
         const reusable = get().peekTodayMatches(options?.reuseWithinMs ?? 0);
         if (reusable) return reusable;
-        const todayStr = toLocalDateStr(new Date());
-        if (inFlightTodayMatchesPromise) {
-          return inFlightTodayMatchesPromise;
+        const todayStr = toKstDateStr(new Date());
+        if (inFlightToday) {
+          // A request from before midnight brings yesterday's list; it must also land first.
+          return inFlightToday.dateStr === todayStr
+            ? inFlightToday.promise
+            : inFlightToday.promise.then(() => get().fetchTodayMatches(options));
         }
+        lastTodayRequestAtMs = Date.now();
         set({ isLoadingTodayMatches: true });
 
         const fallbackMatches = get().matches;
@@ -611,13 +600,19 @@ export function createMarketSlice(
             })
           )
           .finally(() => {
-            if (inFlightTodayMatchesPromise === task) {
-              inFlightTodayMatchesPromise = null;
-            }
+            if (inFlightToday?.promise === task) inFlightToday = null;
           });
 
-        inFlightTodayMatchesPromise = task;
+        inFlightToday = { dateStr: todayStr, promise: task };
         return task;
+      },
+
+      pollTodayMatches: (isVisible) => {
+        if (!isVisible || isWithin(lastTodayRequestAtMs, LIVE_MATCH_POLL_MS)) return;
+        const { todayMatches, matches } = get();
+        if (hasLiveApiMatch([...todayMatches, ...matches], Date.now())) {
+          void get().fetchTodayMatches();
+        }
       },
 
       syncPlayersFromMatches: (incomingMatches) => {
@@ -676,7 +671,35 @@ export function createMarketSlice(
           ...playerPrices,
         };
 
+        // Data is priced when it arrives; between two ticks only a running clock moves a price.
+        const hasClockMoved = (match: Match): boolean => {
+          const before = resolvePricingClock(match, lastTickAtMs);
+          const now = resolvePricingClock(match, nowMs);
+          return before?.phase !== now?.phase || before?.minute !== now?.minute;
+        };
+        const movedMatchIds = new Set(
+          updatedMatches
+            .filter((m) => isApiBackedMatch(m) && hasClockMoved(m))
+            .map((m) => m.id)
+        );
+        lastTickAtMs = nowMs;
+        const priceInMatch = createRealMatchPricing(nowMs);
+
         const updatedPlayers = players.map((player) => {
+          // The player's own fixture is authoritative: a PRE/HT/FT fixture must
+          // never inherit ticks from another live fixture of the same team.
+          const match = resolveMatchForPlayerView({
+            player,
+            storeMatches: updatedMatches,
+            belongsToMatch: doesPlayerBelongToMatch,
+          });
+          if (match && isApiBackedMatch(match)) {
+            if (!movedMatchIds.has(match.id)) return player;
+            const priced = priceInMatch(player, match, playerPrices[player.id]);
+            nextPlayerPrices[player.id] = priced.saved;
+            return priced.player;
+          }
+
           const basePrice = roundToTen(
             player.basePrice ?? player.initialPrice ?? 10000
           );
@@ -689,13 +712,6 @@ export function createMarketSlice(
             basePrice
           );
 
-          // The player's own fixture is authoritative: a PRE/HT/FT fixture must
-          // never inherit ticks from another live fixture of the same team.
-          const match = resolveMatchForPlayerView({
-            player,
-            storeMatches: updatedMatches,
-            belongsToMatch: doesPlayerBelongToMatch,
-          });
           const matchClock = match ? resolveMatchClock(match) : null;
           const isLive = Boolean(matchClock?.isLive);
           const isHalfTime = Boolean(matchClock?.isHalfTime);
@@ -774,7 +790,6 @@ export function createMarketSlice(
           }
 
           // Balanced, mean-reverting synthetic tick evaluation (preserves REAL events & v2.5 weights)
-          const tierCfg = getTierConfig(basePrice);
           const currentMinute = Math.max(
             1,
             Math.min(95, match?.minute ?? player.lastEvent.minute ?? 46)
@@ -786,7 +801,6 @@ export function createMarketSlice(
           const allowRandomEvents =
             !player.id.startsWith("pitch-") &&
             Boolean(match) &&
-            !isApiBackedMatch(match!) &&
             match?.providerMode !== "SCORE_ONLY" &&
             !Array.isArray(match?.events);
 
@@ -797,7 +811,6 @@ export function createMarketSlice(
             currentPrice: safeCurrentPrice,
             currentMinute,
             existingEvents: player.events ?? [],
-            tierVolatilityMultiplier: tierCfg.volatilityMultiplier,
             allowRandomEvents,
           });
 
@@ -884,7 +897,14 @@ export function createMarketSlice(
           };
         });
 
-        const tickTodayStr = toLocalDateStr(new Date());
+        const haveMatchesChanged = updatedMatches.some((m, i) => m !== matches[i]);
+        if (!haveMatchesChanged && updatedPlayers.every((p, i) => p === players[i])) return;
+        if (!haveMatchesChanged) {
+          set({ players: updatedPlayers, playerPrices: nextPlayerPrices });
+          return;
+        }
+
+        const tickTodayStr = toKstDateStr(new Date());
         const nextTodayMatches = todayMatches.map((tm) =>
           resolveSyncedMatch(tm, updatedMatches, tickTodayStr)
         );

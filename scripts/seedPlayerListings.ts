@@ -40,7 +40,7 @@ if (!connectionString) {
 }
 
 const confirmed = process.argv.includes("--confirm-reset");
-const sql = postgres(connectionString, { prepare: false, max: 1 });
+const sql = postgres(connectionString, { prepare: false, max_pipeline: 1, max: 1 });
 const db = drizzle(sql, { schema });
 
 function collectCachedMatches(

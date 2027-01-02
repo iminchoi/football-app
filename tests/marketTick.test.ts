@@ -29,7 +29,7 @@ function makeDeterministicRng(seed: number): () => number {
 }
 
 describe("Market Tick Balance & Upper-Limit Crowding Prevention (marketTick)", () => {
-  it("prevents mass +15% cap crowding across 100 LIVE players over 200 ticks with two-sided swings and zero synthetic cards", () => {
+  it("prevents mass price limit crowding across 100 LIVE players over 200 ticks with two-sided swings and zero synthetic cards", () => {
     const rng = makeDeterministicRng(20261123);
     const positions: Position[] = [
       "ST",
@@ -69,7 +69,6 @@ describe("Market Tick Balance & Upper-Limit Crowding Prevention (marketTick)", (
           currentPrice: p.currentPrice,
           currentMinute: minute,
           existingEvents: p.events,
-          tierVolatilityMultiplier: 1.25,
           allowRandomEvents: true,
           rng,
         });
@@ -80,7 +79,7 @@ describe("Market Tick Balance & Upper-Limit Crowding Prevention (marketTick)", (
           assert.notEqual(evalRes.event.type, "RED_CARD");
           const line = getPositionLine(p.position);
           assert.ok(
-            POSITION_EVENT_WHITELIST[line].includes(evalRes.event.type),
+            POSITION_EVENT_WHITELIST[line].some((type) => type === evalRes.event?.type),
             `${evalRes.event.type} must stay within ${line} whitelist`
           );
         }
@@ -135,8 +134,8 @@ describe("Market Tick Balance & Upper-Limit Crowding Prevention (marketTick)", (
     }
 
     // Zero or negligible synthetic cap crowding: majority of top-ranked players stay buyable
-    assert.equal(atCap, 0, `Expected 0 synthetic-only players stuck at +15%, got ${atCap}`);
-    assert.equal(atFloor, 0, `Expected 0 synthetic-only players stuck at -15%, got ${atFloor}`);
+    assert.equal(atCap, 0, `Expected 0 synthetic-only players stuck at the upper limit, got ${atCap}`);
+    assert.equal(atFloor, 0, `Expected 0 synthetic-only players stuck at the lower limit, got ${atFloor}`);
     assert.equal(buyAllowedCount, 100);
     // Healthy two-sided dispersion
     assert.ok(positiveCount > 10, `Expected meaningful gainers, got ${positiveCount}`);
@@ -153,7 +152,7 @@ describe("Market Tick Balance & Upper-Limit Crowding Prevention (marketTick)", (
       { id: "ev-sim-4", playerId: "p-test", minute: 68, type: "GOAL", description: "추가골", priceImpactPercent: 7.0, source: "SIMULATED" },
     ];
 
-    // Before sanitization: hits +15% cap and blocks BUY
+    // Before sanitization: hits the upper limit and blocks BUY
     const before = derivePlayerMarketData({
       playerId: "p-test",
       openPrice: basePrice,
@@ -193,7 +192,7 @@ describe("Market Tick Balance & Upper-Limit Crowding Prevention (marketTick)", (
     assert.equal(afterWrap[0].id, "ev-real-1");
   });
 
-  it("damps positive synthetic pushes near +11.5% while preserving genuine REAL +15% cap behavior", () => {
+  it("damps positive synthetic pushes near +11.5% while preserving the upper limit for genuine REAL events", () => {
     const basePrice = 10_000;
     // Near +12%: force trigger roll (0.01) + positive direction roll (0.01) -> blocked by damping
     let call = 0;
@@ -214,14 +213,16 @@ describe("Market Tick Balance & Upper-Limit Crowding Prevention (marketTick)", (
     assert.equal(evalNearCap.event, null);
     assert.ok(call >= 2);
 
-    // Genuine REAL multi-goal events still reach +15% and trigger validateTradeOrder BUY guard (WEIGHTS unchanged)
-    assert.equal(WEIGHTS.CAP_LIMIT, 0.15);
-    const realHatTrick: MatchEvent[] = [
+    // Genuine REAL multi-goal events still reach the upper limit and trigger the BUY guard of validateTradeOrder
+    assert.equal(WEIGHTS.CAP_LIMIT, 0.3);
+    const realGoals: MatchEvent[] = [
       { id: "r1", playerId: "p-real", minute: 15, type: "GOAL", description: "선제골", priceImpactPercent: 8.5, source: "REAL" },
-      { id: "r2", playerId: "p-real", minute: 42, type: "GOAL", description: "추가골", priceImpactPercent: 8.5, source: "REAL" },
+      { id: "r2", playerId: "p-real", minute: 30, type: "GOAL", description: "추가골", priceImpactPercent: 8.5, source: "REAL" },
+      { id: "r3", playerId: "p-real", minute: 38, type: "GOAL", description: "추가골", priceImpactPercent: 8.5, source: "REAL" },
+      { id: "r4", playerId: "p-real", minute: 42, type: "GOAL", description: "추가골", priceImpactPercent: 8.5, source: "REAL" },
     ];
-    const kept = sanitizeSimulatedTickEvents(realHatTrick, "p-real", "ST");
-    assert.equal(kept.length, 2);
+    const kept = sanitizeSimulatedTickEvents(realGoals, "p-real", "ST");
+    assert.equal(kept.length, 4);
     const derived = derivePlayerMarketData({
       playerId: "p-real",
       openPrice: basePrice,

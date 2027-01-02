@@ -77,7 +77,10 @@ export interface AuthSlice {
 
 /** Outcome of one `/api/matches?date=<today>` request, shared by every concurrent `fetchTodayMatches` caller. */
 export interface TodayMatchesFetchResult {
-  /** `source` from the response; `UNKNOWN` when it is missing, `CLIENT_FALLBACK` when the request failed. */
+  /**
+   * `source` from the response; `UNKNOWN` when it is missing, `CLIENT_FALLBACK` when the request
+   * failed, `LAST_KNOWN` when it brought no real matches and the ones already shown stay.
+   */
   source: string;
   /** User-facing `message` from the response, if any. */
   message: string | null;
@@ -99,6 +102,8 @@ export interface TodayMatchesSeed {
 export interface MarketSlice {
   matches: Match[];
   todayMatches: Match[];
+  /** Source and message of the last answer about today's matches; null before the first one. */
+  todayFeed: Pick<TodayMatchesFetchResult, "source" | "message"> | null;
   isLoadingTodayMatches: boolean;
   hasFetchedTodayMatches: boolean;
   players: Player[];
@@ -114,10 +119,9 @@ export interface MarketSlice {
     matchContext?: ActiveMatchContext | null
   ) => string;
   syncPlayersFromMatches: (matches: Match[]) => void;
-  setTodayMatches: (matches: Match[]) => void;
   /**
    * Apply a server-loaded today list without a request. Returns false (and changes
-   * nothing) when the device's local date differs from `seed.date`.
+   * nothing) when `seed.date` is not today in Korea.
    */
   seedTodayMatches: (seed: TodayMatchesSeed) => boolean;
   /**
@@ -127,6 +131,11 @@ export interface MarketSlice {
   fetchTodayMatches: (options?: {
     reuseWithinMs?: number;
   }) => Promise<TodayMatchesFetchResult>;
+  /**
+   * Request today's list if the tab is visible, a match can change, and the last request or
+   * server list is `LIVE_MATCH_POLL_MS` old. Cheap enough to be called every second.
+   */
+  pollTodayMatches: (isVisible: boolean) => void;
   /** The today result `fetchTodayMatches` would reuse within `reuseWithinMs`, or null. */
   peekTodayMatches: (reuseWithinMs: number) => TodayMatchesFetchResult | null;
   tickMarket: () => void;

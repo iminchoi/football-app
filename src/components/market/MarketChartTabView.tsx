@@ -255,7 +255,7 @@ export default function MarketChartTabView({
               </h2>
             </div>
             <span className="whitespace-nowrap text-xs font-medium text-[#475569]">
-              수익률 · 거래량 · 평점 · 공격P 실시간 근거 기반 자동 선정
+              수익률 · 평점 · 공격P 실시간 근거 기반 자동 선정
             </span>
           </div>
 

@@ -228,7 +228,7 @@ test("2. SELL execution credits cash, handles partial/full sell cleanly, and rej
   }
 });
 
-test("3. Insufficient funds and orderGate rejections (+15% cap, -15% floor, FT, 30s circuit breaker) roll back with zero state mutation", async () => {
+test("3. Insufficient funds and orderGate rejections (upper and lower price limit, FT, 30s circuit breaker) roll back with zero state mutation", async () => {
   cleanupTestLedgerFile(TEST_TRADE_LEDGER_PATH);
   try {
     const repo = new FileLedgerRepository({
@@ -236,8 +236,8 @@ test("3. Insufficient funds and orderGate rejections (+15% cap, -15% floor, FT, 
     });
 
     const basePrice = 10_000;
-    const capPrice = Math.round((basePrice * (1 + WEIGHTS.CAP_LIMIT)) / 10) * 10; // 11,500
-    const floorPrice = Math.round((basePrice * (1 - WEIGHTS.CAP_LIMIT)) / 10) * 10; // 8,500
+    const capPrice = Math.round((basePrice * (1 + WEIGHTS.CAP_LIMIT)) / 10) * 10; // 13,000
+    const floorPrice = Math.round((basePrice * (1 - WEIGHTS.CAP_LIMIT)) / 10) * 10; // 7,000
 
     // Seed 2 shares so we can also test SELL orderGate rejections
     const seed = await repo.executeOrder({
@@ -267,7 +267,7 @@ test("3. Insufficient funds and orderGate rejections (+15% cap, -15% floor, FT, 
     assert.equal(noCash.success, false);
     assert.equal(noCash.code, "INSUFFICIENT_FUNDS");
 
-    // 3-b) +15% Upper limit BUY blocked
+    // 3-b) Upper limit BUY blocked
     const upperCap = await repo.executeOrder({
       userId: "guard-user",
       side: "BUY",
@@ -282,7 +282,7 @@ test("3. Insufficient funds and orderGate rejections (+15% cap, -15% floor, FT, 
     assert.equal(upperCap.code, "ORDER_GATE_REJECTED");
     assert.match(upperCap.message, /상한가/);
 
-    // 3-c) -15% Lower limit SELL blocked
+    // 3-c) Lower limit SELL blocked
     const lowerFloor = await repo.executeOrder({
       userId: "guard-user",
       side: "SELL",
@@ -296,6 +296,37 @@ test("3. Insufficient funds and orderGate rejections (+15% cap, -15% floor, FT, 
     assert.equal(lowerFloor.success, false);
     assert.equal(lowerFloor.code, "ORDER_GATE_REJECTED");
     assert.match(lowerFloor.message, /하한가/);
+
+    // 3-c2) A player who has left the pitch: only sales, also at the lower limit
+    const finalBuy = await repo.executeOrder({
+      userId: "guard-user",
+      side: "BUY",
+      playerId: "p-haaland",
+      quantity: 20,
+      matchStatus: "LIVE",
+      basePrice,
+      currentPrice: basePrice,
+      isPriceFinal: true,
+      nowMs: 1_760_000_103_200,
+    });
+    assert.equal(finalBuy.success, false);
+    assert.equal(finalBuy.code, "ORDER_GATE_REJECTED");
+    assert.match(finalBuy.message, /매도만/);
+    for (const isPriceFinal of [false, true]) {
+      const sale = {
+        userId: "final-user",
+        playerId: "p-haaland",
+        quantity: 1,
+        matchStatus: "LIVE" as const,
+        basePrice,
+        currentPrice: floorPrice,
+        nowMs: 1_760_000_103_400,
+      };
+      if (!isPriceFinal) await repo.executeOrder({ ...sale, side: "BUY" });
+      const sold = await repo.executeOrder({ ...sale, side: "SELL", isPriceFinal });
+      assert.equal(sold.success, isPriceFinal, sold.message);
+      assert.equal(sold.executedPrice, floorPrice);
+    }
 
     // 3-d) Finished match (FT) BUY & SELL blocked
     const ftBuy = await repo.executeOrder({
@@ -599,9 +630,9 @@ test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and
   // Balances live only in `wallets`; `users` rows carry no cash
   assert.equal("cashBalance" in mem.rows(users)[0], false);
 
-  // 2) Rejected BUY (+15% upper cap) throws inside tx -> ROLLBACK with zero committed changes
+  // 2) Rejected BUY (upper price limit) throws inside tx -> ROLLBACK with zero committed changes
   const capFail = await pgRepo.executeOrder(
-    liveBuy("pg-trader", "af-p-1002", 1, 1_760_000_601_000, { currentPrice: 11_500 })
+    liveBuy("pg-trader", "af-p-1002", 1, 1_760_000_601_000, { currentPrice: 13_000 })
   );
   assert.equal(capFail.success, false);
   assert.equal(capFail.code, "ORDER_GATE_REJECTED");
@@ -638,6 +669,15 @@ test("6. PostgresLedgerRepository enforces db.transaction + FOR UPDATE locks and
   assert.equal(mem.stats.rollbacks, 3);
   assert.equal(cash(), 70_000);
   assert.equal(qty(), 3);
+  assert.equal(entryCount(), 1);
+
+  // 3c) A player who has left the pitch: BUY is refused for that reason even without enough cash
+  const finalBuy = await pgRepo.executeOrder({
+    ...liveBuy("pg-trader", "af-p-1002", 8, 1_760_000_602_700),
+    isPriceFinal: true,
+  });
+  assert.equal(finalBuy.code, "ORDER_GATE_REJECTED");
+  assert.equal(mem.stats.rollbacks, 4);
   assert.equal(entryCount(), 1);
 
   // 4) Full SELL (3 shares @ 11,000 P) with idempotencyKey commits once

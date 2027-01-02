@@ -34,8 +34,11 @@ import {
 } from "@/lib/matchSync";
 import {
   buildHistoricalSnapshotsForView,
+  PRICE_UNAVAILABLE_TEXT,
+  toHistoricalMatchView,
   type HistoricalMatchView,
 } from "@/lib/historicalMatchPricing";
+import { resolveTradingStatus } from "@/lib/matchMarket";
 import { resolvePlayerQuote } from "@/lib/playerQuote";
 import { followTeamIdForTeam, hasFollow } from "@/lib/follow";
 import { getTeamCode } from "@/lib/teamCode";
@@ -109,6 +112,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
     [syncedMatch]
   );
   const isUpcoming = clock.isUpcoming;
+  const tradingStatus = resolveTradingStatus(syncedMatch);
 
   const homeFollowId = followTeamIdForTeam(syncedMatch.homeTeam);
   const awayFollowId = followTeamIdForTeam(syncedMatch.awayTeam);
@@ -330,13 +334,15 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                   </div>
                 ) : (
                   activeKeyPlayers.slice(0, 3).map((player) => {
-                  const snapshot = keyPlayerSnapshots.get(player.id);
-                  const historicalView: HistoricalMatchView | null = snapshot
-                    ? { match: syncedMatch, player: snapshot }
-                    : null;
-                  const quote = snapshot
-                    ? resolvePlayerQuote(snapshot, "FT")
-                    : resolvePlayerQuote(player, clock.status);
+                  const historicalView = toHistoricalMatchView(
+                    syncedMatch,
+                    player,
+                    keyPlayerSnapshots
+                  );
+                  const quote = resolvePlayerQuote(
+                    historicalView?.player ?? player,
+                    tradingStatus
+                  );
                   const diff = quote.diff;
                   const changePct = quote.changePct.toFixed(2);
                   const isUp = diff > 0;
@@ -351,7 +357,10 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                   );
                   const isSoldOut = availableShares === 0;
 
-                  const isFinished = clock.isFinished;
+                  const isClosed = tradingStatus === "FT";
+                  const isSellOnly = !isClosed && player.isPriceFinal === true;
+                  const tradeSide = isSellOnly ? "SELL" : "BUY";
+                  const isOrderDisabled = isClosed || (isSoldOut && !isSellOnly);
                   const playerStatus = resolvePlayerMatchStatus({
                     player,
                     match: syncedMatch,
@@ -362,7 +371,7 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
                     <div
                       key={`${player.id}-${player.position}`}
                       onClick={() =>
-                        onSelectPlayerTrade(player, "BUY", matchCtx, historicalView)
+                        onSelectPlayerTrade(player, tradeSide, matchCtx, historicalView)
                       }
                       className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#D5DDE5] bg-[#FFFFFF] px-3.5 py-2.5 transition hover:border-[#00985F] active:scale-[0.99]"
                     >
@@ -468,33 +477,46 @@ const MatchAccordionCard = React.memo(function MatchAccordionCard({
 
                       {/* Right: Current Price + Change % + Buy Button */}
                       <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-                        <div className="flex flex-col items-end gap-0.5 font-mono tabular-nums sm:flex-row sm:items-baseline sm:gap-1.5">
-                          <span className="text-[15px] font-black text-[#0F172A]">
-                            {quote.currentPrice.toLocaleString()}P
+                        {historicalView?.isPriceUnavailable ? (
+                          <span className="text-[12px] font-bold text-[#475569]">
+                            {PRICE_UNAVAILABLE_TEXT}
                           </span>
-                          <span
-                            className={`rounded-md px-1.5 py-0.5 text-[12px] font-black ${heat.pillClass}`}
-                          >
-                            {isUp ? "+" : ""}
-                            {changePct}%
-                          </span>
-                        </div>
+                        ) : (
+                          <div className="flex flex-col items-end gap-0.5 font-mono tabular-nums sm:flex-row sm:items-baseline sm:gap-1.5">
+                            <span className="text-[15px] font-black text-[#0F172A]">
+                              {quote.currentPrice.toLocaleString()}P
+                            </span>
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 text-[12px] font-black ${heat.pillClass}`}
+                            >
+                              {isUp ? "+" : ""}
+                              {changePct}%
+                            </span>
+                          </div>
+                        )}
 
                         <button
                           type="button"
-                          disabled={isFinished || isSoldOut}
+                          disabled={isOrderDisabled}
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (isFinished) return;
-                            onSelectPlayerTrade(player, "BUY", matchCtx);
+                            onSelectPlayerTrade(player, tradeSide, matchCtx);
                           }}
                           className={`rounded-xl px-3 py-1.5 text-[13px] font-extrabold shadow-sm transition ${
-                            isFinished || isSoldOut
+                            isOrderDisabled
                               ? "cursor-not-allowed bg-[#EFF4F2] text-[#475569] shadow-none"
+                              : isSellOnly
+                              ? "bg-[#E11D48] text-white hover:bg-[#BE123C] active:scale-95"
                               : "bg-[#00985F] text-white hover:bg-[#007A4D] active:scale-95"
                           }`}
                         >
-                          {isFinished ? "마감" : isSoldOut ? "품절" : "매수"}
+                          {isClosed
+                            ? "마감"
+                            : isSellOnly
+                            ? "매도만"
+                            : isSoldOut
+                            ? "품절"
+                            : "매수"}
                         </button>
                       </div>
                     </div>

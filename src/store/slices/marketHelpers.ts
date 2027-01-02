@@ -1,5 +1,5 @@
 import {
-  type ChartEventType,
+  type ListedEventType,
   type Match,
   type MatchEvent,
   type PersistedPlayerPrice,
@@ -323,7 +323,7 @@ export function normalizeInitialPlayers(
   });
 }
 
-export function isCardOrSubEventType(type: ChartEventType): boolean {
+export function isCardOrSubEventType(type: ListedEventType): boolean {
   return (
     type === "YELLOW_CARD" ||
     type === "RED_CARD" ||
@@ -358,7 +358,8 @@ export function applyPersistedPrices(
 
   return basePlayers.map((player) => {
     const saved = playerPrices[player.id];
-    if (!saved) return player;
+    // The price of a real match waits for that match (`createRealMatchPricing`).
+    if (!saved || saved.matchId !== undefined) return player;
 
     const basePrice = roundToTen(
       player.basePrice ?? player.initialPrice ?? 10000
