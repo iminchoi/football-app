@@ -4,7 +4,20 @@ import {
   ApiFootballError,
   ApiFootballProvider,
 } from "../src/lib/providers/index.ts";
-import { loadMatchesForDate } from "../src/lib/matches/loadMatchesForDate.ts";
+import {
+  attachListingsAndPricingRates,
+  loadMatchesForDate,
+} from "../src/lib/matches/loadMatchesForDate.ts";
+import { MATCH_PRICING_CONFIG } from "../src/lib/matchPricingConfig.ts";
+import {
+  clearDefaultFixturePricingInputsRepositoryForTesting,
+  getDefaultFixturePricingInputsRepository,
+} from "../src/lib/repositories/fixturePricingInputsRepository.ts";
+import {
+  clearDefaultPlayerListingRepositoryForTesting,
+  getDefaultPlayerListingRepository,
+} from "../src/lib/repositories/playerListingRepository.ts";
+import type { Match } from "../src/types/index.ts";
 
 const SECRET = "SECRET_INTERNAL_STACK_DETAIL";
 const FAKE_KEY = "testkey0123456789abcdef";
@@ -206,5 +219,87 @@ describe("loadMatchesForDate payload", () => {
 
   it("sends the waiting state while no event explains a goal of the score", async () => {
     assert.equal((await loadMatch(2)).isScoreSettling, true);
+  });
+});
+
+describe("attachListingsAndPricingRates", () => {
+  const originalDatabaseUrl = process.env.DATABASE_URL;
+
+  beforeEach(() => {
+    delete process.env.DATABASE_URL;
+    clearDefaultPlayerListingRepositoryForTesting();
+    clearDefaultFixturePricingInputsRepositoryForTesting();
+  });
+
+  afterEach(() => {
+    clearDefaultPlayerListingRepositoryForTesting();
+    clearDefaultFixturePricingInputsRepositoryForTesting();
+    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = originalDatabaseUrl;
+  });
+
+  it("merges listed lineup base prices with stored pricingRates and clears stale rates when missing", async () => {
+    const pricingRepo = getDefaultFixturePricingInputsRepository();
+    const storedRates = {
+      version: MATCH_PRICING_CONFIG.version,
+      teamGoals: { home: 1.85, away: 1.1 },
+      players: { "af-p-1001": { goalRate: 0.55, assistRate: 0.25 } },
+    };
+    await pricingRepo.insertIfAbsent({
+      fixtureId: 7101,
+      apiLeagueId: 39,
+      season: 2026,
+      homeMatches: 12,
+      awayMatches: 12,
+      rates: storedRates,
+      computedAtMs: Date.now(),
+    });
+
+    const baseMatch = (id: string, playerId: string, staleRate?: typeof storedRates): Match => ({
+      id,
+      leagueId: "pl-2021",
+      leagueName: "프리미어리그",
+      leagueCountry: "잉글랜드",
+      status: "LIVE",
+      minute: 35,
+      kickoffTime: "21:00",
+      utcDate: "2026-12-14T12:00:00Z",
+      highlightText: "전반 35'",
+      ...(staleRate ? { pricingRates: staleRate } : {}),
+      homeTeam: {
+        id: "t-home",
+        name: "Arsenal",
+        shortName: "ARS",
+        color: "#EF0107",
+        score: 0,
+        lineup: [{ id: playerId, name: "Bukayo Saka", position: "RW", shirtNumber: 7 }],
+        bench: [],
+      },
+      awayTeam: {
+        id: "t-away",
+        name: "Chelsea",
+        shortName: "CHE",
+        color: "#034694",
+        score: 0,
+        lineup: [],
+        bench: [],
+      },
+    });
+
+    const [withRates, withoutRates] = await attachListingsAndPricingRates([
+      baseMatch("af-7101", "af-p-1001"),
+      baseMatch("af-7102", "af-p-1002", storedRates),
+    ]);
+
+    const listingRepo = getDefaultPlayerListingRepository();
+    const expectedPrice1 = (await listingRepo.getListing("af-p-1001"))?.basePrice;
+    const expectedPrice2 = (await listingRepo.getListing("af-p-1002"))?.basePrice;
+
+    assert.ok(expectedPrice1 && expectedPrice1 > 0);
+    assert.ok(expectedPrice2 && expectedPrice2 > 0);
+    assert.equal(withRates.homeTeam.lineup?.[0]?.basePrice, expectedPrice1);
+    assert.deepEqual(withRates.pricingRates, storedRates);
+    assert.equal(withoutRates.homeTeam.lineup?.[0]?.basePrice, expectedPrice2);
+    assert.equal(withoutRates.pricingRates, undefined);
   });
 });

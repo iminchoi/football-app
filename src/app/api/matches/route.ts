@@ -4,14 +4,13 @@ import {
   ApiFootballProvider,
 } from "../../../lib/providers/index.ts";
 import {
+  attachListingsAndPricingRates,
   enrichMatchMetadata,
   getKstTodayStr,
   isValidDateStr,
   loadMatchesForDate,
 } from "../../../lib/matches/loadMatchesForDate.ts";
 import { toClientMatch } from "../../../lib/matchFacts.ts";
-import { attachPricingRates } from "../../../lib/repositories/fixturePricingInputsRepository.ts";
-import { applyPlayerListings } from "../../../lib/repositories/playerListingRepository.ts";
 import { parseMatchesGetQuery } from "../../../lib/validation/apiSchemas.ts";
 
 export async function GET(request: NextRequest) {
@@ -51,11 +50,9 @@ export async function GET(request: NextRequest) {
       const afProvider = new ApiFootballProvider();
       const detail = await afProvider.fetchKnownFixtureDetail(numericFixtureId);
       const [listedMatch] = detail.match
-        ? await attachPricingRates(
-            await applyPlayerListings([
-              enrichMatchMetadata(detail.match, Boolean(detail.match.isInternational)),
-            ])
-          )
+        ? await attachListingsAndPricingRates([
+            enrichMatchMetadata(detail.match, Boolean(detail.match.isInternational)),
+          ])
         : [null];
       return NextResponse.json({
         source: "API_FOOTBALL",

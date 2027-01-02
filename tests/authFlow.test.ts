@@ -426,4 +426,136 @@ describe("syncAuthSessionFromServer force option", () => {
       globalThis.fetch = prevFetch;
     }
   });
+
+  it("hydrates portfolio, leagues, and follows in parallel and skips squad-feed outside SQUAD tab", async () => {
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: { removeItem: () => {} } },
+      configurable: true,
+    });
+    const requestedUrls: string[] = [];
+    const pendingPortfolio: Array<(res: Response) => void> = [];
+    globalThis.fetch = ((url: string | URL | Request) => {
+      const target = String(url);
+      requestedUrls.push(target);
+      if (target.startsWith("/api/auth/me")) {
+        return Promise.resolve(authMeResponse("parallel@example.com"));
+      }
+      if (target.startsWith("/api/portfolio")) {
+        return new Promise<Response>((resolve) => {
+          pendingPortfolio.push(resolve);
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, leagues: [], follows: [], posts: [] }),
+      } as Response);
+    }) as typeof fetch;
+
+    try {
+      const store = createStoreWithFetch();
+      const syncPromise = store.getState().syncAuthSessionFromServer();
+      // Let `/api/auth/me` resolve while `/api/portfolio` is still pending.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      assert.equal(pendingPortfolio.length, 1);
+      assert.ok(
+        requestedUrls.some((u) => u.startsWith("/api/leagues?mine=1")),
+        "leagues hydration must start in parallel without waiting for portfolio"
+      );
+      assert.ok(
+        requestedUrls.some((u) => u.startsWith("/api/follows")),
+        "follows sync must start in parallel without waiting for portfolio"
+      );
+      assert.equal(
+        requestedUrls.some((u) => u.startsWith("/api/squad-feed")),
+        false,
+        "squad-feed must not be fetched while on the default MATCHES tab"
+      );
+
+      pendingPortfolio[0]({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          source: "file",
+          cashBalance: 100_000,
+          holdings: {},
+          entries: [],
+        }),
+      } as Response);
+      await syncPromise;
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it("falls back to hydrating portfolio and leagues when /api/auth/me fails for a persisted Supabase user", async () => {
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: { removeItem: () => {} } },
+      configurable: true,
+    });
+    const requestedUrls: string[] = [];
+    globalThis.fetch = ((url: string | URL | Request) => {
+      const target = String(url);
+      requestedUrls.push(target);
+      if (target.startsWith("/api/auth/me")) {
+        return Promise.resolve({
+          ok: false,
+          status: 500,
+          json: async () => ({ success: false }),
+        } as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          source: "file",
+          cashBalance: 120_000,
+          holdings: {},
+          entries: [],
+          leagues: [],
+        }),
+      } as Response);
+    }) as typeof fetch;
+
+    try {
+      const store = createStoreWithFetch();
+      store.setState({
+        user: {
+          id: "persisted@example.com",
+          name: "Persisted",
+          role: "user",
+          cash: 50_000,
+          authProvider: "supabase",
+        },
+      });
+      await store.getState().syncAuthSessionFromServer();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      assert.ok(
+        requestedUrls.some((u) => u.startsWith("/api/portfolio")),
+        "portfolio hydration must still run when /api/auth/me fails"
+      );
+      assert.ok(
+        requestedUrls.some((u) => u.startsWith("/api/leagues?mine=1")),
+        "leagues hydration must still run when /api/auth/me fails"
+      );
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      globalThis.fetch = prevFetch;
+    }
+  });
 });

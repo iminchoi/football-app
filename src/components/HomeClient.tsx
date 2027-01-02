@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AlertCircle, CheckCircle2, X } from "lucide-react";
 import { useTradeStore } from "@/store/useTradeStore";
-import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useAuthSessionSync } from "@/components/useAuthSessionSync";
 import {
   resolveAuthErrorMessage,
   resolveAuthNoticeMessage,
@@ -48,23 +48,10 @@ export default function HomeClient({
   preview,
 }: HomeClientProps) {
   const activeTab = useTradeStore((state) => state.activeTab);
-  const user = useTradeStore((state) => state.user);
   const selectPlayer = useTradeStore((state) => state.selectPlayer);
   const fetchTodayMatches = useTradeStore((state) => state.fetchTodayMatches);
   const pollTodayMatches = useTradeStore((state) => state.pollTodayMatches);
   const seedTodayMatches = useTradeStore((state) => state.seedTodayMatches);
-  const hydratePortfolioFromServer = useTradeStore(
-    (state) => state.hydratePortfolioFromServer
-  );
-  const hydrateMyLeaguesFromServer = useTradeStore(
-    (state) => state.hydrateMyLeaguesFromServer
-  );
-  const hydrateSquadFeedsFromServer = useTradeStore(
-    (state) => state.hydrateSquadFeedsFromServer
-  );
-  const syncAuthSessionFromServer = useTradeStore(
-    (state) => state.syncAuthSessionFromServer
-  );
 
   const [mounted, setMounted] = useState(false);
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(true);
@@ -123,6 +110,8 @@ export default function HomeClient({
     return () => clearInterval(timer);
   }, [pollTodayMatches]);
 
+  useAuthSessionSync(mounted);
+
   useEffect(() => {
     setMounted(true);
     const mq = window.matchMedia("(min-width: 1024px)");
@@ -137,47 +126,11 @@ export default function HomeClient({
     ) {
       void fetchTodayMatches();
     }
-    void hydrateSquadFeedsFromServer();
-    void syncAuthSessionFromServer();
-
-    const supabase = getSupabaseBrowserClient();
-    const authSubscription = supabase
-      ? supabase.auth.onAuthStateChange((event) => {
-          if (event === "PASSWORD_RECOVERY") {
-            window.location.assign("/auth/reset-password");
-            return;
-          }
-          if (event === "USER_UPDATED") {
-            void syncAuthSessionFromServer({ force: true });
-            return;
-          }
-          if (
-            event === "SIGNED_IN" ||
-            event === "SIGNED_OUT" ||
-            event === "TOKEN_REFRESHED"
-          ) {
-            void syncAuthSessionFromServer();
-          }
-        }).data.subscription
-      : null;
 
     return () => {
       mq.removeEventListener("change", updateViewport);
-      authSubscription?.unsubscribe();
     };
-  }, [
-    fetchTodayMatches,
-    hydrateSquadFeedsFromServer,
-    seedTodayMatches,
-    syncAuthSessionFromServer,
-    todayMatchesSeed,
-  ]);
-
-  useEffect(() => {
-    if (!mounted || !user?.id) return;
-    void hydratePortfolioFromServer();
-    void hydrateMyLeaguesFromServer();
-  }, [mounted, user?.id, hydratePortfolioFromServer, hydrateMyLeaguesFromServer]);
+  }, [fetchTodayMatches, seedTodayMatches, todayMatchesSeed]);
 
   const handleTrackRecentPlayer = useCallback((resolvedPlayerId: string) => {
     if (!resolvedPlayerId) return;

@@ -12,7 +12,7 @@ import React, {
 import Link from "next/link";
 import { ArrowLeft, LogIn, User } from "lucide-react";
 import { useTradeStore } from "@/store/useTradeStore";
-import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useAuthSessionSync } from "@/components/useAuthSessionSync";
 import AuthModal from "@/components/AuthModal";
 
 interface LeagueShellAuthContextValue {
@@ -44,15 +44,6 @@ export default function LeaguePageShell({
   children,
 }: LeaguePageShellProps) {
   const user = useTradeStore((s) => s.user);
-  const syncAuthSessionFromServer = useTradeStore(
-    (s) => s.syncAuthSessionFromServer
-  );
-  const hydratePortfolioFromServer = useTradeStore(
-    (s) => s.hydratePortfolioFromServer
-  );
-  const hydrateMyLeaguesFromServer = useTradeStore(
-    (s) => s.hydrateMyLeaguesFromServer
-  );
 
   const [mounted, setMounted] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -65,39 +56,9 @@ export default function LeaguePageShell({
 
   useEffect(() => {
     setMounted(true);
-    void syncAuthSessionFromServer();
+  }, []);
 
-    const supabase = getSupabaseBrowserClient();
-    const authSubscription = supabase
-      ? supabase.auth.onAuthStateChange((event) => {
-          if (event === "PASSWORD_RECOVERY") {
-            window.location.assign("/auth/reset-password");
-            return;
-          }
-          if (event === "USER_UPDATED") {
-            void syncAuthSessionFromServer({ force: true });
-            return;
-          }
-          if (
-            event === "SIGNED_IN" ||
-            event === "SIGNED_OUT" ||
-            event === "TOKEN_REFRESHED"
-          ) {
-            void syncAuthSessionFromServer();
-          }
-        })
-      : null;
-
-    return () => {
-      authSubscription?.data.subscription.unsubscribe();
-    };
-  }, [syncAuthSessionFromServer]);
-
-  useEffect(() => {
-    if (!mounted || !user?.id) return;
-    void hydratePortfolioFromServer();
-    void hydrateMyLeaguesFromServer();
-  }, [mounted, user?.id, hydratePortfolioFromServer, hydrateMyLeaguesFromServer]);
+  useAuthSessionSync(mounted);
 
   const contextValue = useMemo(
     () => ({ openAuthModal }),

@@ -27,11 +27,12 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  // Refresh session cookies if expired so Server Components & Route Handlers see fresh auth
+  // Refresh session cookies if expired so page requests start with fresh auth.
+  // Without a session cookie, `getUser()` returns immediately without a network call.
   try {
     await supabase.auth.getUser();
   } catch {
-    // Non-fatal: downstream handlers evaluate auth state cleanly
+    // Non-fatal: downstream handlers evaluate auth state cleanly.
   }
 
   return response;
@@ -39,6 +40,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|sw.js|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api(?:/|$)|auth/callback(?:/|$)|_next/static|_next/image|favicon.ico|sw.js|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

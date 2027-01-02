@@ -1164,6 +1164,68 @@ test("10. staleWhileRevalidateMs also serves an expired DB cache entry when the 
   ApiFootballProvider.clearCachesForTesting();
 });
 
+test("10b. staleWhileRevalidateMs reuses a fresh DB snapshot without reading the date row twice", async () => {
+  ApiFootballProvider.clearCachesForTesting();
+  const nowMs = Date.UTC(2026, 10, 24, 13, 30);
+  let staleReads = 0;
+  let freshReads = 0;
+  class CountingFixtureCacheRepository extends MemoryFixtureCacheRepository {
+    override async getMatchesByDate(date: string, now?: number) {
+      freshReads += 1;
+      return super.getMatchesByDate(date, now);
+    }
+    override async getStaleMatchesByDate(date: string) {
+      staleReads += 1;
+      return super.getStaleMatchesByDate(date);
+    }
+  }
+  const countingRepo = new CountingFixtureCacheRepository();
+  const fixtureBody = JSON.stringify({
+    errors: [],
+    response: [
+      {
+        fixture: {
+          id: 8002,
+          date: "2026-11-24T12:30:00+00:00",
+          status: { short: "2H", elapsed: 60 },
+        },
+        league: { id: 39, name: "Premier League", country: "England" },
+        teams: {
+          home: { id: 40, name: "Liverpool" },
+          away: { id: 50, name: "Manchester City" },
+        },
+        goals: { home: 1, away: 0 },
+      },
+    ],
+  });
+  const makeProvider = () =>
+    new ApiFootballProvider({
+      apiKey: "testapikey1234567890abcdef",
+      fetchImpl: async () => new Response(fixtureBody, { status: 200 }),
+      nowFn: () => nowMs,
+      cacheRepo: countingRepo,
+    });
+  const options = { enrichTopDetailsCount: 0 };
+
+  await makeProvider().fetchMatchesForDate("2026-11-24", options);
+
+  // Cold server memory while DB still holds a fresh snapshot.
+  ApiFootballProvider.clearCachesForTesting();
+  staleReads = 0;
+  freshReads = 0;
+  const result = await makeProvider().fetchMatchesForDate("2026-11-24", {
+    ...options,
+    staleWhileRevalidateMs: 60 * 60_000,
+  });
+  assert.equal(result.fromCache, true);
+  assert.equal(result.revalidating, undefined);
+  assert.deepEqual(result.matches.map((m) => m.id), ["af-8002"]);
+  assert.equal(staleReads, 1, "DB date snapshot is read once in SWR check");
+  assert.equal(freshReads, 0, "fresh DB snapshot must be reused from memory without a second DB read");
+
+  ApiFootballProvider.clearCachesForTesting();
+});
+
 test("11. normalizeApiFootballFixture disambiguates Egypt Premier League (league 233) from English Premier League", () => {
   const egyptMatch = normalizeApiFootballFixture({
     fixture: {

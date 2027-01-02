@@ -2,6 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { getDb, type PitchTradeDb } from "../../db/index.ts";
 import { playerListings } from "../../db/schema.ts";
 import type { Match } from "../../types/index.ts";
+import { mapWithLimit } from "../concurrency.ts";
 import {
   attachListedBasePrices,
   buildInitialListing,
@@ -13,6 +14,8 @@ import {
 
 /** Rows per `IN (...)` query, well under PostgreSQL's bind-parameter limit. */
 const QUERY_CHUNK_SIZE = 500;
+/** Cap concurrent provisional row upgrades so a large batch never saturates the DB pool. */
+const MAX_PROVISIONAL_UPDATE_CONCURRENCY = 2;
 
 /**
  * Outcome of checking a listing inside an order transaction:
@@ -136,79 +139,125 @@ export function mapDbPlayerListingRow(
 export class PostgresPlayerListingRepository implements PlayerListingRepository {
   readonly kind = "postgres" as const;
   private readonly db: PitchTradeDb;
+  /** Immutable finalized listings (`isProvisional === false`). Provisional rows stay uncached so cross-instance freezes show immediately. */
+  private readonly finalCache = new Map<string, PlayerListingRecord>();
 
   constructor(db: PitchTradeDb) {
     this.db = db;
+  }
+
+  private rememberFinal(record: PlayerListingRecord): void {
+    if (!record.isProvisional) {
+      this.finalCache.set(record.playerId, { ...record });
+    }
   }
 
   async ensureListings(
     candidates: readonly PlayerListingCandidate[]
   ): Promise<Map<string, PlayerListingRecord>> {
     const out = new Map<string, PlayerListingRecord>();
-    const unique = dedupeCandidates(candidates);
+    const toFetch: PlayerListingCandidate[] = [];
+
+    for (const candidate of dedupeCandidates(candidates)) {
+      const finalCached = this.finalCache.get(candidate.playerId);
+      if (finalCached) {
+        out.set(candidate.playerId, { ...finalCached });
+      } else {
+        toFetch.push(candidate);
+      }
+    }
+
+    if (toFetch.length === 0) return out;
+
     try {
-      for (let i = 0; i < unique.length; i += QUERY_CHUNK_SIZE) {
-        const chunk = unique.slice(i, i + QUERY_CHUNK_SIZE);
-        const ids = chunk.map((c) => c.playerId);
-        const nowDate = new Date();
+      const nowDate = new Date();
+      for (let i = 0; i < toFetch.length; i += QUERY_CHUNK_SIZE) {
+        const chunk = toFetch.slice(i, i + QUERY_CHUNK_SIZE);
+        // Read existing rows first so steady-state polling performs zero writes.
+        const existingById = await this.getListingsByIds(
+          chunk.map((c) => c.playerId)
+        );
 
-        // First writer wins; concurrent loaders read back the same row below.
-        await this.db
-          .insert(playerListings)
-          .values(
-            chunk.map((c) => {
-              const rec = buildInitialListing(c);
-              return {
-                playerId: rec.playerId,
-                basePrice: rec.basePrice,
-                listedLeagueId: rec.listedLeagueId,
-                listedAge: rec.listedAge,
-                isProvisional: rec.isProvisional,
-                createdAt: nowDate,
-                updatedAt: nowDate,
-              };
-            })
-          )
-          .onConflictDoNothing({ target: playerListings.playerId });
+        const missing = chunk.filter((c) => !existingById.has(c.playerId));
+        if (missing.length > 0) {
+          // First writer wins; concurrent loaders read back the winning row below.
+          await this.db
+            .insert(playerListings)
+            .values(
+              missing.map((c) => {
+                const rec = buildInitialListing(c);
+                return {
+                  playerId: rec.playerId,
+                  basePrice: rec.basePrice,
+                  listedLeagueId: rec.listedLeagueId,
+                  listedAge: rec.listedAge,
+                  isProvisional: rec.isProvisional,
+                  createdAt: nowDate,
+                  updatedAt: nowDate,
+                };
+              })
+            )
+            .onConflictDoNothing({ target: playerListings.playerId });
 
-        const rows = await this.db
-          .select()
-          .from(playerListings)
-          .where(inArray(playerListings.playerId, ids));
+          const insertedById = await this.getListingsByIds(
+            missing.map((c) => c.playerId)
+          );
+          for (const [id, rec] of insertedById) {
+            existingById.set(id, rec);
+          }
+        }
+
         const candidateById = new Map(chunk.map((c) => [c.playerId, c]));
+        const provisionalUpdates: Array<{
+          stored: PlayerListingRecord;
+          update: PlayerListingRecord;
+        }> = [];
 
-        for (const row of rows) {
-          const stored = mapDbPlayerListingRow(row);
+        for (const stored of existingById.values()) {
           const candidate = candidateById.get(stored.playerId);
           const update = candidate
             ? resolveProvisionalListingUpdate(stored, candidate)
             : null;
           if (!update) {
-            out.set(stored.playerId, stored);
+            this.rememberFinal(stored);
+            out.set(stored.playerId, { ...stored });
             continue;
           }
-          // `is_provisional = true` guard: an order that froze the row meanwhile wins.
-          const updated = await this.db
-            .update(playerListings)
-            .set({
-              basePrice: update.basePrice,
-              listedLeagueId: update.listedLeagueId,
-              listedAge: update.listedAge,
-              isProvisional: update.isProvisional,
-              updatedAt: nowDate,
-            })
-            .where(
-              and(
-                eq(playerListings.playerId, stored.playerId),
-                eq(playerListings.isProvisional, true)
-              )
-            )
-            .returning();
-          if (updated[0]) {
-            out.set(stored.playerId, mapDbPlayerListingRow(updated[0]));
-          } else {
-            const fresh = await this.getListing(stored.playerId);
-            out.set(stored.playerId, fresh ?? stored);
+          provisionalUpdates.push({ stored, update });
+        }
+
+        if (provisionalUpdates.length > 0) {
+          const resolvedUpdates = await mapWithLimit(
+            provisionalUpdates,
+            MAX_PROVISIONAL_UPDATE_CONCURRENCY,
+            async ({ stored, update }) => {
+              // `is_provisional = true` guard: an order that froze the row meanwhile wins.
+              const updated = await this.db
+                .update(playerListings)
+                .set({
+                  basePrice: update.basePrice,
+                  listedLeagueId: update.listedLeagueId,
+                  listedAge: update.listedAge,
+                  isProvisional: update.isProvisional,
+                  updatedAt: nowDate,
+                })
+                .where(
+                  and(
+                    eq(playerListings.playerId, stored.playerId),
+                    eq(playerListings.isProvisional, true)
+                  )
+                )
+                .returning();
+              if (updated[0]) {
+                return mapDbPlayerListingRow(updated[0]);
+              }
+              const fresh = await this.getListing(stored.playerId);
+              return fresh ?? stored;
+            }
+          );
+          for (const record of resolvedUpdates) {
+            this.rememberFinal(record);
+            out.set(record.playerId, { ...record });
           }
         }
       }

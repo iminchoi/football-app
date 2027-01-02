@@ -14,8 +14,11 @@ import {
 } from "../src/lib/playerListing.ts";
 import {
   MemoryPlayerListingRepository,
+  PostgresPlayerListingRepository,
   applyPlayerListings,
 } from "../src/lib/repositories/playerListingRepository.ts";
+import type { PitchTradeDb } from "../src/db/index.ts";
+import type { playerListings } from "../src/db/schema.ts";
 import { handleOrdersPost } from "../src/lib/auth/apiAuthService.ts";
 import { FileLedgerRepository } from "../src/lib/repositories/ledgerRepository.ts";
 import { MemoryFixtureCacheRepository } from "../src/lib/repositories/fixtureCacheRepository.ts";
@@ -316,4 +319,139 @@ test("client store lists new players at the server price and rebases them when i
   const rebased = second?.players?.find((p) => p.id === PLAYER_ID);
   assert.equal(rebased?.basePrice, 9_000);
   assert.equal(rebased?.currentPrice, 9_000);
+});
+
+test("postgres player listing repo reads before inserting, caches only final rows, picks up external updates, and caps update concurrency", async () => {
+  type DbRow = typeof playerListings.$inferSelect;
+  const rows = new Map<string, DbRow>();
+  const counts = { select: 0, insert: 0, update: 0 };
+  let activeUpdates = 0;
+  let maxConcurrentUpdates = 0;
+  let updateDelayMs = 0;
+
+  const makeCandidateFor = (
+    playerId: string,
+    clubLeagueId: string | null,
+    age: number | null
+  ) => ({
+    playerId,
+    facts: {
+      position: "RW" as const,
+      clubLeagueId,
+      age,
+      seed: `${playerId}-Player`,
+    },
+  });
+
+  const fakeDb = {
+    select: () => ({
+      from: () => ({
+        where: async () => {
+          counts.select += 1;
+          return Array.from(rows.values());
+        },
+      }),
+    }),
+    insert: () => ({
+      values: (values: DbRow[]) => ({
+        onConflictDoNothing: async () => {
+          counts.insert += 1;
+          for (const v of values) {
+            if (!rows.has(v.playerId)) rows.set(v.playerId, v);
+          }
+        },
+      }),
+    }),
+    update: () => ({
+      set: (patch: Partial<DbRow>) => ({
+        where: () => ({
+          returning: async () => {
+            counts.update += 1;
+            activeUpdates += 1;
+            maxConcurrentUpdates = Math.max(maxConcurrentUpdates, activeUpdates);
+            try {
+              if (updateDelayMs > 0) {
+                await new Promise((resolve) => setTimeout(resolve, updateDelayMs));
+              }
+              for (const [id, current] of rows) {
+                if (current.isProvisional) {
+                  const next: DbRow = { ...current, ...patch };
+                  rows.set(id, next);
+                  return [next];
+                }
+              }
+              return [];
+            } finally {
+              activeUpdates -= 1;
+            }
+          },
+        }),
+      }),
+    }),
+  } as unknown as PitchTradeDb;
+
+  const repo = new PostgresPlayerListingRepository(fakeDb);
+  const nowDate = new Date(1_000_000);
+
+  // 1. Pre-existing finalized row: SELECT only (0 inserts), then served from memory cache (0 queries).
+  const initialFinal = buildInitialListing(candidate("pl-2021", 24));
+  rows.set(PLAYER_ID, {
+    ...initialFinal,
+    createdAt: nowDate,
+    updatedAt: nowDate,
+  });
+  const firstRead = await repo.ensureListings([candidate("pl-2021", 24)]);
+  assert.equal(firstRead.get(PLAYER_ID)?.basePrice, initialFinal.basePrice);
+  assert.deepEqual(counts, { select: 1, insert: 0, update: 0 });
+
+  const cachedRead = await repo.ensureListings([candidate("pl-2021", 24)]);
+  assert.equal(cachedRead.get(PLAYER_ID)?.basePrice, initialFinal.basePrice);
+  assert.deepEqual(counts, { select: 1, insert: 0, update: 0 });
+
+  // 2. Provisional row stays uncached so a freeze/update from another instance is seen immediately.
+  rows.clear();
+  const repo2 = new PostgresPlayerListingRepository(fakeDb);
+  counts.select = 0;
+  counts.insert = 0;
+  counts.update = 0;
+
+  const prov1 = await repo2.ensureListings([candidate(null, 21)]);
+  assert.equal(prov1.get(PLAYER_ID)?.isProvisional, true);
+  assert.deepEqual(counts, { select: 2, insert: 1, update: 0 });
+
+  // Another server instance finalizes the provisional row with a new base price.
+  const externalFinalPrice = prov1.get(PLAYER_ID)!.basePrice + 800;
+  rows.set(PLAYER_ID, {
+    ...rows.get(PLAYER_ID)!,
+    basePrice: externalFinalPrice,
+    listedLeagueId: "pl-2021",
+    isProvisional: false,
+  });
+
+  const afterExternalFreeze = await repo2.ensureListings([candidate(null, 21)]);
+  assert.equal(afterExternalFreeze.get(PLAYER_ID)?.basePrice, externalFinalPrice);
+  assert.equal(afterExternalFreeze.get(PLAYER_ID)?.isProvisional, false);
+  assert.equal(counts.select, 3);
+
+  // Now finalized: subsequent calls hit memory cache with zero DB queries.
+  const prevCounts = { ...counts };
+  await repo2.ensureListings([candidate("cl", 22)]);
+  assert.deepEqual(counts, prevCounts);
+
+  // 3. Batch provisional upgrades respect concurrency limit (max 2 in flight).
+  rows.clear();
+  const repo3 = new PostgresPlayerListingRepository(fakeDb);
+  const batchIds = Array.from({ length: 6 }, (_, i) => `af-p-batch-${i}`);
+  for (const id of batchIds) {
+    const prov = buildInitialListing(makeCandidateFor(id, null, 22));
+    rows.set(id, { ...prov, createdAt: nowDate, updatedAt: nowDate });
+  }
+  activeUpdates = 0;
+  maxConcurrentUpdates = 0;
+  updateDelayMs = 15;
+  const upgradedBatch = await repo3.ensureListings(
+    batchIds.map((id) => makeCandidateFor(id, "pl-2021", 22))
+  );
+  assert.equal(upgradedBatch.size, batchIds.length);
+  assert.equal(maxConcurrentUpdates, 2, "provisional updates must run at most 2 concurrently");
 });

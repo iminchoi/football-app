@@ -315,6 +315,13 @@ export function createAuthSlice(
         epochRef.current += 1;
         syncEpoch = epochRef.current;
       };
+      const hydrateFallbackSupabaseSession = () => {
+        if (isStale()) return;
+        if (get().user?.authProvider === "supabase") {
+          void get().hydratePortfolioFromServer();
+          void get().hydrateMyLeaguesFromServer();
+        }
+      };
       const task = (async (): Promise<UserSession | null> => {
         try {
           const res = await fetch("/api/auth/me", {
@@ -322,7 +329,10 @@ export function createAuthSlice(
             cache: "no-store",
           });
           if (isStale()) return get().user;
-          if (!res.ok) return get().user;
+          if (!res.ok) {
+            hydrateFallbackSupabaseSession();
+            return get().user;
+          }
           const data = (await res.json()) as {
             success: boolean;
             authEnabled?: boolean;
@@ -388,16 +398,20 @@ export function createAuthSlice(
               : {}),
           });
 
-          await get().hydratePortfolioFromServer({
+          const portfolioTask = get().hydratePortfolioFromServer({
             id: nextUser.id,
             name: nextUser.name,
           });
-          if (isStale()) return get().user;
           void get().hydrateMyLeaguesFromServer();
-          void get().hydrateSquadFeedsFromServer();
+          if (get().activeTab === "SQUAD") {
+            void get().hydrateSquadFeedsFromServer();
+          }
           void get().syncFollowsWithServer();
+          await portfolioTask;
+          if (isStale()) return get().user;
           return nextUser;
         } catch {
+          hydrateFallbackSupabaseSession();
           return get().user;
         }
       })();
