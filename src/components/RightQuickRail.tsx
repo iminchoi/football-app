@@ -212,9 +212,9 @@ export default function RightQuickRail({
 
   return (
     <div className="hidden lg:flex shrink-0 sticky top-[64px] z-[25] h-[calc(100vh-64px)]">
-      {/* Slide-out Quick Drawer. Below xl it covers the content, which has no width to give up. */}
+      {/* Slide-out Quick Drawer. Below 1440px it covers the content, whose pitch cards have no width to give up. */}
       {activeRail !== null && (
-        <div className="absolute inset-y-0 right-full flex w-[296px] flex-col border-l border-[#D5DDE5] bg-[#FFFFFF] shadow-[-8px_0_24px_rgba(15,23,42,0.08)] xl:static xl:shadow-none">
+        <div className="absolute inset-y-0 right-full flex w-[296px] flex-col border-l border-[#D5DDE5] bg-[#FFFFFF] shadow-[-8px_0_24px_rgba(15,23,42,0.08)] min-[1440px]:static min-[1440px]:shadow-none">
           <div className="flex shrink-0 items-center justify-between border-b border-[#D5DDE5] bg-[#EFF4F2] px-4 py-3">
             <h3 className="text-[14px] font-black text-[#0F172A]">
               {activeRail === "INVEST"

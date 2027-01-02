@@ -170,8 +170,6 @@ function SubTimeBadge({
 interface OtherFixturePriceSource {
   player: Player;
   status: MatchStatus;
-  /** The fixture that sets the price. */
-  match: Match;
   /** The price of the fixture cannot be read now; nothing of `player` is shown as its price. */
   isUnavailable?: boolean;
 }
@@ -1093,8 +1091,8 @@ export function FormationPitchContent({
         result.set(
           p.id,
           view.isPriceUnavailable
-            ? { player: p, status: "UPCOMING", match: syncedMatch, isUnavailable: true }
-            : { player: view.player, status: "FT", match: syncedMatch }
+            ? { player: p, status: "UPCOMING", isUnavailable: true }
+            : { player: view.player, status: "FT" }
         );
         continue;
       }
@@ -1115,7 +1113,6 @@ export function FormationPitchContent({
       result.set(p.id, {
         player: stored,
         status: resolveTradingStatus(priceMatch),
-        match: priceMatch,
       });
     }
     return result;
@@ -1131,20 +1128,28 @@ export function FormationPitchContent({
     [startingPlayers, benchPlayers]
   );
 
-  // The order form applies the same rule to the same match and stored price.
+  // Match, status, and player are chosen as in `PlayerOrderPanel`, so that a button and the
+  // form it opens never disagree.
   const orderEntryById = useMemo(() => {
     const result = new Map<string, OrderEntry>();
     for (const p of allTeamPlayers) {
-      const source = priceSourceById.get(p.id);
+      const view = historicalViewFor(p);
       const stored = storePlayersForPrice[findStorePlayerIndex(storePlayersForPrice, p)];
-      const priced = source?.player ?? stored ?? p;
-      // Only a finished past fixture has no readable price.
-      const status = source?.isUnavailable ? "FT" : source?.status ?? tradingStatus;
+      const priced = view?.player ?? stored ?? p;
+      const priceMatch =
+        view?.match ??
+        resolveMatchForPlayerView({
+          player: priced,
+          storeMatches: activeTodayMatches,
+          activeMatchContext: matchCtx,
+          belongsToMatch: doesPlayerBelongToMatch,
+        });
+      const status = priceMatch ? resolveTradingStatus(priceMatch) : tradingStatus;
       const quote = resolvePlayerQuote(priced, status);
       result.set(
         p.id,
         resolveOrderEntry({
-          match: source?.match ?? syncedMatch,
+          match: priceMatch,
           status,
           basePrice: quote.basePrice,
           currentPrice: quote.currentPrice,
@@ -1153,7 +1158,7 @@ export function FormationPitchContent({
       );
     }
     return result;
-  }, [allTeamPlayers, priceSourceById, storePlayersForPrice, syncedMatch, tradingStatus]);
+  }, [allTeamPlayers, historicalViewFor, storePlayersForPrice, activeTodayMatches, matchCtx, tradingStatus]);
 
   // Pick a sensible default docked player (top mover in current team) when switching team/match
   const defaultDockPlayer = useMemo(() => {
@@ -1189,11 +1194,25 @@ export function FormationPitchContent({
   // Sync selected/default docked player into store and retain canonical store ID. Every tick
   // makes new player and context objects; only another player, match, or status selects again,
   // because the context is shared with the other open views.
-  const latestSelectionRef = useRef({ player: selectedDockPlayer, matchCtx });
-  useEffect(() => {
-    latestSelectionRef.current = { player: selectedDockPlayer, matchCtx };
-  });
   const selectedDockPlayerId = selectedDockPlayer?.id;
+  const selectedSideToOpen = orderEntryById.get(selectedDockPlayerId ?? "")?.side ?? "BUY";
+  const latestSelectionRef = useRef({
+    player: selectedDockPlayer,
+    matchCtx,
+    side: selectedSideToOpen,
+  });
+  useEffect(() => {
+    latestSelectionRef.current = {
+      player: selectedDockPlayer,
+      matchCtx,
+      side: selectedSideToOpen,
+    };
+  });
+  // Also covers the default player after a team or match change. A later change of the side
+  // that can trade never switches the form, because a tap could then place the opposite order.
+  useEffect(() => {
+    setTradeType(latestSelectionRef.current.side);
+  }, [selectedDockPlayerId, syncedMatch.id]);
   useEffect(() => {
     const { player, matchCtx: latestCtx } = latestSelectionRef.current;
     if (player) setDockStoreId(selectPlayer(player, latestCtx));

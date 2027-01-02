@@ -1541,7 +1541,11 @@ export function resolveSyncedMatchFromContext(
 
   return (
     storeMatches.find((m) => resolveMatchClock(m).isLive && pairMatches(m)) ??
-    storeMatches.find(pairMatches)
+    storeMatches.find(pairMatches) ??
+    // Without it an order form would take orders for an interrupted match of another date.
+    (activeMatchContext.rawStatus === SUSPENDED_RAW_STATUS
+      ? buildMatchSnapshotFromContext(activeMatchContext)
+      : undefined)
   );
 }
 
