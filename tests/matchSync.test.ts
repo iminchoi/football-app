@@ -1440,3 +1440,21 @@ test("findStorePlayerIndex maps a pitch player listed in a second fixture to the
   assert.equal(findStorePlayerIndex(stored, { id: "pitch-che-11", name: "Pedro Neto" }), -1);
   assert.equal(findStorePlayerIndex(stored, { id: "p-x", name: "Nobody Here" }), -1);
 });
+
+test("a match of another date keeps its interruption when only its context is known", () => {
+  const resolve = (overrides: Partial<Match>) => {
+    const match = makeMatch({ id: "af-77", ...overrides });
+    return resolveMatchForPlayerView({
+      player: makePlayer({ matchId: match.id }),
+      storeMatches: [],
+      activeMatchContext: buildActiveMatchContext(match),
+    });
+  };
+  for (const status of ["UPCOMING", "LIVE"] as const) {
+    const resolved = resolve({ status, rawStatus: "SUSPENDED" });
+    assert.equal(resolved?.id, "af-77");
+    assert.equal(resolved?.rawStatus, "SUSPENDED");
+  }
+  // A running match is not rebuilt: its context has no settled data to price from.
+  assert.equal(resolve({ status: "LIVE", rawStatus: "IN_PLAY" }), undefined);
+});

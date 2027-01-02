@@ -238,7 +238,7 @@ function toHoldingsKey(snapshots: readonly LeagueWalletSnapshot[]): string {
   );
 }
 
-/** How often `vercel.json` runs the finalization. */
+/** How often `scripts/supabaseCron.sql` runs the finalization. */
 const FINALIZATION_INTERVAL_MS = 5 * 60_000;
 
 /**

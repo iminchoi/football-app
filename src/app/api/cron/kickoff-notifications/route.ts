@@ -18,7 +18,7 @@ export const maxDuration = 120;
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 
 /**
- * Scheduled job (`vercel.json`): kickoff reminders, league finalization
+ * Scheduled job (`scripts/supabaseCron.sql`): kickoff reminders, league finalization
  * (leagues past `ends_at`), and, with an API-Football key, the kickoff rates and
  * requests for matches that a league waits for. Each job is isolated so one failing never
  * skips the others. Requires `Authorization: Bearer <CRON_SECRET>`; the clock is always the

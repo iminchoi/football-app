@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveTradingStatus } from "../src/lib/matchMarket.ts";
 import { resolveMatchClock } from "../src/lib/matchSync.ts";
-import { resolveOrderBlock, resolveOrderBlocks } from "../src/lib/orderAvailability.ts";
+import { resolveOrderBlock, resolveOrderBlocks, resolveOrderEntry } from "../src/lib/orderAvailability.ts";
 import { validateTradeOrder } from "../src/lib/orderGate.ts";
 import type { Match, TradeType } from "../src/types/index.ts";
 import { liveMatch } from "./support/matchPricingFixture.ts";
@@ -163,4 +163,30 @@ test("extra time closes both sides everywhere although the match still runs", ()
 test("a player who left a running match can be sold but not bought everywhere", () => {
   assert.deepEqual(compareSides(live(), true), ["FINAL", "OPEN"]);
   assert.deepEqual(compareSides(live()), ["OPEN", "OPEN"]);
+});
+
+test("a list button follows the blocks of both sides", () => {
+  const entryOf = (match: Match, overrides: Partial<Parameters<typeof resolveOrderEntry>[0]> = {}) => {
+    const { side, label, isDisabled } = resolveOrderEntry({
+      match,
+      status: resolveTradingStatus(match),
+      basePrice: 10_000,
+      currentPrice: 10_500,
+      ...overrides,
+    });
+    return [side, label, isDisabled];
+  };
+  const OPEN = ["BUY", "주문", false];
+  const SELL_ONLY = ["SELL", "매도만", false];
+  const CLOSED = ["BUY", "마감", true];
+
+  assert.deepEqual(entryOf(live()), OPEN);
+  assert.deepEqual(entryOf(live(), { currentPrice: 7_000 }), OPEN);
+  assert.deepEqual(entryOf(live(), { currentPrice: 13_000 }), SELL_ONLY);
+  assert.deepEqual(entryOf(live(), { isPriceFinal: true }), SELL_ONLY);
+  assert.deepEqual(entryOf(live({ status: "FT", rawStatus: "FINISHED" })), CLOSED);
+  for (const rawStatus of ["ET", "BT", "P"]) {
+    assert.deepEqual(entryOf(live({ rawStatus }), { isPriceFinal: true }), CLOSED);
+  }
+  assert.deepEqual(entryOf(live({ rawStatus: "SUSPENDED" })), ["BUY", "대기", true]);
 });
