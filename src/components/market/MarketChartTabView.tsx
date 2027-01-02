@@ -604,12 +604,12 @@ export default function MarketChartTabView({
                 <div
                   key={p.id}
                   onClick={() => onSelectPlayerTrade(p, "BUY")}
-                  className={`market-ranking-row flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition hover:bg-[#F6F8F7] ${
+                  className={`market-ranking-row flex cursor-pointer items-center justify-between gap-2 px-3 py-3 transition sm:gap-3 sm:px-4 hover:bg-[#F6F8F7] ${
                     isSelected ? "bg-[#ECFDF5]/50" : ""
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-5 text-center font-mono text-xs font-extrabold text-[#475569] tabular-nums">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
+                    <span className="w-4 shrink-0 text-center font-mono text-xs font-extrabold sm:w-5 text-[#475569] tabular-nums">
                       {idx + 1}
                     </span>
 
@@ -624,7 +624,7 @@ export default function MarketChartTabView({
                         toggleWatchlist(p.id);
                       }}
                       title={isWatched ? "관심선수 해제" : "관심선수 등록"}
-                      className="shrink-0 rounded-full p-1 text-[#94A3B8] hover:bg-[#EFF4F2]"
+                      className="shrink-0 rounded-full p-0.5 text-[#94A3B8] hover:bg-[#EFF4F2] sm:p-1"
                     >
                       <Star
                         className={`h-3.5 w-3.5 ${
@@ -637,32 +637,41 @@ export default function MarketChartTabView({
 
                     <PlayerAvatar player={p} size={36} />
 
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate text-sm font-extrabold text-[#0F172A]">
                           {formatPlayerDisplayName(p, "full")}
                         </span>
-                        <span className="shrink-0 rounded border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-xs font-bold text-[#475569]">
+                        <span className="hidden shrink-0 rounded border border-[#D5DDE5] bg-[#EFF4F2] px-1.5 py-0.5 text-xs font-bold text-[#475569] sm:inline-block">
                           {getPositionCode(p.position)}
                         </span>
                         {!quote.isPreMatch && (
-                          <span className="hidden sm:inline-block shrink-0 font-mono text-xs font-semibold text-[#475569] tabular-nums">
+                          <span
+                            className={`hidden shrink-0 font-mono text-xs font-semibold text-[#475569] tabular-nums sm:inline-block ${
+                              selectedPlayerId ? "lg:hidden xl:inline-block" : ""
+                            }`}
+                          >
                             ★ {p.stats.rating.toFixed(1)}
                           </span>
                         )}
                       </div>
                       <p className="truncate text-xs text-[#475569]">
+                        {/* < sm: the code moves here, because line 1 only has room for the name */}
+                        <span className="font-bold sm:hidden">
+                          {getPositionCode(p.position)} ·{" "}
+                        </span>
                         {p.teamName}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-4 shrink-0">
+                  <div className="flex shrink-0 items-center gap-2 sm:gap-4">
+                    {/* The open trade dock leaves no room for the sparkline and rating from lg to xl. */}
                     <svg
                       width="68"
                       height="22"
                       viewBox="0 0 72 24"
-                      className="hidden sm:block shrink-0"
+                      className={`hidden shrink-0 sm:block ${selectedPlayerId ? "lg:hidden xl:block" : ""}`}
                     >
                       <polyline
                         fill="none"
@@ -681,7 +690,7 @@ export default function MarketChartTabView({
                       />
                     </svg>
 
-                    <div className="w-24 text-right font-mono tabular-nums">
+                    <div className="whitespace-nowrap text-right font-mono sm:w-24 tabular-nums">
                       <p className="text-[15px] font-black text-[#0F172A]">
                         {quote.currentPrice.toLocaleString()}P
                       </p>
@@ -706,7 +715,7 @@ export default function MarketChartTabView({
                         e.stopPropagation();
                         onSelectPlayerTrade(p, "BUY");
                       }}
-                      className="rounded-xl border border-[#6EE7B7] bg-[#ECFDF5] px-3 py-1.5 text-xs font-extrabold text-[#007A4D] transition hover:border-[#00985F] hover:bg-[#00985F] hover:text-white"
+                      className="shrink-0 rounded-xl border border-[#6EE7B7] bg-[#ECFDF5] px-2.5 py-1.5 text-xs font-extrabold text-[#007A4D] transition hover:border-[#00985F] hover:bg-[#00985F] hover:text-white sm:px-3"
                     >
                       거래
                     </button>

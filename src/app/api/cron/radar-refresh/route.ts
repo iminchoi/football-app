@@ -7,7 +7,7 @@ export const maxDuration = 300;
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 
 /**
- * Scheduled job (`vercel.json`, hourly): refreshes season statistics of one due league,
+ * Scheduled job (`scripts/supabaseCron.sql`, hourly): refreshes season statistics of one due league,
  * most overdue first, or of `?league=<API-Football id>`. Requires
  * `Authorization: Bearer <CRON_SECRET>`.
  */

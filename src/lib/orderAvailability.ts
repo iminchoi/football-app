@@ -87,3 +87,24 @@ export function resolveOrderBlocks(
     SELL: resolveOrderBlock({ ...input, side: "SELL" }),
   };
 }
+
+/** A list row's button that leads to an order form. */
+export interface OrderEntry {
+  /** Side that the form opens on. */
+  side: TradeType;
+  label: string;
+  isDisabled: boolean;
+}
+
+// Shared objects, so that memoized rows keep the same prop between price ticks.
+const OPEN_ENTRY: OrderEntry = { side: "BUY", label: "주문", isDisabled: false };
+const SELL_ONLY_ENTRY: OrderEntry = { side: "SELL", label: "매도만", isDisabled: false };
+const CLOSED_ENTRY: OrderEntry = { side: "BUY", label: "마감", isDisabled: true };
+const WAITING_ENTRY: OrderEntry = { side: "BUY", label: "대기", isDisabled: true };
+
+export function resolveOrderEntry(input: Omit<OrderBlockInput, "side">): OrderEntry {
+  const { BUY, SELL } = resolveOrderBlocks(input);
+  if (!BUY) return OPEN_ENTRY;
+  if (!SELL) return SELL_ONLY_ENTRY;
+  return BUY.reason === "CLOSED" ? CLOSED_ENTRY : WAITING_ENTRY;
+}
