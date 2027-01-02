@@ -1,7 +1,7 @@
 ## Current State
 - Real matches use live pricing v3 (`src/lib/matchMarket.ts`, limit ±30%, backtest passed in `docs/PRICING_BACKTEST.md` & `docs/PRICING_BACKTEST_EXTRA.md`); demo matches keep the frozen v2.5 engine. API-Football Pro plan active (7,500 calls/day, 300/min); remaining daily quota is shared via `api_provider_quotas`.
 - Supabase PostgreSQL + Drizzle ORM (`src/db/schema.ts`, 21 tables, all RLS-enabled, 0 `anon`/`authenticated` table or sequence grants; League Wallets L1–L3, Season Radar R1–R2 with all 8 leagues of 2026/27 loaded: 4,767 players, 1,336 finished fixtures with lineups/records, `player_listings`, `player_profiles`, `user_follows`, `notification_logs`, `push_subscriptions`, `fixture_pricing_inputs`, `api_provider_quotas`).
-- Production hardening active: Supabase Auth SSR fail-closed guard (`503 AUTH_NOT_CONFIGURED`), `next.config.mjs` security headers + `/sw.js` `no-store`, `Cache-Control: no-store` on private/dynamic GET APIs, static Korean 500 messages, cron routes called by Supabase Cron (`scripts/supabaseCron.sql`, `docs/DEPLOYMENT.md` §3; no `vercel.json` on the Hobby plan), single light theme (`--pt-*`), `ModalPortal`, `positionLabel.ts`, `teamCode.ts`.
+- Production hardening active: Supabase Auth SSR fail-closed guard (`503 AUTH_NOT_CONFIGURED`), `next.config.mjs` security headers + `/sw.js` `no-store`, `Cache-Control: no-store` on private/dynamic GET APIs, static Korean 500 messages, cron routes called by Supabase Cron (`scripts/supabaseCron.sql`, `docs/DEPLOYMENT.md` §3; no cron jobs in `vercel.json` on the Hobby plan), single light theme (`--pt-*`), `ModalPortal`, `positionLabel.ts`, `teamCode.ts`.
 - Home first-load JS is 351 kB (`next build`); `src/app/page.tsx` loads today's KST fixtures on the server (1h SWR via `after`) and seeds the client store (`pollTodayMatches` every 20s while visible).
 - Verification: `npx tsc --noEmit --incremental false` passes (0 errors); `npm run lint` passes (0 errors, 3 `@next/next/no-img-element` warnings); `node --experimental-strip-types --test tests/*.test.ts` passes (1286/1286 across 73 files); `npm run build` passes.
 
@@ -15,7 +15,7 @@
 
 ## Known Issues & Next Steps
 - Supabase Cron calls `/api/cron/kickoff-notifications` in production (200 at 2027-01-02 10:45 UTC); the hourly `/api/cron/radar-refresh` is not confirmed yet (block 3 of `scripts/supabaseCron.sql`). The ended public league `test` is finalized and can be deleted.
-- API answers take 0.9 to 2.0s in production: functions run in `iad1`. Move them to the region of the database after checking it.
+- `vercel.json` moves the functions from `iad1` to `icn1`, next to the database. Measured from the US before the move: `/api/matches` 2.1s and up to 10.4s on a first request, fixture detail 1.2s, `/api/leagues` 0.5s. Measure again after the deployment; the slow first request may have another cause.
 - `시세/차트`: the league filter has no Championship, and `평점 1위` / `거래량 1위` can name the runner-up, because players shown in an earlier slot are skipped.
 - Not verified: a pending league with the real API, stored kickoff rates in live play, several instances on Vercel Pro, a real phone.
 - `measureLiveDay.ts` reports an interrupted match, or one without price data, as not shown: the screen blocks the order and the server answers `503 QUOTE_STALE`.

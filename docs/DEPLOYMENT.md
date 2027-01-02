@@ -79,9 +79,11 @@ WHERE starts_at <= now() AND ends_at > now();
 
 A league that has ended without `finalized_at` is ranked by the first cron run after the deployment, with the new rules. It stays open, with a `[leagues] … is not finalized yet` warning in the log, while a match that prices a held player has no settled result. With `API_FOOTBALL_KEY`, each cron run asks for such a match once (5 matches at most, and none while fewer than 1,000 daily calls are known to remain) and ranks the league again when the answer has a settled result; otherwise the next run tries again.
 
-## 3. Scheduled jobs
+## 3. Function region and scheduled jobs
 
-Supabase Cron calls the two routes; [`scripts/supabaseCron.sql`](../scripts/supabaseCron.sql) creates the jobs. Run its blocks in order in the SQL editor of the production project, and edit the host in it when the domain changes. The repository has no `vercel.json`: on the Hobby plan, cron jobs are limited to once per day, and a more frequent expression [fails the deployment](https://vercel.com/docs/cron-jobs/usage-and-pricing).
+`vercel.json` runs the functions in `icn1` (Seoul), the region of the production database (`ap-northeast-2`): one request makes several queries in turn, and each one pays the distance. Move both together. The Hobby plan allows [one region](https://vercel.com/docs/functions/configuring-functions/region). The second part of the `x-vercel-id` response header names the region that answered.
+
+Supabase Cron calls the two routes; [`scripts/supabaseCron.sql`](../scripts/supabaseCron.sql) creates the jobs. Run its blocks in order in the SQL editor of the production project, and edit the host in it when the domain changes. `vercel.json` sets no cron jobs: on the Hobby plan, cron jobs are limited to once per day, and a more frequent expression [fails the deployment](https://vercel.com/docs/cron-jobs/usage-and-pricing).
 
 | Route | Schedule | Work |
 | :-- | :-- | :-- |
