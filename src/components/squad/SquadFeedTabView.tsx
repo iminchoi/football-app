@@ -208,14 +208,21 @@ export default function SquadFeedTabView({
   const holdings = defaultWallet?.holdings ?? EMPTY_DEFAULT_HOLDINGS;
   const transactions = defaultWallet?.transactions ?? EMPTY_DEFAULT_TRANSACTIONS;
 
-  const [subView, setSubView] = useState<SquadSubView>(() =>
-    squadFeeds.length > 0 ? "FEED" : "MAKER"
+  const [subView, setSubView] = useState<SquadSubView>("FEED");
+  const [isLoadingFeeds, setIsLoadingFeeds] = useState<boolean>(
+    () => squadFeeds.length === 0
   );
   const [feedFilter, setFeedFilter] = useState<FeedFilterMode>("ALL");
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
 
   useEffect(() => {
-    void hydrateSquadFeedsFromServer();
+    let active = true;
+    void hydrateSquadFeedsFromServer().finally(() => {
+      if (active) setIsLoadingFeeds(false);
+    });
+    return () => {
+      active = false;
+    };
   }, [hydrateSquadFeedsFromServer, subView]);
 
   // FC Online style interactive pitch maker state
@@ -990,7 +997,13 @@ export default function SquadFeedTabView({
             </button>
           </div>
 
-          {visibleFeeds.length === 0 ? (
+          {isLoadingFeeds && squadFeeds.length === 0 ? (
+            <div className="rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] px-5 py-12 text-center shadow-sm">
+              <p className="text-sm font-bold text-[#475569]">
+                스쿼드 피드를 불러오는 중입니다.
+              </p>
+            </div>
+          ) : visibleFeeds.length === 0 ? (
             <div className="rounded-2xl border border-[#D5DDE5] bg-[#FFFFFF] px-5 py-12 text-center shadow-sm">
               <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#ECFDF5] text-[#00985F]">
                 <Sparkles className="h-6 w-6" />

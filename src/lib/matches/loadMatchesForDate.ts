@@ -660,19 +660,11 @@ export async function attachListingsAndPricingRates(
     applyPlayerListings(matches),
     attachPricingRates(matches),
   ]);
-  return withListings.map((match, idx) => {
-    const rated = withRates[idx];
-    if (!rated) return match;
-    const merged = { ...match };
-    if (rated.pricingRates !== undefined) merged.pricingRates = rated.pricingRates;
-    else delete merged.pricingRates;
-    if (rated.areRatesUnknown !== undefined) {
-      merged.areRatesUnknown = rated.areRatesUnknown;
-    } else {
-      delete merged.areRatesUnknown;
-    }
-    return merged;
-  });
+  return withRates.map((rated, idx) => ({
+    ...rated,
+    homeTeam: withListings[idx].homeTeam,
+    awayTeam: withListings[idx].awayTeam,
+  }));
 }
 
 /**
@@ -743,7 +735,7 @@ async function loadUnlistedMatchesForDate(
                 onlyWhileActive: true,
               })
               .catch(() => null)
-          : Promise.resolve(null),
+          : null,
       ]);
       const todayIds = new Set(afResult.matches.map((m) => m.id));
       const carryover = previousDay

@@ -1,16 +1,10 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getSupabaseAuthConfig } from "./lib/supabase/config";
-import { shouldRefreshSessionInMiddleware } from "./lib/supabase/middlewareGuard";
 
 export async function middleware(request: NextRequest) {
   const config = getSupabaseAuthConfig();
   if (!config) {
-    return NextResponse.next({ request });
-  }
-
-  const requestCookies = request.cookies.getAll();
-  if (!shouldRefreshSessionInMiddleware(request.nextUrl.pathname, requestCookies)) {
     return NextResponse.next({ request });
   }
 
@@ -33,7 +27,8 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  // Refresh session cookies if expired so Server Components see fresh auth.
+  // Refresh session cookies if expired so page requests start with fresh auth.
+  // Without a session cookie, `getUser()` returns immediately without a network call.
   try {
     await supabase.auth.getUser();
   } catch {

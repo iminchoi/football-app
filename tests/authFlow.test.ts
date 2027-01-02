@@ -495,4 +495,67 @@ describe("syncAuthSessionFromServer force option", () => {
       globalThis.fetch = prevFetch;
     }
   });
+
+  it("falls back to hydrating portfolio and leagues when /api/auth/me fails for a persisted Supabase user", async () => {
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: { removeItem: () => {} } },
+      configurable: true,
+    });
+    const requestedUrls: string[] = [];
+    globalThis.fetch = ((url: string | URL | Request) => {
+      const target = String(url);
+      requestedUrls.push(target);
+      if (target.startsWith("/api/auth/me")) {
+        return Promise.resolve({
+          ok: false,
+          status: 500,
+          json: async () => ({ success: false }),
+        } as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          source: "file",
+          cashBalance: 120_000,
+          holdings: {},
+          entries: [],
+          leagues: [],
+        }),
+      } as Response);
+    }) as typeof fetch;
+
+    try {
+      const store = createStoreWithFetch();
+      store.setState({
+        user: {
+          id: "persisted@example.com",
+          name: "Persisted",
+          role: "user",
+          cash: 50_000,
+          authProvider: "supabase",
+        },
+      });
+      await store.getState().syncAuthSessionFromServer();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      assert.ok(
+        requestedUrls.some((u) => u.startsWith("/api/portfolio")),
+        "portfolio hydration must still run when /api/auth/me fails"
+      );
+      assert.ok(
+        requestedUrls.some((u) => u.startsWith("/api/leagues?mine=1")),
+        "leagues hydration must still run when /api/auth/me fails"
+      );
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+      });
+      globalThis.fetch = prevFetch;
+    }
+  });
 });
